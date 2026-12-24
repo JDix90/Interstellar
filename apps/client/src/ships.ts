@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { journeyProgress, type GalaxyData, type Journey, type Ship } from '@galaxy/shared';
+import { WATCH_WINDOW_MS, journeyProgress, paced, type GalaxyData, type Journey, type Ship } from '@galaxy/shared';
 import type { RouteHop } from './overlays.ts';
+import { formatCountdown } from './format.ts';
 import type { GameStore } from './store.ts';
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
@@ -29,6 +30,8 @@ export class ShipLayer {
   private readonly v = new THREE.Vector3();
   /** Pairs of system indexes joined by this player's supply: each system and the one its supply comes from. */
   supplyLinks: readonly (readonly [number, number])[] = [];
+  /** False with reduced motion: nothing flows or turns. */
+  animate = true;
   /** Where this player's ships were last drawn, for picking. */
   private drawn: { id: string; x: number; y: number }[] = [];
 
@@ -49,10 +52,10 @@ export class ShipLayer {
     return this.locate(ship, now) ? this.world.clone() : null;
   }
 
-  /** Id of this player's ship under a canvas position, or null. Uses the last drawn frame. */
-  pick(x: number, y: number): string | null {
+  /** Id of this player's ship under a canvas position, or null. Uses the last drawn frame. A finger needs a wider `radius` than a mouse. */
+  pick(x: number, y: number, radius = PICK_RADIUS): string | null {
     let best: string | null = null;
-    let bestDistance = PICK_RADIUS;
+    let bestDistance = radius;
     for (const ship of this.drawn) {
       const d = Math.hypot(ship.x - x, ship.y - y);
       if (d < bestDistance) {
@@ -81,13 +84,18 @@ export class ShipLayer {
         const from = this.project(this.positions[a]!, camera, width, height, 4000);
         const to = from && this.project(this.positions[b]!, camera, width, height, 4000);
         if (!from || !to) continue;
-        ctx.moveTo(from.x, from.y);
-        ctx.lineTo(to.x, to.y);
+        // Drawn from the feeder outwards, so the dashes flow away from the capital.
+        ctx.moveTo(to.x, to.y);
+        ctx.lineTo(from.x, from.y);
       }
       ctx.lineWidth = 1.25;
       ctx.strokeStyle = store.me?.color ?? '#ffffff';
-      ctx.globalAlpha = 0.4;
+      ctx.globalAlpha = 0.5;
+      ctx.setLineDash([5, 4]);
+      ctx.lineDashOffset = this.animate ? -((performance.now() / 90) % 9) : 0;
       ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineDashOffset = 0;
       ctx.globalAlpha = 1;
     }
 
@@ -153,13 +161,17 @@ export class ShipLayer {
         if (next && Math.hypot(next.x - x, next.y - y) > 0.01) angle = Math.atan2(next.y - y, next.x - x);
       } else {
         if (ship.claim) {
-          // A claim fills in clockwise around the system as it nears completion.
           const done = THREE.MathUtils.clamp((now - ship.claim.startedAt) / (ship.claim.doneAt - ship.claim.startedAt), 0, 1);
-          ctx.beginPath();
-          ctx.arc(x, y, 16.5, -Math.PI / 2, -Math.PI / 2 + done * Math.PI * 2);
-          ctx.lineWidth = 2.5;
-          ctx.strokeStyle = owner.color;
-          ctx.stroke();
+          const holder = store.holdings.get(ship.at);
+          if (holder !== undefined && store.supplyOf(ship.at) !== 'dark') this.drawSiege(x, y, ship, holder, done, owner.color, store, now);
+          else {
+            // A claim fills in clockwise around the system as it nears completion.
+            ctx.beginPath();
+            ctx.arc(x, y, 16.5, -Math.PI / 2, -Math.PI / 2 + done * Math.PI * 2);
+            ctx.lineWidth = 2.5;
+            ctx.strokeStyle = owner.color;
+            ctx.stroke();
+          }
         }
         const slot = docked.get(ship.at) ?? 0;
         docked.set(ship.at, slot + 1);
@@ -208,6 +220,44 @@ export class ShipLayer {
     }
     ctx.globalAlpha = 1;
     ctx.textAlign = 'left';
+  }
+
+  /**
+   * A siege: a ring in the besieger's colour that tightens on the system as
+   * its time runs out. It is dashed and turning until the holder's watch
+   * opens, then solid: the last chance to break it. Those it concerns see the
+   * time left.
+   */
+  private drawSiege(x: number, y: number, ship: Ship, holder: string, done: number, color: string, store: GameStore, now: number): void {
+    const { ctx } = this;
+    const watchOpen = ship.claim!.doneAt - now <= paced(WATCH_WINDOW_MS, store.pace);
+    const radius = 30 - done * 11;
+    const turn = this.animate ? performance.now() / 1400 : 0;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = watchOpen ? 2.5 : 2;
+    ctx.setLineDash(watchOpen ? [] : [7, 5]);
+    ctx.beginPath();
+    ctx.arc(x, y, radius, turn, turn + Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Four ticks pointing inwards, like a closing grip.
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const angle = turn + (i * Math.PI) / 2;
+      ctx.moveTo(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius);
+      ctx.lineTo(x + Math.cos(angle) * (radius - 5), y + Math.sin(angle) * (radius - 5));
+    }
+    ctx.stroke();
+    const me = store.me;
+    const involved = me !== null && (ship.owner === me.id || holder === me.id || me.allies.includes(holder) || me.allies.includes(ship.owner));
+    if (!involved) return;
+    const text = `${watchOpen ? 'Watch open' : 'Siege'} · ${formatCountdown(ship.claim!.doneAt - now)}`;
+    ctx.font = `600 11px ${FONT_FAMILY}`;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
+    ctx.strokeText(text, x, y + radius + 11);
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y + radius + 11);
   }
 
   /** Sets this.world to the ship's position, and this.ahead to a point just in front of it. */

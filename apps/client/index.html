@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#05070d" />
     <title>Galaxy Atlas</title>
     <link rel="stylesheet" href="/src/style.css" />
@@ -69,6 +69,8 @@
     </header>
 
     <section id="fleet" class="fleet" aria-label="Multiplayer">
+      <!-- On a phone the card is a strip along the bottom that opens when pressed. -->
+      <button id="fleetToggle" class="fleet-toggle" type="button" aria-expanded="false" aria-controls="fleetBody"><span id="fleetSummary">Connecting…</span><i aria-hidden="true"></i></button>
       <p class="fleet-link"><i id="fleetDot"></i><span id="fleetLink">Connecting…</span></p>
       <div id="fleetBody" hidden>
         <p class="fleet-me"><b id="fleetName"></b><button id="fleetRename" type="button">Rename</button></p>

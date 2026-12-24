@@ -9,11 +9,13 @@ import {
   fortifyCost,
   gridLabel,
   regionAt,
+  riftReachesAt,
   shipCost,
   supplyTree,
   systemDetail,
   tidePhase,
   tideSweep,
+  travelHoursFrom,
   validateGalaxy,
   worldToGrid,
   type GalaxyData,
@@ -21,6 +23,7 @@ import {
   type StarSystem,
 } from '@galaxy/shared';
 import { OrbitRig } from './camera.ts';
+import { EventLayer, RIFT_COLOR, TIDE_COLOR, tideLabel, type Front } from './events.ts';
 import { LabelLayer, type LabelState } from './labels.ts';
 import { formatCountdown } from './format.ts';
 import { connectGame } from './net.ts';
@@ -143,6 +146,8 @@ function start(data: GalaxyData): void {
   // without a server; the multiplayer card just says it is offline.
   const store = new GameStore((id) => data.systems[indexById.get(id) ?? -1]?.name ?? id);
   const ships = new ShipLayer(labelCanvas, data, galaxy.positions, galaxy.overlays.hopPoints);
+  const events = new EventLayer(labelCanvas, routeGraph, galaxy.positions, galaxy.overlays.hopPoints);
+  ships.animate = events.animate = !reducedMotion;
   // ?profile=<name> keeps a separate pilot, for trying two players in one browser.
   const profile = (new URLSearchParams(location.search).get('profile') ?? '').replace(/[^a-z0-9]/gi, '').slice(0, 16);
   const game = connectGame(
@@ -231,20 +236,80 @@ function start(data: GalaxyData): void {
     }
   }
 
-  /** Works out which systems this player's capital supplies, for the lines the map draws between them. */
+  /** When each alliance now breaking reaches each system, worked out once per break. */
+  const riftSweeps = new Map<string, Float64Array>();
+  function riftAt(riftId: string): Float64Array | null {
+    const rift = store.rifts.get(riftId);
+    if (!rift) return null;
+    let at = riftSweeps.get(riftId);
+    if (!at) {
+      const hours = travelHoursFrom(routeGraph, rift.origin);
+      if (!hours) return null;
+      // As on the server: anywhere that cannot be reached counts as the furthest that can.
+      const furthest = hours.reduce((max, h) => (Number.isFinite(h) && h > max ? h : max), 0);
+      at = hours.map((h) => riftReachesAt(rift, Number.isFinite(h) ? h : furthest, store.pace));
+      riftSweeps.set(riftId, at);
+    }
+    return at;
+  }
+
+  /** Tells the map what is spreading across it: the Tide once its origin is known, and every alliance breaking. */
+  function updateFronts(): void {
+    const fronts: Front[] = [];
+    const tide = store.link === 'online' ? store.tide : null;
+    const origin = tide?.origin ? indexById.get(tide.origin) : undefined;
+    if (tide?.origin && origin !== undefined && tideAt(tide.origin) !== null) {
+      fronts.push({ kind: 'tide', at: sweep!.at, origin, color: TIDE_COLOR, label: tideLabel(store) });
+    }
+    for (const id of riftSweeps.keys()) {
+      if (!store.rifts.has(id)) riftSweeps.delete(id);
+    }
+    if (store.link === 'online') {
+      for (const rift of store.rifts.values()) {
+        const at = riftAt(rift.id);
+        const start = indexById.get(rift.origin);
+        if (!at || start === undefined) continue;
+        const name = (id: string) => (id === store.you ? 'you' : store.players.get(id)?.name ?? 'a pilot');
+        const label = `${name(rift.by)} broke with ${name(rift.with)} here`;
+        fronts.push({ kind: 'rift', at, origin: start, color: RIFT_COLOR, label: label[0]!.toUpperCase() + label.slice(1) });
+      }
+    }
+    events.fronts = fronts;
+  }
+
+  /**
+   * Works out which systems this player's capital supplies, for the lines the
+   * map draws between them, and where enemy ships sit on that supply.
+   */
   function updateSupply(): void {
     const me = store.link === 'online' ? store.me : null;
+    events.blockades = [];
     if (!me || me.capital === null || store.holdings.get(me.capital) !== me.id) {
       ships.supplyLinks = [];
       return;
     }
-    const friendly = (id: string) => id === me.id || me.allies.includes(id);
-    const blockaded = new Set<string>();
+    const now = store.now();
+    // Someone whose alliance with this player is breaking is still a friend where the break has not arrived.
+    const friendly = (id: string, system: string) => {
+      if (id === me.id || me.allies.includes(id)) return true;
+      const rift = store.riftWith(id);
+      const at = rift && riftAt(rift.id);
+      return at ? now < (at[indexById.get(system) ?? -1] ?? 0) : false;
+    };
+    const blockaded = new Map<string, string>();
     for (const ship of store.ships.values()) {
-      if (!ship.journey && !friendly(ship.owner)) blockaded.add(ship.at);
+      if (!ship.journey && !friendly(ship.owner, ship.at)) blockaded.set(ship.at, ship.owner);
     }
-    const tree = supplyTree(routeGraph, me.capital, (system) => friendly(store.holdings.get(system) ?? ''), (system) => blockaded.has(system));
+    const held = (system: string) => {
+      const holder = store.holdings.get(system);
+      return holder !== undefined && friendly(holder, system);
+    };
+    const tree = supplyTree(routeGraph, me.capital, held, (system) => blockaded.has(system));
     ships.supplyLinks = [...tree].filter(([, from]) => from !== null).map(([to, from]) => [indexById.get(to)!, indexById.get(from!)!] as const);
+    for (const [system, owner] of blockaded) {
+      const index = indexById.get(system);
+      if (index !== undefined && held(system)) events.blockades.push({ index, color: store.players.get(owner)?.color ?? RIFT_COLOR });
+    }
   }
 
   store.subscribe(() => {
@@ -252,10 +317,16 @@ function start(data: GalaxyData): void {
     const fleet = store.myShips;
     if (!fleet.some((s) => s.id === selectedShip)) selectedShip = fleet[0]?.id ?? null;
     updateOrders();
+    updateFronts();
     updateSupply();
   });
-  // Credits grow between messages, so what is affordable changes on its own.
-  setInterval(updateOrders, 500);
+  // Credits grow between messages, so what is affordable changes on its own;
+  // so do the Tide's countdown and how far a break has spread.
+  setInterval(() => {
+    updateOrders();
+    updateFronts();
+    updateSupply();
+  }, 500);
 
   const flyToShip = (shipId: string | undefined) => {
     const ship = shipId ? store.ships.get(shipId) : undefined;
@@ -479,13 +550,15 @@ function start(data: GalaxyData): void {
     }
     if (rig.dragged) return;
     // Clicking one of this player's ships selects it for orders.
-    const shipHit = ships.pick(e.clientX, e.clientY);
+    // A fingertip is far less exact than a mouse.
+    const reach = e.pointerType === 'touch' ? 24 : undefined;
+    const shipHit = ships.pick(e.clientX, e.clientY, reach);
     if (shipHit) {
       selectedShip = shipHit;
       updateOrders();
       return;
     }
-    const hit = labels.pick(e.clientX, e.clientY);
+    const hit = labels.pick(e.clientX, e.clientY, reach);
     if (hit < 0) return;
     select(hit);
     // With the planner open, clicks on the map also fill in the route.
@@ -513,6 +586,7 @@ function start(data: GalaxyData): void {
   });
 
   const hint = el('hint');
+  if (matchMedia('(pointer: coarse)').matches) hint.textContent = 'Drag to move. Pinch to zoom. Twist to turn. Two fingers up or down to tilt.';
   sceneCanvas.addEventListener('pointerdown', () => hint.classList.add('gone'), { once: true });
   sceneCanvas.addEventListener('wheel', () => hint.classList.add('gone'), { once: true, passive: true });
 
@@ -536,7 +610,7 @@ function start(data: GalaxyData): void {
 
   if (query.has('debug')) {
     Object.assign(window, {
-      __atlas: { data, rig, systemRig, state, select, planner, currentRoute, routeGraph, enterSystem, exitSystem, focusBody, closeUp: () => closeUp, store, game, ships, selectedShip: () => selectedShip },
+      __atlas: { data, rig, systemRig, state, select, planner, currentRoute, routeGraph, enterSystem, exitSystem, focusBody, closeUp: () => closeUp, store, game, ships, events, selectedShip: () => selectedShip },
     });
   }
 
@@ -563,6 +637,7 @@ function start(data: GalaxyData): void {
     galaxy.update(time, rig.distance);
     renderer.render(galaxy.scene, camera);
     labels.draw(camera, rig.distance, state);
+    events.draw(camera, store, innerWidth, innerHeight, dpr);
     ships.draw(camera, store, selectedShip, innerWidth, innerHeight, dpr);
   });
 

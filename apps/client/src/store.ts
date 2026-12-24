@@ -26,6 +26,8 @@ export class GameStore {
   tide: Tide | null = null;
   /** How much slower than the quick game the server runs; see the shared rules. */
   pace = 1;
+  /** The latest battles anywhere, newest last, with the server time each was heard of. The map flashes them. */
+  readonly battleLog: { battle: Battle; at: number }[] = [];
   /** The latest news for this player: a refusal from the server, a battle, or a change of alliance. */
   notice: string | null = null;
 
@@ -172,7 +174,11 @@ export class GameStore {
         for (const holding of message.holdings ?? []) this.hold(holding);
         // News of a cut that has since been mended is no longer news.
         if (this.you && this.notice?.endsWith('cut off from your capital.') && this.cutOffOf(this.you) === 0) this.notice = null;
-        for (const battle of message.battles ?? []) this.report(battle);
+        for (const battle of message.battles ?? []) {
+          this.battleLog.push({ battle, at: this.now() });
+          this.report(battle);
+        }
+        this.battleLog.splice(0, Math.max(0, this.battleLog.length - 24));
         break;
       case 'error':
         this.notice = message.message;

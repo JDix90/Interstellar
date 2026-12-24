@@ -589,6 +589,13 @@ export function setupFleet(
     });
   }
   el('fleetWatchSet').addEventListener('click', handlers.onWatch);
+  const toggle = el<HTMLButtonElement>('fleetToggle');
+  const summary = el('fleetSummary');
+  toggle.addEventListener('click', () => {
+    const open = !document.body.classList.contains('fleet-open');
+    document.body.classList.toggle('fleet-open', open);
+    toggle.setAttribute('aria-expanded', String(open));
+  });
   const pactNote = { none: '', invited: 'Offers an alliance · ', offered: 'Offer sent · ', ally: 'Ally · ' };
 
   const render = () => {
@@ -602,6 +609,7 @@ export function setupFleet(
         store.link === 'connecting'
           ? 'Connecting…'
           : 'Game server not reachable. Your ships and systems are safe and will reappear when it is back. Retrying…';
+      summary.textContent = store.link === 'connecting' ? 'Connecting…' : 'Game server not reachable';
       return;
     }
 
@@ -634,6 +642,19 @@ export function setupFleet(
       }
     }
     if (tideLine.textContent !== tideText) tideLine.textContent = tideText;
+    // The strip a phone shows: what this pilot has, and the one clock that matters most.
+    let clock = '';
+    if (tide && tide.startAt < Number.MAX_SAFE_INTEGER) {
+      const phase = tidePhase(tide, now);
+      const capitalAt = me.capital ? handlers.tideAt(me.capital) : null;
+      if (phase === 'calm') clock = ` · tremor in ${formatCountdown(tide.tremorAt - now)}`;
+      else if (capitalAt !== null && capitalAt > now) clock = ` · Tide reaches you in ${formatCountdown(capitalAt - now)}`;
+      else if (phase === 'tremor') clock = ` · Tide in ${formatCountdown(tide.startAt - now)}`;
+      else clock = ` · Tide ends in ${formatCountdown(tide.startAt + paced(TIDE_MS, store.pace) - now)}`;
+    }
+    const brief = `${Math.floor(store.myCredits)} cr · ${plural(held, 'system')} · ${plural(store.myShips.length, 'ship')}${clock}`;
+    if (summary.textContent !== brief) summary.textContent = brief;
+    toggle.classList.toggle('near', near);
     tideLine.classList.toggle('near', near);
     el('fleetNotice').textContent = store.notice ?? '';
     const cycle = paced(WATCH_CYCLE_MS, store.pace);

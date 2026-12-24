@@ -46,6 +46,9 @@ export class OrbitRig {
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private downAt = { x: 0, y: 0 };
   private pinch = 0;
+  /** With two fingers down: the angle of the line between them and the height of its middle, as last seen. */
+  private twist = 0;
+  private midY = 0;
   private readonly raycaster = new THREE.Raycaster();
   private readonly ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
@@ -195,7 +198,7 @@ export class OrbitRig {
       this.dragged = false;
     } else {
       this.dragged = true;
-      this.pinch = this.pinchSpan();
+      this.grip();
     }
   };
 
@@ -211,7 +214,8 @@ export class OrbitRig {
       if (!this.dragged && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 5) return;
       this.dragged = true;
       this.dom.classList.add('dragging');
-      if (e.shiftKey || e.buttons === 2) {
+      // A finger moves the map, as on any touch map; a mouse turns it, and pans with shift or the right button.
+      if (e.pointerType === 'touch' || e.shiftKey || e.buttons === 2) {
         this.pan(dx, dy);
       } else {
         this.goal.azimuth -= dx * 0.005;
@@ -219,18 +223,21 @@ export class OrbitRig {
         this.clampGoal();
       }
     } else if (this.pointers.size === 2) {
-      // Two fingers: pinch to zoom, drag together to pan.
-      const span = this.pinchSpan();
-      if (this.pinch > 0 && span > 0) this.goal.dist *= this.pinch / span;
-      this.pinch = span;
-      this.pan(dx / 2, dy / 2);
+      // Two fingers: pinch to zoom, twist to turn, and drag both up or down to tilt.
+      const [span, twist, midY] = [this.pinch, this.twist, this.midY];
+      this.grip();
+      if (span > 0 && this.pinch > 0) this.goal.dist *= span / this.pinch;
+      const turned = Math.atan2(Math.sin(this.twist - twist), Math.cos(this.twist - twist));
+      this.goal.azimuth -= turned;
+      this.goal.polar -= (this.midY - midY) * 0.006;
+      this.clampGoal();
     }
   };
 
   private onUp = (e: PointerEvent): void => {
     this.pointers.delete(e.pointerId);
     if (this.pointers.size === 0) this.dom.classList.remove('dragging');
-    this.pinch = this.pinchSpan();
+    this.grip();
   };
 
   private onWheel = (e: WheelEvent): void => {
@@ -250,9 +257,13 @@ export class OrbitRig {
     this.clampGoal();
   };
 
-  private pinchSpan(): number {
-    if (this.pointers.size < 2) return 0;
+  /** Notes how two fingers are placed: how far apart, at what angle, and how high. */
+  private grip(): void {
+    this.pinch = 0;
+    if (this.pointers.size < 2) return;
     const [a, b] = [...this.pointers.values()];
-    return Math.hypot(a!.x - b!.x, a!.y - b!.y);
+    this.pinch = Math.hypot(a!.x - b!.x, a!.y - b!.y);
+    this.twist = Math.atan2(b!.y - a!.y, b!.x - a!.x);
+    this.midY = (a!.y + b!.y) / 2;
   }
 }

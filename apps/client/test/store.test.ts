@@ -154,4 +154,17 @@ describe('GameStore', () => {
     expect(store.notice).toBe('Tide 1 is over. You banked the most: 8 Renown.');
     expect(store.tide!.n).toBe(2);
   });
+
+  it('keeps the latest battles anywhere for the map to flash, and no more than a few', () => {
+    const store = new GameStore();
+    store.apply(welcome, 0);
+    // A battle between two other pilots is no news for this one, but the map still shows it.
+    store.apply({ type: 'delta', now: 0, battles: [{ at: 'gamma', attacker: 'p2', defender: 'p3', by: 'ship', passing: false }] }, 0);
+    expect(store.notice).toBeNull();
+    expect(store.battleLog).toHaveLength(1);
+    expect(store.battleLog[0]!.battle.at).toBe('gamma');
+    for (let i = 0; i < 40; i++) store.apply({ type: 'delta', now: 0, battles: [{ at: `s${i}`, attacker: 'p2', defender: 'p3', by: 'defences', passing: false }] }, 0);
+    expect(store.battleLog).toHaveLength(24);
+    expect(store.battleLog.at(-1)!.battle.at).toBe('s39');
+  });
 });
