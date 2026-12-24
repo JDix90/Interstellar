@@ -137,7 +137,7 @@ export class ShipLayer {
     }
     ctx.globalAlpha = 1;
 
-    // Peoples who are allies: a dotted green ring, with the notch of a warden above it.
+    // Peoples who are allies: a dashed green ring, clear of the star's glow, with a warden's diamond above it.
     ctx.strokeStyle = STANCE_COLOR.ally;
     ctx.fillStyle = STANCE_COLOR.ally;
     ctx.lineWidth = 1.75;
@@ -145,16 +145,16 @@ export class ShipLayer {
       const index = this.indexById.get(system);
       const p = index === undefined ? null : this.project(this.positions[index]!, camera, width, height);
       if (!p) continue;
-      ctx.setLineDash([1.5, 3]);
+      ctx.setLineDash([3.5, 3]);
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, 11, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.beginPath();
-      ctx.moveTo(p.x, p.y - 14);
-      ctx.lineTo(p.x + 3, p.y - 11);
-      ctx.lineTo(p.x, p.y - 8);
-      ctx.lineTo(p.x - 3, p.y - 11);
+      ctx.moveTo(p.x, p.y - 21);
+      ctx.lineTo(p.x + 4, p.y - 17);
+      ctx.lineTo(p.x, p.y - 13);
+      ctx.lineTo(p.x - 4, p.y - 17);
       ctx.closePath();
       ctx.fill();
     }
