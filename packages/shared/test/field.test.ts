@@ -79,7 +79,8 @@ describe('Field', () => {
     const field = new Field([], 0);
     field.add('s1', 'ada', SHIP_HULL, 0);
     field.steer('ada', 500, 0);
-    play(field, 0, 5000);
+    field.attend('ada', 0);
+    play(field, 0, 25_000);
     expect(unit(field, 's1').x).toBeCloseTo(FIELD_RADIUS);
   });
 
@@ -150,7 +151,7 @@ describe('Field', () => {
       lost.push(...field.step(t, hostile).lostShips);
       shotBack ||= field.frame().some((u) => u.owner === 'bob' && u.aim !== null);
     }
-    expect(lost).toEqual([{ id: 'b1', by: 'ada' }]);
+    expect(lost).toEqual([{ id: 'b1', to: 'guns', by: 'ada' }]);
     expect(shotBack).toBe(true);
     expect(field.shipCount).toBe(2);
   });

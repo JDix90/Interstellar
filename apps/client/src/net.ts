@@ -20,8 +20,10 @@ export interface GameLink {
   rename(name: string): void;
   /** Starts watching the space round a system, or stops (null). Asked again by itself after a reconnection. */
   view(system: string | null): void;
-  /** Sends all this player's ships at a system to a point in the space round it. */
-  steer(system: string, x: number, y: number): void;
+  /** Sends the ships listed, at a system, to a point in the space round it. */
+  steer(system: string, x: number, y: number, ships: string[]): void;
+  /** Flies the ships listed by hand in a direction, at most 1 long; 0, 0 lets go. Says nothing if there is no connection. */
+  helm(system: string, x: number, y: number, ships: string[]): void;
 }
 
 // Storage can be blocked, for example in private windows; the game still
@@ -106,6 +108,10 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
       viewing = system;
       if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'view', system } satisfies ClientMessage));
     },
-    steer: (system, x, y) => send({ type: 'steer', system, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 }),
+    steer: (system, x, y, ships) => send({ type: 'steer', system, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, ships }),
+    helm: (system, x, y, ships) => {
+      const message: ClientMessage = { type: 'helm', system, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, ships };
+      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+    },
   };
 }

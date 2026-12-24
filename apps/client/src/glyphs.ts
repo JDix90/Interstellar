@@ -1,10 +1,12 @@
-import type { RelicPower } from '@galaxy/shared';
+import type { RelicPower, SiteKind } from '@galaxy/shared';
 
 // The small drawn signs of the star chart: one for a ship, one for each relic.
 // Everything is line-work on the 2D canvas, so it reads at any zoom and needs
 // no image files.
 
 export const RELIC_COLOR = '#ffd27a';
+export const RAIDER_COLOR = '#ff9f45';
+export const SITE_COLOR: Record<SiteKind, string> = { derelict: '#b9c4d6', beacon: '#7fd4f0', drydock: '#8fe3a5', den: RAIDER_COLOR };
 const OUTLINE = 'rgba(4, 6, 12, 0.9)';
 
 /** A ship: a dart pointing along `angle`, in its owner's colour. This player's own are outlined in white. */
@@ -115,6 +117,86 @@ export function drawRelic(ctx: CanvasRenderingContext2D, power: RelicPower, x: n
       ctx.stroke();
       ctx.beginPath();
       ctx.arc(0, -u * 0.8, u * 0.24, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+  }
+  ctx.restore();
+}
+
+/** A raider: a swept hook, unlike any pilot's ship, pointing along `angle`. */
+export function drawRaider(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, size: number): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.beginPath();
+  ctx.moveTo(size, 0);
+  ctx.lineTo(-size * 0.2, size * 0.35);
+  ctx.lineTo(size * 0.1, size);
+  ctx.lineTo(-size, size * 0.4);
+  ctx.lineTo(-size * 0.5, 0);
+  ctx.lineTo(-size, -size * 0.4);
+  ctx.lineTo(size * 0.1, -size);
+  ctx.lineTo(-size * 0.2, -size * 0.35);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(60, 28, 6, 0.95)';
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = RAIDER_COLOR;
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** A structure in the outskirts: line-work in its kind's colour, faint once there is nothing more to be had from it. */
+export function drawSite(ctx: CanvasRenderingContext2D, kind: SiteKind, x: number, y: number, size: number, spent: boolean): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.setLineDash([]);
+  ctx.globalAlpha = spent ? 0.4 : 1;
+  ctx.strokeStyle = SITE_COLOR[kind];
+  ctx.fillStyle = 'rgba(8, 10, 18, 0.85)';
+  ctx.lineWidth = 1.5;
+  ctx.lineJoin = 'round';
+  const u = size;
+  const path = (points: [number, number][], close = true) => {
+    ctx.beginPath();
+    points.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px * u, py * u) : ctx.lineTo(px * u, py * u)));
+    if (close) {
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.stroke();
+  };
+  switch (kind) {
+    case 'derelict':
+      // A hull broken in two.
+      path([[-1, -0.35], [-0.15, -0.5], [-0.35, 0], [-0.1, 0.45], [-0.9, 0.3]]);
+      path([[0.2, -0.45], [0.75, -0.3], [1.05, 0.1], [0.7, 0.4], [0.25, 0.5], [0.05, 0.05]]);
+      break;
+    case 'beacon':
+      // A mast, with two waves going out from it.
+      path([[-0.45, 0.9], [0, -0.35], [0.45, 0.9]], false);
+      for (const r of [0.45, 0.85]) {
+        ctx.beginPath();
+        ctx.arc(0, -0.45 * u, r * u, -Math.PI * 0.85, -Math.PI * 0.15);
+        ctx.stroke();
+      }
+      break;
+    case 'drydock':
+      // Two arms, open between them.
+      path([[-0.3, -0.95], [-1, -0.95], [-1, 0.95], [-0.3, 0.95]], false);
+      path([[0.3, -0.95], [1, -0.95], [1, 0.95], [0.3, 0.95]], false);
+      path([[-0.35, 0], [0.35, 0]], false);
+      path([[0, -0.35], [0, 0.35]], false);
+      break;
+    case 'den':
+      // A spiked rock.
+      path(Array.from({ length: 14 }, (_, i): [number, number] => {
+        const a = (i / 14) * Math.PI * 2;
+        const r = i % 2 ? 0.7 : 1.15;
+        return [Math.cos(a) * r, Math.sin(a) * r];
+      }));
+      ctx.beginPath();
+      ctx.arc(0, 0, u * 0.28, 0, Math.PI * 2);
       ctx.stroke();
       break;
   }

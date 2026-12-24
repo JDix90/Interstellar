@@ -1,4 +1,4 @@
-import { ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, wardenCount, creditsAt, relicKind, relicWielder, type Battle, type ChronicleEntry, type FieldUnit, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide } from '@galaxy/shared';
+import { ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, wardenCount, creditsAt, relicKind, relicWielder, type Battle, type ChronicleEntry, type FieldUnit, type FieldView, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 
 export type Link = 'connecting' | 'online' | 'offline';
@@ -37,7 +37,7 @@ export class GameStore {
    * the frame before it so that movement can be smoothed. Times are this
    * device's clock. Changes here do not wake listeners: it is drawn every frame.
    */
-  field: { system: string; at: number; units: Map<string, FieldUnit>; prevAt: number; prev: Map<string, FieldUnit> } | null = null;
+  field: { system: string; at: number; units: Map<string, FieldUnit>; prevAt: number; prev: Map<string, FieldUnit>; sites: FieldView['sites']; hidden: number; echo: FieldView['echo'] } | null = null;
   /** How much slower than the quick game the server runs; see the shared rules. */
   pace = 1;
   /** The latest battles anywhere, newest last, with the server time each was heard of. The map flashes them. */
@@ -256,12 +256,16 @@ export class GameStore {
       case 'field': {
         const same = this.field?.system === message.system;
         const units = new Map(message.units.map((unit) => [unit.id, unit]));
-        const count = this.field?.units.size;
-        this.field = { system: message.system, at: receivedAt, units, prevAt: same ? this.field!.at : receivedAt - 100, prev: same ? this.field!.units : units };
-        // Only a change in who is there is news to the interface.
-        if (same && count === units.size) return;
+        // What the interface shows of a field in words: who is there, what has been found and what state it is in.
+        const gist = (units: Iterable<string>, sites: FieldView['sites'], hidden: number) => `${[...units].join()}|${sites.map((site) => site.id + (site.spent ? 'x' : '')).join()}|${hidden}`;
+        const before = this.field && gist(this.field.units.keys(), this.field.sites, this.field.hidden);
+        this.field = { system: message.system, at: receivedAt, units, prevAt: same ? this.field!.at : receivedAt - 100, prev: same ? this.field!.units : units, sites: message.sites, hidden: message.hidden, echo: message.echo };
+        if (same && before === gist(units.keys(), message.sites, message.hidden)) return;
         break;
       }
+      case 'news':
+        this.notice = message.text;
+        break;
       case 'error':
         this.notice = message.message;
         break;
@@ -365,7 +369,9 @@ export class GameStore {
     const mine = battle.attacker === this.you;
     if (!mine && battle.defender !== this.you) return;
     const them = this.nameOf(mine ? battle.defender : battle.attacker);
-    if (battle.by === 'wardens') {
+    if (battle.by === 'raiders') {
+      this.notice = `Raiders destroyed your ship in the outskirts of ${where}. It is gone for good: build another at a system you or an ally holds.`;
+    } else if (battle.by === 'wardens') {
       this.notice = `The wardens of ${where} destroyed your ship. It is gone for good: build another at a system you or an ally holds.`;
     } else if (battle.by === 'guns') {
       this.notice = mine ? `${them} destroyed your ship at ${where}. It is gone for good: build another at a system you or an ally holds.` : `Your ships destroyed one of ${them}'s at ${where}.`;

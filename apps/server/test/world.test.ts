@@ -7,6 +7,9 @@ import {
   wardenCount,
   wardenPosts,
   type FieldUnit,
+  type FieldView,
+  type SiteKind,
+  outskirtsOf,
   COMPASS_TIME,
   MAX_FLEET,
   RELICS,
@@ -768,8 +771,10 @@ describe('World: wardens and flying a system by hand', () => {
     const world = new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true);
     const deltas: Delta[] = [];
     world.onDelta = (delta) => deltas.push(structuredClone(delta));
-    const frames: { system: string; units: FieldUnit[]; watchers: string[] }[] = [];
-    world.onField = (system, units, watchers) => frames.push({ system, units: structuredClone(units), watchers });
+    const frames: { system: string; units: FieldUnit[]; watcher: string; view: FieldView }[] = [];
+    const news: { to: string; text: string }[] = [];
+    world.onNews = (to, text) => news.push({ to, text });
+    world.onField = (system, view, watcher) => frames.push({ system, units: view.units, watcher, view });
     const run = (ms: number) => {
       for (let done = 0; done < ms; done += FIELD_STEP_MS) {
         clock.now += FIELD_STEP_MS;
@@ -787,7 +792,7 @@ describe('World: wardens and flying a system by hand', () => {
     world.tick();
     const home = ships(ada)[0]!.at;
     const free = (tier: number) => galaxy.systems.find((s) => s.tier === tier && s.id !== home)!.id;
-    return { world, store, clock, deltas, frames, run, ships, holder, left, fly, ada, home, free };
+    return { world, store, clock, deltas, frames, news, run, ships, holder, left, fly, ada, home, free };
   }
 
   it('starts a new player at a system with no wardens, theirs at once', () => {
@@ -809,7 +814,7 @@ describe('World: wardens and flying a system by hand', () => {
     expect(holder(target)).toBeUndefined();
     expect(left(target)).toBe(1);
     const last = frames.at(-1)!;
-    expect(last).toMatchObject({ system: target, watchers: [ada] });
+    expect(last).toMatchObject({ system: target, watcher: ada });
     const ship = last.units.find((u) => u.owner === ada)!;
     expect(Math.hypot(ship.x, ship.y)).toBeCloseTo(ENTRY_RADIUS, 0);
     expect(ship.hull).toBe(SHIP_HULL);
@@ -905,8 +910,9 @@ describe('World: wardens and flying a system by hand', () => {
     expect(ships(bob)).toMatchObject([{ at: home, journey: null, claim: null }]);
     expect(holder(home)).toBe(ada);
     // Both see both ships, and her own ship keeps her capital supplied.
-    expect(frames.at(-1)!.watchers.sort()).toEqual([ada, bob].sort());
-    expect(frames.at(-1)!.units.map((u) => u.owner).sort()).toEqual([ada, bob].sort());
+    for (const pilot of [ada, bob]) {
+      expect(frames.filter((f) => f.watcher === pilot).at(-1)!.units.map((u) => u.owner).sort()).toEqual([ada, bob].sort());
+    }
     expect(world.snapshot().holdings.find((h) => h.system === home)!.darkAt).toBeNull();
     expect(world.build(ada, home)).toMatchObject({ ok: false, code: 'contested' });
   });
@@ -951,7 +957,94 @@ describe('World: wardens and flying a system by hand', () => {
     expect(world.view(ada, 'nowhere')).toMatchObject({ ok: false, code: 'unknown-system' });
   });
 
+  /** Ada at home, watching it, and a structure there of the kind asked for. */
+  function exploring(kind: SiteKind, store?: Store) {
+    const g = guarded(store);
+    const plan = outskirtsOf(galaxy.seed, g.home);
+    const target = plan.sites.find((site) => site.kind === kind);
+    g.world.view(g.ada, g.home);
+    return { ...g, target };
+  }
+
+  it('pays for a derelict once, tells its finder, and remembers both over a restart', () => {
+    const store = new SqliteStore(':memory:');
+    const { world, clock, news, frames, run, ada, home, target } = exploring('derelict', store);
+    run(500);
+    expect(frames.at(-1)!.view.sites).toEqual([]);
+    const paid: number[] = [];
+    let last = world.snapshot().players[0]!;
+    world.onDelta = (delta) => {
+      for (const p of delta.players ?? []) {
+        // What came in beyond what her systems earned.
+        const extra = p.credits - creditsAt(last, p.asOf);
+        if (extra > 1) paid.push(Math.round(extra));
+        last = structuredClone(p);
+      }
+    };
+    world.steer(ada, home, target!.x, target!.y);
+    run(40_000);
+    expect(news.map((n) => n.text)).toContain(`Derelict stripped: ${target!.worth} credits.`);
+    expect(news.every((n) => n.to === ada)).toBe(true);
+    expect(news[0]!.text).toMatch(/^Found in the outskirts of /);
+    expect(paid.filter((n) => n === target!.worth)).toHaveLength(1);
+    expect(frames.at(-1)!.view.sites.find((s) => s.id === target!.id)).toMatchObject({ kind: 'derelict', spent: true });
+
+    const later = new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true);
+    const seen: FieldView[] = [];
+    later.onField = (_system, view) => seen.push(view);
+    later.onNews = (_to, text) => expect(text).not.toContain('stripped');
+    later.join(undefined, 'Bob');
+    const bob = later.snapshot().players.find((p) => p.name === 'Bob')!.id;
+    expect(bob).not.toBe(ada);
+    expect(store.load().outskirts).toMatchObject([{ system: home, gone: [target!.id] }]);
+    expect(store.load().charts.find((c) => c.player === ada && c.system === home)!.found).toContain(target!.id);
+    store.close();
+  });
+
+  it('counts a ship off in the outskirts as neither holding a system nor taking it', () => {
+    const { world, run, ships, holder, ada, bob, home } = meeting();
+    // While both are in the haven, nobody can besiege it. Ada's ship goes off exploring, so Bob's can.
+    expect(ships(bob)[0]!.claim).toBeNull();
+    world.steer(ada, home, 0, 100);
+    run(20_000);
+    expect(ships(bob)[0]!.claim).not.toBeNull();
+    expect(holder(home)).toBe(ada);
+    // Back she comes, and it stops.
+    world.steer(ada, home, 0, 70);
+    run(5000);
+    expect(ships(bob)[0]!.claim).toBeNull();
+    // With Bob's off exploring instead, he besieges nothing, and she can build there.
+    world.steer(bob, home, 0, -100);
+    run(20_000);
+    expect(ships(bob)[0]!.claim).toBeNull();
+    expect(world.build(ada, home)).toEqual({ ok: true });
+  });
+
+  it('flies only the ships named, by hand or to a point', () => {
+    const { world, frames, run, ships, ada, home } = guarded();
+    run(40_000);
+    world.build(ada, home);
+    world.view(ada, home);
+    run(200);
+    const [first, second] = ships(ada).map((s) => s.id);
+    const place = (id: string) => {
+      const { x, y } = frames.at(-1)!.units.find((u) => u.id === id)!;
+      return { x, y };
+    };
+    const before = [place(first!), place(second!)];
+    expect(world.helm(ada, home, 0, 1, [second!])).toEqual({ ok: true });
+    run(1000);
+    expect(place(first!)).toEqual(before[0]);
+    expect(place(second!).y).toBeGreaterThan(before[1]!.y + 2);
+    expect(world.steer(ada, home, 0, 0, ['not-hers'])).toMatchObject({ ok: false, code: 'no-ships' });
+    expect(world.helm(ada, home, 0, 0, [second!])).toEqual({ ok: true });
+  });
+
   it('reads orders about the field', () => {
+    expect(parseClientMessage('{"type":"helm","system":"a","x":0.7,"y":-0.7,"ships":["s1","s2"]}')).toEqual({ type: 'helm', system: 'a', x: 0.7, y: -0.7, ships: ['s1', 's2'] });
+    expect(parseClientMessage('{"type":"helm","system":"a","x":5,"y":0}')).toBeNull();
+    expect(parseClientMessage('{"type":"steer","system":"a","x":5,"y":0,"ships":[]}')).toBeNull();
+    expect(parseClientMessage('{"type":"steer","system":"a","x":5,"y":0,"ships":[1]}')).toBeNull();
     expect(parseClientMessage('{"type":"view","system":"a"}')).toEqual({ type: 'view', system: 'a' });
     expect(parseClientMessage('{"type":"view","system":null}')).toEqual({ type: 'view', system: null });
     expect(parseClientMessage('{"type":"steer","system":"a","x":1.5,"y":-20}')).toEqual({ type: 'steer', system: 'a', x: 1.5, y: -20 });

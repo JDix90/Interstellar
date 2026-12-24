@@ -57,6 +57,10 @@ export const STEPS: Step[] = [
     done: (now, atStart) => now.systems >= 2 && (now.systems > atStart.systems || !now.moving),
   },
   {
+    title: 'Fly and explore',
+    body: () => 'In a system, W, A, S and D fly your ships by hand; let go and they glide to a stop. With several there, click one to choose it alone, or use the numbered buttons, and only those chosen take orders. Inside the dotted ring your ships are safe from raiders. Beyond it lie the outskirts, where you see only what is near your ships: wrecks to strip for credits, beacons that show where everything is, drydocks that mend you, and raider dens worth a bounty. Ripples off a ship point roughly towards something you have not found. A ship out there does not hold or defend the system, and flies back in by itself if you leave it for long.',
+  },
+  {
     title: 'Supply lines',
     body: (pace) => `A system pays only while a chain of your systems links it to your capital, each one a lane or a short jump from the next. The dashes flowing out from your capital show the chain. A system off it has a broken ring: it runs on reserves for ${formatSpan(STOCKPILE_MS * pace)}, then goes dark. A dark system earns nothing, cannot build, loses its defences and is taken as fast as a free one. So grow outwards from what you hold. You can move your capital for ${RELOCATE_COST} credits.`,
   },

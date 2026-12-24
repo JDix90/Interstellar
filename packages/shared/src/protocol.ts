@@ -1,12 +1,12 @@
 import { NAME_MAX_LENGTH, type Battle, type Holding, type Player, type Rift, type Ship } from './game.ts';
 import type { ChronicleEntry } from './chronicle.ts';
-import { FIELD_RADIUS, type FieldUnit } from './field.ts';
+import { FIELD_RADIUS, type FieldView } from './field.ts';
 import type { Relic } from './relics.ts';
 import type { Tide } from './tide.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 10;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -36,8 +36,13 @@ export type ClientMessage =
   | { type: 'relic'; ship: string; action: 'load' | 'unload' }
   /** Start watching the space round a system I have ships at or hold, or stop watching (null). The server then sends `field` frames. */
   | { type: 'view'; system: string | null }
-  /** Send all my ships at a system to a point in the space round it. */
-  | { type: 'steer'; system: string; x: number; y: number }
+  /** Send my ships at a system, or those of them listed, to a point in the space round it. */
+  | { type: 'steer'; system: string; x: number; y: number; ships?: string[] }
+  /**
+   * Fly my ships at a system, or those of them listed, by hand: `x` and `y` are the direction, at most 1 long.
+   * Repeat it at least every HELM_MS while it is held; send 0, 0 to let go.
+   */
+  | { type: 'helm'; system: string; x: number; y: number; ships?: string[] }
   | { type: 'rename'; name: string };
 
 /** How many wardens a system has left, where that differs from what the map seeds it with. */
@@ -79,8 +84,10 @@ export type ServerMessage =
    * Each relic listed replaces the client's copy of it. `chronicle` lists new entries in the galaxy's history, oldest first.
    */
   | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[] }
-  /** What is in the space round the system this player is watching, ten times a second while they watch. */
-  | { type: 'field'; system: string; now: number; units: FieldUnit[] }
+  /** What this player sees of the space round the system they are watching, ten times a second while they watch. */
+  | ({ type: 'field'; system: string; now: number } & FieldView)
+  /** Something that has happened to this player alone, in words. */
+  | { type: 'news'; text: string }
   | { type: 'error'; code: ErrorCode; message: string };
 
 const isShortString = (value: unknown, max: number): value is string =>
@@ -130,10 +137,15 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'view':
       if (message.system === null) return { type: 'view', system: null };
       return isShortString(message.system, 80) ? { type: 'view', system: message.system } : null;
-    case 'steer': {
-      const { x, y } = message;
-      const inField = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= FIELD_RADIUS * 4;
-      return isShortString(message.system, 80) && inField(x) && inField(y) ? { type: 'steer', system: message.system, x, y } : null;
+    case 'steer':
+    case 'helm': {
+      const { x, y, ships } = message;
+      const most = message.type === 'helm' ? 1.01 : FIELD_RADIUS * 4;
+      const fits = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= most;
+      if (!isShortString(message.system, 80) || !fits(x) || !fits(y)) return null;
+      const order = { type: message.type, system: message.system, x, y } as const;
+      if (ships === undefined) return order;
+      return Array.isArray(ships) && ships.length > 0 && ships.length <= 32 && ships.every((id) => isShortString(id, 40)) ? { ...order, ships: ships as string[] } : null;
     }
     case 'rename':
       return isShortString(message.name, NAME_MAX_LENGTH * 4) ? { type: 'rename', name: message.name } : null;

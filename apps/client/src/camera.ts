@@ -72,6 +72,25 @@ export class OrbitRig {
     return this.view.dist;
   }
 
+  /** The compass angle the view is seen from. */
+  get azimuth(): number {
+    return this.view.azimuth;
+  }
+
+  /** Whether a pointer is moving the view. */
+  get held(): boolean {
+    return this.pointers.size > 0 && this.dragged;
+  }
+
+  /** Moves the whole view along the ground at once, wherever it is easing to. */
+  shift(dx: number, dz: number): void {
+    for (const view of [this.view, this.goal]) {
+      view.target.x += dx;
+      view.target.z += dz;
+    }
+    this.clampGoal();
+  }
+
   /** Point on the ground plane under a client position, or null if the ray misses. */
   groundAt(clientX: number, clientY: number): THREE.Vector3 | null {
     const rect = this.dom.getBoundingClientRect();

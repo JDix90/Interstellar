@@ -1,0 +1,112 @@
+import { createRng } from './rng.ts';
+import type { Point } from './field.ts';
+
+// The outskirts: the dark space round a system beyond its inner ring. What is
+// out there is seeded from the map, so it costs nothing to keep: the server
+// saves only what players have changed, and what each of them has found.
+
+/** Inside this distance of the main world, raiders do not come and everyone present sees everything. */
+export const HAVEN_RADIUS = 80;
+/** How far a ship sees in the outskirts. */
+export const SENSOR_RANGE = 45;
+/** A ship hears an echo of something it has not found from this far off: a rough direction, no more. */
+export const ECHO_RANGE = 110;
+/** How close a ship must stay to a structure to use it. */
+export const SITE_REACH = 10;
+/** How long it takes to strip a derelict, or to read a beacon, in milliseconds. */
+export const SALVAGE_MS = 4000;
+export const BEACON_MS = 2500;
+/** Hull a drydock mends each second, for ships nothing has hit for DOCK_DELAY_MS. */
+export const DOCK_RATE = 20;
+export const DOCK_DELAY_MS = 2000;
+
+export const DEN_HULL = 150;
+/** Credits for destroying a den, and for each raider. */
+export const DEN_BOUNTY = 60;
+export const RAIDER_BOUNTY = 8;
+/** While a system's den stands, raiders lost there are replaced this long after the last was destroyed. */
+export const RAIDER_RETURN_MS = 5 * 60_000;
+
+/**
+ * derelict: a wreck. Whoever strips it first gets its worth in credits.
+ * beacon: shows whoever reads it every other structure in the system.
+ * drydock: mends any ship beside it, quickly, for ever.
+ * den: where raiders come from. Destroy it and no more come.
+ */
+export type SiteKind = 'derelict' | 'beacon' | 'drydock' | 'den';
+
+export const SITE_INFO: Record<SiteKind, { name: string; use: string }> = {
+  derelict: { name: 'Derelict', use: 'Hold a ship beside it to strip it for credits.' },
+  beacon: { name: 'Old beacon', use: 'Hold a ship beside it to learn where everything else out here is.' },
+  drydock: { name: 'Drydock', use: 'Ships beside it are mended quickly.' },
+  den: { name: 'Raider den', use: 'Raiders keep coming while it stands. Destroy it for a bounty.' },
+};
+
+export interface SitePlan extends Point {
+  /** Its number within the system. */
+  id: number;
+  kind: SiteKind;
+  /** Credits in it, for a derelict. */
+  worth: number;
+}
+
+export interface Outskirts {
+  sites: SitePlan[];
+  /** Each raider's beat: the points it flies between, over and over. */
+  raiders: Point[][];
+}
+
+function hashString(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+const ring = (centre: Point, radius: number, from: number, count: number, way: 1 | -1): Point[] =>
+  Array.from({ length: count }, (_, i) => {
+    const angle = from + (way * i * Math.PI * 2) / count;
+    return { x: centre.x + Math.cos(angle) * radius, y: centre.y + Math.sin(angle) * radius };
+  });
+
+/** What lies in a system's outskirts: the same every time, for a given map. */
+export function outskirtsOf(seed: number, systemId: string): Outskirts {
+  const rng = createRng((hashString(`outskirts|${systemId}`) ^ seed) >>> 0);
+  // Always a derelict, then two to four more: at most one each of the others.
+  const more: SiteKind[] = ['beacon', 'drydock', 'den', 'derelict', 'den'];
+  for (let i = more.length - 1; i > 0; i--) {
+    const j = rng.int(i + 1);
+    [more[i], more[j]] = [more[j]!, more[i]!];
+  }
+  const kinds: SiteKind[] = ['derelict', ...more.slice(0, 2 + rng.int(3))];
+  if (kinds.indexOf('den') !== kinds.lastIndexOf('den')) kinds.splice(kinds.lastIndexOf('den'), 1);
+
+  const turn = rng.range(0, Math.PI * 2);
+  const sites = kinds.map((kind, id) => {
+    const angle = turn + ((id + rng.range(-0.25, 0.25)) / kinds.length) * Math.PI * 2;
+    const radius = rng.range(125, 215);
+    return { id, kind, x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, worth: kind === 'derelict' ? 20 + 5 * rng.int(7) : 0 };
+  });
+
+  const way = () => (rng.next() < 0.5 ? 1 : -1);
+  const raiders: Point[][] = [];
+  const den = sites.find((site) => site.kind === 'den');
+  if (den) {
+    const from = rng.range(0, Math.PI * 2);
+    raiders.push(ring(den, 20, from, 6, 1), ring(den, 20, from + Math.PI, 6, 1));
+  }
+  // Two or three more rove right round the system. Their beats are chords of a circle that keep well outside the haven.
+  for (let i = 2 + rng.int(2); i > 0; i--) raiders.push(ring({ x: 0, y: 0 }, rng.range(130, 200), rng.range(0, Math.PI * 2), 10, way()));
+  return { sites, raiders };
+}
+
+/** A structure as sent to a player who has found it. */
+export interface Site extends Point {
+  id: number;
+  kind: SiteKind;
+  /** Stripped or destroyed: nothing more to be had from it. */
+  spent: boolean;
+  /** For a den: what is left of it, out of DEN_HULL. */
+  hull: number | null;
+  /** How far along this player is with using it, from 0 to 1. */
+  progress: number;
+}
