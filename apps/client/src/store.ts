@@ -244,6 +244,11 @@ export class GameStore {
           this.battleLog.push({ battle, at: this.now() });
           this.report(battle);
         }
+        // Ships that destroy each other at once are one piece of news, or the second would hide the first.
+        for (const battle of message.battles ?? []) {
+          const both = battle.by === 'guns' && battle.attacker === this.you && message.battles!.some((other) => other.by === 'guns' && other.at === battle.at && other.attacker === battle.defender && other.defender === this.you);
+          if (both) this.notice = `Your ship and ${this.nameOf(battle.defender)}'s destroyed each other at ${this.systemName(battle.at)}. It is gone for good: build another at a system you or an ally holds.`;
+        }
         this.battleLog.splice(0, Math.max(0, this.battleLog.length - 24));
         if (message.chronicle?.length) this.chronicle = [...this.chronicle, ...message.chronicle].slice(-CHRONICLE_SENT);
         for (const { system, left } of message.wardens ?? []) this.wardens.set(system, left);
@@ -315,6 +320,13 @@ export class GameStore {
 
   /** Tells this player when a siege of one of their systems begins. Call before the ship is stored. */
   private reportSiege(before: Ship | undefined, after: Ship): void {
+    // Enemies share a system until one side is destroyed, and cannot take it before then.
+    const arrived = !after.journey && (before === undefined || before.journey !== null || before.at !== after.at);
+    const enemy = after.owner !== this.you && this.relation(after.owner) !== 'ally' && !this.riftWith(after.owner);
+    if (this.natives && arrived && enemy && !after.claim && this.myShips.some((ship) => !ship.journey && ship.at === after.at)) {
+      this.notice = `${this.nameOf(after.owner)}'s ship has reached ${this.systemName(after.at)}, where yours are. Open the system to fight it.`;
+      return;
+    }
     if (!after.claim || before?.claim || after.owner === this.you || this.holdings.get(after.at) !== this.you) return;
     this.notice = `${this.nameOf(after.owner)} is besieging ${this.systemName(after.at)}. It falls in ${formatCountdown(after.claim.doneAt - this.now())} unless the siege is broken.`;
   }
@@ -355,6 +367,8 @@ export class GameStore {
     const them = this.nameOf(mine ? battle.defender : battle.attacker);
     if (battle.by === 'wardens') {
       this.notice = `The wardens of ${where} destroyed your ship. It is gone for good: build another at a system you or an ally holds.`;
+    } else if (battle.by === 'guns') {
+      this.notice = mine ? `${them} destroyed your ship at ${where}. It is gone for good: build another at a system you or an ally holds.` : `Your ships destroyed one of ${them}'s at ${where}.`;
     } else if (battle.between) {
       this.notice = `Your ship met ${them}'s in flight between ${this.systemName(battle.between[0])} and ${this.systemName(battle.between[1])}. Both were lost.`;
     } else if (battle.by === 'defences') {

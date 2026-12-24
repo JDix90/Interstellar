@@ -884,6 +884,63 @@ describe('World: wardens and flying a system by hand', () => {
     void fly;
   });
 
+  /** Bob's ship flies to Ada's home, where hers is docked. */
+  function meeting() {
+    const g = guarded();
+    const bob = g.world.join(undefined, 'Bob').playerId;
+    g.world.tick();
+    const [bobs] = g.ships(bob);
+    g.fly(bob, bobs!.id, g.home);
+    g.world.view(g.ada, g.home);
+    g.world.view(bob, g.home);
+    g.run(200);
+    const place = (id: string) => g.frames.at(-1)!.units.find((u) => u.id === id)!;
+    return { ...g, bob, bobsShip: bobs!.id, adasShip: g.ships(g.ada)[0]!.id, place };
+  }
+
+  it('lets enemies share a system, out of range of each other, with nobody taking it', () => {
+    const { frames, run, ships, holder, ada, bob, home, world } = meeting();
+    run(60_000);
+    expect(ships(ada)).toMatchObject([{ at: home, journey: null, claim: null }]);
+    expect(ships(bob)).toMatchObject([{ at: home, journey: null, claim: null }]);
+    expect(holder(home)).toBe(ada);
+    // Both see both ships, and her own ship keeps her capital supplied.
+    expect(frames.at(-1)!.watchers.sort()).toEqual([ada, bob].sort());
+    expect(frames.at(-1)!.units.map((u) => u.owner).sort()).toEqual([ada, bob].sort());
+    expect(world.snapshot().holdings.find((h) => h.system === home)!.darkAt).toBeNull();
+    expect(world.build(ada, home)).toMatchObject({ ok: false, code: 'contested' });
+  });
+
+  it('has them fire by themselves in range; lost ships stay lost, and are reported', () => {
+    const { deltas, world, run, ships, ada, bob, home, bobsShip, adasShip, place } = meeting();
+    deltas.length = 0;
+    const at = place(adasShip);
+    world.steer(bob, home, at.x, at.y);
+    run(30_000);
+    // Evenly matched, one ship each: both go down, and neither is replaced while its owner can build.
+    expect(ships(ada)).toEqual([]);
+    expect(ships(bob)).toEqual([]);
+    const battles = deltas.flatMap((d) => d.battles ?? []);
+    expect(battles).toHaveLength(2);
+    expect(battles).toContainEqual({ at: home, attacker: bob, defender: ada, by: 'guns', passing: false });
+    expect(battles).toContainEqual({ at: home, attacker: ada, defender: bob, by: 'guns', passing: false });
+    expect(deltas.flatMap((d) => d.gone ?? []).sort()).toEqual([bobsShip, adasShip].sort());
+  });
+
+  it('starts the siege once the defender has gone, and stops it when one comes back', () => {
+    const { world, run, ships, holder, fly, ada, bob, home, adasShip, free } = meeting();
+    const away = free(4);
+    fly(ada, adasShip, away);
+    expect(ships(bob)[0]!.claim).not.toBeNull();
+    fly(ada, adasShip, home);
+    run(200);
+    expect(ships(bob)[0]!.claim).toBeNull();
+    expect(holder(home)).toBe(ada);
+    world.move(ada, adasShip, away);
+    run(400_000);
+    expect(holder(home)).toBe(bob);
+  });
+
   it('refuses orders for a system the player has no ships at, and shows them nothing of it', () => {
     const { world, frames, run, ada, free } = guarded();
     const target = free(4);

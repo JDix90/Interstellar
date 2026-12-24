@@ -55,6 +55,15 @@ describe('GameStore', () => {
     expect(store.notice).toBe("Your defences at ALPHA destroyed Bob's ship.");
     store.apply({ type: 'delta', now: 0, battles: [{ at: 'beta', attacker: 'p1', defender: 'p2', by: 'ship', passing: true }] }, 0);
     expect(store.notice).toBe("Your ship ran into Bob's blockade at BETA. Both ships were lost.");
+    // Fights flown by hand lose one side's ship at a time, unless both go at once.
+    const shot = { at: 'alpha', attacker: 'p2', defender: 'p1', by: 'guns', passing: false } as const;
+    const lost = { ...shot, attacker: 'p1', defender: 'p2' } as const;
+    store.apply({ type: 'delta', now: 0, battles: [shot] }, 0);
+    expect(store.notice).toBe("Your ships destroyed one of Bob's at ALPHA.");
+    store.apply({ type: 'delta', now: 0, battles: [lost] }, 0);
+    expect(store.notice).toContain('Bob destroyed your ship at ALPHA.');
+    store.apply({ type: 'delta', now: 0, battles: [lost, shot] }, 0);
+    expect(store.notice).toContain("Your ship and Bob's destroyed each other at ALPHA.");
     store.setNotice(null);
     store.apply({ type: 'delta', now: 0, battles: [{ at: 'alpha', attacker: 'p2', defender: 'p3', by: 'ship', passing: false }] }, 0);
     expect(store.notice).toBeNull();

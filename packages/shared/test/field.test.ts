@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { ENTRY_RADIUS, FIELD_RADIUS, FIELD_STEP_MS, Field, REPAIR_DELAY_MS, SHIP_HULL, WARDENS_BY_TIER, WARDEN_HULL, WARDEN_LEASH, wardenPosts } from '../src/index.ts';
+import { CLEAR_ENTRY, ENTRY_RADIUS, FIELD_RADIUS, FIELD_STEP_MS, Field, REPAIR_DELAY_MS, SHIP_HANDLING, SHIP_HULL, WARDENS_BY_TIER, WARDEN_HULL, WARDEN_LEASH, wardenPosts } from '../src/index.ts';
 
 /** Plays a field for a while. Returns everything lost in that time. */
 function play(field: Field, from: number, ms: number) {
   const lost = { ships: [] as string[], wardens: 0 };
   for (let t = from + FIELD_STEP_MS; t <= from + ms; t += FIELD_STEP_MS) {
     const { lostShips, lostWardens } = field.step(t);
-    lost.ships.push(...lostShips);
+    lost.ships.push(...lostShips.map((loss) => loss.id));
     lost.wardens += lostWardens;
   }
   return lost;
@@ -98,5 +98,68 @@ describe('Field', () => {
     play(field, 13_000, REPAIR_DELAY_MS + 30_000);
     expect(unit(field, 'w0')).toMatchObject({ x: 10, y: 0, hull: WARDEN_HULL });
     expect(unit(field, 's1').hull).toBe(SHIP_HULL);
+  });
+
+  it('gives ships momentum: they build up speed, coast on when turned back, and slow to a stop', () => {
+    const field = new Field([], 0);
+    field.add('s1', 'ada', SHIP_HULL, 0);
+    field.steer('ada', 0, 0);
+    const xs = [ENTRY_RADIUS];
+    const burns: boolean[] = [];
+    const run = (steps: number) => {
+      for (let i = 0; i < steps; i++) {
+        field.step(xs.length * FIELD_STEP_MS);
+        xs.push(unit(field, 's1').x);
+        burns.push(unit(field, 's1').burn);
+      }
+    };
+    run(30);
+    // Slow away, then faster, up to a top speed it does not pass, where the engine stops burning.
+    expect(xs[0]! - xs[1]!).toBeLessThan(0.3);
+    expect(xs[29]! - xs[30]!).toBeCloseTo(SHIP_HANDLING.speed * 0.1, 0);
+    expect(burns[0]).toBe(true);
+    expect(burns.at(-1)).toBe(false);
+    // Ordered back, it slides on the way it was going while it comes round.
+    const turnedAt = xs.at(-1)!;
+    field.steer('ada', ENTRY_RADIUS, 0);
+    run(100);
+    expect(Math.min(...xs)).toBeLessThan(turnedAt - 8);
+    expect(unit(field, 's1')).toMatchObject({ x: ENTRY_RADIUS, y: 0, burn: false });
+    // It never went far past where it was sent.
+    expect(Math.max(...xs)).toBeLessThan(ENTRY_RADIUS + 2);
+  });
+
+  it('has ships of enemies fire on each other when in range, and only then', () => {
+    const hostile = (a: string, b: string) => a !== b;
+    const field = new Field([], 0);
+    field.add('a1', 'ada', SHIP_HULL, 0, hostile);
+    field.add('a2', 'ada', SHIP_HULL, 0, hostile);
+    // Bob asks to arrive on top of them, and is put elsewhere.
+    field.add('b1', 'bob', SHIP_HULL, 0, hostile);
+    const apart = Math.hypot(unit(field, 'b1').x - unit(field, 'a1').x, unit(field, 'b1').y - unit(field, 'a1').y);
+    expect(apart).toBeGreaterThan(CLEAR_ENTRY - 5);
+    let t = 0;
+    for (; t < 10_000; t += FIELD_STEP_MS) expect(field.step(t, hostile).lostShips).toEqual([]);
+    expect(field.frame().every((u) => u.aim === null && u.hull === SHIP_HULL)).toBe(true);
+
+    // Two against one: Bob, who does nothing, still shoots back, and loses.
+    field.steer('ada', unit(field, 'b1').x, unit(field, 'b1').y);
+    const lost = [];
+    let shotBack = false;
+    for (; t < 60_000; t += FIELD_STEP_MS) {
+      lost.push(...field.step(t, hostile).lostShips);
+      shotBack ||= field.frame().some((u) => u.owner === 'bob' && u.aim !== null);
+    }
+    expect(lost).toEqual([{ id: 'b1', by: 'ada' }]);
+    expect(shotBack).toBe(true);
+    expect(field.shipCount).toBe(2);
+  });
+
+  it('does not have allies fire on each other', () => {
+    const field = new Field([], 0);
+    field.add('a1', 'ada', SHIP_HULL, 0);
+    field.add('b1', 'bob', SHIP_HULL, 0);
+    expect(play(field, 0, 20_000)).toEqual({ ships: [], wardens: 0 });
+    expect(field.frame().every((u) => u.aim === null)).toBe(true);
   });
 });

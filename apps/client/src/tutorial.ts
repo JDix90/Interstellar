@@ -52,7 +52,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Take it',
-    body: () => `Every other free system is guarded by wardens: the details panel says how many, from ${WARDENS_BY_TIER[4]} at the least of them to ${WARDENS_BY_TIER[1]} at the most prominent. When your ship has docked, press "View star system". Your ship waits at the edge. Tap or click where it should fly; it fires by itself at whatever comes in range. A warden wakes when you come inside its red ring, and gives up if you lead it far enough away. One ship beats one warden, not two, and a ship that is destroyed is gone for good: so start with a system guarded by one. Destroy them all and the system is yours at once.`,
+    body: () => `Every other free system is guarded by wardens: the details panel says how many, from ${WARDENS_BY_TIER[4]} at the least of them to ${WARDENS_BY_TIER[1]} at the most prominent. When your ship has docked, press "View star system". Your ship waits at the edge. Tap or click where it should fly: it has momentum, so it takes time to turn, speed up and stop. It fires by itself at whatever comes in range. A warden wakes when you come inside its red ring, and gives up if you lead it far enough away. One ship beats one warden, not two, and a ship that is destroyed is gone for good: so start with a system guarded by one. Destroy them all and the system is yours at once.`,
     task: 'Hold a second system.',
     done: (now, atStart) => now.systems >= 2 && (now.systems > atStart.systems || !now.moving),
   },
@@ -88,7 +88,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Fights and blockades',
-    body: () => 'A ship that reaches a system where an enemy ship is docked fights it, and both are lost; the map flashes where it happens. That is true even if it was only flying through, so a docked ship blockades its system, and enemies that meet head-on in a lane fight too. A docked enemy also stops supply passing: a barred ring marks one sitting on your chain, and everything beyond it is cut off. One ship in the right place can starve a whole region. If your capital falls, plant a new one at any system you still hold. Lost ships are not replaced: you build new ones. Only a pilot with no ships and nowhere to build is given one, so nobody is knocked out for good.',
+    body: () => 'When enemy ships are docked at the same system they fight there: open it to fly yours. Both sides fire by themselves when in range, even if their pilot is away, and nobody can take the system until one side is gone. Ships that only meet on the way settle it at once, and both are lost: a docked ship blockades its system against ships flying through, and enemies that meet head-on in a lane fight too. A docked enemy also stops supply passing, unless a friendly ship is there as well: a barred ring marks one sitting on your chain, and everything beyond it is cut off. One ship in the right place can starve a whole region. If your capital falls, plant a new one at any system you still hold. Lost ships are not replaced: you build new ones. Only a pilot with no ships and nowhere to build is given one, so nobody is knocked out for good.',
   },
   {
     title: 'Allies, and breaking with them',
