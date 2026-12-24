@@ -1,0 +1,102 @@
+import { describe, expect, it } from 'vitest';
+import { ENTRY_RADIUS, FIELD_RADIUS, FIELD_STEP_MS, Field, REPAIR_DELAY_MS, SHIP_HULL, WARDENS_BY_TIER, WARDEN_HULL, WARDEN_LEASH, wardenPosts } from '../src/index.ts';
+
+/** Plays a field for a while. Returns everything lost in that time. */
+function play(field: Field, from: number, ms: number) {
+  const lost = { ships: [] as string[], wardens: 0 };
+  for (let t = from + FIELD_STEP_MS; t <= from + ms; t += FIELD_STEP_MS) {
+    const { lostShips, lostWardens } = field.step(t);
+    lost.ships.push(...lostShips);
+    lost.wardens += lostWardens;
+  }
+  return lost;
+}
+const unit = (field: Field, id: string) => field.frame().find((u) => u.id === id)!;
+
+describe('wardenPosts', () => {
+  it('gives each system the same posts every time, more of them the more prominent it is', () => {
+    for (const tier of [1, 2, 3, 4]) {
+      const posts = wardenPosts(7, 'alpha', tier);
+      expect(posts).toEqual(wardenPosts(7, 'alpha', tier));
+      expect(posts).toHaveLength(WARDENS_BY_TIER[tier]!);
+      for (const post of posts) expect(Math.hypot(post.x, post.y)).toBeLessThan(30);
+    }
+    expect(wardenPosts(7, 'alpha', 1)).not.toEqual(wardenPosts(7, 'beta', 1));
+    expect(wardenPosts(7, 'alpha', 1)).not.toEqual(wardenPosts(8, 'alpha', 1));
+  });
+});
+
+describe('Field', () => {
+  const post = { x: 10, y: 0 };
+
+  it('puts an arriving ship at the edge, where the wardens leave it alone', () => {
+    const field = new Field([post], 1);
+    field.add('s1', 'ada', SHIP_HULL, 0.25);
+    expect(play(field, 0, 20_000)).toEqual({ ships: [], wardens: 0 });
+    expect(Math.hypot(unit(field, 's1').x, unit(field, 's1').y)).toBeCloseTo(ENTRY_RADIUS);
+    expect(unit(field, 's1').hull).toBe(SHIP_HULL);
+    expect(unit(field, 'w0')).toMatchObject({ x: 10, y: 0, hull: WARDEN_HULL, aim: null });
+  });
+
+  it('lets one ship beat one warden, at a cost', () => {
+    const field = new Field([post], 1);
+    field.add('s1', 'ada', SHIP_HULL, 0);
+    field.steer('ada', 10, 0);
+    expect(play(field, 0, 20_000)).toEqual({ ships: [], wardens: 1 });
+    expect(unit(field, 's1').hull).toBeLessThan(SHIP_HULL - 20);
+    expect(unit(field, 's1').hull).toBeGreaterThan(20);
+  });
+
+  it('does not let one ship beat two', () => {
+    const field = new Field([post, { x: 12, y: 3 }], 2);
+    field.add('s1', 'ada', SHIP_HULL, 0);
+    field.steer('ada', 10, 0);
+    const lost = play(field, 0, 40_000);
+    expect(lost.ships).toEqual(['s1']);
+    expect(lost.wardens).toBe(1);
+    expect(field.shipCount).toBe(0);
+  });
+
+  it('flies a group in formation, and brings later arrivals to it', () => {
+    const field = new Field([], 0);
+    field.add('s1', 'ada', SHIP_HULL, 0);
+    field.add('s2', 'ada', SHIP_HULL, 0.5);
+    field.add('s3', 'bob', SHIP_HULL, 0.5);
+    // The second ship joined the first rather than appearing across the field.
+    expect(unit(field, 's2').x).toBeGreaterThan(0);
+    field.steer('ada', 0, 0);
+    play(field, 0, 10_000);
+    expect(unit(field, 's1')).toMatchObject({ x: 0, y: 0 });
+    const gap = Math.hypot(unit(field, 's2').x, unit(field, 's2').y);
+    expect(gap).toBeGreaterThan(2);
+    expect(gap).toBeLessThan(4);
+    // Bob's ship was not ordered anywhere.
+    expect(unit(field, 's3').x).toBeCloseTo(-ENTRY_RADIUS);
+    expect(field.steer('cy', 0, 0)).toBe(false);
+  });
+
+  it('keeps ships inside the field', () => {
+    const field = new Field([], 0);
+    field.add('s1', 'ada', SHIP_HULL, 0);
+    field.steer('ada', 500, 0);
+    play(field, 0, 5000);
+    expect(unit(field, 's1').x).toBeCloseTo(FIELD_RADIUS);
+  });
+
+  it('has a warden give up the chase, go home and mend', () => {
+    const field = new Field([post], 1);
+    field.add('s1', 'ada', SHIP_HULL, 0);
+    field.steer('ada', 22, 0);
+    play(field, 0, 5000);
+    expect(unit(field, 'w0').hull).toBeLessThan(WARDEN_HULL);
+    // The ship runs. It is faster, and the warden will not follow past its leash.
+    field.steer('ada', FIELD_RADIUS, 0);
+    play(field, 5000, 8000);
+    const warden = unit(field, 'w0');
+    expect(Math.hypot(warden.x - post.x, warden.y - post.y)).toBeLessThan(WARDEN_LEASH);
+    expect(warden.aim).toBeNull();
+    play(field, 13_000, REPAIR_DELAY_MS + 30_000);
+    expect(unit(field, 'w0')).toMatchObject({ x: 10, y: 0, hull: WARDEN_HULL });
+    expect(unit(field, 's1').hull).toBe(SHIP_HULL);
+  });
+});

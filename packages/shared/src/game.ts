@@ -204,8 +204,11 @@ export interface Battle {
   attacker: string;
   /** Player whose docked ship or defences met it. */
   defender: string;
-  /** 'ship': a docked ship fought it and was lost too. 'defences': the system's defences shot it down, and lost a level. */
-  by: 'ship' | 'defences';
+  /**
+   * 'ship': a docked ship fought it and was lost too. 'defences': the system's defences shot it down, and lost a level.
+   * 'wardens': the wardens guarding a free system destroyed it; `defender` is then empty.
+   */
+  by: 'ship' | 'defences' | 'wardens';
   /** True if the attacker was only passing through, so ran into a blockade. */
   passing: boolean;
   /**

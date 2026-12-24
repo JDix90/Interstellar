@@ -230,6 +230,8 @@ export interface SystemView {
   bodyPosition(index: number): THREE.Vector3;
   /** Drawn radius of a body, in world units. */
   bodyRadius(index: number): number;
+  /** Index of the system's main world among its bodies. */
+  mainIndex: number;
   /** Where the system's main world was last drawn on the canvas, and how big, or null if it is out of view. */
   mainWorld(): { x: number; y: number; r: number } | null;
   /** Moves everything along its orbit. `time` is in seconds. */
@@ -307,6 +309,7 @@ export function buildSystemView(detail: SystemDetail, options: { animate: boolea
     extent: ORBIT_START + Math.max(0, bodies.length - 1) * ORBIT_STEP,
     bodyPosition: (index) => bodies[index]!.position.clone(),
     bodyRadius: (index) => bodies[index]!.radius,
+    mainIndex: Math.max(0, detail.bodies.findIndex((body) => body.main)),
     mainWorld() {
       const main = Math.max(0, detail.bodies.findIndex((body) => body.main));
       const p = projected[main];

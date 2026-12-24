@@ -27,8 +27,8 @@ describe('tutorial steps', () => {
     expect(step('Send your ship').done!({ ...home, moving: true }, home)).toBe(true);
 
     const under = { ...home, moving: true };
-    expect(step('Claim it').done!(under, under)).toBe(false);
-    expect(step('Claim it').done!({ ...home, systems: 2 }, under)).toBe(true);
+    expect(step('Take it').done!(under, under)).toBe(false);
+    expect(step('Take it').done!({ ...home, systems: 2 }, under)).toBe(true);
 
     const two = { ...home, systems: 2 };
     expect(step('Build a second ship').done!(two, two)).toBe(false);
@@ -43,6 +43,9 @@ describe('tutorial steps', () => {
 
   it('covers everything the game has', () => {
     const titles = STEPS.map((s) => s.title);
+    // Taking a system is explained as it now works: by destroying its wardens.
+    expect(step('Take it').body(1)).toContain('guarded by wardens');
+    expect(step('Fights and blockades').body(1)).toContain('Lost ships are not replaced');
     for (const title of ['Supply lines', 'Sieges and your watch', 'Allies, and breaking with them', 'Relics', 'The Tide', 'The chronicle']) expect(titles).toContain(title);
     // Betrayal is explained as it now works: from one system, spreading.
     expect(step('Allies, and breaking with them').body(1)).toContain('spreads from there at ship speed');
@@ -52,15 +55,14 @@ describe('tutorial steps', () => {
     // Someone reopening the tutorial with an empire still has to act for the action steps.
     const veteran: Progress = { systems: 9, ships: 4, defences: 3, standing: 2, moving: false, lookingElsewhere: false };
     expect(step('Your first system').done!(veteran, veteran)).toBe(true);
-    expect(step('Claim it').done!(veteran, veteran)).toBe(true);
+    expect(step('Take it').done!(veteran, veteran)).toBe(true);
     expect(step('Build a second ship').done!(veteran, veteran)).toBe(false);
     expect(step('Defend what you hold').done!(veteran, veteran)).toBe(false);
     expect(step('Standing orders').done!(veteran, veteran)).toBe(false);
   });
 
   it('words durations for the pace of the game', () => {
-    expect(step('Your first system').body(1)).toContain('8 seconds');
-    expect(step('Your first system').body(600)).toContain('80 minutes');
+    expect(step('Supply lines').body(1)).toContain('20 seconds');
     expect(step('Supply lines').body(600)).toContain('3.3 hours');
   });
 });

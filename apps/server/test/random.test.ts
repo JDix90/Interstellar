@@ -88,7 +88,8 @@ function play(seed: number, steps: number) {
     const mine = state.ships.filter((s) => s.owner === me);
     const held = state.holdings.filter((h) => h.owner === me).map((h) => h.system);
     const anywhere = () => (rng.next() < 0.6 ? rng.pick(arena) : rng.pick([...state.ships.map((s) => s.at), ...state.holdings.map((h) => h.system)]));
-    const roll = rng.next();
+    // A player with no ships can only build one.
+    const roll = mine.length === 0 ? 0.5 : rng.next();
     if (roll < 0.45) world.move(me, rng.pick(mine).id, anywhere());
     else if (roll < 0.6) world.build(me, held.length ? rng.pick(held) : anywhere());
     else if (roll < 0.72) world.fortify(me, held.length ? rng.pick(held) : anywhere());
@@ -137,7 +138,8 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
 
   for (const p of players) {
     const fleet = ships.filter((s) => s.owner === p.id);
-    expect(fleet.length).toBeGreaterThanOrEqual(1);
+    // Lost ships stay lost, but nobody is left with no ships and nowhere to build one.
+    if (fleet.length === 0) expect(holdings.some((h) => h.owner === p.id && !isDark(h, now))).toBe(true);
     expect(fleet.length).toBeLessThanOrEqual(MAX_FLEET);
     expect(p.credits).toBeGreaterThanOrEqual(0);
     expect(creditsAt(p, now)).toBeLessThanOrEqual(CREDIT_CAP);

@@ -1,4 +1,4 @@
-import { CALM_MS, CLAIM_MS, MAX_DEFENCE, RELICS, RELOCATE_COST, STOCKPILE_MS, TIDE_MS, TREMOR_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
+import { CALM_MS, MAX_DEFENCE, RELICS, RELOCATE_COST, WARDENS_BY_TIER, STOCKPILE_MS, TIDE_MS, TREMOR_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
 import { formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -32,8 +32,8 @@ export interface Step {
 export const STEPS: Step[] = [
   {
     title: 'Your first system',
-    body: (pace) => `The dart in your colour is your ship. A ship docked at a system nobody holds claims it, which takes ${formatSpan(CLAIM_MS * pace)}: watch the arc fill in around it. A ring in your colour marks a system you hold, and the double ring is your capital.`,
-    task: 'Wait for your ship to claim a system.',
+    body: () => 'The dart in your colour is your ship. It starts at a system nobody guards, which is yours as soon as it docks. A ring in your colour marks a system you hold, and the double ring is your capital.',
+    task: 'Wait for your ship to take its first system.',
     done: (now) => now.systems >= 1,
   },
   {
@@ -45,14 +45,14 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Send your ship',
-    body: () => 'Ships follow the travel lanes where they can, because open space is slow. The dashed line shows the course. You can change your mind on the way: a ship turns at its next stop.',
+    body: () => 'Ships follow the travel lanes where they can, because open space is slow. The dashed line shows the course. You can change your mind on the way: a ship turns at its next stop. Your pilot card counts down the journey; on a phone it is the strip along the bottom, and opens when pressed.',
     task: 'Press "Send ship here" in the details panel.',
     done: (now, atStart) => now.moving || now.systems > atStart.systems,
     spot: '#pSend',
   },
   {
-    title: 'Claim it',
-    body: () => 'When the ship docks it starts the claim by itself. If it leaves early the claim is lost, so let it finish. Your pilot card counts down the journey and then the claim; on a phone it is the strip along the bottom, and opens when pressed.',
+    title: 'Take it',
+    body: () => `Every other free system is guarded by wardens: the details panel says how many, from ${WARDENS_BY_TIER[4]} at the least of them to ${WARDENS_BY_TIER[1]} at the most prominent. When your ship has docked, press "View star system". Your ship waits at the edge. Tap or click where it should fly; it fires by itself at whatever comes in range. A warden wakes when you come inside its red ring, and gives up if you lead it far enough away. One ship beats one warden, not two, and a ship that is destroyed is gone for good: so start with a system guarded by one. Destroy them all and the system is yours at once.`,
     task: 'Hold a second system.',
     done: (now, atStart) => now.systems >= 2 && (now.systems > atStart.systems || !now.moving),
   },
@@ -62,7 +62,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Build a second ship',
-    body: () => `Credits buy ships. The first extra one costs ${shipCost(1)} and each one after costs more. Select a system you hold to see the button; it lights up when you can afford it. Pick which ship takes orders in the Ships list, or by selecting it on the map.`,
+    body: () => `Credits buy ships, at a system you or an ally holds. The first extra one costs ${shipCost(1)} and each one after costs more. Select a system you hold to see the button; it lights up when you can afford it. Ships you send to the same system fly and fight there as one group, so two ships can take what one cannot. Pick which ship takes orders in the Ships list, or by selecting it on the map.`,
     task: 'Select a system you hold and press "Build a ship here".',
     done: (now, atStart) => now.ships > atStart.ships,
     spot: '#pBuild',
@@ -88,7 +88,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Fights and blockades',
-    body: () => 'A ship that reaches a system where an enemy ship is docked fights it, and both are lost; the map flashes where it happens. That is true even if it was only flying through, so a docked ship blockades its system, and enemies that meet head-on in a lane fight too. A docked enemy also stops supply passing: a barred ring marks one sitting on your chain, and everything beyond it is cut off. One ship in the right place can starve a whole region. If your capital falls, plant a new one at any system you still hold. Nobody is knocked out: lose your last ship and you get a new one.',
+    body: () => 'A ship that reaches a system where an enemy ship is docked fights it, and both are lost; the map flashes where it happens. That is true even if it was only flying through, so a docked ship blockades its system, and enemies that meet head-on in a lane fight too. A docked enemy also stops supply passing: a barred ring marks one sitting on your chain, and everything beyond it is cut off. One ship in the right place can starve a whole region. If your capital falls, plant a new one at any system you still hold. Lost ships are not replaced: you build new ones. Only a pilot with no ships and nowhere to build is given one, so nobody is knocked out for good.',
   },
   {
     title: 'Allies, and breaking with them',

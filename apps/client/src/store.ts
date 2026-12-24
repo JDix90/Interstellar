@@ -1,4 +1,4 @@
-import { ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, creditsAt, relicKind, relicWielder, type Battle, type ChronicleEntry, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide } from '@galaxy/shared';
+import { ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, wardenCount, creditsAt, relicKind, relicWielder, type Battle, type ChronicleEntry, type FieldUnit, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 
 export type Link = 'connecting' | 'online' | 'offline';
@@ -28,6 +28,16 @@ export class GameStore {
   readonly relics = new Map<RelicPower, Relic>();
   /** The Tide rising or under way. */
   tide: Tide | null = null;
+  /** Whether free systems are guarded by wardens, and ships are flown by hand round them. */
+  natives = false;
+  /** Wardens left at systems where that is not what the map seeds. */
+  readonly wardens = new Map<string, number>();
+  /**
+   * The space round the system this player is watching, as last sent, with
+   * the frame before it so that movement can be smoothed. Times are this
+   * device's clock. Changes here do not wake listeners: it is drawn every frame.
+   */
+  field: { system: string; at: number; units: Map<string, FieldUnit>; prevAt: number; prev: Map<string, FieldUnit> } | null = null;
   /** How much slower than the quick game the server runs; see the shared rules. */
   pace = 1;
   /** The latest battles anywhere, newest last, with the server time each was heard of. The map flashes them. */
@@ -173,6 +183,10 @@ export class GameStore {
         this.defences.clear();
         this.rifts.clear();
         this.relics.clear();
+        this.wardens.clear();
+        this.field = null;
+        this.natives = message.natives;
+        for (const { system, left } of message.wardens) this.wardens.set(system, left);
         this.chronicle = [...message.chronicle];
         this.battleLog.length = 0;
         for (const relic of message.relics) this.relics.set(relic.id, relic);
@@ -232,7 +246,17 @@ export class GameStore {
         }
         this.battleLog.splice(0, Math.max(0, this.battleLog.length - 24));
         if (message.chronicle?.length) this.chronicle = [...this.chronicle, ...message.chronicle].slice(-CHRONICLE_SENT);
+        for (const { system, left } of message.wardens ?? []) this.wardens.set(system, left);
         break;
+      case 'field': {
+        const same = this.field?.system === message.system;
+        const units = new Map(message.units.map((unit) => [unit.id, unit]));
+        const count = this.field?.units.size;
+        this.field = { system: message.system, at: receivedAt, units, prevAt: same ? this.field!.at : receivedAt - 100, prev: same ? this.field!.units : units };
+        // Only a change in who is there is news to the interface.
+        if (same && count === units.size) return;
+        break;
+      }
       case 'error':
         this.notice = message.message;
         break;
@@ -329,7 +353,9 @@ export class GameStore {
     const mine = battle.attacker === this.you;
     if (!mine && battle.defender !== this.you) return;
     const them = this.nameOf(mine ? battle.defender : battle.attacker);
-    if (battle.between) {
+    if (battle.by === 'wardens') {
+      this.notice = `The wardens of ${where} destroyed your ship. It is gone for good: build another at a system you or an ally holds.`;
+    } else if (battle.between) {
       this.notice = `Your ship met ${them}'s in flight between ${this.systemName(battle.between[0])} and ${this.systemName(battle.between[1])}. Both were lost.`;
     } else if (battle.by === 'defences') {
       this.notice = mine ? `${them}'s defences at ${where} destroyed your ship.` : `Your defences at ${where} destroyed ${them}'s ship.`;
@@ -338,6 +364,17 @@ export class GameStore {
     } else {
       this.notice = mine ? `Your ship met ${them}'s at ${where}. Both were lost.` : `${them} attacked your ship at ${where}. Both were lost.`;
     }
+  }
+
+  /** How many wardens still guard a system of the given tier. */
+  wardensAt(system: string, tier: number): number {
+    if (!this.natives || this.holdings.has(system)) return 0;
+    return this.wardens.get(system) ?? wardenCount(tier);
+  }
+
+  /** Stops showing a field, when this player looks away from it. */
+  clearField(): void {
+    this.field = null;
   }
 
   private changed(): void {

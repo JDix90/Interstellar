@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   ANVIL_SHIPS,
+  ENTRY_RADIUS,
+  FIELD_STEP_MS,
+  SHIP_HULL,
+  wardenCount,
+  wardenPosts,
+  type FieldUnit,
   COMPASS_TIME,
   MAX_FLEET,
   RELICS,
@@ -34,6 +40,8 @@ import { World, type Delta } from '../src/world.ts';
 
 const galaxy = generateGalaxy(7, 200);
 const tierOf = (id: string) => galaxy.systems.find((s) => s.id === id)!.tier;
+/** The time a world's clock shows. */
+const clock0 = (world: World) => (world as unknown as { now: () => number }).now();
 
 function setup(store: Store = new MemoryStore(), map: GalaxyData = galaxy, tides = false) {
   const clock = { now: 1_000_000 };
@@ -234,7 +242,7 @@ function twoPlayers(store?: Store, map?: GalaxyData, tides = false) {
 
 describe('World: conflict', () => {
   it('destroys both ships when one arrives where an enemy is docked', () => {
-    const { world, deltas, ships, holder, fly, ada, bob, adaHome, bobHome } = twoPlayers();
+    const { world, deltas, ships, holder, fly, wait, ada, bob, adaHome, bobHome } = twoPlayers();
     const adaShip = ships(ada)[0]!.id;
     const bobShip = ships(bob)[0]!.id;
     deltas.length = 0;
@@ -243,13 +251,41 @@ describe('World: conflict', () => {
     const battle = deltas.find((d) => d.battles)!;
     expect(battle.battles).toEqual([{ at: adaHome, attacker: bob, defender: ada, by: 'ship', passing: false }]);
     expect(battle.gone?.sort()).toEqual([adaShip, bobShip].sort());
-    // The system did not change hands, and neither player is left without a ship.
+    // The system did not change hands. Lost ships stay lost: each must build another.
     expect(holder(adaHome)).toBe(ada);
-    expect(ships(ada)).toHaveLength(1);
-    expect(ships(bob)).toHaveLength(1);
+    expect(world.snapshot().ships).toHaveLength(0);
+    wait(20_000);
+    expect(world.snapshot().ships).toHaveLength(0);
+    expect(world.build(ada, adaHome)).toEqual({ ok: true });
+    expect(world.build(bob, bobHome)).toEqual({ ok: true });
     expect(ships(ada)[0]).toMatchObject({ at: adaHome, claim: null });
     expect(ships(bob)[0]).toMatchObject({ at: bobHome, claim: null });
-    expect(world.snapshot().ships).toHaveLength(2);
+  });
+
+  it('gives a ship only to a player with none and nowhere to build one', () => {
+    const { world, ships, holder, fly, sit, wait, ada, bob, adaHome, bobHome } = twoPlayers();
+    // Bob's only ship is lost at Ada's home; hers is lost with it.
+    fly(bob, adaHome);
+    expect(ships(bob)).toHaveLength(0);
+    // Ada builds another and takes Bob's home, the only system he holds.
+    wait(20_000);
+    expect(world.build(ada, adaHome)).toEqual({ ok: true });
+    fly(ada, bobHome);
+    sit(ada);
+    expect(holder(bobHome)).toBe(ada);
+    // Bob has nothing left, so he starts again somewhere else.
+    expect(ships(bob)).toHaveLength(1);
+    expect(ships(bob)[0]!.at).not.toBe(bobHome);
+  });
+
+  it('builds at an ally\'s system as well as your own', () => {
+    const { world, ships, wait, ada, bob, adaHome, bobHome } = twoPlayers();
+    wait(40_000);
+    expect(world.build(ada, bobHome)).toMatchObject({ ok: false, code: 'not-yours' });
+    world.ally(ada, bob);
+    world.ally(bob, ada);
+    expect(world.build(ada, bobHome)).toEqual({ ok: true });
+    expect(ships(ada).map((s) => s.at).sort()).toEqual([adaHome, bobHome].sort());
   });
 
   it('takes an enemy system by siege, which lasts until its holder\'s next watch is over', () => {
@@ -317,8 +353,8 @@ describe('World: blockades', () => {
     const battle = deltas.find((d) => d.battles)!;
     expect(battle.battles).toEqual([{ at: 'm', attacker: bob, defender: ada, by: 'ship', passing: true }]);
     expect(battle.gone?.sort()).toEqual([adaShip, bobShip].sort());
-    expect(ships(ada)).toHaveLength(1);
-    expect(ships(bob)).toHaveLength(1);
+    expect(ships(ada)).toHaveLength(0);
+    expect(ships(bob)).toHaveLength(0);
   });
 
   it('routes ships round a blockade they know about', () => {
@@ -378,9 +414,10 @@ describe('World: defences', () => {
     expect(battle.gone).toEqual([bobShip]);
     expect(battle.holdings).toEqual([{ system: adaHome, owner: ada, defence: 0, darkAt: null }]);
     expect(ship(ada)).toMatchObject({ id: adaShip, at: adaHome });
-    expect(ships(bob)[0]).toMatchObject({ at: bobHome });
+    expect(ships(bob)).toHaveLength(0);
     expect(holder(adaHome)).toBe(ada);
     expect(defence(adaHome)).toBe(0);
+    expect(world.build(bob, bobHome)).toEqual({ ok: true });
 
     // With the defences gone, the next ship fights the one docked there.
     fly(bob, adaHome);
@@ -468,7 +505,9 @@ describe('World: alliances', () => {
     expect(ended.players?.map((p) => p.allies)).toEqual([[], []]);
     expect(ship(ada).id).toBe(adaShip);
     expect(defence(adaHome)).toBe(0);
-    expect(ships(bob)[0]).toMatchObject({ at: bobHome });
+    expect(ships(bob)).toHaveLength(0);
+    wait(20_000);
+    expect(world.build(bob, bobHome)).toEqual({ ok: true });
 
     // They are enemies again: the next visit is a fight.
     fly(bob, adaHome);
@@ -712,13 +751,155 @@ describe('World: supply', () => {
     store.close();
   });
 
-  it('gives a capital to players saved before capitals existed', () => {
+  it('does not plant a new capital for a player who lost theirs, when it restarts', () => {
     const store = new MemoryStore();
     const { world, clock, ada } = onTheLine(store);
     world.tick();
     store.accounts.get(ada)!.capital = null;
     const later = new World(line, store, () => clock.now, () => 0, 1, false);
-    expect(later.snapshot().players.find((p) => p.id === ada)!.capital).toBe('a');
+    expect(later.snapshot().players.find((p) => p.id === ada)!.capital).toBeNull();
+  });
+});
+
+describe('World: wardens and flying a system by hand', () => {
+  /** A world where free systems are guarded. Time moves in the steps the field is played in. */
+  function guarded(store: Store = new MemoryStore()) {
+    const clock = { now: 1_000_000 };
+    const world = new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true);
+    const deltas: Delta[] = [];
+    world.onDelta = (delta) => deltas.push(structuredClone(delta));
+    const frames: { system: string; units: FieldUnit[]; watchers: string[] }[] = [];
+    world.onField = (system, units, watchers) => frames.push({ system, units: structuredClone(units), watchers });
+    const run = (ms: number) => {
+      for (let done = 0; done < ms; done += FIELD_STEP_MS) {
+        clock.now += FIELD_STEP_MS;
+        world.tick();
+      }
+    };
+    const ships = (playerId: string) => world.snapshot().ships.filter((s) => s.owner === playerId);
+    const holder = (system: string) => world.snapshot().holdings.find((h) => h.system === system)?.owner;
+    const left = (system: string) => world.snapshot().wardens.find((w) => w.system === system)?.left ?? wardenCount(tierOf(system));
+    const fly = (playerId: string, shipId: string, to: string) => {
+      expect(world.move(playerId, shipId, to)).toEqual({ ok: true });
+      run(world.snapshot().ships.find((s) => s.id === shipId)!.journey!.stops.at(-1)!.at - clock.now + FIELD_STEP_MS);
+    };
+    const ada = world.join(undefined, 'Ada').playerId;
+    world.tick();
+    const home = ships(ada)[0]!.at;
+    const free = (tier: number) => galaxy.systems.find((s) => s.tier === tier && s.id !== home)!.id;
+    return { world, store, clock, deltas, frames, run, ships, holder, left, fly, ada, home, free };
+  }
+
+  it('starts a new player at a system with no wardens, theirs at once', () => {
+    const { world, holder, left, ada, home } = guarded();
+    expect(world.snapshot().natives).toBe(true);
+    expect(holder(home)).toBe(ada);
+    expect(left(home)).toBe(0);
+  });
+
+  it('leaves a ship that arrives at a guarded system waiting at the edge, claiming nothing', () => {
+    const { world, frames, run, ships, holder, left, fly, ada, free } = guarded();
+    const target = free(4);
+    fly(ada, ships(ada)[0]!.id, target);
+    expect(ships(ada)[0]).toMatchObject({ at: target, journey: null, claim: null });
+    // Nothing is sent to someone who is not watching.
+    expect(frames).toEqual([]);
+    expect(world.view(ada, target)).toEqual({ ok: true });
+    run(30_000);
+    expect(holder(target)).toBeUndefined();
+    expect(left(target)).toBe(1);
+    const last = frames.at(-1)!;
+    expect(last).toMatchObject({ system: target, watchers: [ada] });
+    const ship = last.units.find((u) => u.owner === ada)!;
+    expect(Math.hypot(ship.x, ship.y)).toBeCloseTo(ENTRY_RADIUS, 0);
+    expect(ship.hull).toBe(SHIP_HULL);
+    expect(last.units.filter((u) => u.owner === null)).toHaveLength(1);
+  });
+
+  it('takes a system at once when its wardens are destroyed', () => {
+    const { world, deltas, frames, run, ships, holder, left, fly, ada, free } = guarded();
+    const target = free(4);
+    const shipId = ships(ada)[0]!.id;
+    fly(ada, shipId, target);
+    world.view(ada, target);
+    const [post] = wardenPosts(galaxy.seed, target, 4);
+    deltas.length = 0;
+    expect(world.steer(ada, target, post!.x, post!.y)).toEqual({ ok: true });
+    run(20_000);
+    expect(left(target)).toBe(0);
+    expect(holder(target)).toBe(ada);
+    expect(deltas.flatMap((d) => d.wardens ?? [])).toEqual([{ system: target, left: 0 }]);
+    // The ship came through it damaged, and is where it was sent.
+    const ship = frames.at(-1)!.units.find((u) => u.id === shipId)!;
+    expect(Math.hypot(ship.x - post!.x, ship.y - post!.y)).toBeLessThan(1);
+    expect(frames.some((f) => f.units.find((u) => u.id === shipId)!.hull < SHIP_HULL)).toBe(true);
+    expect(frames.some((f) => f.units.some((u) => u.aim === shipId))).toBe(true);
+    expect(ships(ada)).toHaveLength(1);
+  });
+
+  it('loses a ship for good to wardens it cannot beat, and keeps their losses over a restart', () => {
+    const store = new SqliteStore(':memory:');
+    const { world, clock, deltas, run, ships, holder, left, fly, ada, home, free } = guarded(store);
+    const target = free(1);
+    const shipId = ships(ada)[0]!.id;
+    fly(ada, shipId, target);
+    deltas.length = 0;
+    world.steer(ada, target, 0, 0);
+    run(40_000);
+    expect(ships(ada)).toEqual([]);
+    expect(deltas.flatMap((d) => d.battles ?? [])).toEqual([{ at: target, attacker: ada, defender: '', by: 'wardens', passing: false }]);
+    expect(deltas.flatMap((d) => d.gone ?? [])).toEqual([shipId]);
+    expect(holder(target)).toBeUndefined();
+    // Five wardens were too many. No ship is handed out: Ada still holds her home, and builds there.
+    expect(left(target)).toBe(5);
+    expect(world.build(ada, home)).toEqual({ ok: true });
+    // A second ship clears a lesser system, and that is still so after a restart.
+    const lesser = free(4);
+    fly(ada, ships(ada)[0]!.id, lesser);
+    world.steer(ada, lesser, 0, 0);
+    run(30_000);
+    expect(holder(lesser)).toBe(ada);
+    const later = new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true);
+    expect(later.snapshot().wardens).toEqual(world.snapshot().wardens);
+    expect(later.snapshot().wardens).toContainEqual({ system: lesser, left: 0 });
+    store.close();
+  });
+
+  it('commands every ship a player has at a system as one group', () => {
+    const { world, frames, run, ships, holder, fly, ada, home, free } = guarded();
+    const target = free(3);
+    run(40_000);
+    expect(world.build(ada, home)).toEqual({ ok: true });
+    for (const ship of ships(ada)) expect(world.move(ada, ship.id, target)).toEqual({ ok: true });
+    run(ships(ada)[0]!.journey!.stops.at(-1)!.at - clock0(world) + FIELD_STEP_MS);
+    world.view(ada, target);
+    world.steer(ada, target, 0, 0);
+    run(30_000);
+    // Two ships beat two wardens, and both come through.
+    expect(holder(target)).toBe(ada);
+    expect(ships(ada)).toHaveLength(2);
+    const mine = frames.at(-1)!.units.filter((u) => u.owner === ada);
+    expect(mine).toHaveLength(2);
+    expect(Math.hypot(mine[0]!.x - mine[1]!.x, mine[0]!.y - mine[1]!.y)).toBeGreaterThan(1);
+    void fly;
+  });
+
+  it('refuses orders for a system the player has no ships at, and shows them nothing of it', () => {
+    const { world, frames, run, ada, free } = guarded();
+    const target = free(4);
+    expect(world.steer(ada, target, 0, 0)).toMatchObject({ ok: false, code: 'no-ships' });
+    expect(world.view(ada, target)).toEqual({ ok: true });
+    run(1000);
+    expect(frames).toEqual([]);
+    expect(world.view(ada, 'nowhere')).toMatchObject({ ok: false, code: 'unknown-system' });
+  });
+
+  it('reads orders about the field', () => {
+    expect(parseClientMessage('{"type":"view","system":"a"}')).toEqual({ type: 'view', system: 'a' });
+    expect(parseClientMessage('{"type":"view","system":null}')).toEqual({ type: 'view', system: null });
+    expect(parseClientMessage('{"type":"steer","system":"a","x":1.5,"y":-20}')).toEqual({ type: 'steer', system: 'a', x: 1.5, y: -20 });
+    expect(parseClientMessage('{"type":"steer","system":"a","x":"1","y":0}')).toBeNull();
+    expect(parseClientMessage('{"type":"steer","system":"a","x":1e9,"y":0}')).toBeNull();
   });
 });
 
@@ -878,8 +1059,8 @@ describe('World: ships crossing', () => {
     const met = deltas.find((d) => d.battles)!;
     expect(met.battles).toEqual([{ at: 'd', attacker: bob, defender: ada, by: 'ship', passing: true, between: ['e', 'd'] }]);
     expect(met.gone?.sort()).toEqual([adaShip, bobShip].sort());
-    // Each gets a new ship at home.
-    expect([ships(ada)[0]!.at, ships(bob)[0]!.at]).toEqual(['a', 'b']);
+    // Neither is given another: each still holds a system to build at.
+    expect([ships(ada), ships(bob)]).toEqual([[], []]);
   });
 
   it('lets allies pass each other', () => {
@@ -977,9 +1158,9 @@ describe('World: breaking an alliance', () => {
     restarted.tick();
     world.tick();
     expect(online(restarted.snapshot()).rifts).toEqual([]);
-    // In both, the two ships at A fought when it arrived, and each player got a new one.
-    expect(restarted.snapshot().ships.map((s) => s.at).sort()).toEqual(world.snapshot().ships.map((s) => s.at).sort());
-    expect(restarted.snapshot().ships.map((s) => s.at).sort()).toEqual(['a', 'b']);
+    // In both, the two ships at A fought when it arrived, and both were lost.
+    expect(restarted.snapshot().ships).toEqual([]);
+    expect(world.snapshot().ships).toEqual([]);
     store.close();
   });
 });

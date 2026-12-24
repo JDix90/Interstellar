@@ -18,6 +18,10 @@ export interface GameLink {
   /** Has a docked ship take aboard the relic where it is, or set down the one it carries. */
   relic(ship: string, action: 'load' | 'unload'): void;
   rename(name: string): void;
+  /** Starts watching the space round a system, or stops (null). Asked again by itself after a reconnection. */
+  view(system: string | null): void;
+  /** Sends all this player's ships at a system to a point in the space round it. */
+  steer(system: string, x: number, y: number): void;
 }
 
 // Storage can be blocked, for example in private windows; the game still
@@ -47,6 +51,7 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
   let socket: WebSocket | null = null;
   let retryMs = RETRY_MIN_MS;
   let stopped = false;
+  let viewing: string | null = null;
 
   const send = (message: ClientMessage) => {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
@@ -69,6 +74,7 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
       if (message.type === 'welcome') {
         writeToken(tokenKey, message.token);
         retryMs = RETRY_MIN_MS;
+        if (viewing) ws.send(JSON.stringify({ type: 'view', system: viewing } satisfies ClientMessage));
       }
       // An out-of-date page would be refused again on every retry.
       if (message.type === 'error' && message.code === 'bad-version') stopped = true;
@@ -96,5 +102,10 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
     watch: (at) => send({ type: 'watch', at }),
     relic: (ship, action) => send({ type: 'relic', ship, action }),
     rename: (name) => send({ type: 'rename', name }),
+    view: (system) => {
+      viewing = system;
+      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'view', system } satisfies ClientMessage));
+    },
+    steer: (system, x, y) => send({ type: 'steer', system, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 }),
   };
 }

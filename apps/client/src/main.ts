@@ -7,6 +7,7 @@ import {
   findRoute,
   fortifyCost,
   gridLabel,
+  FIELD_RADIUS,
   regionAt,
   relicKind,
   riftReachesAt,
@@ -32,6 +33,7 @@ import { buildGalaxyScene } from './scene.ts';
 import { ShipLayer } from './ships.ts';
 import { GameStore } from './store.ts';
 import { buildSystemView, type SystemView } from './systemView.ts';
+import { FieldLayer } from './field.ts';
 import { setupTutorial } from './tutorial.ts';
 import { setupChronicle, setupFleet, setupLayers, setupPanel, setupRoutePlanner, setupSearch, setupSystemPanel } from './ui.ts';
 
@@ -151,6 +153,8 @@ function start(data: GalaxyData): void {
   const store = new GameStore((id) => data.systems[indexById.get(id) ?? -1]?.name ?? id);
   const ships = new ShipLayer(labelCanvas, data, galaxy.positions, galaxy.overlays.hopPoints);
   const events = new EventLayer(labelCanvas, routeGraph, galaxy.positions, galaxy.overlays.hopPoints);
+  const fieldLayer = new FieldLayer(labelCanvas);
+  fieldLayer.animate = !reducedMotion;
   ships.animate = events.animate = !reducedMotion;
   // ?profile=<name> keeps a separate pilot, for trying two players in one browser.
   const profile = (new URLSearchParams(location.search).get('profile') ?? '').replace(/[^a-z0-9]/gi, '').slice(0, 16);
@@ -193,6 +197,8 @@ function start(data: GalaxyData): void {
     const who = !holder ? 'Unclaimed' : holder.id === me.id ? 'Held by you' : `Held by ${holder.name}${store.relation(holder.id) === 'ally' ? ', your ally' : ''}`;
     const supply = holder ? store.supplyOf(selected) : 'supplied';
     const notes = [who];
+    const guards = store.wardensAt(selected, data.systems[state.selected]!.tier);
+    if (guards > 0) notes.push(`guarded by ${guards} ${guards === 1 ? 'warden' : 'wardens'}`);
     if (holder?.capital === selected) notes.push(holder.id === me.id ? 'your capital' : 'their capital');
     if (level > 0) notes.push(supply === 'dark' ? `defences ${level} of ${MAX_DEFENCE}, down` : `defences ${level} of ${MAX_DEFENCE}`);
     if (supply === 'cut') notes.push(`cut off, reserves last ${formatCountdown(store.darkAt.get(selected)! - store.now())}`);
@@ -231,13 +237,18 @@ function start(data: GalaxyData): void {
     else if (destination === selected) panel.setSend({ label: 'On its way here', enabled: false });
     else panel.setSend({ label, enabled: true });
 
+    const credits = store.myCredits;
     if (holder?.id !== me.id) {
-      panel.setBuild(null);
+      // Ships can be built at an ally's system as well as your own.
+      const allied = holder !== undefined && store.relation(holder.id) === 'ally' && supply !== 'dark';
+      const cost = shipCost(fleet.length);
+      if (!allied) panel.setBuild(null);
+      else if (fleet.length >= store.fleetCapOf(me.id)) panel.setBuild({ label: 'Fleet is full', enabled: false });
+      else panel.setBuild({ label: `Build a ship here · ${cost} credits`, enabled: credits >= cost });
       panel.setFortify(null);
       panel.setCapital(null);
       return;
     }
-    const credits = store.myCredits;
     if (me.capital === selected) panel.setCapital(null);
     else if (me.capital === null) panel.setCapital({ label: 'Plant your capital here', enabled: true });
     else if (supply === 'dark') panel.setCapital({ label: 'Gone dark: link it up to use it', enabled: false });
@@ -460,7 +471,13 @@ function start(data: GalaxyData): void {
       document.body.classList.add('in-system');
       systemPanel.show(system, detail);
       systemOverview();
+      store.clearField();
+      fieldLayer.goal = null;
+      game.view(system.id);
+      // With ships here, start over the main world, where they are flown.
+      if (store.myShips.some((ship) => !ship.journey && ship.at === system.id)) commandView();
       systemRig.snap();
+      updateField();
       state.selected = index;
       state.hover = -1;
       setParams({ system: system.id, view: 'system' });
@@ -473,6 +490,8 @@ function start(data: GalaxyData): void {
     crossFade(() => {
       closeUp?.view.dispose();
       closeUp = null;
+      game.view(null);
+      store.clearField();
       systemRig.enabled = false;
       rig.enabled = true;
       document.body.classList.remove('in-system');
@@ -482,6 +501,50 @@ function start(data: GalaxyData): void {
       select(index, true);
     });
   }
+
+  /** How many map units one unit of the field covers in the close-up. */
+  const FIELD_SCALE = 0.5;
+
+  /** Frames the space round the main world, where ships are flown, and follows it. */
+  function commandView(): void {
+    if (!closeUp) return;
+    const main = closeUp.view.mainIndex;
+    closeUp.focus = main;
+    systemPanel.setFocus(main);
+    const position = closeUp.view.bodyPosition(main);
+    systemRig.lookFrom(Math.atan2(-position.x, -position.z) + 0.75, 0.75);
+    const narrow = Math.min(1, systemCamera.aspect);
+    systemRig.flyTo(position, (FIELD_RADIUS * FIELD_SCALE * 2.1) / narrow, ...clearOfSystemPanel());
+  }
+
+  /** Says, in the system panel, what guards the system and what this player can do about it. */
+  function updateField(): void {
+    const note = el('sysField');
+    if (!closeUp || store.link !== 'online' || !store.natives || !store.me) {
+      note.hidden = true;
+      document.body.classList.remove('commanding');
+      return;
+    }
+    const system = data.systems[closeUp.index]!;
+    const guards = store.wardensAt(system.id, system.tier);
+    const mine = store.myShips.filter((ship) => !ship.journey && ship.at === system.id).length;
+    const holder = store.players.get(store.holdings.get(system.id) ?? '');
+    const ships = `${mine === 1 ? 'your ship' : `your ${mine} ships`}`;
+    const tap = matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
+    let text: string;
+    if (mine > 0 && guards > 0) text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system. ${tap} where ${ships} should fly; firing at whatever comes in range is automatic. Come inside a red ring and its warden wakes. Destroy them all and the system is yours. A ship that is destroyed is gone for good.`;
+    else if (mine > 0) text = `${tap} to fly ${ships} round ${holder?.id === store.you ? 'your system' : 'this system'}.`;
+    else if (holder?.id === store.you) text = 'You hold this system. None of your ships are here.';
+    else if (holder) text = `${holder.name} holds this system.`;
+    else if (guards > 0) text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system. Send ships here to see them and take it.`;
+    else text = 'Nothing guards this system. The first ship to dock here takes it.';
+    note.textContent = text;
+    note.classList.toggle('danger', mine > 0 && guards > 0);
+    // On a phone the list of worlds gives way to the field while ships are being flown.
+    document.body.classList.toggle('commanding', mine > 0);
+    note.hidden = false;
+  }
+  store.subscribe(updateField);
 
   /** Follows one world with the camera, or returns to the overview with -1. */
   function focusBody(body: number): void {
@@ -581,6 +644,19 @@ function start(data: GalaxyData): void {
     if (e.button !== 0) return;
     if (closeUp) {
       if (systemRig.dragged) return;
+      // With ships here, a tap sends them: the point tapped, in the plane of the orbits, measured from the main world.
+      const system = data.systems[closeUp.index]!.id;
+      const field = store.field?.system === system ? store.field : null;
+      const ground = field && [...field.units.values()].some((unit) => unit.owner === store.you) ? systemRig.groundAt(e.clientX, e.clientY) : null;
+      if (ground) {
+        const main = closeUp.view.bodyPosition(closeUp.view.mainIndex);
+        const [x, y] = [(ground.x - main.x) / FIELD_SCALE, (ground.z - main.z) / FIELD_SCALE];
+        const out = Math.hypot(x, y);
+        const k = out > FIELD_RADIUS ? FIELD_RADIUS / out : 1;
+        fieldLayer.goal = { x: x * k, y: y * k, at: Date.now() };
+        game.steer(system, x * k, y * k);
+        return;
+      }
       const body = closeUp.view.pick(e.clientX, e.clientY);
       if (body >= 0) focusBody(body);
       return;
@@ -647,11 +723,18 @@ function start(data: GalaxyData): void {
 
   if (query.has('debug')) {
     Object.assign(window, {
+      __fieldProject: (x: number, y: number) => {
+        if (!closeUp) return null;
+        const main = closeUp.view.bodyPosition(closeUp.view.mainIndex);
+        const v = new THREE.Vector3(main.x + x * FIELD_SCALE, 0, main.z + y * FIELD_SCALE).project(systemCamera);
+        return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight };
+      },
       __atlas: { data, rig, systemRig, state, select, planner, currentRoute, routeGraph, enterSystem, exitSystem, focusBody, closeUp: () => closeUp, store, game, ships, events, selectedShip: () => selectedShip },
     });
   }
 
   const timer = new THREE.Timer();
+  const fieldPoint = new THREE.Vector3();
   renderer.setAnimationLoop((timestamp) => {
     timer.update(timestamp);
     const dt = Math.min(timer.getDelta(), 0.1);
@@ -669,7 +752,13 @@ function start(data: GalaxyData): void {
       view.drawLabels(labelCanvas, systemCamera, dpr, closeUp);
       // The game's ships and holder are shown round the system's main world.
       const world = view.mainWorld();
-      if (world) ships.drawCloseUp(store, data.systems[closeUp.index]!.id, world, time, dpr);
+      const here = data.systems[closeUp.index]!;
+      if (world) ships.drawCloseUp(store, here.id, world, time, dpr);
+      const main = view.bodyPosition(view.mainIndex);
+      fieldLayer.draw(store, data.seed, here.id, here.tier, (x, y) => {
+        fieldPoint.set(main.x + x * FIELD_SCALE, 0, main.z + y * FIELD_SCALE).project(systemCamera);
+        return { x: (fieldPoint.x * 0.5 + 0.5) * innerWidth, y: (-fieldPoint.y * 0.5 + 0.5) * innerHeight };
+      }, time, dpr);
       return;
     }
 

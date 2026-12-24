@@ -281,6 +281,8 @@ export class ShipLayer {
       ctx.globalAlpha = 1;
     }
 
+    // While this player is flying here, the field shows where every ship really is.
+    const inField = store.field?.system === system;
     const docked = [...store.ships.values()].filter((ship) => !ship.journey && ship.at === system).sort((a, b) => a.id.localeCompare(b.id));
     const turn = this.animate ? time * 0.35 : 0;
     const orbit = reach + 20;
@@ -303,6 +305,7 @@ export class ShipLayer {
           ctx.stroke();
         }
       }
+      if (inField) return;
       const own = ship.owner === store.you;
       // Heading along the orbit.
       drawShip(ctx, sx, sy, Math.atan2(Math.cos(angle) * 0.5, -Math.sin(angle)), own ? 10 : 9, owner.color, own);
