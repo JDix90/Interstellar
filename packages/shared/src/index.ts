@@ -11,3 +11,4 @@ export * from './protocol.ts';
 export * from './supply.ts';
 export * from './tide.ts';
 export * from './relics.ts';
+export * from './chronicle.ts';

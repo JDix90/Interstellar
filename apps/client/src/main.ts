@@ -33,7 +33,7 @@ import { ShipLayer } from './ships.ts';
 import { GameStore } from './store.ts';
 import { buildSystemView, type SystemView } from './systemView.ts';
 import { setupTutorial } from './tutorial.ts';
-import { setupFleet, setupLayers, setupPanel, setupRoutePlanner, setupSearch, setupSystemPanel } from './ui.ts';
+import { setupChronicle, setupFleet, setupLayers, setupPanel, setupRoutePlanner, setupSearch, setupSystemPanel } from './ui.ts';
 
 const FOV = 45;
 /** Camera distance when flying to a system, by tier. */
@@ -398,6 +398,13 @@ function start(data: GalaxyData): void {
       game.order(shipId, order, order === 'patrol' && state.selected >= 0 ? data.systems[state.selected]!.id : undefined);
     },
     onWatch: () => game.watch(store.now()),
+  });
+
+  setupChronicle(store, profile ? `atlas.chronicle.${profile}` : 'atlas.chronicle', (entry) => {
+    // Go to where it happened, or failing that to whoever it was about.
+    const index = entry.system ? indexById.get(entry.system) : undefined;
+    if (index !== undefined) select(index, true);
+    else if (entry.who) flyToShip(store.shipsOf(entry.who)[0]?.id);
   });
 
   setupSearch(data, (system) => select(indexOf(system), true));

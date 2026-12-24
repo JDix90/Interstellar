@@ -140,7 +140,18 @@
       </div>
     </section>
 
+    <section id="chronicle" class="chronicle" hidden aria-label="Chronicle">
+      <button id="chronicleClose" class="icon" type="button" aria-label="Close the chronicle">&times;</button>
+      <h2>Chronicle</h2>
+      <p class="chronicle-sub">What has happened in this galaxy, newest first. Press an entry to go where it happened.</p>
+      <ol id="chronicleList"></ol>
+      <p id="chronicleEmpty" class="chronicle-sub" hidden>Nothing has happened yet.</p>
+    </section>
+
     <nav class="tools" aria-label="Map controls">
+      <button id="chronicleBtn" type="button" aria-label="Chronicle" title="Chronicle: the galaxy's history" aria-controls="chronicle" aria-expanded="false">
+        <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M5 3.5h10v13H5z" /><path d="M7.5 7h5M7.5 10h5M7.5 13h3" /></svg>
+      </button>
       <button id="helpBtn" type="button" aria-label="How to play" title="How to play" aria-controls="tutorial">?</button>
       <button id="zoomIn" type="button" aria-label="Zoom in">+</button>
       <button id="zoomOut" type="button" aria-label="Zoom out">&minus;</button>

@@ -188,7 +188,7 @@ button:hover {
   right: 16px;
   width: min(340px, calc(100vw - 32px));
   /* Stops short of the map controls in the corner below it. */
-  max-height: calc(100vh - 264px);
+  max-height: calc(100vh - 288px);
   overflow-y: auto;
   padding: 18px;
   background: var(--surface);
@@ -905,6 +905,115 @@ body.learning .hint {
   display: none;
 }
 
+/* The chronicle opens beside the map controls. */
+.chronicle {
+  position: fixed;
+  right: 76px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  width: min(380px, calc(100vw - 92px));
+  max-height: min(60vh, 560px);
+  padding: 14px 16px;
+  font-size: 13px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  backdrop-filter: blur(8px);
+  z-index: 4;
+}
+
+.chronicle[hidden] {
+  display: none;
+}
+
+.chronicle .icon {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.chronicle h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.chronicle-sub {
+  margin: 2px 28px 8px 0;
+  color: var(--muted);
+}
+
+.chronicle-sub[hidden] {
+  display: none;
+}
+
+.chronicle ol {
+  margin: 0 -6px;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.chronicle li button {
+  display: grid;
+  grid-template-columns: 3px 1fr;
+  gap: 1px 10px;
+  width: 100%;
+  padding: 6px;
+  text-align: left;
+  background: none;
+  border-color: transparent;
+}
+
+.chronicle li button:hover {
+  border-color: var(--border);
+}
+
+.chronicle li i {
+  grid-row: 1 / 3;
+  align-self: stretch;
+  border-radius: 2px;
+  background: var(--muted);
+}
+
+.chronicle li small {
+  color: var(--muted);
+}
+
+#chronicleBtn {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+#chronicleBtn[aria-expanded='true'] {
+  border-color: var(--route);
+  color: var(--route);
+}
+
+/* Something has been written since the chronicle was last read. */
+#chronicleBtn.unread::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warm);
+}
+
+body.in-system .chronicle,
+body.in-system #chronicleBtn {
+  display: none;
+}
+
 .tools {
   position: fixed;
   right: 16px;
@@ -1094,6 +1203,21 @@ body.learning .hint {
 
   body.in-system .tools {
     top: 64px;
+  }
+
+  .chronicle {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-height: 62vh;
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+    border-radius: var(--radius) var(--radius) 0 0;
+  }
+
+  body.chronicling .fleet,
+  body.chronicling .tutorial {
+    display: none;
   }
 
   /* The pilot card: a strip, until it is pressed. */

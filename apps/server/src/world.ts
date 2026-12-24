@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import {
   ANVIL_SHIPS,
   CALM_MS,
+  CHRONICLE_SENT,
   CLAIM_MS,
   COMPASS_TIME,
   CREDIT_CAP,
@@ -33,6 +34,8 @@ import {
   supplyTree,
   travelHoursFrom,
   type Battle,
+  type ChronicleEntry,
+  type ChronicleKind,
   type ErrorCode,
   type GalaxyData,
   type Holding,
@@ -45,7 +48,7 @@ import {
   type RouteGraph,
   type Ship,
 } from '@galaxy/shared';
-import type { Account, SavedRift, SavedTide, Store } from './store.ts';
+import { CHRONICLE_KEPT, type Account, type SavedRift, type SavedTide, type Store } from './store.ts';
 
 export type Outcome = { ok: true } | { ok: false; code: ErrorCode; message: string };
 
@@ -67,6 +70,8 @@ export interface Delta {
   tide?: Tide;
   /** Relics that have moved, been taken aboard or been set down. */
   relics?: Relic[];
+  /** New entries in the chronicle, oldest first. */
+  chronicle?: ChronicleEntry[];
 }
 
 /** A rift with the order in which it reaches each system. */
@@ -100,6 +105,9 @@ export class World {
   private readonly now: () => number;
   private readonly random: () => number;
   private readonly tierOf = new Map<string, number>();
+  private readonly systemName = new Map<string, string>();
+  /** The latest of the galaxy's history, oldest first. */
+  private chronicle: ChronicleEntry[] = [];
   private readonly accounts = new Map<string, Account>();
   private readonly idByTokenHash = new Map<string, string>();
   private readonly ships = new Map<string, Ship>();
@@ -133,7 +141,7 @@ export class World {
   /** Open connections per player; someone with two tabs open counts twice. */
   private readonly connections = new Map<string, number>();
   /** What has changed since the last delta went out. */
-  private touched = { players: new Set<string>(), ships: new Set<string>(), holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[], relics: new Set<RelicPower>() };
+  private touched = { players: new Set<string>(), ships: new Set<string>(), holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[], relics: new Set<RelicPower>(), chronicle: [] as ChronicleEntry[] };
 
   constructor(galaxy: GalaxyData, store: Store, now: () => number = Date.now, random: () => number = Math.random, pace = 1, tides = true, relics = true) {
     this.pace = pace > 0 ? pace : 1;
@@ -141,9 +149,13 @@ export class World {
     this.store = store;
     this.now = now;
     this.random = random;
-    for (const system of galaxy.systems) this.tierOf.set(system.id, system.tier);
+    for (const system of galaxy.systems) {
+      this.tierOf.set(system.id, system.tier);
+      this.systemName.set(system.id, system.name);
+    }
 
     const saved = store.load();
+    this.chronicle = saved.chronicle;
     for (const account of saved.accounts) {
       this.accounts.set(account.id, account);
       this.idByTokenHash.set(account.tokenHash, account.id);
@@ -257,6 +269,7 @@ export class World {
       this.store.saveAccount(account);
       this.launch(account.id, now);
       this.touched.players.add(account.id);
+      this.record('arrival', `${account.name} entered the galaxy.`, this.fleetOf(account.id)[0]?.at ?? null, account.id);
     }
 
     const open = (this.connections.get(account.id) ?? 0) + 1;
@@ -470,6 +483,7 @@ export class World {
       if (action === 'unload') {
         if (!carried) return fail('no-relic', 'That ship is not carrying a relic.');
         this.setRelic(carried, ship.at, null);
+        this.record('relic', `${this.nameOf(playerId)} set ${relicKind(carried.id).name} down at ${this.placeName(ship.at)}.`, ship.at, playerId);
         return { ok: true };
       }
       if (carried) return fail('no-relic', `That ship already carries ${relicKind(carried.id).name}.`);
@@ -477,6 +491,7 @@ export class World {
       if (!relic) return fail('no-relic', 'No relic rests there.');
       if (this.holdings.get(ship.at) !== playerId) return fail('not-yours', 'You must hold the system a relic rests at to take it aboard.');
       this.setRelic(relic, ship.at, ship.id);
+      this.record('relic', `${this.nameOf(playerId)} carried ${relicKind(relic.id).name} off from ${this.placeName(ship.at)}.`, ship.at, playerId);
       return { ok: true };
     })();
     this.finish(now);
@@ -530,6 +545,7 @@ export class World {
         me.allies.push(otherId);
         other.allies.push(playerId);
         this.supplyStale = true;
+        this.record('alliance', `${other.name} and ${me.name} made an alliance.`, null, playerId);
         // Allies do not take each other's systems: claims under way on them stop.
         for (const ship of this.ships.values()) {
           const holder = this.holdings.get(ship.at);
@@ -581,6 +597,7 @@ export class World {
       const rift = this.openRift({ id: newId('r'), by: playerId, with: otherId, origin: origin!, at: now, done: 0 });
       this.store.saveRift(rift);
       this.touched.rifts.push(publicRift(rift));
+      this.record('betrayal', `${me.name} broke with ${other.name} at ${this.placeName(origin!)}. The break is spreading from there.`, origin!, playerId);
       // It reaches its origin at once.
       this.advance(now);
       return { ok: true };
@@ -654,9 +671,10 @@ export class World {
   }
 
   /** The whole game state, for a player who has just joined. */
-  snapshot(): { players: Player[]; ships: Ship[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[] } {
+  snapshot(): { players: Player[]; ships: Ship[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[] } {
     return {
       relics: [...this.relics.values()].map((relic) => ({ ...relic })),
+      chronicle: this.chronicle.slice(-CHRONICLE_SENT),
       tide: publicTide(this.tide),
       rifts: [...this.rifts.values()].map(publicRift),
       players: [...this.accounts.values()].map((account) => this.player(account)),
@@ -738,6 +756,7 @@ export class World {
     this.queueTide();
     this.store.saveTide(this.tide);
     this.tideChanged = true;
+    this.record('tide', `A tremor at ${this.placeName(this.tide.origin)}: Tide ${this.tide.n} gathers there.`, this.tide.origin, null);
   }
 
   /**
@@ -784,6 +803,16 @@ export class World {
       if (account.tideRenown > (winner?.tideRenown ?? 0)) winner = account;
     }
     const last = { n: this.tide.n, winner: winner?.id ?? null, renown: winner?.tideRenown ?? 0 };
+    const banked = [...this.accounts.values()].filter((account) => account.tideRenown > 0).sort((x, y) => y.tideRenown - x.tideRenown || x.createdAt - y.createdAt);
+    const others = banked.slice(1, 3).map((account) => `${account.name} ${account.tideRenown}`);
+    this.record(
+      'tide',
+      winner === null
+        ? `Tide ${this.tide.n} crossed the galaxy. Nobody banked any Renown.`
+        : `Tide ${this.tide.n} crossed the galaxy. ${winner.name} banked the most, ${winner.tideRenown} Renown${others.length ? `; then ${others.join(', ')}` : ''}.`,
+      null,
+      winner?.id ?? null,
+    );
     for (const account of this.accounts.values()) {
       if (account.tideRenown === 0) continue;
       account.tideRenown = 0;
@@ -1059,6 +1088,11 @@ export class World {
     this.dark.delete(ship.at);
     this.supplyStale = true;
     const loser = previous ? this.accounts.get(previous) : undefined;
+    const taker = this.nameOf(ship.owner);
+    const resting = [...this.relics.values()].find((relic) => relic.carrier === null && relic.at === ship.at);
+    if (loser?.capital === ship.at) this.record('capital', `${taker} took ${this.placeName(ship.at)}, ${loser.name}'s capital.`, ship.at, ship.owner);
+    else if (loser && this.tierOf.get(ship.at) === 1) this.record('conquest', `${taker} took ${this.placeName(ship.at)} from ${loser.name}.`, ship.at, ship.owner);
+    if (resting) this.record('relic', `${taker} took ${this.placeName(ship.at)}, where ${relicKind(resting.id).name} rests.`, ship.at, ship.owner);
     if (loser?.capital === ship.at) loser.capital = null;
     // A player's first system, or their first after losing their capital, becomes their capital.
     const winner = this.accounts.get(ship.owner)!;
@@ -1170,10 +1204,30 @@ export class World {
     return best;
   }
 
+  private nameOf(playerId: string): string {
+    return this.accounts.get(playerId)?.name ?? 'A pilot';
+  }
+
+  private placeName(system: string | null): string {
+    return (system && this.systemName.get(system)) ?? 'an unknown system';
+  }
+
+  /** Writes an entry in the chronicle: saved for good, and sent with the next delta. */
+  private record(kind: ChronicleKind, text: string, system: string | null, who: string | null): void {
+    const entry: ChronicleEntry = { id: (this.chronicle.at(-1)?.id ?? 0) + 1, at: Math.round(this.clock), kind, text, system, who };
+    this.chronicle.push(entry);
+    if (this.chronicle.length > CHRONICLE_KEPT) this.chronicle.shift();
+    this.store.saveChronicle(entry);
+    this.touched.chronicle.push(entry);
+  }
+
   /** Removes a ship. A relic it was carrying falls to `at`, the system where it was lost. */
   private destroy(ship: Ship, at: string = ship.at): void {
     const cargo = this.cargoOf(ship.id);
-    if (cargo) this.setRelic(cargo, at, null);
+    if (cargo) {
+      this.setRelic(cargo, at, null);
+      this.record('relic', `${relicKind(cargo.id).name} fell at ${this.placeName(at)} when ${this.nameOf(ship.owner)}'s ship was lost.`, at, this.holdings.get(at) ?? null);
+    }
     this.supplyStale = true;
     this.reliefStale = true;
     this.ships.delete(ship.id);
@@ -1240,12 +1294,12 @@ export class World {
   }
 
   private clearTouched(): void {
-    this.touched = { players: new Set(), ships: new Set(), holdings: new Set(), gone: [], battles: [], rifts: [], healed: [], relics: new Set() };
+    this.touched = { players: new Set(), ships: new Set(), holdings: new Set(), gone: [], battles: [], rifts: [], healed: [], relics: new Set(), chronicle: [] };
   }
 
   /** Sends out everything changed since the last call, as one delta. */
   private flush(): void {
-    const { players, ships, holdings, gone, battles, rifts, healed, relics } = this.touched;
+    const { players, ships, holdings, gone, battles, rifts, healed, relics, chronicle } = this.touched;
     this.clearTouched();
     const delta: Delta = {};
     if (players.size) delta.players = [...players].map((id) => this.player(this.accounts.get(id)!));
@@ -1261,6 +1315,7 @@ export class World {
     if (rifts.length) delta.rifts = rifts;
     if (healed.length) delta.healed = healed;
     if (relics.size) delta.relics = [...relics].map((power) => ({ ...this.relics.get(power)! }));
+    if (chronicle.length) delta.chronicle = chronicle;
     if (Object.keys(delta).length > 0) this.onDelta(delta);
   }
 }

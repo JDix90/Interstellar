@@ -6,7 +6,7 @@ const ada: Player = { id: 'p1', name: 'Ada', color: '#fff', online: true, credit
 const bob: Player = { id: 'p2', name: 'Bob', color: '#000', online: true, credits: 0, income: 0, asOf: 0, capital: null, watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] };
 const adaShip: Ship = { id: 's1', owner: 'p1', at: 'alpha', journey: null, claim: null, order: { kind: 'guard' } };
 const bobShip: Ship = { id: 's2', owner: 'p2', at: 'beta', journey: null, claim: null, order: { kind: 'guard' } };
-const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [], relics: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, last: null } };
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [], relics: [], chronicle: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, last: null } };
 
 describe('GameStore', () => {
   it('takes the whole state from a welcome and tells listeners', () => {
@@ -199,5 +199,19 @@ describe('GameStore', () => {
     // Taking a system where a relic rests is news.
     store.apply({ type: 'delta', now: 0, holdings: [{ system: 'beta', owner: 'p1', defence: 0, darkAt: null }] }, 0);
     expect(store.notice).toContain('You hold BETA, where The Anvil rests');
+  });
+
+  it('keeps the chronicle in order as entries arrive, and only the latest of it', () => {
+    const store = new GameStore();
+    const entry = (id: number) => ({ id, at: id * 1000, kind: 'tide' as const, text: `Entry ${id}`, system: null, who: null });
+    store.apply({ ...welcome, chronicle: [entry(1), entry(2)] }, 0);
+    store.apply({ type: 'delta', now: 0, chronicle: [entry(3)] }, 0);
+    expect(store.chronicle.map((e) => e.id)).toEqual([1, 2, 3]);
+    store.apply({ type: 'delta', now: 0, chronicle: Array.from({ length: 100 }, (_, i) => entry(4 + i)) }, 0);
+    expect(store.chronicle).toHaveLength(80);
+    expect(store.chronicle.at(-1)!.id).toBe(103);
+    // A fresh welcome replaces it.
+    store.apply({ ...welcome, chronicle: [entry(200)] }, 0);
+    expect(store.chronicle.map((e) => e.id)).toEqual([200]);
   });
 });

@@ -998,7 +998,10 @@ describe('World: the Tide', () => {
     expect(world.snapshot().tide.origin).toBeNull();
     deltas.length = 0;
     wait(1);
-    expect(deltas).toEqual([{ tide: { n: 1, origin: 'a', tremorAt: startAt - TREMOR_MS, startAt, last: null } }]);
+    expect(deltas).toHaveLength(1);
+    expect(deltas[0]!.tide).toEqual({ n: 1, origin: 'a', tremorAt: startAt - TREMOR_MS, startAt, last: null });
+    // The tremor goes into the chronicle too.
+    expect(deltas[0]!.chronicle).toMatchObject([{ kind: 'tide', system: 'a', at: startAt - TREMOR_MS }]);
   });
 
   it('swallows each system as it arrives: the holder banks Renown and the system is free again', () => {
@@ -1251,6 +1254,80 @@ describe('World: relics', () => {
       expect(player(ada)).toMatchObject({ renown: 0, capital: firstHome });
       expect(world.snapshot().holdings.find((h) => h.system === firstHome)!.defence).toBe(1);
     });
+  });
+});
+
+describe('World: the chronicle', () => {
+  const texts = (world: World) => world.snapshot().chronicle.map((entry) => entry.text);
+
+  it('records arrivals, alliances and betrayals, in order, and sends each once', () => {
+    const { world, deltas, ship, wait } = setup();
+    const ada = world.join(undefined, 'Ada').playerId;
+    const bob = world.join(undefined, 'Bob').playerId;
+    wait(CLAIM_MS);
+    const adaHome = ship(ada).at;
+    const name = (id: string) => galaxy.systems.find((s) => s.id === id)!.name;
+    expect(texts(world)).toEqual(['Ada entered the galaxy.', 'Bob entered the galaxy.']);
+    expect(world.snapshot().chronicle.map((entry) => entry.id)).toEqual([1, 2]);
+
+    world.ally(ada, bob);
+    world.ally(bob, ada);
+    deltas.length = 0;
+    world.unally(ada, bob, adaHome);
+    expect(texts(world).slice(2)).toEqual(['Ada and Bob made an alliance.', `Ada broke with Bob at ${name(adaHome)}. The break is spreading from there.`]);
+    expect(deltas.flatMap((delta) => delta.chronicle ?? [])).toMatchObject([{ id: 4, kind: 'betrayal', system: adaHome, who: ada }]);
+
+  });
+
+  it('records a capital taken by siege', () => {
+    const { world, ship, fly, sit, wait } = setup();
+    const ada = world.join(undefined, 'Ada').playerId;
+    const bob = world.join(undefined, 'Bob').playerId;
+    wait(CLAIM_MS);
+    const [adaHome, bobHome] = [ship(ada).at, ship(bob).at];
+    const name = (id: string) => galaxy.systems.find((s) => s.id === id)!.name;
+    // Bob leaves home, and Ada takes his capital.
+    fly(bob, elsewhere(30, adaHome, bobHome));
+    fly(ada, bobHome);
+    sit(ada);
+    expect(texts(world).at(-1)).toBe(`Ada took ${name(bobHome)}, Bob's capital.`);
+    expect(world.snapshot().chronicle.at(-1)).toMatchObject({ kind: 'capital', system: bobHome, who: ada });
+  });
+
+  it('records what becomes of relics', () => {
+    const { world, ship, fly, sit } = setup();
+    const ada = world.join(undefined, 'Ada').playerId;
+    sit(ada);
+    const home = ship(ada).at;
+    const site = world.snapshot().relics.find((r) => r.id === 'anvil')!.at;
+    const name = (id: string) => galaxy.systems.find((s) => s.id === id)!.name;
+    fly(ada, site);
+    sit(ada);
+    world.moveRelic(ada, ship(ada).id, 'load');
+    fly(ada, home);
+    world.moveRelic(ada, ship(ada).id, 'unload');
+    expect(texts(world).slice(1)).toEqual([
+      `Ada took ${name(site)}, where The Anvil rests.`,
+      `Ada carried The Anvil off from ${name(site)}.`,
+      `Ada set The Anvil down at ${name(home)}.`,
+    ]);
+  });
+
+  it('records how each Tide ends, and keeps the history across a restart', () => {
+    const store = new SqliteStore(':memory:');
+    const { world, clock, wait } = setup(store, galaxy, true);
+    const ada = world.join(undefined, 'Ada').playerId;
+    wait(CALM_MS + TIDE_MS + 1000);
+    const told = texts(world);
+    expect(told[0]).toBe('Ada entered the galaxy.');
+    expect(told[1]).toMatch(/^A tremor at .+: Tide 1 gathers there\.$/);
+    expect(told[2]).toBe(`Tide 1 crossed the galaxy. Ada banked the most, ${RENOWN_BY_TIER[1]} Renown.`);
+    expect(world.snapshot().chronicle[2]).toMatchObject({ kind: 'tide', who: ada, system: null });
+    const later = new World(galaxy, store, () => clock.now, () => 0, 1, true);
+    expect(later.snapshot().chronicle).toEqual(world.snapshot().chronicle);
+    // New entries carry on counting from where the old ones stopped.
+    later.join(undefined, 'Cy');
+    expect(later.snapshot().chronicle.at(-1)).toMatchObject({ id: told.length + 1, text: 'Cy entered the galaxy.' });
   });
 });
 

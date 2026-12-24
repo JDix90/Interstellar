@@ -1,4 +1,4 @@
-import { ANVIL_SHIPS, MAX_FLEET, creditsAt, relicKind, relicWielder, type Battle, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide } from '@galaxy/shared';
+import { ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, creditsAt, relicKind, relicWielder, type Battle, type ChronicleEntry, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 
 export type Link = 'connecting' | 'online' | 'offline';
@@ -22,6 +22,8 @@ export class GameStore {
   readonly darkAt = new Map<string, number>();
   /** Alliances that are breaking: the break is still spreading across the map. */
   readonly rifts = new Map<string, Rift>();
+  /** The latest of the galaxy's history, oldest first. */
+  chronicle: ChronicleEntry[] = [];
   /** Every relic on the map, by its power. */
   readonly relics = new Map<RelicPower, Relic>();
   /** The Tide rising or under way. */
@@ -171,6 +173,7 @@ export class GameStore {
         this.defences.clear();
         this.rifts.clear();
         this.relics.clear();
+        this.chronicle = [...message.chronicle];
         this.battleLog.length = 0;
         for (const relic of message.relics) this.relics.set(relic.id, relic);
         this.tide = message.tide;
@@ -228,6 +231,7 @@ export class GameStore {
           this.report(battle);
         }
         this.battleLog.splice(0, Math.max(0, this.battleLog.length - 24));
+        if (message.chronicle?.length) this.chronicle = [...this.chronicle, ...message.chronicle].slice(-CHRONICLE_SENT);
         break;
       case 'error':
         this.notice = message.message;

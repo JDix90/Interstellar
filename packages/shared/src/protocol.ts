@@ -1,4 +1,5 @@
 import { NAME_MAX_LENGTH, type Battle, type Holding, type Player, type Rift, type Ship } from './game.ts';
+import type { ChronicleEntry } from './chronicle.ts';
 import type { Relic } from './relics.ts';
 import type { Tide } from './tide.ts';
 
@@ -57,15 +58,15 @@ export type ErrorCode =
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[] }
+  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[] }
   /**
    * Only what changed. Each player, ship or holding listed replaces the copy
    * the client holds; `gone` lists ships that no longer exist, `rifts` ones
    * that have just opened and `healed` the ids of ones that have finished spreading.
    * `freed` lists systems that no longer have a holder; `tide` replaces the Tide.
-   * Each relic listed replaces the client's copy of it.
+   * Each relic listed replaces the client's copy of it. `chronicle` lists new entries in the galaxy's history, oldest first.
    */
-  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[] }
+  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[] }
   | { type: 'error'; code: ErrorCode; message: string };
 
 const isShortString = (value: unknown, max: number): value is string =>

@@ -1,4 +1,6 @@
-import { formatCountdown, formatRate } from './format.ts';
+import { RIFT_COLOR, TIDE_COLOR } from './events.ts';
+import { formatAgo, formatCountdown, formatRate } from './format.ts';
+import { RELIC_COLOR } from './glyphs.ts';
 import {
   BODY_LABEL,
   LY_PER_SQUARE,
@@ -12,6 +14,8 @@ import {
   relicKind,
   searchSystems,
   tidePhase,
+  type ChronicleEntry,
+  type ChronicleKind,
   type GalaxyData,
   type Route,
   type StarSystem,
@@ -759,5 +763,97 @@ export function setupFleet(
   store.subscribe(render);
   // Countdowns and credits tick even when nothing arrives from the server.
   setInterval(render, 500);
+  render();
+}
+
+const CHRONICLE_LABEL: Record<ChronicleKind, string> = {
+  arrival: 'Arrival',
+  tide: 'The Tide',
+  capital: 'A capital falls',
+  conquest: 'Conquest',
+  alliance: 'Alliance',
+  betrayal: 'Betrayal',
+  relic: 'Relic',
+};
+
+/**
+ * The chronicle: the galaxy's history as the server wrote it, newest first.
+ * It opens from its button among the map controls, which shows a dot while
+ * there is something this player has not read. `seenKey` is where this
+ * browser remembers how far they have read.
+ */
+export function setupChronicle(store: GameStore, seenKey: string, onGo: (entry: ChronicleEntry) => void): void {
+  const panel = el('chronicle');
+  const list = el('chronicleList');
+  const button = el<HTMLButtonElement>('chronicleBtn');
+  const empty = el('chronicleEmpty');
+  let built = '';
+  let seen = 0;
+  try {
+    seen = Number(localStorage.getItem(seenKey)) || 0;
+  } catch {
+    // Without storage everything counts as unread on each visit.
+  }
+  const colorOf = (entry: ChronicleEntry): string => {
+    if (entry.kind === 'tide') return TIDE_COLOR;
+    if (entry.kind === 'betrayal') return RIFT_COLOR;
+    if (entry.kind === 'relic') return RELIC_COLOR;
+    return store.players.get(entry.who ?? '')?.color ?? '';
+  };
+
+  const render = () => {
+    const entries = store.link === 'online' ? store.chronicle : [];
+    const latest = entries.at(-1)?.id ?? 0;
+    const open = !panel.hidden;
+    if (open && latest > seen) {
+      seen = latest;
+      try {
+        localStorage.setItem(seenKey, String(seen));
+      } catch {
+        // See above.
+      }
+    }
+    button.classList.toggle('unread', latest > seen);
+    if (!open) return;
+    empty.hidden = entries.length > 0;
+    const now = store.now();
+    // Rows are rebuilt only when the entries change; the times beside them are brought up to date in place.
+    const key = `${entries[0]?.id ?? 0}-${latest}`;
+    if (key !== built) {
+      built = key;
+      list.replaceChildren(
+        ...[...entries].reverse().map((entry) => {
+          const row = document.createElement('button');
+          row.type = 'button';
+          const bar = document.createElement('i');
+          const color = colorOf(entry);
+          if (color) bar.style.background = color;
+          const text = document.createElement('span');
+          text.textContent = entry.text;
+          row.append(bar, text, document.createElement('small'));
+          row.addEventListener('click', () => onGo(entry));
+          const item = document.createElement('li');
+          item.append(row);
+          return item;
+        }),
+      );
+    }
+    [...entries].reverse().forEach((entry, i) => {
+      const small = list.children[i]?.querySelector('small');
+      const when = `${CHRONICLE_LABEL[entry.kind]} · ${formatAgo(now - entry.at)}`;
+      if (small && small.textContent !== when) small.textContent = when;
+    });
+  };
+
+  const setOpen = (open: boolean) => {
+    panel.hidden = !open;
+    button.setAttribute('aria-expanded', String(open));
+    document.body.classList.toggle('chronicling', open);
+    render();
+  };
+  button.addEventListener('click', () => setOpen(Boolean(panel.hidden)));
+  el('chronicleClose').addEventListener('click', () => setOpen(false));
+  store.subscribe(render);
+  setInterval(render, 20_000);
   render();
 }

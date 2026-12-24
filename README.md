@@ -1,6 +1,6 @@
 # Galaxy Atlas (prototype)
 
-An interactive 3D galaxy map built with TypeScript and Three.js. All five planned phases are built: the map core; regions, travel lanes and route-finding; star-system close-ups; a multiplayer server; and a small territory game played on the map. All code and map data are original; the galaxy is generated from a seed.
+An interactive 3D galaxy map built with TypeScript and Three.js, and a persistent multiplayer territory game played on it: supply lines, sieges, alliances that break slowly, relics, a Tide that sweeps everything away, and a chronicle of what happened. All code and map data are original; the galaxy is generated from a seed.
 
 ## Run it
 
@@ -23,7 +23,7 @@ Other commands:
 
 ## Layout
 
-- `packages/shared` holds everything the client and server both need: the data schema and validator, grid maths, the seeded galaxy generator, search, region lookup (`regionAt`), route-finding (`buildRouteGraph`, `findRoute`), the game rules (`game.ts`) and the message format (`protocol.ts`). It has no browser, Node or Three.js dependencies.
+- `packages/shared` holds everything the client and server both need: the data schema and validator, grid maths, the seeded galaxy generator, search, region lookup (`regionAt`), route-finding (`buildRouteGraph`, `findRoute`), the game rules (`game.ts`, `supply.ts`, `tide.ts`, `relics.ts`), the chronicle's entry type (`chronicle.ts`) and the message format (`protocol.ts`). It has no browser, Node or Three.js dependencies.
 - `apps/client` is the Three.js app.
   - `scene.ts` builds the dust cloud, system markers, core glow and grid.
   - `overlays.ts` draws region shading, lanes and the plotted route.
@@ -31,7 +31,9 @@ Other commands:
   - `camera.ts` is the orbit camera (rotate, pan, zoom to cursor, fly-to, pinch).
   - `labels.ts` draws names on a 2D canvas with tier-based level of detail and overlap culling, and does pointer picking.
   - `ui.ts` is the search box, details panel, layer toggles, route planner and multiplayer card.
-  - `store.ts` is the client's copy of the game; `net.ts` keeps it up to date from the server; `ships.ts` draws the ships.
+  - `store.ts` is the client's copy of the game; `net.ts` keeps it up to date from the server.
+  - `ships.ts` draws holdings, ships, sieges, supply and relics on the map and in close-ups; `events.ts` draws the Tide, breaking alliances, blockades and battle flashes; `glyphs.ts` holds the ship and relic signs.
+  - `tutorial.ts` is the how-to-play card.
   - `main.ts` wires it together and handles deep links: `?system=<id>` and `?from=<id>&to=<id>`.
 - `apps/server` is the game server.
   - `world.ts` is the game itself and the only code that changes it. It knows nothing about sockets.
@@ -72,10 +74,16 @@ The game:
 - **Capitals.** Moving your capital costs 150 credits, to any system of yours that has not gone dark. If your capital is captured you have none, and everything you hold starts running down its reserves, until you plant a new one at a system you still hold (free) or claim another.
 - **The Tide.** Nothing is held for ever. After 72 seconds of calm a Tide rises at a system chosen at random and sweeps the whole galaxy in 288 seconds, reaching each system in proportion to its travel time from the origin. A tremor makes the origin known 24 seconds before it starts. Each system it reaches is swallowed: it has no holder and no defences again, and anyone may claim it. Ships are not harmed; one docked there starts claiming afresh at once, so a capital with a ship on it is back in 8 seconds. Each system is swallowed once per Tide, then the calm and the next Tide follow. `GALAXY_TIDE=off` runs a server without it.
 - **Renown.** When a system is swallowed its holder banks Renown for it: 8, 4, 2 or 1 by tier, nothing if it had gone dark. Renown is never lost and is what the standings rank by. Whoever banks the most during a Tide wins that Tide.
+- **Relics.** Five relics rest at second-rank systems spread across the map (one for every 40 systems, so tiny maps have none). Whoever holds a relic's system wields it, unless that system has gone dark. *The Lantern*: its system supplies yours as a second capital does, and never goes dark. *The Anvil*: 3 more ships. *The Crown*: half as much Renown again for every system the Tide takes from you. *The Compass*: every journey in three quarters of the time. *The Anchor*: the Tide passes over its system. A docked ship can take aboard the relic resting where it is, if its owner holds that system ("Take ... aboard" in the details panel), and set it down wherever it docks. A relic does nothing while carried; if the ship is lost it falls where that happened. The Tide does not move relics. `GALAXY_RELICS=off` runs a server without them.
+- **The chronicle.** The server writes the galaxy's history as it happens: arrivals, each tremor and how each Tide ended, capitals and first-rank systems taken, alliances made and broken, and what becomes of relics. Entries are sentences in the names of the time and are never reworded. All of it is saved; clients get the latest 80 and new ones as they are written. The button with the page icon among the map controls opens it.
 - **Fair starts.** A new pilot starts at the prominent free system furthest, in travel time, from everyone else; while a Tide is sweeping, at one in its wake.
 - **Nobody is knocked out.** A player who loses their last ship gets a new one, at a system of theirs or a free one.
 
 Select a system and choose "Send ship here" to move the selected ship; pick which ship in the card's list or by clicking it on the map. Ordering a ship that is already under way redirects it from its next stop. The numbers are constants at the top of `packages/shared/src/game.ts`.
+
+**Reading the map.** A ring in a pilot's colour is a system they hold; a double ring a capital; a broken ring one cut off. Dashes flow out from your capital along your supply. A tightening ring is a siege, solid once the holder's watch has opened. A barred ring is an enemy ship sitting on your supply. Blue points running along the lanes are the Tide's front, with faint rings on what it has swallowed; red points are an alliance breaking. A burst of tracer lines is a battle. Gold signs are relics. In a star-system close-up, the ships docked there circle the main world.
+
+**Phones.** On a narrow screen the pilot card is a strip along the bottom that opens when pressed, and the details panel, planner, tutorial and chronicle are sheets. One finger moves the map, two pinch to zoom, twist to turn and drag up or down to tilt.
 
 A tutorial opens on a player's first visit and from the "?" button afterwards. Its steps are in `apps/client/src/tutorial.ts`; each one with a task finishes when the player has really done it, and takes its numbers from the game's constants.
 
@@ -85,13 +93,13 @@ A tutorial opens on a player's first visit and from the "?" button afterwards. I
 
 How it fits together:
 
-- **The server decides.** Clients send requests (`move`, `build`, `fortify`, `ally`, `unally`, `rename`); the server checks them, plans the route with the same `findRoute` the map uses, and tells everyone what changed. Every message from a client is validated, size-limited and rate-limited.
+- **The server decides.** Clients send requests (`move`, `build`, `fortify`, `capital`, `order`, `watch`, `relic`, `ally`, `unally`, `rename`); the server checks them, plans the route with the same `findRoute` the map uses, and tells everyone what changed. Every message from a client is validated, size-limited and rate-limited.
 - **Nothing steady is streamed.** A journey lists when the ship reaches each stop, a claim says when it completes, and credits come with a rate. One message when something changes is enough: every client works out the present from the shared clock (`journeyProgress` and `creditsAt` in `packages/shared/src/game.ts`). Travel speed is `MS_PER_TRAVEL_HOUR`, currently one second per route hour.
 - **Events play out in order.** The server settles arrivals, battles and claims oldest first, so the result does not depend on how often it ticks or on a restart in between.
 - **Changes only.** A client gets the whole state once, on joining, and after that only the players and ships that changed.
 - **The client renders from a store.** `GameStore` is changed only by server messages; the map and the multiplayer card read from it.
 - **Pilots are guest accounts.** The server issues a random token, which the browser keeps in local storage and presents to resume its pilot. The server stores only a hash of it. There are no passwords or sign-in yet.
-- **State is saved** to a SQLite file, `apps/server/data/atlas.db`, on every change, so pilots, ships, holdings, defences, alliances and credits survive a restart. Delete the file to start afresh. Saving goes through the small `Store` interface in `apps/server/src/store.ts`; a Postgres version is one more class.
+- **State is saved** to a SQLite file, `apps/server/data/atlas.db`, on every change, so pilots, ships, holdings, defences, alliances, credits, the Tide, relics and the chronicle survive a restart. Delete the file to start afresh. Saving goes through the small `Store` interface in `apps/server/src/store.ts`; a Postgres version is one more class.
 
 Server settings are environment variables: `PORT` (8787), `HOST` (127.0.0.1, so it is not reachable from other machines unless you change it), `ALLOWED_ORIGINS` (the pages allowed to connect, comma-separated), `DB_FILE` and `GALAXY_FILE`. In development the map reaches the server through Vite's proxy at `/ws`; to point it elsewhere set `VITE_SERVER_URL`.
 
@@ -103,7 +111,6 @@ With supply lines, bots that expand outwards from what they hold pace much as be
 
 ## Not built yet
 
-Planned next, in order: relics; then interface work, a chronicle, and hosting.
+Planned next: ship classes and a drawn style for ships and battles (in discussion), then hosting.
 
-
-Matchmaking or separate game rooms (there is one shared galaxy), a way to win or end a round, fights between ships that cross on a lane, and upkeep or anything else that keeps credits scarce late on. Ships are not shown inside star-system close-ups. Also sign-in with real accounts, Postgres, and anything needed to run the server on the public internet (TLS, per-address connection limits, running more than one server process).
+Matchmaking or separate game rooms (there is one shared galaxy), and upkeep or anything else that keeps credits scarce late on. Sign-in with real accounts, Postgres, and anything needed to run the server on the public internet (TLS, per-address connection limits, running more than one server process). The simulation's bots do not plan round the Tide, use relics or read the chronicle. Systems' holder rings are a fixed size on screen, so zoomed right in they sit inside the system's own glow.
