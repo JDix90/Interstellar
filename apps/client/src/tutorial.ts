@@ -90,14 +90,14 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Defend what you hold',
-    body: () => `A defence level destroys one enemy ship that tries to dock, and is used up doing it. A system takes up to ${MAX_DEFENCE}, shown as pips under its ring. Your first level costs ${fortifyCost(0)} credits and each further one costs more.`,
+    body: () => `Each defence level is a battery, with guns and a hull of its own. Enemy ships that arrive wait out of reach at the edge; while a battery stands they can neither besiege the system nor cut your supply there. One battery beats any one ship, but not most pairs. A system takes up to ${MAX_DEFENCE}, shown as pips under its ring, hollow when damaged: they do not mend by themselves, so repair them. Your first costs ${fortifyCost(0)} credits and each further one costs more.`,
     task: 'Select a system you hold and press "Add defences".',
     done: (now, atStart) => now.defences > atStart.defences,
     spot: '#pFortify',
   },
   {
     title: 'Fights and blockades',
-    body: () => 'When enemy ships are docked at the same system they fight there: open it to fly yours. Both sides fire by themselves when in range, even if their pilot is away, and nobody can take the system until one side is gone. Ships that only meet on the way settle it at once: a docked ship blockades its system against ships flying through, and enemies that meet head-on in a lane fight too. Numbers, fits and damage decide it, so send ships together: "Add" beside a ship in your pilot card puts it in a convoy with the selected one. A convoy that loses half its ships turns back. A docked enemy also stops supply passing, unless a friendly ship is there as well: a barred ring marks one sitting on your chain, and everything beyond it is cut off. One ship in the right place can starve a whole region. If your capital falls, plant a new one at any system you still hold. Lost ships are not replaced: you build new ones. Only a pilot with no ships and nowhere to build is given one, so nobody is knocked out for good.',
+    body: () => 'When your ships reach a system held against them, you choose. "Take command" opens the system, where you fly them yourself, together or one by one, and can pick off its defenders singly. "Let them fight" settles it at once by numbers, fits and damage, against everything there together. Until you choose they wait out of reach. Both sides fire by themselves when in range, even if their pilot is away, and nobody can take the system until one side is gone. Ships that only meet on the way settle it at once: a docked ship blockades its system against ships flying through, and enemies that meet head-on in a lane fight too. Numbers, fits and damage decide it, so send ships together: "Add" beside a ship in your pilot card puts it in a convoy with the selected one. A convoy that loses half its ships turns back. A docked enemy also stops supply passing, unless a friendly ship is there as well: a barred ring marks one sitting on your chain, and everything beyond it is cut off. One ship in the right place can starve a whole region. If your capital falls, plant a new one at any system you still hold. Lost ships are not replaced: you build new ones. Only a pilot with no ships and nowhere to build is given one, so nobody is knocked out for good.',
   },
   {
     title: 'Allies, and breaking with them',

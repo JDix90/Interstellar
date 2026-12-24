@@ -14,6 +14,7 @@ import { populationOf,
   createRng,
   creditsAt,
   fortifyCost,
+  repairCost,
   generateGalaxy,
   isDark,
   shipCost,
@@ -32,7 +33,7 @@ const rng = createRng(seed);
 const clock = { now: 0 };
 const world = new World(galaxy, new MemoryStore(), () => clock.now, () => rng.next());
 
-const totals = { built: 0, fortified: 0, fights: 0, blockades: 0, shotDown: 0, captures: 0, cutOff: 0, exiles: 0, raids: 0, wentDark: 0, moved: 0, crossings: 0, sieges: 0, relieved: 0 };
+const totals = { built: 0, fortified: 0, fights: 0, blockades: 0, shotDown: 0, stormed: 0, captures: 0, cutOff: 0, exiles: 0, raids: 0, wentDark: 0, moved: 0, crossings: 0, sieges: 0, relieved: 0 };
 const holder = new Map<string, string>();
 const cut = new Set<string>();
 /** Cut-off systems already counted as having gone dark. */
@@ -46,7 +47,10 @@ world.onDelta = (delta) => {
     if (!battle.between && !battle.passing && battle.by === 'ship' && holder.get(battle.at) !== undefined && holder.get(battle.at) !== battle.defender) totals.relieved++;
     if (battle.between) totals.crossings++;
     else if (battle.by === 'defences') totals.shotDown++;
-    else if (battle.passing) totals.blockades++;
+    else if (battle.forces?.defender.ships.includes('battery')) {
+      totals.stormed++;
+      totals.shotDown += battle.forces.attacker.lost.length;
+    } else if (battle.passing) totals.blockades++;
     else totals.fights++;
   }
   for (const holding of delta.holdings ?? []) {
@@ -98,6 +102,8 @@ function act(me: string): void {
   } else if (yard && size < MAX_FLEET && credits >= shipCost(size)) {
     if (world.build(me, yard.system).ok) totals.built++;
   } else if (credits >= 300) {
+    const worn = lit.find((h) => h.hulls && credits >= repairCost(h.hulls));
+    if (worn) world.repair(me, worn.system);
     // With money to spare, protect the most valuable system that is not at full strength.
     const owned = mine.reduce((sum, h) => sum + h.defence, 0);
     const weakest = lit.filter((h) => h.defence < MAX_DEFENCE && credits >= fortifyCost(owned)).sort((a, b) => tier(a.system) - tier(b.system))[0];
@@ -157,7 +163,7 @@ function act(me: string): void {
     for (const system of galaxy.systems) {
       const theirs = held.get(system.id);
       if (theirs?.owner === me || taken.has(system.id)) continue;
-      // Near, prominent and unheld is best; each defence level costs a ship, so it puts bots off.
+      // Near, prominent and unheld is best; a battery beats a ship on its own, so each puts bots off.
       // A dark system has no working defences and falls as fast as a free one;
       // any other held system means a siege, which ties the ship up for a long time.
       const resistance = !theirs ? 1 : isDark(theirs, clock.now) ? 1.1 : 4 + theirs.defence;
@@ -203,7 +209,7 @@ for (let step = 1; step <= (minutes * 60_000) / STEP_MS; step++) {
 }
 console.log(
   `Ships built ${totals.built}, defence levels bought ${totals.fortified}. Ship fights ${totals.fights}, blockade interceptions ${totals.blockades}, ` +
-    `ships shot down by defences ${totals.shotDown}, systems captured from another player ${totals.captures}.\n` +
+    `defended systems attacked ${totals.stormed} times for ${totals.shotDown} ships lost, systems captured from another player ${totals.captures}.\n` +
     `Sieges begun ${totals.sieges}, broken by a relieving ship ${totals.relieved}. Ships lost crossing on a lane ${totals.crossings}.\n` +
     `Tides finished ${world.snapshot().tide.n - 1}; last winner ${world.snapshot().players.findIndex((p) => p.id === world.snapshot().tide.last?.winner) + 1 || 'nobody'} with ${world.snapshot().tide.last?.renown ?? 0} Renown.\n` +
     `Times a system was cut off ${totals.cutOff}, of which it went dark ${totals.wentDark}. Raids sent ${totals.raids}, capitals lost ${totals.exiles}, capitals moved ${totals.moved}.`,

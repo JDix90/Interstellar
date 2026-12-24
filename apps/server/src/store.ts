@@ -289,6 +289,7 @@ export class SqliteStore implements Store {
     this.addColumn('accounts', 'allies', "TEXT NOT NULL DEFAULT '[]'");
     this.addColumn('accounts', 'offers', "TEXT NOT NULL DEFAULT '[]'");
     this.addColumn('holdings', 'defence', 'INTEGER NOT NULL DEFAULT 0');
+    this.addColumn('holdings', 'hulls', 'TEXT');
     this.addColumn('accounts', 'capital', 'TEXT');
     this.addColumn('holdings', 'dark_at', 'INTEGER');
     this.addColumn('accounts', 'watch', 'INTEGER');
@@ -367,12 +368,13 @@ export class SqliteStore implements Store {
         doneAt: Number(row.done_at),
       }));
     const holdings = this.db
-      .prepare('SELECT system, owner, defence, dark_at FROM holdings')
+      .prepare('SELECT system, owner, defence, hulls, dark_at FROM holdings')
       .all()
       .map((row) => ({
         system: String(row.system),
         owner: String(row.owner),
         defence: Number(row.defence),
+        ...(typeof row.hulls === 'string' && { hulls: parseNumbers(row.hulls) }),
         darkAt: row.dark_at === null ? null : Number(row.dark_at),
       }));
     const rifts = this.db
@@ -466,10 +468,10 @@ export class SqliteStore implements Store {
   saveHolding(holding: Holding): void {
     this.db
       .prepare(
-        `INSERT INTO holdings (system, owner, defence, dark_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT (system) DO UPDATE SET owner = excluded.owner, defence = excluded.defence, dark_at = excluded.dark_at`,
+        `INSERT INTO holdings (system, owner, defence, hulls, dark_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (system) DO UPDATE SET owner = excluded.owner, defence = excluded.defence, hulls = excluded.hulls, dark_at = excluded.dark_at`,
       )
-      .run(holding.system, holding.owner, holding.defence, holding.darkAt);
+      .run(holding.system, holding.owner, holding.defence, holding.hulls ? JSON.stringify(holding.hulls) : null, holding.darkAt);
   }
 
   deleteHolding(system: string): void {

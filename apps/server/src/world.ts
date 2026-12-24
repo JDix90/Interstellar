@@ -1,6 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
   ANVIL_SHIPS,
+  BATTERY,
+  UNDER_FIRE_MS,
+  batteryPosts,
+  repairCost,
+  type Combatant,
   DEN_BOUNTY,
   FIELD_STEP_MS,
   Field,
@@ -148,6 +153,8 @@ const newId = (prefix: string) => `${prefix}_${randomBytes(6).toString('hex')}`;
 /** Ship ids start with the time they were made, so sorting by id lists a fleet oldest first. */
 /** How long a ship that has broken off a battle lets enemies fly past it, at pace 1. */
 const SHAKEN_MS = 20_000;
+/** How often the damage batteries are taking is saved and sent out. */
+const WEAR_MS = 1000;
 const newShipId = (t: number) => `s_${Math.floor(t).toString(36).padStart(9, '0')}${randomBytes(4).toString('hex')}`;
 const fail = (code: ErrorCode, message: string): Outcome => ({ ok: false, code, message });
 
@@ -216,8 +223,14 @@ export class World {
   private readonly builds = new Map<string, Build>();
   /** System id to the id of the player who holds it. */
   private readonly holdings = new Map<string, string>();
-  /** Defence levels of held systems; systems with none are not listed. */
-  private readonly defences = new Map<string, number>();
+  /**
+   * The hull left to each battery of held systems, one for each defence level;
+   * systems with none are not listed. While batteries are being fired on, their
+   * field knows better: this follows it about once a second. See gunsAt().
+   */
+  private readonly defences = new Map<string, number[]>();
+  /** Systems whose batteries have taken damage not yet recorded here, and when it is due. */
+  private readonly wear = new Map<string, number>();
   /** Systems cut off from their holder's capital, and when their reserves run out. */
   private readonly darkAt = new Map<string, number>();
   /** Cut-off systems whose reserves have run out. They earn nothing. */
@@ -294,11 +307,12 @@ export class World {
       account.allies = mutual.get(account.id)!;
       account.offers = account.offers.filter((id) => id !== account.id && this.accounts.has(id) && !account.allies.includes(id));
     }
-    for (const { system, owner, defence, darkAt } of saved.holdings) {
+    for (const { system, owner, defence, hulls, darkAt } of saved.holdings) {
       const account = this.accounts.get(owner);
       if (!this.tierOf.has(system) || !account) continue;
       this.holdings.set(system, owner);
-      if (defence > 0) this.defences.set(system, Math.min(MAX_DEFENCE, Math.floor(defence)));
+      const batteries = Array.from({ length: Math.min(MAX_DEFENCE, Math.floor(defence)) }, (_, i) => Math.min(BATTERY.hull, Math.max(1, hulls?.[i] ?? BATTERY.hull)));
+      if (batteries.length > 0) this.defences.set(system, batteries);
       if (darkAt === null) continue;
       this.darkAt.set(system, darkAt);
       // Going dark counts the holder's credits up to that moment, so if they
@@ -653,17 +667,83 @@ export class World {
       if (this.holdings.get(at) !== playerId) return fail('not-yours', 'You can only fortify a system you hold.');
       if (this.contested(playerId, at, now)) return fail('contested', 'Enemy ships are docked there.');
       if (this.dark.has(at)) return fail('cut-off', 'That system is cut off from your capital and has gone dark.');
-      const level = this.defences.get(at) ?? 0;
-      if (level >= MAX_DEFENCE) return fail('max-defence', 'Its defences are already at full strength.');
+      if (this.fields.get(at)?.underFire(now, UNDER_FIRE_MS)) return fail('contested', 'Its batteries are under fire.');
+      const batteries = this.gunsAt(at).map((gun) => gun.hull);
+      if (batteries.length >= MAX_DEFENCE) return fail('max-defence', 'It has all the defences it can.');
       let owned = 0;
       for (const [system, levels] of this.defences) {
-        if (this.holdings.get(system) === playerId) owned += levels;
+        if (this.holdings.get(system) === playerId) owned += levels.length;
       }
       const cost = fortifyCost(owned, this.goodsAt(playerId, at));
       if (!this.pay(account, cost, now)) return fail('too-poor', `The next defence level costs ${cost} credits.`);
-      this.setDefence(at, level + 1);
+      this.setDefence(at, [...batteries, BATTERY.hull]);
       return { ok: true };
     })();
+    this.finish(now);
+    return outcome;
+  }
+
+  /** Mends every battery of a system the player holds. */
+  repair(playerId: string, at: string): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      const account = this.accounts.get(playerId);
+      if (!account) return fail('not-joined', 'Join before repairing.');
+      if (this.holdings.get(at) !== playerId) return fail('not-yours', 'You can only repair a system you hold.');
+      if (this.contested(playerId, at, now)) return fail('contested', 'Enemy ships are docked there.');
+      if (this.dark.has(at)) return fail('cut-off', 'That system is cut off from your capital and has gone dark.');
+      const field = this.fields.get(at);
+      if (field?.underFire(now, UNDER_FIRE_MS)) return fail('contested', 'Its batteries are under fire.');
+      const batteries = this.gunsAt(at).map((gun) => gun.hull);
+      const cost = repairCost(batteries, this.goodsAt(playerId, at));
+      if (cost === 0) return fail('no-damage', 'Its defences are not damaged.');
+      if (!this.pay(account, cost, now)) return fail('too-poor', `Repairs cost ${cost} credits.`);
+      field?.repair();
+      this.setDefence(at, batteries.map(() => BATTERY.hull));
+      return { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  /**
+   * Leaves a player's ships at a system to fight by themselves whatever is
+   * hostile to them there, because they would rather not fly them. It is
+   * settled at once: against its holder's batteries and ships first, then any
+   * other enemy's ships, then its wardens. Theirs break off at half strength,
+   * back to the edge of the system; the defenders have nowhere to go.
+   * Refused while an enemy is flying ships of their own there.
+   */
+  autofight(playerId: string, at: string): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before giving orders.');
+      const here = this.dockedAt(at).filter((ship) => !this.roaming(ship));
+      let left = here.filter((ship) => ship.owner === playerId);
+      if (left.length === 0) return fail('no-ships', 'You have no ships there to fight.');
+      if (this.natives) this.syncFields(now);
+      const holder = this.holdings.get(at);
+      const armed = this.heldOff(playerId, at, now) ? holder : undefined;
+      const enemies = here.filter((ship) => this.hostile(ship.owner, playerId, at, now));
+      const pilots = [...new Set(enemies.map((ship) => ship.owner))].sort((a, b) => Number(b === holder) - Number(a === holder));
+      const flying = pilots.find((id) => this.viewing.get(id) === at);
+      if (flying) return fail('contested', `${this.nameOf(flying)} is flying the ships there. Take command of yours.`);
+      const foes: (() => { attacker: Force })[] = pilots.map((id) => () => this.fight(left, enemies.filter((ship) => ship.owner === id), at, now, { passing: false, stand: 'b', garrison: id === armed ? 'batteries' : null }));
+      if (armed && !pilots.includes(armed)) foes.unshift(() => this.fight(left, [], at, now, { passing: false, stand: 'b', garrison: 'batteries' }));
+      if (this.stance(playerId, at) === 'enemy') foes.push(() => this.fight(left, [], at, now, { passing: false, stand: 'b', garrison: 'wardens' }));
+      if (foes.length === 0) return fail('no-enemy', 'There is nobody there to fight.');
+      for (const meet of foes) {
+        const { attacker } = meet();
+        left = left.filter((ship) => this.ships.has(ship.id));
+        if (attacker.fled) this.fields.get(at)?.withdraw(playerId);
+        if (attacker.fled || left.length === 0) break;
+      }
+      return { ok: true };
+    })();
+    // Whatever stood in the way may be gone, and the ships there can start on the system.
+    this.advance(now);
     this.finish(now);
     return outcome;
   }
@@ -863,8 +943,8 @@ export class World {
 
   /**
    * A rift reaches a system. From now on the two players are enemies there:
-   * a ship of one sitting at the other's system is fired on by its defences,
-   * ships of the two docked together fight, and whoever is left starts a claim.
+   * a ship of one sitting at the other's system is held off by its batteries,
+   * or fights them and any ships there, and whoever is left starts a claim.
    */
   private frontArrives(rift: OpenRift, system: string, t: number): void {
     rift.done++;
@@ -1092,7 +1172,7 @@ export class World {
     }
     const wanted = new Set<string>();
     for (const [system, ships] of docked) {
-      if (this.wardensAt(system) > 0 || ships.some((x) => ships.some((y) => this.hostile(x.owner, y.owner, system, t)))) wanted.add(system);
+      if (this.wardensAt(system) > 0 || ships.some((ship) => this.heldOff(ship.owner, system, t)) || ships.some((x) => ships.some((y) => this.hostile(x.owner, y.owner, system, t)))) wanted.add(system);
     }
     for (const [playerId, system] of this.viewing) {
       if (this.present(playerId, system)) wanted.add(system);
@@ -1108,6 +1188,7 @@ export class World {
       if (field.away) wanted.add(system);
       if (!wanted.has(system)) {
         for (const id of field.shipIds()) this.keepHull(id, field.hullOf(id)!, t);
+        this.recordWear(system);
         this.fields.delete(system);
       }
     }
@@ -1118,6 +1199,8 @@ export class World {
         field = new Field(wardenPosts(this.seed, system, this.population.get(system)!.wardens), this.wardensAt(system), this.planOf(system), changed?.gone, changed?.downed, this.random, this.wardenKind.get(system));
         this.fields.set(system, field);
       }
+      const holder = this.holdings.get(system);
+      field.arm(holder ?? null, holder === undefined || this.dark.has(system) ? [] : this.defences.get(system) ?? [], batteryPosts(this.seed, system, MAX_DEFENCE));
       for (const ship of docked.get(system) ?? []) {
         if (field.has(ship.id)) continue;
         const hull = this.hullAt(ship, t);
@@ -1169,6 +1252,9 @@ export class World {
         const events = field.step(t, (a, b) => this.hostile(a, b, system, t), (player) => this.stance(player, system) ?? 'enemy');
         const { lostShips, lostWardens } = events;
         if (events.crossed) this.claimsStale = true;
+        if (events.struck && !this.wear.has(system)) this.wear.set(system, t + WEAR_MS);
+        if (events.lostBatteries.length > 0) this.batteriesFell(system, events.lostBatteries);
+        else if ((this.wear.get(system) ?? Infinity) <= t) this.recordWear(system);
         this.explore(system, events, t);
         const losers = new Set<string>();
         for (const { id, to, by } of lostShips) {
@@ -1179,21 +1265,57 @@ export class World {
           losers.add(ship.owner);
         }
         this.relaunch(t, ...losers);
-        if (lostWardens === 0) continue;
-        // Whoever destroys a warden is not forgiven for it, even if they only fired back.
-        for (const player of events.wardenKillers) this.setTrust(player, system, GRUDGE_TRUST, t);
-        if (field.wardens.length > 0) {
-          this.setWardens(system, field.wardens.length);
-          continue;
-        }
-        this.scatter(system, t, events.wardenKillers);
-        for (const ship of this.dockedAt(system)) {
-          this.beginClaim(ship, t);
-          if (ship.claim) this.changed(ship);
-        }
+        if (lostWardens > 0) this.wardensFell(system, field.wardens.length, events.wardenKillers, t);
       }
     }
     this.syncFields(now);
+  }
+
+  /** Wardens have been destroyed, by the players listed, leaving so many. With none left the system is there to be claimed. */
+  private wardensFell(system: string, left: number, by: readonly string[], t: number): void {
+    // Whoever destroys a warden is not forgiven for it, even if they only fired back.
+    for (const player of by) this.setTrust(player, system, GRUDGE_TRUST, t);
+    if (left > 0) return this.setWardens(system, left);
+    this.scatter(system, t, by);
+    for (const ship of this.dockedAt(system)) {
+      this.beginClaim(ship, t);
+      if (ship.claim) this.changed(ship);
+    }
+  }
+
+  /** The batteries that stand at a system, with the hull each has now. */
+  private gunsAt(system: string): { id: string; hull: number }[] {
+    const inField = this.fields.get(system)?.guns ?? [];
+    return inField.length > 0 ? inField : (this.defences.get(system) ?? []).map((hull, i) => ({ id: `b${i}`, hull }));
+  }
+
+  /** Brings what is recorded of a system's batteries up to date with its field, if they have been hit. */
+  private recordWear(system: string): void {
+    if (!this.wear.delete(system)) return;
+    const guns = this.fields.get(system)?.guns ?? [];
+    if (guns.length > 0) this.setDefence(system, guns.map((gun) => gun.hull));
+  }
+
+  /** Batteries have been destroyed in a system's field, by the players listed. */
+  private batteriesFell(system: string, by: readonly (string | null)[]): void {
+    this.wear.delete(system);
+    const holder = this.holdings.get(system)!;
+    const left = this.fields.get(system)!.guns.map((gun) => gun.hull);
+    this.setDefence(system, left);
+    const rest = left.length === 0 ? 'None is left, so a siege can begin.' : `${left.length} ${left.length === 1 ? 'is' : 'are'} left.`;
+    for (const player of new Set(by)) if (player !== null) this.onNews(player, `Battery destroyed at ${this.placeName(system)}. ${rest}`);
+    this.onNews(holder, `${by[0] ? this.nameOf(by[0]) : 'An enemy'} destroyed a battery of yours at ${this.placeName(system)}. ${rest}`);
+  }
+
+  /**
+   * Whether a player's ships at a system are held off by its batteries: they
+   * wait at its edge, and until the batteries are gone they neither besiege it,
+   * stop its supply nor hold up anything there. Without natives nobody can
+   * wait: arriving ships fight at once.
+   */
+  private heldOff(playerId: string, system: string, t = this.clock): boolean {
+    const holder = this.holdings.get(system);
+    return this.natives && holder !== undefined && this.defences.has(system) && !this.dark.has(system) && this.hostile(playerId, holder, system, t);
   }
 
   /** What came of ships being in the outskirts: things found, stripped, read and destroyed. */
@@ -1357,7 +1479,8 @@ export class World {
     this.settleBuilds(t);
     if (this.claimsStale) this.settleClaims(t);
     if (this.reliefStale) this.dispatchRelief(t);
-    if (this.supplyStale) this.resupply(t);
+    // Lighting up a system with batteries can open the way to more; each time round lights at least one.
+    while (this.supplyStale) this.resupply(t);
   }
 
   /** A ship is finished: it docks where it was built. */
@@ -1397,7 +1520,7 @@ export class World {
     const docked = [...this.ships.values()].filter((ship) => !ship.journey);
     // All that must stop do so first, so that a fleetmate can take over from one that has.
     for (const ship of docked) {
-      if (!ship.claim || !(this.roaming(ship) || this.contested(ship.owner, ship.at, t))) continue;
+      if (!ship.claim || !(this.roaming(ship) || this.heldOff(ship.owner, ship.at, t) || this.contested(ship.owner, ship.at, t))) continue;
       ship.claim = null;
       this.changed(ship);
     }
@@ -1415,9 +1538,9 @@ export class World {
     return this.fields.get(ship.at)?.outside(ship.id) ?? false;
   }
 
-  /** Whether a ship hostile to a player is docked at a system, and not off in its outskirts. */
+  /** Whether a ship hostile to a player is docked at a system, and neither off in its outskirts nor held off by its batteries. */
   private contested(playerId: string, system: string, t = this.clock): boolean {
-    return this.dockedAt(system).some((ship) => this.hostile(ship.owner, playerId, system, t) && !this.roaming(ship));
+    return this.dockedAt(system).some((ship) => this.hostile(ship.owner, playerId, system, t) && !this.roaming(ship) && !this.heldOff(ship.owner, system, t));
   }
 
   /** The Tide that follows one ending at `t`. */
@@ -1466,6 +1589,7 @@ export class World {
       if (holder.capital === system) holder.capital = null;
       this.holdings.delete(system);
       this.defences.delete(system);
+      this.wear.delete(system);
       this.darkAt.delete(system);
       this.dark.delete(system);
       this.store.deleteHolding(system);
@@ -1515,7 +1639,10 @@ export class World {
 
   /** A cut-off system's reserves run out. Any siege of it is now no slower than claiming a free system. */
   private goDark(system: string, t: number): void {
+    this.recordWear(system);
     this.dark.add(system);
+    // Its batteries are down, so they no longer hold anyone off.
+    if (this.defences.has(system)) this.supplyStale = this.claimsStale = true;
     this.reprice(this.holdings.get(system)!, t);
     // An ally may have had nothing left but a ship being built here.
     this.relaunch(t, this.holdings.get(system)!, ...[...this.builds.values()].filter((build) => build.at === system).map((build) => build.owner));
@@ -1582,27 +1709,36 @@ export class World {
 
   /**
    * Plays out a battle between two sets of ships that nobody is there to fly.
-   * Ships lost are gone, and the rest keep the hull it left them.
+   * Ships lost are gone, and the rest keep the hull it left them. With a
+   * `garrison`, the batteries or wardens of the system fight beside the
+   * defenders, of whom there may then be none.
    */
-  private fight(attackers: Ship[], defenders: Ship[], at: string, t: number, how: { passing: boolean; between?: [string, string]; toTheEnd?: boolean }): { attacker: Force; defender: Force } {
+  private fight(attackers: Ship[], defenders: Ship[], at: string, t: number, how: { passing: boolean; between?: [string, string]; stand?: 'both' | 'b'; garrison?: 'batteries' | 'wardens' | null }): { attacker: Force; defender: Force } {
     const fighters = (ships: Ship[]) => ships.map((ship) => ({ id: ship.id, fit: ship.fit, hull: this.hullAt(ship, t) }));
-    const { left, a, b } = settleBattle(fighters(attackers), fighters(defenders), how.toTheEnd);
+    const { garrison = null } = how;
+    const posted = garrison === 'batteries' ? this.gunsAt(at) : garrison === 'wardens' ? this.fields.get(at)!.guards : [];
+    const kind: Combatant = garrison === 'wardens' ? this.wardenKind.get(at)! : 'battery';
+    const { left, a, b } = settleBattle(fighters(attackers), [...fighters(defenders), ...posted.map((gun) => ({ ...gun, fit: kind }))], how.stand);
     const forces = { attacker: a, defender: b };
-    const [us, them] = [attackers[0]!.owner, defenders[0]!.owner];
-    this.touched.battles.push({ at, attacker: us, defender: them, by: 'ship', passing: how.passing, ...(how.between && { between: how.between }), forces });
+    const us = attackers[0]!.owner;
+    const them = defenders[0]?.owner ?? (garrison === 'batteries' ? this.holdings.get(at)! : '');
+    this.touched.battles.push({ at, attacker: us, defender: them, by: garrison === 'wardens' ? 'wardens' : 'ship', passing: how.passing, ...(how.between && { between: how.between }), forces });
     // One ship against another is no news to the galaxy.
-    if (attackers.length + defenders.length > 2) {
+    if (attackers.length + defenders.length + posted.length > 2) {
       const place = how.between ? `between ${this.placeName(how.between[0])} and ${this.placeName(how.between[1])}` : `at ${this.placeName(at)}`;
-      const fate = (owner: string, { ships, lost, fled }: Force) => `${this.nameOf(owner)} lost ${lost.length === ships.length ? (ships.length === 1 ? 'it' : 'them all') : lost.length === 0 ? 'none' : fleetText(lost)}${fled ? ' and broke off' : ''}`;
+      const fate = (owner: string, { ships, lost, fled }: Force) => `${owner === '' ? 'The wardens' : this.nameOf(owner)} lost ${lost.length === ships.length ? (ships.length === 1 ? 'it' : 'them all') : lost.length === 0 ? 'none' : fleetText(lost)}${fled ? ' and broke off' : ''}`;
       const winner = battleWinner(a, b);
-      this.record('battle', `${this.nameOf(us)}'s ${fleetText(a.ships)} met ${this.nameOf(them)}'s ${fleetText(b.ships)} ${place}. ${fate(us, a)}; ${fate(them, b)}.`, at, winner === null ? null : winner === 'a' ? us : them);
+      this.record('battle', `${this.nameOf(us)}'s ${fleetText(a.ships)} ${garrison ? 'attacked' : 'met'} ${them === '' ? 'the' : `${this.nameOf(them)}'s`} ${fleetText(b.ships)} ${place}. ${fate(us, a)}; ${fate(them, b)}.`, at, winner === null ? null : winner === 'a' ? us : them || null);
     }
     for (const ship of [...attackers, ...defenders]) {
       const hull = left.get(ship.id);
       if (hull === undefined) this.destroy(ship, at);
       else this.setHull(ship, hull, t);
     }
-    this.relaunch(t, us, them);
+    if (garrison) this.fields.get(at)?.settle(garrison, left);
+    if (garrison === 'batteries') this.setDefence(at, posted.filter((gun) => left.has(gun.id)).map((gun) => left.get(gun.id)!));
+    if (garrison === 'wardens' && b.lost.length > 0) this.wardensFell(at, posted.length - b.lost.length, [us], t);
+    this.relaunch(t, us, ...defenders.slice(0, 1).map((ship) => ship.owner));
     return forces;
   }
 
@@ -1694,7 +1830,11 @@ export class World {
         if (supplied.has(system) === !cut) continue;
         if (cut) {
           this.darkAt.delete(system);
-          if (this.dark.delete(system)) relit = true;
+          if (this.dark.delete(system)) {
+            relit = true;
+            // Its batteries are up again, and enemies there may no longer be in the way of supply.
+            if (this.natives && this.defences.has(system)) this.supplyStale = this.claimsStale = true;
+          }
         } else {
           this.darkAt.set(system, t + reserves);
         }
@@ -1705,11 +1845,11 @@ export class World {
     }
   }
 
-  /** Whose ships are docked at each system. */
+  /** Whose ships are docked at each system, leaving out those held off by its batteries. */
   private dockedOwners(): Map<string, string[]> {
     const owners = new Map<string, string[]>();
     for (const ship of this.ships.values()) {
-      if (ship.journey) continue;
+      if (ship.journey || this.heldOff(ship.owner, ship.at)) continue;
       const docked = owners.get(ship.at);
       if (docked) docked.push(ship.owner);
       else owners.set(ship.at, [ship.owner]);
@@ -1801,7 +1941,7 @@ export class World {
     const at = stops[passed!]!.id;
     const owner = convoy[0]!.owner;
     let left = convoy;
-    const enemies = this.dockedAt(at).filter((s) => this.hostile(s.owner, owner, at, t) && (this.shaken.get(s.id) ?? 0) <= t);
+    const enemies = this.dockedAt(at).filter((s) => this.hostile(s.owner, owner, at, t) && (this.shaken.get(s.id) ?? 0) <= t && !this.heldOff(s.owner, at, t));
     for (const enemy of new Set(enemies.map((s) => s.owner))) {
       const blockade = enemies.filter((s) => s.owner === enemy);
       const { attacker, defender } = this.fight(left, blockade, at, t, { passing: true });
@@ -1839,26 +1979,21 @@ export class World {
 
   /**
    * Plays out one player's ships docking where there may be enemies, and
-   * returns those that survive. The system's defences fire first: each level
-   * destroys a ship, bulwarks before the rest. Enemy ships docked there then
-   * fight them until one side is gone. With natives, they share the system
-   * with its enemies instead, and fight in the field.
+   * returns those that survive. They wait at its edge, out of reach, for their
+   * pilot to fly them in or leave them to fight: see autofight(). Without
+   * natives there is no such choice, and they fight at once until one side is
+   * gone: the system's holder with its batteries first, then anyone else.
    */
   private engage(ships: Ship[], at: string, t: number): Ship[] {
     const owner = ships[0]!.owner;
     const holder = this.holdings.get(at);
-    let left = [...ships].sort((x, y) => Number(y.fit === 'bulwark') - Number(x.fit === 'bulwark'));
-    while (left.length > 0 && holder && (this.defences.get(at) ?? 0) > 0 && !this.dark.has(at) && this.hostile(owner, holder, at, t)) {
-      this.touched.battles.push({ at, attacker: owner, defender: holder, by: 'defences', passing: false });
-      this.setDefence(at, this.defences.get(at)! - 1);
-      this.destroy(left.shift()!, at);
-      this.relaunch(t, owner);
-    }
-    if (this.natives) return left;
+    if (this.natives) return ships;
+    let left = ships;
     const enemies = this.dockedAt(at).filter((s) => this.hostile(s.owner, owner, at, t));
-    for (const enemy of new Set(enemies.map((s) => s.owner))) {
+    const armed = holder !== undefined && this.defences.has(at) && !this.dark.has(at) && this.hostile(owner, holder, at, t);
+    for (const enemy of new Set([...(armed ? [holder] : []), ...enemies.map((s) => s.owner)])) {
       if (left.length === 0) break;
-      this.fight(left, enemies.filter((s) => s.owner === enemy), at, t, { passing: false, toTheEnd: true });
+      this.fight(left, enemies.filter((s) => s.owner === enemy), at, t, { passing: false, stand: 'both', garrison: armed && enemy === holder ? 'batteries' : null });
       left = left.filter((ship) => this.ships.has(ship.id));
     }
     return left;
@@ -1882,7 +2017,7 @@ export class World {
     const holder = this.holdings.get(ship.at);
     const friendly = holder !== undefined && !this.hostile(holder, ship.owner, ship.at, t);
     const underWay = this.dockedAt(ship.at).some((s) => s !== ship && s.owner === ship.owner && s.claim);
-    if (friendly || underWay || (this.natives && (this.roaming(ship) || this.contested(ship.owner, ship.at, t)))) {
+    if (friendly || underWay || (this.natives && (this.roaming(ship) || this.heldOff(ship.owner, ship.at, t) || this.contested(ship.owner, ship.at, t)))) {
       ship.claim = null;
       return;
     }
@@ -1924,7 +2059,7 @@ export class World {
     if (previous) this.relaunch(t, previous);
     if (this.wardensAt(ship.at) > 0) this.scatter(ship.at, t, [ship.owner]);
     // Defences do not change sides: a captured system starts with none.
-    this.setDefence(ship.at, 0);
+    this.setDefence(ship.at, []);
     // Allies docked alongside were claiming it too; they stop.
     for (const other of this.dockedAt(ship.at)) {
       if (!other.claim) continue;
@@ -1933,16 +2068,20 @@ export class World {
     }
   }
 
-  /** Sets a held system's defence level, saves it and queues it for the next delta. */
-  private setDefence(system: string, level: number): void {
-    if (level > 0) this.defences.set(system, level);
+  /** Sets a held system's batteries, saves them and queues them for the next delta. */
+  private setDefence(system: string, hulls: readonly number[]): void {
+    // Whether there are any at all decides what enemies there can do.
+    if (this.natives && this.defences.has(system) !== hulls.length > 0) this.supplyStale = this.claimsStale = true;
+    this.wear.delete(system);
+    if (hulls.length > 0) this.defences.set(system, hulls.map((hull) => Math.ceil(hull)));
     else this.defences.delete(system);
     this.store.saveHolding(this.holding(system));
     this.touched.holdings.add(system);
   }
 
   private holding(system: string): Holding {
-    return { system, owner: this.holdings.get(system)!, defence: this.defences.get(system) ?? 0, darkAt: this.darkAt.get(system) ?? null };
+    const hulls = this.defences.get(system) ?? [];
+    return { system, owner: this.holdings.get(system)!, defence: hulls.length, ...(hulls.some((hull) => hull < BATTERY.hull) && { hulls: [...hulls] }), darkAt: this.darkAt.get(system) ?? null };
   }
 
   /**
@@ -1956,11 +2095,11 @@ export class World {
     return !rift || t >= riftReachesAt(rift, this.hoursTo(rift.origin)[this.graph.index.get(at)!]!, this.pace);
   }
 
-  /** Systems where a ship hostile to this player is docked. Routes go round them. */
+  /** Systems where a ship hostile to this player is docked, and not held off. Routes go round them. */
   private blockadesAgainst(playerId: string): Set<string> {
     const systems = new Set<string>();
     for (const ship of this.ships.values()) {
-      if (!ship.journey && this.hostile(ship.owner, playerId, ship.at)) systems.add(ship.at);
+      if (!ship.journey && this.hostile(ship.owner, playerId, ship.at) && !this.heldOff(ship.owner, ship.at)) systems.add(ship.at);
     }
     return systems;
   }

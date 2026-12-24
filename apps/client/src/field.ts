@@ -1,10 +1,12 @@
 import {
+  BATTERY,
   DEN_HULL,
   FIELD_RADIUS,
   HAVEN_RADIUS,
   FITS,
   SITE_INFO,
   WARDENS,
+  isBattery,
   wardenPosts,
   type FieldUnit,
   type Fit,
@@ -12,7 +14,7 @@ import {
   type Site,
   type WardenKind,
 } from '@galaxy/shared';
-import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR, drawRaider, drawShip, drawSite, drawWarden } from './glyphs.ts';
+import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR, drawBattery, drawRaider, drawShip, drawSite, drawWarden } from './glyphs.ts';
 import type { GameStore } from './store.ts';
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
@@ -25,7 +27,7 @@ export type Project = (x: number, y: number) => Point;
 /**
  * Draws the space round a system's main world while this player is there:
  * the haven and the outskirts beyond it, the wardens and the ground they
- * guard, raiders and structures that have been found, every ship with its
+ * guard, the batteries of its holder, raiders and structures that have been found, every ship with its
  * hull, who is firing at whom, and where this player's ships were last sent. In the line style of the rest of the map.
  */
 export class FieldLayer {
@@ -90,7 +92,7 @@ export class FieldLayer {
     const placed = new Map(units.map((unit) => [unit.id, { unit, at: project(unit.x, unit.y) }]));
     const fitOf = (unit: FieldUnit): Fit => store.ships.get(unit.id)?.fit ?? 'cutter';
     const wardens = units.filter((unit) => unit.id.startsWith('w'));
-    const mine = units.filter((unit) => unit.owner === store.you);
+    const mine = units.filter((unit) => unit.owner === store.you && !isBattery(unit.id));
     this.placed = mine.map((unit) => ({ id: unit.id, ...placed.get(unit.id)!.at }));
     this.moving = mine.some((unit) => {
       const before = this.chosen.has(unit.id) ? field.prev.get(unit.id) : undefined;
@@ -124,6 +126,13 @@ export class FieldLayer {
       wardenPosts(seed, system, store.populationAt(system).wardens).forEach((post, i) => {
         if (wardens.some((warden) => warden.id === `w${i}`)) this.ring(project, post.x, post.y, WARDENS[kind].aggro);
       });
+    }
+    // How far batteries reach: a warning round an enemy's, and just a mark round a friend's.
+    for (const battery of units.filter((unit) => isBattery(unit.id))) {
+      const friend = battery.owner === store.you || store.relation(battery.owner!) === 'ally';
+      ctx.strokeStyle = friend ? 'rgba(127, 240, 220, 0.22)' : 'rgba(255, 93, 93, 0.5)';
+      ctx.setLineDash(friend ? [2, 6] : [5, 5]);
+      this.ring(project, battery.x, battery.y, BATTERY.range);
     }
     ctx.setLineDash([]);
 
@@ -208,24 +217,29 @@ export class FieldLayer {
       const heading = Math.atan2(ahead.y - at.y, ahead.x - at.x);
       const warden = unit.id.startsWith('w');
       const raider = unit.id.startsWith('r');
+      const battery = isBattery(unit.id);
       const color = warden ? wardenColor : raider ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
       if (warden) drawWarden(ctx, kind, at.x, at.y, heading, 9, color, unit.aim !== null, this.animate ? time * 0.5 : 0);
+      else if (battery) drawBattery(ctx, at.x, at.y, heading, 9, color, unit.aim !== null);
       else {
         if (unit.burn) this.drawBurn(at.x, at.y, heading, time);
         if (raider) drawRaider(ctx, at.x, at.y, heading, 9);
         else drawShip(ctx, at.x, at.y, heading, unit.owner === store.you ? 10 : 9, color, unit.owner === store.you, fitOf(unit));
         if (this.chosen.has(unit.id) && this.chosen.size < mine.length) this.drawChosen(at.x, at.y);
       }
-      this.drawHull(at.x, at.y + (warden ? 15 : 14), unit, color);
-      if (unit.owner === null || named.has(unit.owner)) continue;
-      named.add(unit.owner);
+      this.drawHull(at.x, at.y + (warden || battery ? 15 : 14), unit, color);
+      if (unit.owner === null || named.has(`${unit.owner}|${battery}`)) continue;
+      named.add(`${unit.owner}|${battery}`);
       ctx.font = `500 11px ${FONT_FAMILY}`;
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
-      const name = unit.owner === store.you ? 'You' : store.players.get(unit.owner)?.name ?? '';
-      ctx.strokeText(name, at.x, at.y - 16);
+      const pilot = store.players.get(unit.owner)?.name ?? '';
+      const name = battery ? (unit.owner === store.you ? 'Your battery' : `${pilot}'s battery`) : unit.owner === store.you ? 'You' : pilot;
+      // A battery's goes below, clear of the ships that fight over it.
+      const y = at.y + (battery ? 28 : -16);
+      ctx.strokeText(name, at.x, y);
       ctx.fillStyle = color;
-      ctx.fillText(name, at.x, at.y - 16);
+      ctx.fillText(name, at.x, y);
     }
     ctx.textAlign = 'left';
   }

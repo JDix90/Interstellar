@@ -25,6 +25,9 @@ import {
   COMPASS_TIME,
   MAX_FLEET,
   RELICS,
+  BATTERY,
+  batteryPosts,
+  repairCost,
   CLAIM_MS,
   MAX_DEFENCE,
   RELOCATE_COST,
@@ -561,8 +564,8 @@ describe('World: defences', () => {
     expect(player(bob).income).toBe(INCOME_BY_TIER[1]);
   });
 
-  it('shoots down an enemy ship that tries to dock, and is used up doing it', () => {
-    const { raise, world, deltas, ship, ships, holder, defence, wait, fly, ada, bob, adaHome, bobHome } = twoPlayers();
+  it('fights an enemy ship that arrives by strength, and keeps the damage it takes until it is repaired', () => {
+    const { raise, world, clock, player, deltas, ship, ships, holder, defence, wait, fly, ada, bob, adaHome, bobHome } = twoPlayers();
     wait(20_000);
     expect(world.fortify(ada, adaHome)).toEqual({ ok: true });
     const adaShip = ship(ada).id;
@@ -571,18 +574,28 @@ describe('World: defences', () => {
     fly(bob, adaHome);
 
     const battle = deltas.find((d) => d.battles)!;
-    expect(battle.battles).toEqual([{ at: adaHome, attacker: bob, defender: ada, by: 'defences', passing: false }]);
+    // Her battery and the ship docked there fight it together.
+    expect(battle.battles).toMatchObject([{ at: adaHome, attacker: bob, defender: ada, by: 'ship', passing: false, forces: { attacker: { lost: ['cutter'] }, defender: { ships: ['cutter', 'battery'], lost: [] } } }]);
     expect(battle.gone).toEqual([bobShip]);
-    expect(battle.holdings).toEqual([{ system: adaHome, owner: ada, defence: 0, darkAt: null }]);
     expect(ship(ada)).toMatchObject({ id: adaShip, at: adaHome });
     expect(ships(bob)).toHaveLength(0);
     expect(holder(adaHome)).toBe(ada);
-    expect(defence(adaHome)).toBe(0);
+    expect(defence(adaHome)).toBe(1);
+    expect(world.repair(ada, adaHome)).toMatchObject({ ok: false, code: 'no-damage' });
     raise(bob, bobHome);
 
-    // With the defences gone, the next ship fights the one docked there.
+    // Alone, the battery still beats one ship, but does not come through whole.
+    world.move(ada, adaShip, elsewhere(150, adaHome));
     fly(bob, adaHome);
-    expect(deltas.at(-1)!.battles?.[0]).toMatchObject({ by: 'ship' });
+    const holding = () => world.snapshot().holdings.find((h) => h.system === adaHome)!;
+    expect(ships(bob)).toHaveLength(0);
+    expect(holding().hulls![0]).toBeLessThan(BATTERY.hull);
+    expect(world.repair(bob, adaHome)).toMatchObject({ ok: false, code: 'not-yours' });
+    const before = creditsAt(player(ada), clock.now);
+    const cost = repairCost(holding().hulls!);
+    expect(world.repair(ada, adaHome)).toEqual({ ok: true });
+    expect(before - creditsAt(player(ada), clock.now)).toBeCloseTo(cost, 5);
+    expect(holding().hulls).toBeUndefined();
   });
 
   it('cannot be bought while an enemy is docked there', () => {
@@ -659,13 +672,13 @@ describe('World: alliances', () => {
     // Bob breaks the alliance where his ship sits, so it takes effect there at once.
     expect(world.unally(bob, ada, adaHome)).toEqual({ ok: true });
 
-    // Bob's visiting ship is shot down by the defences before it can fight Ada's.
+    // Bob's visiting ship is fought by the defences and Ada's ship together.
     const ended = deltas.at(-1)!;
     expect(ended.rifts).toEqual([{ id: expect.any(String), by: bob, with: ada, origin: adaHome, at: expect.any(Number) }]);
-    expect(ended.battles).toEqual([{ at: adaHome, attacker: bob, defender: ada, by: 'defences', passing: false }]);
+    expect(ended.battles).toMatchObject([{ at: adaHome, attacker: bob, defender: ada, by: 'ship', passing: false, forces: { defender: { ships: ['cutter', 'battery'] } } }]);
     expect(ended.players?.map((p) => p.allies)).toEqual([[], []]);
     expect(ship(ada).id).toBe(adaShip);
-    expect(defence(adaHome)).toBe(0);
+    expect(defence(adaHome)).toBe(1);
     expect(ships(bob)).toHaveLength(0);
     wait(20_000);
     raise(bob, bobHome);
@@ -1226,6 +1239,131 @@ describe('World: wardens and flying a system by hand', () => {
     world.move(ada, adasShip, away);
     run(400_000);
     expect(holder(home)).toBe(bob);
+  });
+
+  /** Bob brings the ships given to Ada's home, which has batteries and no ships of hers. */
+  function assault(batteries: number, fits: Fit[], store?: Store) {
+    const g = guarded(store);
+    const bob = g.world.join(undefined, 'Bob').playerId;
+    g.world.tick();
+    g.run(90_000);
+    for (let i = 0; i < batteries; i++) expect(g.world.fortify(g.ada, g.home)).toEqual({ ok: true });
+    const inside = g.world as unknown as { ships: Map<string, Ship>; destroy(ship: Ship): void; changed(ship: Ship): void };
+    const bobHome = g.ships(bob)[0]!.at;
+    for (const { id } of g.ships(bob)) inside.destroy(inside.ships.get(id)!);
+    const bobs = fits.map((fit, i) => {
+      inside.changed({ id: `bob${i}`, owner: bob, at: bobHome, journey: null, claim: null, order: { kind: 'guard' }, fit });
+      return `bob${i}`;
+    });
+    const adas = g.ships(g.ada)[0]!.id;
+    g.fly(g.ada, adas, g.free(4, 0));
+    expect(g.world.move(bob, bobs, g.home)).toEqual({ ok: true });
+    g.run(g.ships(bob)[0]!.journey!.stops.at(-1)!.at - g.clock.now + FIELD_STEP_MS);
+    const holding = () => g.world.snapshot().holdings.find((h) => h.system === g.home)!;
+    const battles = () => g.deltas.flatMap((d) => d.battles ?? []);
+    g.deltas.length = 0;
+    return { ...g, bob, bobs, bobHome, adas, holding, battles };
+  }
+
+  it('has arriving ships wait unharmed while batteries stand, without a siege, a blockade or a halt to building', () => {
+    const { world, run, ships, holding, battles, raise, ada, bob, home } = assault(2, ['cutter', 'cutter', 'cutter']);
+    run(120_000);
+    expect(battles()).toEqual([]);
+    expect(ships(bob)).toHaveLength(3);
+    expect(ships(bob).every((ship) => ship.claim === null)).toBe(true);
+    expect(holding()).toEqual({ system: home, owner: ada, defence: 2, darkAt: null });
+    raise(ada, home);
+    expect(ships(ada)).toHaveLength(2);
+    expect(world.fortify(ada, home)).toEqual({ ok: true });
+  });
+
+  it('lets a pilot fly in and take the batteries one at a time, after which the siege begins', () => {
+    const { world, run, ships, holding, battles, news, ada, bob, home } = assault(2, ['cutter', 'cutter', 'cutter', 'cutter']);
+    world.view(bob, home);
+    for (const post of batteryPosts(galaxy.seed, home, MAX_DEFENCE).slice(0, 2)) {
+      world.steer(bob, home, post.x * 3, post.y * 3);
+      run(20_000);
+      world.steer(bob, home, post.x, post.y);
+      run(3000);
+      // Its holder can do nothing for it while it is being fired on.
+      expect(world.fortify(ada, home)).toMatchObject({ ok: false, code: 'contested' });
+      run(17_000);
+    }
+    expect(holding().defence).toBe(0);
+    expect(battles().some((battle) => battle.forces)).toBe(false);
+    expect(ships(bob).length).toBeGreaterThan(2);
+    expect(ships(bob).some((ship) => ship.claim)).toBe(true);
+    expect(news.filter((n) => n.to === bob).at(-1)!.text).toMatch(/^Battery destroyed at .* a siege can begin\.$/);
+    expect(news.filter((n) => n.to === ada).at(-1)!.text).toMatch(/^Bob destroyed a battery of yours/);
+  });
+
+  it('settles the fight by strength only when the pilot leaves it to their ships', () => {
+    const { world, ships, holding, battles, bob, home } = assault(1, ['bulwark', 'lance', 'lance']);
+    expect(battles()).toEqual([]);
+    expect(world.autofight(bob, home)).toEqual({ ok: true });
+    expect(battles()).toMatchObject([{ at: home, attacker: bob, by: 'ship', passing: false, forces: { attacker: { lost: [], fled: false }, defender: { ships: ['battery'], lost: ['battery'] } } }]);
+    expect(holding().defence).toBe(0);
+    expect(ships(bob)).toHaveLength(3);
+    expect(ships(bob).filter((ship) => ship.claim)).toHaveLength(1);
+    expect(world.autofight(bob, home)).toMatchObject({ ok: false, code: 'no-enemy' });
+  });
+
+  it('turns a weak force back to the edge at half strength, and leaves the batteries damaged', () => {
+    const { world, run, frames, ships, holding, bob, home } = assault(3, ['cutter', 'cutter', 'cutter', 'cutter']);
+    expect(world.autofight(bob, home)).toEqual({ ok: true });
+    expect(ships(bob)).toHaveLength(2);
+    expect(holding().hulls?.some((hull) => hull < BATTERY.hull) || holding().defence < 3).toBe(true);
+    const { hulls, defence } = holding();
+    world.view(bob, home);
+    run(60_000);
+    // They wait out of range, and nothing mends by itself.
+    for (const u of frames.at(-1)!.units.filter((u) => u.owner === bob)) expect(Math.hypot(u.x, u.y)).toBeGreaterThan(ENTRY_RADIUS - 5);
+    expect(ships(bob)).toHaveLength(2);
+    expect(holding()).toMatchObject({ defence, hulls });
+  });
+
+  it('will not settle a fight against someone who is flying their ships there', () => {
+    const { world, run, ships, fly, ada, bob, adas, home } = assault(1, ['cutter', 'cutter']);
+    fly(ada, adas, home);
+    world.view(ada, home);
+    run(200);
+    expect(world.autofight(bob, home)).toMatchObject({ ok: false, code: 'contested' });
+    world.view(ada, null);
+    expect(world.autofight(bob, home)).toEqual({ ok: true });
+    // Her ship and battery fought beside each other.
+    expect(ships(ada).length + ships(bob).length).toBeLessThan(3);
+  });
+
+  it('keeps damaged batteries across a restart, and has them hold ships off again', () => {
+    const store = new SqliteStore(':memory:');
+    const { world, holding, clock, bob, home } = assault(3, ['cutter', 'cutter', 'cutter', 'cutter'], store);
+    world.autofight(bob, home);
+    const before = holding();
+    expect(before.hulls).toBeDefined();
+    const again = new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true);
+    again.tick();
+    expect(again.snapshot().holdings.find((h) => h.system === home)).toEqual(before);
+    expect(again.snapshot().ships.filter((ship) => ship.owner === bob && ship.claim)).toEqual([]);
+    store.close();
+  });
+
+  it('settles a fight with hostile wardens too, and takes the system if they are beaten', () => {
+    const { world, deltas, ships, holder, left, fly, ada, free } = guarded();
+    const target = free(4);
+    fly(ada, ships(ada)[0]!.id, target);
+    expect(left(target)).toBe(1);
+    expect(world.autofight(ada, target)).toEqual({ ok: true });
+    expect(deltas.flatMap((d) => d.battles ?? [])).toMatchObject([{ at: target, attacker: ada, defender: '', by: 'wardens', forces: { attacker: { ships: ['cutter'], lost: [] }, defender: { ships: ['sentry'], lost: ['sentry'] } } }]);
+    expect(holder(target)).toBe(ada);
+  });
+
+  it('will not settle a fight with people who are not enemies', () => {
+    const { world, ships, fly, left, ada, free } = guarded();
+    const target = free(4, 0);
+    expect(world.autofight(ada, target)).toMatchObject({ ok: false, code: 'no-ships' });
+    fly(ada, ships(ada)[0]!.id, target);
+    expect(world.autofight(ada, target)).toMatchObject({ ok: false, code: 'no-enemy' });
+    expect(left(target)).toBe(1);
   });
 
   it('refuses orders for a system the player has no ships at, and shows them nothing of it', () => {

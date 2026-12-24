@@ -1,4 +1,5 @@
 import type { Force } from './battle.ts';
+import { BATTERY } from './defences.ts';
 import { defenceShare, type Goods } from './economy.ts';
 import type { Fit } from './fits.ts';
 import { findRoute, hopHours, type RouteGraph } from './route.ts';
@@ -13,8 +14,9 @@ import { findRoute, hopHours, type RouteGraph } from './route.ts';
 // time to build, and defences. Ships sent together fly as a convoy. Enemies that
 // meet on the way settle it there and then (see battle.ts); that holds for a
 // system a convoy only passes through, so docked ships blockade the lanes
-// through their system. Defences destroy enemy
-// ships that try to dock. Allies do none of this to each other.
+// through their system. Defences are batteries that hold enemy ships off: one
+// waiting at a system whose batteries stand does it no harm until its pilot
+// flies it in, or leaves it to fight by itself. Allies do none of this to each other.
 //
 // Supply: each player has a capital. A system they hold is supplied while a
 // chain of systems held by them or their allies, each one a lane or a short
@@ -72,10 +74,12 @@ export const CREDIT_CAP = 1000;
 export const MAX_FLEET = 10;
 /** Price of a player's next ship, given how many they have. Each one costs more. */
 export const shipCost = (fleetSize: number): number => 50 * Math.max(1, fleetSize);
-/** Most defence levels a system can have. Each level destroys one enemy ship that tries to dock, and is used up doing it. */
+/** Most defence levels a system can have. Each is a battery: see defences.ts. */
 export const MAX_DEFENCE = 3;
 /** Price of a player's next defence level, given how many they have across all their systems. Each one costs more. */
 export const fortifyCost = (levelsOwned: number, goods: Goods = {}): number => Math.round(30 * (levelsOwned + 1) * defenceShare(goods));
+/** Price of mending a system's batteries, given the hull left to each: as much as a first level for the whole of one. */
+export const repairCost = (hulls: readonly number[], goods: Goods = {}): number => Math.ceil((30 * hulls.reduce((sum, hull) => sum + BATTERY.hull - hull, 0) * defenceShare(goods)) / BATTERY.hull);
 
 /** How long a cut-off system keeps working on its reserves before it goes dark. */
 export const STOCKPILE_MS = 20_000;
@@ -215,6 +219,8 @@ export interface Holding {
   owner: string;
   /** Defence levels left, from 0 to MAX_DEFENCE. */
   defence: number;
+  /** The hull left to each battery, one for each level. Only there while any is damaged. */
+  hulls?: number[];
   /**
    * Null while the system is supplied. Once it is cut off from its holder's
    * capital, the server time its reserves run out; from then on it is dark.
@@ -230,11 +236,11 @@ export interface Battle {
   at: string;
   /** Player whose ship or convoy arrived. Unless `forces` says otherwise, one ship of theirs was lost. */
   attacker: string;
-  /** Player whose docked ship or defences met it. */
+  /** Player whose docked ships or batteries met it. Empty for wardens. */
   defender: string;
   /**
-   * 'ship': two sets of ships settled it between them, as told in `forces`. 'defences': the system's defences shot it down, and lost a level.
-   * 'wardens': the wardens guarding a free system destroyed it; `defender` is then empty. 'raiders': the same, by raiders in a system's outskirts.
+   * 'ship': two sides settled it between them, as told in `forces`; the defender's may include batteries. 'defences': a battery destroyed it.
+   * 'wardens': the wardens guarding a free system destroyed it, or settled it as told in `forces`. 'raiders': the same, by raiders in a system's outskirts.
    * 'guns': the defender's ships destroyed it in the space round a system, and only it was lost.
    */
   by: 'ship' | 'defences' | 'wardens' | 'guns' | 'raiders';
@@ -245,7 +251,7 @@ export interface Battle {
    * systems they were flying between. `at` is then where the attacker was heading.
    */
   between?: [string, string];
-  /** For a battle settled between two sets of ships: what each side had and lost. */
+  /** For a battle settled without anyone flying it: what each side had and lost. */
   forces?: { attacker: Force; defender: Force };
 }
 

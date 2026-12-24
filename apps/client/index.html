@@ -131,6 +131,7 @@
         </div>
         <button id="pBuild" class="span" type="button" hidden>Build a ship here</button>
         <button id="pRefit" class="span" type="button" hidden>Refit</button>
+        <button id="pRepair" class="span" type="button" hidden>Repair defences</button>
         <button id="pFortify" class="span" type="button" hidden>Add defences</button>
         <button id="pCapital" class="span" type="button" hidden>Move capital here</button>
         <button id="pRelicMove" class="span" type="button" hidden>Take the relic aboard</button>
@@ -145,6 +146,10 @@
       <p id="sysStars" class="system-stars"></p>
       <p id="sysNews" class="system-news" role="status" hidden></p>
       <p id="sysField" class="system-field" hidden></p>
+      <div id="sysAuto" class="system-auto" hidden>
+        <button id="sysAutoFight" type="button">Let them fight</button>
+        <p id="sysAutoText"></p>
+      </div>
       <div id="sysPeople" class="system-people" hidden>
         <p id="sysPeopleText"></p>
         <div class="trust" id="sysTrust" role="meter" aria-label="Their trust in you" aria-valuemin="0"><i></i></div>
@@ -161,6 +166,17 @@
       <ol id="sysBodies"></ol>
       <p class="route-help">Not to scale. Click a world to follow it.</p>
     </aside>
+
+    <section id="standoff" class="standoff" role="alertdialog" aria-labelledby="standoffTitle" aria-describedby="standoffText" hidden>
+      <button id="standoffClose" class="icon" type="button" aria-label="Decide later">&times;</button>
+      <h2 id="standoffTitle"></h2>
+      <p id="standoffText"></p>
+      <p id="standoffNews" class="standoff-news" role="status" hidden></p>
+      <div class="standoff-actions">
+        <button id="standoffFly" class="primary" type="button">Take command</button>
+        <button id="standoffAuto" type="button">Let them fight</button>
+      </div>
+    </section>
 
     <section id="tutorial" class="tutorial" hidden aria-label="How to play">
       <button id="tutorialClose" class="icon" type="button" aria-label="Close the tutorial">&times;</button>

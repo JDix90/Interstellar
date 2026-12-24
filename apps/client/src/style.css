@@ -542,6 +542,30 @@ body.in-system #hint {
   display: none;
 }
 
+/* The way out of flying a fight by hand. */
+.system-auto {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.system-auto[hidden] {
+  display: none;
+}
+
+.system-auto button {
+  flex: none;
+  font-size: 13px;
+}
+
+.system-auto p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
 /* The latest thing to happen to this player, while the pilot card is out of sight. */
 .system-news {
   margin: 12px 0 0;
@@ -1081,6 +1105,61 @@ body.in-system #hint {
   backdrop-filter: blur(8px);
 }
 
+.standoff {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  width: min(420px, calc(100vw - 760px));
+  min-width: 320px;
+  transform: translateX(-50%);
+  padding: 14px 16px;
+  font-size: 14px;
+  background: var(--surface);
+  border: 1px solid #ff5d5d;
+  border-radius: var(--radius);
+  backdrop-filter: blur(8px);
+}
+
+.standoff[hidden],
+body.in-system .standoff {
+  display: none;
+}
+
+.standoff h2 {
+  margin: 0 32px 6px 0;
+  font-size: 17px;
+}
+
+.standoff p {
+  margin: 0;
+  line-height: 1.45;
+}
+
+p.standoff-news {
+  margin-top: 8px;
+  color: var(--warm);
+}
+
+p.standoff-news[hidden] {
+  display: none;
+}
+
+.standoff-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.standoff-actions button {
+  flex: 1;
+}
+
+#standoffFly {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.standoff .icon,
 .tutorial .icon {
   position: absolute;
   top: 8px;
@@ -1603,8 +1682,34 @@ body.in-system #chronicleBtn {
   }
 
   body.planning .tutorial,
+  body.standing-off .tutorial,
   body.fleet-open .tutorial {
     display: none;
+  }
+
+  /* Above the pilot strip, or at the top when details fill the bottom. */
+  .standoff {
+    top: auto;
+    left: 10px;
+    right: 10px;
+    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 54px);
+    width: auto;
+    transform: none;
+    font-size: 13px;
+  }
+
+  body:has(#panel:not([hidden])) .standoff {
+    top: 100px;
+    bottom: auto;
+  }
+
+  body.planning .standoff,
+  body.fleet-open .standoff {
+    display: none;
+  }
+
+  .standoff-actions button {
+    min-height: 40px;
   }
 
   /* The open planner spans the screen, so the buttons give way to it. */

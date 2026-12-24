@@ -7,6 +7,10 @@ import {
   buildRouteGraph,
   findRoute,
   fortifyCost,
+  repairCost,
+  fleetText,
+  inWords,
+  isBattery,
   gridLabel,
   FIELD_RADIUS,
   HAVEN_RADIUS,
@@ -35,6 +39,7 @@ import {
   travelHoursFrom,
   validateGalaxy,
   worldToGrid,
+  type Combatant,
   type Fit,
   type GalaxyData,
   type Route,
@@ -142,6 +147,7 @@ function start(data: GalaxyData): void {
     onRefit: () => selectedShip && game.refit(selectedShip, chosenFit),
     onSource: () => fitSource && select(indexById.get(fitSource)!, true),
     onFortify: (system) => game.fortify(system.id),
+    onRepair: (system) => game.repair(system.id),
     onCapital: (system) => game.capital(system.id),
     onRelicMove(system) {
       const ship = store.myShips.find((s) => s.id === selectedShip);
@@ -254,6 +260,7 @@ function start(data: GalaxyData): void {
       panel.setFits(null);
       panel.setRefit(null);
       panel.setFortify(null);
+      panel.setRepair(null);
       panel.setCapital(null);
       panel.setRelic(null);
       panel.setRelicMove(null);
@@ -273,7 +280,7 @@ function start(data: GalaxyData): void {
     if (people) notes.push(`home to ${people.craft}, ${people.stance === 'ally' ? 'your allies' : people.stance === 'enemy' ? 'hostile to you' : 'neutral to you'}`);
     if (guards > 0) notes.push(`${guards} ${guards === 1 ? 'warden' : 'wardens'}, ${guards === 1 ? 'a ' : ''}${wardenNames(wardenKindOf(data.systems[state.selected]!), guards)}`);
     if (holder?.capital === selected) notes.push(holder.id === me.id ? 'your capital' : 'their capital');
-    if (level > 0) notes.push(supply === 'dark' ? `defences ${level} of ${MAX_DEFENCE}, down` : `defences ${level} of ${MAX_DEFENCE}`);
+    if (level > 0) notes.push(supply === 'dark' ? `defences ${level} of ${MAX_DEFENCE}, down` : `defences ${level} of ${MAX_DEFENCE}${store.batteryHulls.has(selected) ? ', damaged' : ''}`);
     if (supply === 'cut') notes.push(`cut off, reserves last ${formatCountdown(store.darkAt.get(selected)! - store.now())}`);
     if (supply === 'dark') notes.push('gone dark');
     const reached = tideAt(selected);
@@ -352,6 +359,7 @@ function start(data: GalaxyData): void {
       if (ship.fit === chosenFit) panel.setRefit({ label: `${which[0]!.toUpperCase()}${which.slice(1)} is a ${name}`, enabled: false });
       else panel.setRefit({ label: `Refit ${which} as a ${name} · ${cost} credits`, enabled: possible && credits >= cost });
     }
+    panel.setRepair(null);
     if (holder?.id !== me.id) {
       panel.setFortify(null);
       panel.setCapital(null);
@@ -365,7 +373,12 @@ function start(data: GalaxyData): void {
       panel.setFortify(null);
       return;
     }
-    if (level >= MAX_DEFENCE) panel.setFortify({ label: 'Defences at full strength', enabled: false });
+    const hulls = store.batteryHulls.get(selected);
+    if (hulls) {
+      const cost = repairCost(hulls, goods);
+      panel.setRepair({ label: `Repair defences · ${cost} credits`, enabled: credits >= cost });
+    }
+    if (level >= MAX_DEFENCE) panel.setFortify({ label: 'All the defences it can have', enabled: false });
     else {
       const cost = fortifyCost(store.defenceLevelsOf(me.id), goods);
       panel.setFortify({ label: `Add defences · ${cost} credits`, enabled: credits >= cost });
@@ -437,6 +450,7 @@ function start(data: GalaxyData): void {
     const guarded = new Set<string>();
     for (const ship of store.ships.values()) {
       if (ship.journey) continue;
+      if (store.heldOff(ship.owner, ship.at)) continue;
       if (friendly(ship.owner, ship.at)) guarded.add(ship.at);
       else blockaded.set(ship.at, ship.owner);
     }
@@ -472,6 +486,7 @@ function start(data: GalaxyData): void {
     updateSupply();
     updateOrders();
     updateFronts();
+    updateStandoff();
   });
   // Credits grow between messages, so what is affordable changes on its own;
   // so do the Tide's countdown and how far a break has spread.
@@ -587,6 +602,86 @@ function start(data: GalaxyData): void {
     systemRig.reset();
     systemRig.flyTo(new THREE.Vector3(), undefined, ...clearOfSystemPanel());
   }
+
+  // --- Ships that have reached an enemy ---------------------------------------
+
+  /** Whatever is hostile to this player at a system, side by side with their ships: in words, and as ids. Null if nothing is. */
+  function foesAt(system: string): { text: string; ids: string[]; batteries: number } | null {
+    const fleets = new Map<string, Combatant[]>();
+    const ids: string[] = [];
+    const holder = store.holdings.get(system);
+    const batteries = holder !== undefined && !friendly(holder, system) && store.you !== null && store.heldOff(store.you, system) ? store.defences.get(system)! : 0;
+    if (batteries > 0) fleets.set(holder!, Array<Combatant>(batteries).fill('battery'));
+    for (const ship of store.ships.values()) {
+      if (ship.journey || ship.at !== system || friendly(ship.owner, system)) continue;
+      fleets.set(ship.owner, [...(fleets.get(ship.owner) ?? []), ship.fit]);
+      ids.push(ship.id);
+    }
+    const parts = [...fleets].map(([owner, force]) => `${store.players.get(owner)?.name ?? 'another pilot'}'s ${fleetText(force)}`);
+    if (store.peopleAt(system)?.stance === 'enemy') {
+      const guards = store.wardensAt(system);
+      parts.push(`${guards} hostile ${wardenNames(wardenKindOf(data.systems[indexById.get(system)!]!), guards)}`);
+    }
+    return parts.length === 0 ? null : { text: inWords(parts), ids, batteries };
+  }
+
+  /** Ships, of either side, that this player has already seen to at the system they are at. */
+  const seenTo = new Set<string>();
+  let standoff: { system: string; ids: string[] } | null = null;
+  /** Where ships were last left to fight, and the news before that: what comes after is how it went, or why it did not. */
+  let leftAt: { system: string; before: string | null } | null = null;
+
+  /** What leaving ships to fight means. */
+  const autoText = (count: number): string => (count === 1 ? 'it takes on everything there at once, to the end.' : 'they take on everything there at once, and fall back at half strength.');
+
+  /** Offers the choice that ships reaching an enemy bring: fly them, or leave them to it. Until it is made they wait out of reach. */
+  function updateStandoff(): void {
+    standoff = null;
+    const mine = new Map<string, Ship[]>();
+    if (store.link === 'online' && store.natives) {
+      for (const ship of store.myShips) {
+        if (ship.journey) seenTo.delete(`${ship.id}|${ship.at}`);
+        else mine.set(ship.at, [...(mine.get(ship.at) ?? []), ship]);
+      }
+    }
+    for (const [system, ships] of mine) {
+      const foes = foesAt(system);
+      const ids = foes ? [...ships.map((ship) => ship.id), ...foes.ids].map((id) => `${id}|${system}`) : [];
+      if (!foes || ids.every((id) => seenTo.has(id))) continue;
+      standoff = { system, ids };
+      const name = data.systems[indexById.get(system)!]!.name;
+      const holding = store.holdings.get(system) === store.you;
+      el('standoffTitle').textContent = holding ? `Enemies at ${name}` : `Your ships have reached ${name}`;
+      el('standoffText').textContent =
+        `You have ${fleetText(ships.map((ship) => ship.fit))} there. Against you: ${foes.text}. ` +
+        `${holding ? '' : `${ships.length === 1 ? 'It waits' : 'They wait'} at the edge, out of reach. `}Take command to fly them yourself, or let them fight without you: ${autoText(ships.length)}`;
+      break;
+    }
+    const news = standoff && leftAt?.system === standoff.system && store.notice !== leftAt.before ? store.notice : null;
+    el('standoffNews').textContent = news ?? '';
+    el('standoffNews').hidden = news === null;
+    el('standoff').hidden = standoff === null;
+    document.body.classList.toggle('standing-off', standoff !== null);
+  }
+  /** Notes that this player has seen to the ships in the card now shown. */
+  function seeTo(): string | null {
+    const system = standoff?.system ?? null;
+    for (const id of standoff?.ids ?? []) seenTo.add(id);
+    updateStandoff();
+    return system;
+  }
+  el('standoffClose').addEventListener('click', seeTo);
+  el('standoffFly').addEventListener('click', () => {
+    const system = seeTo();
+    if (system) enterSystem(indexById.get(system)!);
+  });
+  // Not seen to: if they come back beaten, the choice is there again.
+  el('standoffAuto').addEventListener('click', () => {
+    if (!standoff) return;
+    leftAt = { system: standoff.system, before: store.notice };
+    game.autofight(standoff.system);
+  });
+  el('sysAutoFight').addEventListener('click', () => closeUp && game.autofight(data.systems[closeUp.index]!.id));
 
   function enterSystem(index: number, instant = false): void {
     const system = data.systems[index]!;
@@ -839,6 +934,7 @@ function start(data: GalaxyData): void {
       el('sysNews').hidden = true;
       el('sysPeople').hidden = true;
       document.body.classList.remove('commanding');
+      el('sysAuto').hidden = true;
       return;
     }
     const system = data.systems[closeUp.index]!;
@@ -857,8 +953,12 @@ function start(data: GalaxyData): void {
     const seen = [...(store.field?.system === system.id ? store.field.units.values() : [])].filter((unit) => unit.id.startsWith('w')).length;
     const unseen = store.field?.system === system.id && WARDENS[kind].hides !== null ? guards - seen : 0;
     const known = `${guards === 1 ? `It is a ${wardenNames(kind, 1)}` : `They are ${wardenNames(kind, guards)}`}: ${WARDENS[kind].text}${mine > 0 && unseen > 0 ? ` ${guards === 1 ? 'It has not been spotted yet.' : seen === 0 ? 'None has been spotted yet.' : `${unseen} not spotted yet.`}` : ''}`;
+    const foe = mine > 0 ? foesAt(system.id) : null;
+    el('sysAuto').hidden = foe === null;
+    el('sysAutoText').textContent = `Would rather not fly? Without you, ${autoText(mine)}`;
     let text: string;
-    if (fighting && siding) text = `${foes} ${foes.includes(' and ') ? 'are' : 'is'} here, and the wardens have taken their side as allies: come inside a red ring and its warden wakes. ${tap} where ${ships} should fly. A ship that is destroyed is gone for good.`;
+    if (foe && foe.batteries > 0) text = `${holder!.name} holds this system with ${foe.batteries} ${foe.batteries === 1 ? 'battery' : 'batteries'}${enemies.length > 0 ? ` and ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly; firing is automatic. A battery fires on whatever comes inside its red ring, so ${foe.batteries === 1 ? 'together you do better than alone' : 'come in from one side and take them one at a time'}. Until ${foe.batteries === 1 ? 'it is' : 'all are'} gone you cannot besiege the system. Lost ships are gone for good.`;
+    else if (fighting && siding) text = `${foes} ${foes.includes(' and ') ? 'are' : 'is'} here, and the wardens have taken their side as allies: come inside a red ring and its warden wakes. ${tap} where ${ships} should fly. A ship that is destroyed is gone for good.`;
     else if (fighting) text = `${foes} ${enemies.length === 1 ? 'has a ship' : `${new Set(enemies.map((ship) => ship.owner)).size === 1 ? 'has' : 'have'} ${enemies.length} ships`} here. ${tap} where ${ships} should fly; both sides fire by themselves at whatever comes in range. Nobody can take this system while enemies share it. A ship that is destroyed is gone for good.`;
     else if (mine > 0 && siding) text = `The wardens here have taken the side of an enemy of yours who is their ally. ${tap} where ${ships} should fly. Come inside a red ring and its warden wakes. Destroying one makes an enemy of its people.`;
     else if (mine > 0 && people?.stance === 'enemy') text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system against you. ${known} ${tap} where ${ships} should fly; firing is automatic. ${unseen > 0 ? 'Come close and they wake' : 'Come inside a red ring and its warden wakes'}. Destroy them all to take the system. Lost ships are gone for good.`;
@@ -869,7 +969,7 @@ function start(data: GalaxyData): void {
     else if (guards > 0) text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system. ${known} Send ships here to deal with its people, or to take it.`;
     else text = 'Nothing guards this system. The first ship to dock here takes it.';
     note.textContent = text;
-    note.classList.toggle('danger', fighting || siding || (mine > 0 && people?.stance === 'enemy'));
+    note.classList.toggle('danger', (foe?.batteries ?? 0) > 0 || fighting || siding || (mine > 0 && people?.stance === 'enemy'));
     updatePeople(system.name, people, mine > 0);
     // On a phone the list of worlds gives way to the field while ships are being flown.
     document.body.classList.toggle('commanding', mine > 0);
@@ -999,7 +1099,7 @@ function start(data: GalaxyData): void {
       const field = store.field?.system === system ? store.field : null;
       const clicked = field && fieldLayer.pick(e.clientX, e.clientY);
       if (clicked && shipsHere().length > 1) return pickShip(clicked, e.shiftKey);
-      const ground = field && [...field.units.values()].some((unit) => unit.owner === store.you) ? systemRig.groundAt(e.clientX, e.clientY) : null;
+      const ground = field && [...field.units.values()].some((unit) => unit.owner === store.you && !isBattery(unit.id)) ? systemRig.groundAt(e.clientX, e.clientY) : null;
       if (ground) {
         const main = closeUp.view.bodyPosition(closeUp.view.mainIndex);
         const [x, y] = [(ground.x - main.x) / FIELD_SCALE, (ground.z - main.z) / FIELD_SCALE];

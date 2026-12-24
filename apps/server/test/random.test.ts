@@ -4,6 +4,7 @@ import {
   CREDIT_CAP,
   populationOf,
   MAX_DEFENCE,
+  BATTERY,
   MAX_FLEET,
   WATCH_CYCLE_MS,
   buildRouteGraph,
@@ -52,7 +53,7 @@ function play(seed: number, steps: number, natives = false, fleets = false) {
   const store = new MemoryStore();
   const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives);
   const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), builds: new Map<string, Build>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null };
-  const counts = { built: 0, unfinished: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, swallowed: 0, tides: 0 };
+  const counts = { built: 0, unfinished: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, swallowed: 0, tides: 0 };
   world.onDelta = (delta) => {
     for (const player of delta.players ?? []) {
       if (seen.players.get(player.id)?.capital && !player.capital) counts.exiles++;
@@ -97,6 +98,8 @@ function play(seed: number, steps: number, natives = false, fleets = false) {
         const { attacker, defender } = battle.forces;
         counts.convoys += Number(attacker.ships.length + defender.ships.length > 2);
         counts.retreats += Number(attacker.fled) + Number(defender.fled);
+        if (defender.ships.includes('battery')) counts.stormed++;
+        if (defender.ships.includes('battery') && attacker.lost.length > 0) counts.shotDown++;
       }
       if (battle.by === 'defences') counts.shotDown++;
       if (battle.by === 'guns') counts.guns++;
@@ -144,7 +147,12 @@ function play(seed: number, steps: number, natives = false, fleets = false) {
         world.build(me, at);
       }
     }
-    else if (roll < 0.72) world.fortify(me, held.length ? rng.pick(held) : anywhere());
+    else if (roll < 0.72) {
+      const at = held.length ? rng.pick(held) : anywhere();
+      world.fortify(me, at);
+      const worn = state.holdings.find((h) => h.owner === me && h.hulls);
+      if (worn && rng.next() < 0.3) counts.repairs += Number(world.repair(me, worn.system).ok);
+    }
     else if (roll < 0.8) world.ally(me, rng.pick(players));
     else if (roll < 0.86) world.unally(me, rng.pick(players), rng.next() < 0.8 && mine.length ? rng.pick([...held, ...mine.map((s) => s.at)]) : anywhere());
     else if (roll < 0.875) world.setWatch(me, clock.now + rng.int(WATCH_CYCLE_MS));
@@ -162,6 +170,8 @@ function play(seed: number, steps: number, natives = false, fleets = false) {
       const met = rng.pick(mine).at;
       if (rng.next() < 0.4) counts.gifts += Number(world.gift(me, met).ok);
       else if (rng.next() < 0.25) world.attack(me, met);
+      // Sometimes ships are left to fight it out by themselves.
+      if (rng.next() < 0.1) counts.left += Number(world.autofight(me, rng.pick(mine).at).ok);
       // Whoever shares a system with someone else flies to the middle of it, where they meet.
       const at = rng.pick(mine).at;
       const others = state.ships.filter((s) => !s.journey && s.at === at).map((s) => s.owner);
@@ -194,6 +204,9 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     return !rift || now >= riftReachesAt(rift, hoursFrom.get(rift.origin)![graph.index.get(at)!]!, 1);
   };
   const holder = new Map(holdings.map((h) => [h.system, h.owner]));
+  /** Ships waiting at a system whose batteries stand against them do nothing there. */
+  const armed = new Set(holdings.filter((h) => natives && h.defence > 0 && !isDark(h, now)).map((h) => h.system));
+  const heldOff = (s: Ship) => armed.has(s.at) && hostile(holder.get(s.at)!, s.owner, s.at);
   /** The free systems whose people are a player's allies. */
   const guarded = new Map(world.snapshot().wardens.map((w) => [w.system, w.left]));
   const befriended = (id: string) => new Set(world.trustIn(id).filter((t) => t.trust >= ALLY_TRUST && !holder.has(t.system) && (guarded.get(t.system) ?? size.get(t.system)!.wardens) > 0).map((t) => t.system));
@@ -221,7 +234,7 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     expect(holder.has(build.at) ? !hostile(holder.get(build.at)!, build.owner, build.at) : befriended(build.owner).has(build.at)).toBe(true);
     if (build.doneAt > now) continue;
     counts.held++;
-    expect(dark(build.at) || ships.some((s) => !s.journey && s.at === build.at && hostile(s.owner, build.owner, build.at))).toBe(true);
+    expect(dark(build.at) || ships.some((s) => !s.journey && s.at === build.at && !heldOff(s) && hostile(s.owner, build.owner, build.at))).toBe(true);
   }
 
   /** The most kinds of ship flown at once. */
@@ -248,7 +261,7 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
       p.capital,
       (system) => (holder.has(system) ? !hostile(holder.get(system)!, p.id, system) : allies.has(system)),
       (system) => {
-        const here = ships.filter((s) => !s.journey && s.at === system);
+        const here = ships.filter((s) => !s.journey && s.at === system && !heldOff(s));
         return here.length > 0 && here.every((s) => hostile(s.owner, p.id, system));
       },
     );
@@ -268,6 +281,7 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
   for (const h of holdings) {
     expect(player.has(h.owner)).toBe(true);
     expect(Number.isInteger(h.defence) && h.defence >= 0 && h.defence <= MAX_DEFENCE).toBe(true);
+    if (h.hulls) expect(h.hulls.length === h.defence && h.hulls.every((hull) => hull > 0 && hull <= BATTERY.hull)).toBe(true);
   }
   // The ships of a convoy are one player's, and always at the same point of the same journey.
   const convoys = new Map<string, Ship>();
@@ -296,6 +310,7 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     const fields = (world as unknown as { fields: Map<string, Field> }).fields;
     const home = (s: Ship) => !s.journey && s.at === ship.at && !fields.get(s.at)?.outside(s.id);
     expect(home(ship)).toBe(true);
+    expect(heldOff(ship)).toBe(false);
     expect(ships.some((s) => home(s) && hostile(s.owner, ship.owner, ship.at))).toBe(false);
     const held = holder.get(ship.at);
     if (held) {
@@ -342,6 +357,9 @@ describe('World: random play', () => {
     expect(counts.gifts).toBeGreaterThan(5);
     expect(counts.befriended).toBeGreaterThan(0);
     expect(counts.shared).toBeGreaterThan(20);
+    expect(counts.left).toBeGreaterThan(5);
+    expect(counts.stormed).toBeGreaterThan(0);
+    expect(counts.repairs).toBeGreaterThan(0);
     expect(counts.guns).toBeGreaterThan(5);
     expect(counts.convoys).toBeGreaterThan(2);
     expect(counts.wardens).toBeGreaterThan(5);

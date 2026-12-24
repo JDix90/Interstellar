@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { type Build, WATCH_WINDOW_MS, journeyProgress, paced, relicKind, type GalaxyData, type Journey, type Ship } from '@galaxy/shared';
+import { BATTERY, type Build, WATCH_WINDOW_MS, journeyProgress, paced, relicKind, type GalaxyData, type Journey, type Ship } from '@galaxy/shared';
 import type { RouteHop } from './overlays.ts';
 import { formatCountdown } from './format.ts';
 import { RELIC_COLOR, drawRelic, drawShip, STANCE_COLOR } from './glyphs.ts';
@@ -127,13 +127,16 @@ export class ShipLayer {
       }
       // One pip under the ring for each defence level.
       const levels = store.defences.get(system) ?? 0;
+      const hulls = store.batteryHulls.get(system);
       ctx.fillStyle = color!;
       for (let i = 0; i < levels; i++) {
         const angle = Math.PI / 2 + (i - (levels - 1) / 2) * 0.5;
         ctx.beginPath();
         const reach = owner!.capital === system ? 15.5 : 12.5;
         ctx.arc(p.x + Math.cos(angle) * reach, p.y + Math.sin(angle) * reach, 2.1, 0, Math.PI * 2);
-        ctx.fill();
+        // A damaged one is hollow.
+        if ((hulls?.[i] ?? BATTERY.hull) >= BATTERY.hull) ctx.fill();
+        else ctx.stroke();
       }
     }
     ctx.globalAlpha = 1;

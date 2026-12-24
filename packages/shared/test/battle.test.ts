@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FITS, FIT_IDS, battleReasons, battleWinner, createRng, fleetText, journeyProgress, settleBattle, slipsPast, turnBack, type Fighter, type Fit } from '../src/index.ts';
+import { BATTERY, FITS, FIT_IDS, WARDENS, battleReasons, battleWinner, createRng, fleetText, journeyProgress, settleBattle, slipsPast, turnBack, type Fighter, type Fit } from '../src/index.ts';
 
 const side = (name: string, ...fits: Fit[]): Fighter[] => fits.map((fit, i) => ({ id: `${name}${i}`, fit, hull: FITS[fit].hull }));
 const of = (n: number, fit: Fit): Fit[] => Array<Fit>(n).fill(fit);
@@ -48,11 +48,11 @@ describe('settling a battle', () => {
     for (let i = 0; i < 1500; i++) {
       const [x, y] = [some('a'), some('b')];
       for (const toTheEnd of [false, true]) {
-        const { a, b, left } = settleBattle(x, y, toTheEnd);
-        const swapped = settleBattle(y, x, toTheEnd);
+        const { a, b, left } = settleBattle(x, y, toTheEnd ? 'both' : null);
+        const swapped = settleBattle(y, x, toTheEnd ? 'both' : null);
         expect([swapped.b, swapped.a]).toEqual([a, b]);
         expect(left.size).toBe(x.length + y.length - a.lost.length - b.lost.length);
-        for (const ship of [...x, ...y]) expect(left.get(ship.id) ?? 1).toBeLessThanOrEqual(FITS[ship.fit].hull);
+        for (const ship of [...x, ...y]) expect(left.get(ship.id) ?? 1).toBeLessThanOrEqual(FITS[ship.fit as Fit].hull);
         const beaten = [a, b].filter((force) => force.fled || force.lost.length === force.ships.length);
         expect(beaten.length).toBeGreaterThan(0);
         if (toTheEnd) expect([a, b].some((force) => force.lost.length === force.ships.length)).toBe(true);
@@ -65,6 +65,34 @@ describe('settling a battle', () => {
     expect(slipsPast(['runner', 'runner'], ['cutter', 'lance'])).toBe(true);
     expect(slipsPast(['runner'], ['cutter', 'runner'])).toBe(false);
     expect(slipsPast(['runner', 'cutter'], ['bulwark'])).toBe(false);
+  });
+
+  const batteries = (n: number) => Array.from({ length: n }, (_, i): Fighter => ({ id: `b${i}`, fit: 'battery', hull: BATTERY.hull }));
+
+  it('has a battery beat any one ship, lose to a pair, and cost them for it', () => {
+    for (const fit of FIT_IDS) {
+      const alone = settleBattle(side('a', fit), batteries(1), 'b');
+      expect([fit, alone.a.lost, alone.b.lost]).toEqual([fit, [fit], []]);
+      expect(alone.b.hullLeft).toBeLessThan(BATTERY.hull);
+    }
+    for (const fit of ['cutter', 'lance', 'bulwark'] as const) {
+      const pair = settleBattle(side('a', fit, fit), batteries(1), 'b');
+      expect([fit, pair.b.lost, pair.a.hullLeft < pair.a.hull]).toEqual([fit, ['battery'], true]);
+    }
+  });
+
+  it('turns a weak force back from full defences, and lets a strong one through', () => {
+    const weak = settleBattle(side('a', ...of(4, 'cutter')), batteries(3), 'b');
+    expect([weak.a.fled, weak.b.fled, battleWinner(weak.a, weak.b)]).toEqual([true, false, 'b']);
+    const strong = settleBattle(side('a', 'bulwark', 'bulwark', ...of(4, 'lance')), batteries(3), 'b');
+    expect([strong.a.fled, strong.b.lost, battleWinner(strong.a, strong.b)]).toEqual([false, of(3, 'battery' as Fit), 'a']);
+  });
+
+  it('has defenders fight to the end, wardens too', () => {
+    const wardens = Array.from({ length: 4 }, (_, i): Fighter => ({ id: `w${i}`, fit: 'longeye', hull: WARDENS.longeye.hull }));
+    const { a, b } = settleBattle(side('a', ...of(8, 'cutter')), wardens, 'b');
+    expect([a.fled, b.fled, b.lost.length]).toEqual([false, false, 4]);
+    expect(fleetText([...b.lost, 'battery', 'cutter', 'battery'])).toBe('1 Cutter, 2 Batteries and 4 Longeyes');
   });
 
   it('puts fleets in words', () => {

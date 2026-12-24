@@ -32,6 +32,8 @@ export class GameStore {
   readonly holdings = new Map<string, string>();
   /** Defence levels of held systems; systems with none are not listed. */
   readonly defences = new Map<string, number>();
+  /** The hull left to each battery of a system, where any is damaged. */
+  readonly batteryHulls = new Map<string, number[]>();
   /** Systems cut off from their holder's capital, and the server time their reserves run out. */
   readonly darkAt = new Map<string, number>();
   /** Alliances that are breaking: the break is still spreading across the map. */
@@ -212,6 +214,7 @@ export class GameStore {
         this.builds.clear();
         this.holdings.clear();
         this.defences.clear();
+        this.batteryHulls.clear();
         this.rifts.clear();
         this.relics.clear();
         this.wardens.clear();
@@ -264,6 +267,7 @@ export class GameStore {
         for (const system of message.freed ?? []) {
           this.holdings.delete(system);
           this.defences.delete(system);
+          this.batteryHulls.delete(system);
           this.darkAt.delete(system);
         }
         for (const holding of message.holdings ?? []) {
@@ -313,12 +317,21 @@ export class GameStore {
     this.changed();
   }
 
-  private hold({ system, owner, defence, darkAt }: Holding): void {
+  private hold({ system, owner, defence, hulls, darkAt }: Holding): void {
     this.holdings.set(system, owner);
     if (darkAt === null) this.darkAt.delete(system);
     else this.darkAt.set(system, darkAt);
+    if (hulls) this.batteryHulls.set(system, hulls);
+    else this.batteryHulls.delete(system);
     if (defence > 0) this.defences.set(system, defence);
     else this.defences.delete(system);
+  }
+
+  /** Whether a pilot's ships at a system are held off by its batteries: there, but doing it no harm until the batteries are gone. */
+  heldOff(owner: string, system: string): boolean {
+    const holder = this.holdings.get(system);
+    if (!this.natives || holder === undefined || holder === owner || !this.defences.has(system) || this.supplyOf(system) === 'dark') return false;
+    return !this.players.get(holder)?.allies.includes(owner);
   }
 
   /** The break under way between this player and another, if there is one. */
@@ -371,6 +384,10 @@ export class GameStore {
       this.notice = `${this.nameOf(after.owner)}'s ship has reached ${this.systemName(after.at)}, where yours are. Open the system to fight it.`;
       return;
     }
+    if (arrived && enemy && this.holdings.get(after.at) === this.you && this.heldOff(after.owner, after.at)) {
+      this.notice = `${this.nameOf(after.owner)}'s ship has reached ${this.systemName(after.at)}. Its batteries hold it off for now.`;
+      return;
+    }
     if (!after.claim || before?.claim || after.owner === this.you || this.holdings.get(after.at) !== this.you) return;
     this.notice = `${this.nameOf(after.owner)} is besieging ${this.systemName(after.at)}. It falls in ${formatCountdown(after.claim.doneAt - this.now())} unless the siege is broken.`;
   }
@@ -408,9 +425,12 @@ export class GameStore {
     const where = this.systemName(battle.at);
     const mine = battle.attacker === this.you;
     if (!mine && battle.defender !== this.you) return;
-    const them = this.nameOf(mine ? battle.defender : battle.attacker);
+    const them = mine && battle.by === 'wardens' ? 'the wardens' : this.nameOf(mine ? battle.defender : battle.attacker);
     if (battle.forces) {
-      this.reports.push(this.account(battle, them, mine));
+      const account = this.account(battle, them, mine);
+      this.reports.push(account);
+      // Said in the system view too, where the pilot card is out of sight.
+      if (!battle.between && !battle.passing) this.notice = `${account.title} at ${where}. ${account.why}`;
       this.reports.splice(0, Math.max(0, this.reports.length - REPORTS_KEPT));
       return;
     }
@@ -432,7 +452,7 @@ export class GameStore {
     const winner = battleWinner(mine, theirs);
     const title =
       winner === 'a' ? (theirs.fled ? `You drove ${them} off` : `You beat ${them}`)
-      : winner === 'b' ? (mine.fled ? `${them} drove you off` : `${them} beat you`)
+      : winner === 'b' ? `${them[0]!.toUpperCase()}${them.slice(1)} ${mine.fled ? 'drove you off' : 'beat you'}`
       : mine.fled ? `You and ${them} both broke off`
       : `You and ${them} destroyed each other`;
     const at = this.systemName(battle.at);
@@ -440,14 +460,15 @@ export class GameStore {
       ? `In flight between ${this.systemName(battle.between[0])} and ${this.systemName(battle.between[1])}.`
       : battle.passing
         ? attacked ? `Your ships ran into their blockade at ${at}.` : `They ran into your blockade at ${at}.`
-        : `At ${at}.`;
+        : `At ${at}, with nobody flying.`;
     const reasons = winner === null ? [] : winner === 'a' ? battleReasons(mine, theirs) : battleReasons(theirs, mine);
     const why = winner === null ? 'The two sides were an even match.' : reasons.length === 0 ? 'There was little between the two sides.' : `${winner === 'a' ? 'You' : 'They'} had ${inWords(reasons)}.`;
     const left = mine.ships.length - mine.lost.length;
     const next =
       left === 0 ? 'Ships lost are gone for good.'
-      : !mine.fled ? (mine.hullLeft < mine.hull ? 'Damage mends once your ships dock.' : '')
-      : battle.between || attacked ? 'What is left is heading back to its last stop.'
+      : !mine.fled ? (mine.hullLeft < mine.hull ? (battle.between || battle.passing ? 'Damage mends once your ships dock.' : 'Damage to your ships mends while they are docked.') : '')
+      : battle.between || battle.passing && attacked ? 'What is left is heading back to its last stop.'
+      : !battle.passing ? 'What is left has fallen back to the edge of the system, out of reach.'
       : 'What is left stays there, but let them pass.';
     return { title, where, sides: [{ name: 'You', force: mine }, { name: them, force: theirs }], why: [why, next].filter(Boolean).join(' ') };
   }

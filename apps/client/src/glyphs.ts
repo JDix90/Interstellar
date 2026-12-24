@@ -101,6 +101,32 @@ export function drawWarden(ctx: CanvasRenderingContext2D, kind: WardenKind, x: n
   ctx.restore();
 }
 
+/** A battery: a square mount that never moves, with twin barrels turned on what it is firing at. */
+export function drawBattery(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, size: number, color: string, firing: boolean): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.strokeStyle = color;
+  ctx.fillStyle = 'rgba(4, 6, 12, 0.85)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.rect(-size * 0.8, -size * 0.8, size * 1.6, size * 1.6);
+  ctx.fill();
+  ctx.stroke();
+  ctx.rotate(angle);
+  ctx.lineWidth = firing ? 2.4 : 1.8;
+  ctx.beginPath();
+  for (const side of [-0.28, 0.28]) {
+    ctx.moveTo(0, side * size);
+    ctx.lineTo(size * 1.5, side * size);
+  }
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(0, 0, size * 0.42, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
 /**
  * A relic: the only ornate marks on the map, each its own shape, in gold on a
  * dark disc with a fine ring. `size` is the disc's radius.

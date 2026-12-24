@@ -188,6 +188,8 @@ export interface Panel {
   setRefit(state: { label: string; enabled: boolean } | null): void;
   /** Sets the "add defences" button, or hides it with null where this player cannot fortify. */
   setFortify(state: { label: string; enabled: boolean } | null): void;
+  /** The button that mends damaged defences. */
+  setRepair(state: { label: string; enabled: boolean } | null): void;
   /** The button that makes this system the player's capital. */
   setCapital(state: { label: string; enabled: boolean } | null): void;
   /** Says who holds the system, or hides the line with null when not in a game. */
@@ -212,6 +214,7 @@ export function setupPanel(
     onRefit(): void;
     onSource(): void;
     onFortify(system: StarSystem): void;
+    onRepair(system: StarSystem): void;
     onCapital(system: StarSystem): void;
     onRelicMove(system: StarSystem): void;
     linkFor(system: StarSystem): string;
@@ -245,6 +248,8 @@ export function setupPanel(
   fits.querySelector('div')!.append(...fitButtons);
   const fortify = el<HTMLButtonElement>('pFortify');
   fortify.addEventListener('click', () => current && handlers.onFortify(current));
+  const repair = el<HTMLButtonElement>('pRepair');
+  repair.addEventListener('click', () => current && handlers.onRepair(current));
   const capital = el<HTMLButtonElement>('pCapital');
   capital.addEventListener('click', () => current && handlers.onCapital(current));
   const relicMove = el<HTMLButtonElement>('pRelicMove');
@@ -335,6 +340,7 @@ export function setupPanel(
       setButton(fitSource, state.source === null ? null : { label: state.source, enabled: true });
     },
     setFortify: (state) => setButton(fortify, state),
+    setRepair: (state) => setButton(repair, state),
     setCapital: (state) => setButton(capital, state),
     setRelicMove: (state) => setButton(relicMove, state),
     setRelic(state) {
