@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { RELICS, isFit, type ChronicleEntry, type ChronicleKind, type Claim, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust } from '@galaxy/shared';
+import { RELICS, isFit, type Build, type ChronicleEntry, type ChronicleKind, type Claim, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust } from '@galaxy/shared';
 
 /** A saved player. The token itself is never stored, only its hash. */
 export interface Account {
@@ -64,6 +64,7 @@ export interface Saved {
   tide: SavedTide | null;
   accounts: Account[];
   ships: Ship[];
+  builds: Build[];
   holdings: Holding[];
   rifts: SavedRift[];
   relics: Relic[];
@@ -83,6 +84,8 @@ export interface Store {
   saveAccount(account: Account): void;
   saveShip(ship: Ship): void;
   deleteShip(id: string): void;
+  saveBuild(build: Build): void;
+  deleteBuild(id: string): void;
   saveHolding(holding: Holding): void;
   deleteHolding(system: string): void;
   saveTide(tide: SavedTide): void;
@@ -104,6 +107,7 @@ export const CHRONICLE_KEPT = 200;
 export class MemoryStore implements Store {
   readonly accounts = new Map<string, Account>();
   readonly ships = new Map<string, Ship>();
+  readonly builds = new Map<string, Build>();
   readonly holdings = new Map<string, Holding>();
   readonly rifts = new Map<string, SavedRift>();
   readonly relics = new Map<string, Relic>();
@@ -118,6 +122,7 @@ export class MemoryStore implements Store {
     return {
       accounts: [...this.accounts.values()].map((account) => structuredClone(account)),
       ships: [...this.ships.values()].map((ship) => structuredClone(ship)),
+      builds: [...this.builds.values()].map((build) => ({ ...build })),
       holdings: [...this.holdings.values()].map((holding) => ({ ...holding })),
       rifts: [...this.rifts.values()].map((rift) => ({ ...rift })),
       relics: [...this.relics.values()].map((relic) => ({ ...relic })),
@@ -140,6 +145,14 @@ export class MemoryStore implements Store {
 
   deleteShip(id: string): void {
     this.ships.delete(id);
+  }
+
+  saveBuild(build: Build): void {
+    this.builds.set(build.id, { ...build });
+  }
+
+  deleteBuild(id: string): void {
+    this.builds.delete(id);
   }
 
   saveHolding(holding: Holding): void {
@@ -296,6 +309,7 @@ export class SqliteStore implements Store {
       );
     `);
     this.db.exec('CREATE TABLE IF NOT EXISTS relics (id TEXT PRIMARY KEY, at_system TEXT NOT NULL, carrier TEXT);');
+    this.db.exec('CREATE TABLE IF NOT EXISTS builds (id TEXT PRIMARY KEY, owner TEXT NOT NULL, at_system TEXT NOT NULL, fit TEXT NOT NULL, started_at INTEGER NOT NULL, done_at INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS wardens (system TEXT PRIMARY KEY, remaining INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS outskirts (system TEXT PRIMARY KEY, gone TEXT NOT NULL, downed TEXT NOT NULL, downed_at INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS charts (player TEXT NOT NULL, system TEXT NOT NULL, found TEXT NOT NULL, PRIMARY KEY (player, system));');
@@ -340,6 +354,17 @@ export class SqliteStore implements Store {
         claim: parseClaim(row.claim),
         order: parseOrder(row.standing),
         fit: isFit(row.fit) ? row.fit : 'cutter',
+      }));
+    const builds = this.db
+      .prepare('SELECT id, owner, at_system, fit, started_at, done_at FROM builds')
+      .all()
+      .map((row) => ({
+        id: String(row.id),
+        owner: String(row.owner),
+        at: String(row.at_system),
+        fit: isFit(row.fit) ? row.fit : ('cutter' as const),
+        startedAt: Number(row.started_at),
+        doneAt: Number(row.done_at),
       }));
     const holdings = this.db
       .prepare('SELECT system, owner, defence, dark_at FROM holdings')
@@ -395,7 +420,7 @@ export class SqliteStore implements Store {
       .prepare('SELECT player, system, trust FROM trust')
       .all()
       .map((row) => ({ player: String(row.player), system: String(row.system), trust: Number(row.trust) }));
-    return { accounts, ships, holdings, rifts, tide, relics, chronicle, wardens, outskirts, charts, trust };
+    return { accounts, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, outskirts, charts, trust };
   }
 
   saveAccount(account: Account): void {
@@ -426,6 +451,16 @@ export class SqliteStore implements Store {
 
   deleteShip(id: string): void {
     this.db.prepare('DELETE FROM ships WHERE id = ?').run(id);
+  }
+
+  saveBuild({ id, owner, at, fit, startedAt, doneAt }: Build): void {
+    this.db
+      .prepare('INSERT OR REPLACE INTO builds (id, owner, at_system, fit, started_at, done_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, owner, at, fit, Math.round(startedAt), Math.round(doneAt));
+  }
+
+  deleteBuild(id: string): void {
+    this.db.prepare('DELETE FROM builds WHERE id = ?').run(id);
   }
 
   saveHolding(holding: Holding): void {

@@ -6,7 +6,7 @@
 // send a ship to sit on the enemy system that the most others are supplied
 // through, to show what cutting a supply line is worth. Every bot keeps one
 // ship in `reserve` (default 3) at home with orders to relieve sieges; 0 keeps none.
-import {
+import { populationOf,
   MAX_DEFENCE,
   MAX_FLEET,
   RELOCATE_COST,
@@ -79,6 +79,11 @@ function act(me: string): void {
   const mine = state.holdings.filter((h) => h.owner === me);
   const lit = mine.filter((h) => !isDark(h, clock.now));
   const credits = creditsAt(self, clock.now);
+  // Ships being built count as part of the fleet.
+  const building = new Set(state.builds.filter((b) => b.owner === me).map((b) => b.at));
+  const size = fleet.length + building.size;
+  // The quickest yard that is not already busy.
+  const yard = lit.filter((h) => !building.has(h.system)).sort((a, b) => populationOf(place.get(a.system)!).buildMs - populationOf(place.get(b.system)!).buildMs)[0];
   const tier = (system: string) => place.get(system)!.tier;
 
   // An exile plants a new capital at once, at the best system left.
@@ -90,8 +95,8 @@ function act(me: string): void {
     const own = new Set(mine.map((h) => h.system));
     const around = (system: string) => neighbours(system).filter((n) => own.has(n)).length;
     if (world.setCapital(me, adrift.sort((a, b) => around(b.system) - around(a.system))[0]!.system).ok) totals.moved++;
-  } else if (lit.length && fleet.length < MAX_FLEET && credits >= shipCost(fleet.length)) {
-    if (world.build(me, rng.pick(lit).system).ok) totals.built++;
+  } else if (yard && size < MAX_FLEET && credits >= shipCost(size)) {
+    if (world.build(me, yard.system).ok) totals.built++;
   } else if (credits >= 300) {
     // With money to spare, protect the most valuable system that is not at full strength.
     const owned = mine.reduce((sum, h) => sum + h.defence, 0);

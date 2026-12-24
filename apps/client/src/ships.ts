@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WATCH_WINDOW_MS, journeyProgress, paced, relicKind, type GalaxyData, type Journey, type Ship } from '@galaxy/shared';
+import { type Build, WATCH_WINDOW_MS, journeyProgress, paced, relicKind, type GalaxyData, type Journey, type Ship } from '@galaxy/shared';
 import type { RouteHop } from './overlays.ts';
 import { formatCountdown } from './format.ts';
 import { RELIC_COLOR, drawRelic, drawShip, STANCE_COLOR } from './glyphs.ts';
@@ -188,6 +188,17 @@ export class ShipLayer {
       if (ship.journey) this.drawCourse(camera, ship.journey, now, myColor, ship.id === selected ? 0.9 : 0.35, width, height);
     }
 
+    // Ships being built, below the system they are being built at.
+    const yards = new Map<string, number>();
+    for (const build of store.builds.values()) {
+      const index = this.indexById.get(build.at);
+      const p = index === undefined ? null : this.project(this.positions[index]!, camera, width, height);
+      if (!p) continue;
+      const slot = yards.get(build.at) ?? 0;
+      yards.set(build.at, slot + 1);
+      this.drawBuild(build, p.x - 17 - slot * 20, p.y + 14, 6, store, now);
+    }
+
     /** Ships already drawn at each system, so docked ships fan out instead of stacking. */
     const docked = new Map<string, number>();
     /** Owners already named at each system, so a fleet docked together is named once. */
@@ -344,6 +355,8 @@ export class ShipLayer {
       ctx.fillText(name, sx, sy + 17);
     });
 
+    [...store.builds.values()].filter((build) => build.at === system).forEach((build, i) => this.drawBuild(build, x - reach - 26 - i * 34, y + reach * 0.7, 10, store, now));
+
     const relic = store.relicAt(system);
     if (relic) {
       drawRelic(ctx, relic.id, x, y - reach - 26, 12);
@@ -356,6 +369,26 @@ export class ShipLayer {
       ctx.fillText(name, x, y - reach - 48);
     }
     ctx.textAlign = 'left';
+  }
+
+  /** A ship being built: a faint ship inside a ring that fills in clockwise until it is done. */
+  private drawBuild(build: Build, x: number, y: number, size: number, store: GameStore, now: number): void {
+    const owner = store.players.get(build.owner);
+    if (!owner) return;
+    const { ctx } = this;
+    const done = THREE.MathUtils.clamp((now - build.startedAt) / (build.doneAt - build.startedAt), 0, 1);
+    ctx.globalAlpha = 0.45;
+    drawShip(ctx, x, y, -Math.PI / 2, size, owner.color, false, build.fit);
+    ctx.lineWidth = 1.75;
+    ctx.strokeStyle = owner.color;
+    ctx.globalAlpha = 0.25;
+    ctx.beginPath();
+    ctx.arc(x, y, size + 3.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    ctx.arc(x, y, size + 3.5, -Math.PI / 2, -Math.PI / 2 + done * Math.PI * 2);
+    ctx.stroke();
   }
 
   /**

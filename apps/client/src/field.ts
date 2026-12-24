@@ -4,14 +4,15 @@ import {
   HAVEN_RADIUS,
   FITS,
   SITE_INFO,
-  WARDEN_AGGRO,
+  WARDENS,
   wardenPosts,
   type FieldUnit,
   type Fit,
   type Point,
   type Site,
+  type WardenKind,
 } from '@galaxy/shared';
-import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR, drawRaider, drawShip, drawSite } from './glyphs.ts';
+import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR, drawRaider, drawShip, drawSite, drawWarden } from './glyphs.ts';
 import type { GameStore } from './store.ts';
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
@@ -69,7 +70,7 @@ export class FieldLayer {
     ctx.stroke();
   }
 
-  draw(store: GameStore, seed: number, system: string, tier: number, project: Project, time: number, dpr: number): void {
+  draw(store: GameStore, seed: number, system: string, kind: WardenKind, project: Project, time: number, dpr: number): void {
     const field = store.field;
     this.placed = [];
     if (store.link !== 'online' || !field || field.system !== system) return;
@@ -114,14 +115,14 @@ export class FieldLayer {
     if (field.echo && placed.has(field.echo.ship)) this.drawEcho(field.echo, placed.get(field.echo.ship)!.unit, project, time);
 
     // Wardens wear what they are to this player: enemies if roused, whatever their people think.
-    const stance = field.roused ? 'enemy' : store.peopleAt(system, tier)?.stance ?? 'enemy';
+    const stance = field.roused ? 'enemy' : store.peopleAt(system)?.stance ?? 'enemy';
     const wardenColor = STANCE_COLOR[stance];
-    // The ground each remaining warden guards against this player: come inside and it wakes.
+    // The ground each warden in sight guards against this player: come inside and it wakes. Those that hide are not sent until spotted.
     if (wardens.length > 0 && stance === 'enemy') {
       ctx.strokeStyle = 'rgba(255, 93, 93, 0.5)';
       ctx.setLineDash([5, 5]);
-      wardenPosts(seed, system, tier).forEach((post, i) => {
-        if (wardens.some((warden) => warden.id === `w${i}`)) this.ring(project, post.x, post.y, WARDEN_AGGRO);
+      wardenPosts(seed, system, store.populationAt(system).wardens).forEach((post, i) => {
+        if (wardens.some((warden) => warden.id === `w${i}`)) this.ring(project, post.x, post.y, WARDENS[kind].aggro);
       });
     }
     ctx.setLineDash([]);
@@ -208,7 +209,7 @@ export class FieldLayer {
       const warden = unit.id.startsWith('w');
       const raider = unit.id.startsWith('r');
       const color = warden ? wardenColor : raider ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
-      if (warden) this.drawWarden(at.x, at.y, color, unit.aim !== null, time);
+      if (warden) drawWarden(ctx, kind, at.x, at.y, heading, 9, color, unit.aim !== null, this.animate ? time * 0.5 : 0);
       else {
         if (unit.burn) this.drawBurn(at.x, at.y, heading, time);
         if (raider) drawRaider(ctx, at.x, at.y, heading, 9);
@@ -303,30 +304,6 @@ export class FieldLayer {
     ctx.moveTo(-8, -2.5);
     ctx.lineTo(-8 - length, 0);
     ctx.lineTo(-8, 2.5);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  /** A warden: a barred diamond, turning slowly, brighter while it fires. */
-  private drawWarden(x: number, y: number, color: string, firing: boolean, time: number): void {
-    const { ctx } = this;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(this.animate ? time * 0.5 : 0);
-    ctx.strokeStyle = color;
-    ctx.fillStyle = firing ? 'rgba(255, 93, 93, 0.35)' : 'rgba(4, 6, 12, 0.8)';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(0, -9);
-    ctx.lineTo(9, 0);
-    ctx.lineTo(0, 9);
-    ctx.lineTo(-9, 0);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(-4.5, 0);
-    ctx.lineTo(4.5, 0);
     ctx.stroke();
     ctx.restore();
   }

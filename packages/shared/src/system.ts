@@ -68,7 +68,7 @@ const STAR_KINDS = [
 ];
 
 /** The main world's look follows the terrain already listed in its facts. */
-const TERRAIN_KIND: Record<string, BodyKind> = {
+export const TERRAIN_KIND: Record<string, BodyKind> = {
   'Open plains': 'temperate',
   'Mountain chains': 'temperate',
   'Shallow seas': 'ocean',

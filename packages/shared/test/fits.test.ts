@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FITS, FIELD_STEP_MS, FIT_IDS, Field, REFIT_COST, REPAIR_RATE, TENDER_RATE, WARDEN_AGGRO, isFit, refitPrice, type Fit, type Outskirts } from '../src/index.ts';
+import { FITS, FIELD_STEP_MS, FIT_IDS, Field, REFIT_COST, REPAIR_RATE, TENDER_RATE, WARDENS, isFit, refitPrice, type Fit, type Outskirts } from '../src/index.ts';
 
 const hostile = (a: string, b: string) => a !== b;
 const unit = (field: Field, id: string) => field.frame().find((u) => u.id === id)!;
@@ -135,7 +135,7 @@ describe('fits', () => {
       run(field, 0, 60_000);
       return field.shipCount > 0 && field.wardens.length === 0;
     };
-    expect(WARDEN_AGGRO).toBeGreaterThan(FITS.lance.range);
+    expect(WARDENS.sentry.aggro).toBeGreaterThan(FITS.lance.range);
     for (const fit of FIT_IDS) {
       expect(fight(fit, [{ x: 10, y: 0 }]), fit).toBe(fit !== 'tender');
       expect(fight(fit, [{ x: 10, y: 0 }, { x: 12, y: 3 }]), fit).toBe(false);

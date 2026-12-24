@@ -8,6 +8,9 @@ import {
   FIT_SOURCE,
   ECONOMY_GIFT,
   economyOf,
+  WARDENS,
+  wardenKindOf,
+  wardenNames,
   goodsText,
   LY_PER_SQUARE,
   NAME_MAX_LENGTH,
@@ -170,6 +173,8 @@ export interface Panel {
   hide(): void;
   /** Sets the "send ship" button, or hides it with null when there is no ship to send. */
   setSend(state: { label: string; enabled: boolean } | null): void;
+  /** Says what the system's population means in the game, under that fact. */
+  setPopulation(text: string): void;
   /** Sets the "build a ship" button, or hides it with null where this player cannot build. */
   setBuild(state: { label: string; enabled: boolean } | null): void;
   /**
@@ -253,9 +258,12 @@ export function setupPanel(
   };
   copy.addEventListener('click', () => current && copyLink(copy, handlers.linkFor(current)));
 
+  let populationNote: HTMLElement | null = null;
+
   return {
     show(system) {
       current = system;
+      populationNote = null;
       const region = regions.get(system.region);
       el('pSwatch').style.background = region?.color ?? '#888';
       el('pRegion').textContent = region?.name ?? system.region;
@@ -280,10 +288,19 @@ export function setupPanel(
         const dd = document.createElement('dd');
         dd.textContent = value;
         const economy = label === 'Economy' ? economyOf(system) : null;
-        if (economy) {
-          const gift = document.createElement('small');
-          gift.textContent = `On your supply line: ${ECONOMY_GIFT[economy].replace(/^[A-Z]/, (first) => first.toLowerCase())}`;
-          dd.append(gift);
+        const kind = wardenKindOf(system);
+        // What the fact means in the game.
+        const meaning = economy
+          ? `On your supply line: ${ECONOMY_GIFT[economy].replace(/^[A-Z]/, (first) => first.toLowerCase())}`
+          : label === 'Terrain'
+            ? `Wardens here are ${wardenNames(kind, 2)}: ${WARDENS[kind].text}`
+            : null;
+        if (meaning || label === 'Population') {
+          const small = document.createElement('small');
+          small.textContent = meaning ?? '';
+          dd.append(small);
+          // Its wording depends on the server's pace, so it is filled in from outside.
+          if (label === 'Population') populationNote = small;
         }
         facts.append(dt, dd);
       }
@@ -295,6 +312,9 @@ export function setupPanel(
     },
     setSend: (state) => setButton(send, state),
     setBuild: (state) => setButton(build, state),
+    setPopulation(text) {
+      if (populationNote && populationNote.textContent !== text) populationNote.textContent = text;
+    },
     setRefit: (state) => setButton(refit, state),
     setFits(state) {
       fits.hidden = state === null;
@@ -763,10 +783,10 @@ export function setupFleet(
     el('fleetWatch').textContent = open > 0 ? `On watch · ${formatCountdown(open)} left` : `Next watch in ${formatCountdown(next - now)}`;
 
     const ships = store.myShips;
-    el('fleetShipsTitle').textContent = `Ships · ${ships.length} of ${store.fleetCapOf(me.id)}`;
+    el('fleetShipsTitle').textContent = `Ships · ${ships.length} of ${store.fleetCapOf(me.id)}${store.myBuilds.length > 0 ? ` · ${store.myBuilds.length} being built` : ''}`;
     const selected = handlers.selectedShip();
-    shipList(
-      ships.map((ship, i) => {
+    shipList([
+      ...ships.map((ship, i) => {
         let detail = `Docked at ${nameOf(ship.at)}`;
         if (ship.journey) {
           const last = ship.journey.stops[ship.journey.stops.length - 1]!;
@@ -781,7 +801,12 @@ export function setupFleet(
         if (cargo) detail += ` · carrying ${relicKind(cargo.id).name.replace(/^The/, 'the')}`;
         return { id: ship.id, color: me.color, title: `Ship ${i + 1} · ${FITS[ship.fit].name}`, detail, pressed: ship.id === selected };
       }),
-    );
+      ...store.myBuilds.map((build) => {
+        const { left, held } = store.buildState(build);
+        const wait = held === 'dark' ? 'finished, held until it is supplied' : held === 'enemy' ? 'finished, held while enemies are there' : `ready in ${formatCountdown(left)}`;
+        return { id: build.id, color: me.color, title: `${FITS[build.fit].name} being built`, detail: `At ${nameOf(build.at)} · ${wait}`, pressed: false };
+      }),
+    ]);
     const chosen = ships.findIndex((ship) => ship.id === selected);
     orders.hidden = chosen < 0;
     if (chosen >= 0) {

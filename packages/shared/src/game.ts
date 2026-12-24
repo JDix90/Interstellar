@@ -8,8 +8,8 @@ import { findRoute, hopHours, type RouteGraph } from './route.ts';
 // credits come with a rate, so both sides work out the present from the clock.
 //
 // The loop: a ship that docks at a system its owner does not hold starts
-// claiming it. Held systems earn credits. Credits buy more ships and
-// defences. A ship that reaches a system where an enemy ship is docked fights
+// claiming it. Held systems earn credits. Credits buy more ships, which take
+// time to build, and defences. A ship that reaches a system where an enemy ship is docked fights
 // it, and both are lost; that holds for systems it only passes through, so a
 // docked ship blockades the lanes through its system. Defences destroy enemy
 // ships that try to dock. Allies do none of this to each other.
@@ -65,8 +65,6 @@ export function siegeEndsAt(watch: number, start: number, pace: number): number 
 export function nextWatch(watch: number, now: number, pace: number): number {
   return siegeEndsAt(watch, now, pace) - paced(WATCH_WINDOW_MS, pace);
 }
-/** Credits a held system earns each second, by its tier (index 1 to 4). */
-export const INCOME_BY_TIER = [0, 4, 2, 1, 0.5];
 /** Credits stop piling up here, so long absences do not buy an armada. */
 export const CREDIT_CAP = 1000;
 export const MAX_FLEET = 10;
@@ -164,6 +162,22 @@ export interface Ship {
   order: Order;
   /** What it is equipped for: see fits.ts. */
   fit: Fit;
+}
+
+/**
+ * A ship under construction. It is paid for, and counts towards its owner's
+ * fleet, but does nothing until it is done. Each player can have one at a
+ * time at each system. It waits, finished, while enemy ships are docked there
+ * or the system is dark, and is lost if its owner can no longer build there.
+ */
+export interface Build {
+  /** The id the ship will have. */
+  id: string;
+  owner: string;
+  at: string;
+  fit: Fit;
+  startedAt: number;
+  doneAt: number;
 }
 
 /**

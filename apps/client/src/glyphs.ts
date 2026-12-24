@@ -1,4 +1,4 @@
-import type { Fit, RelicPower, SiteKind, Stance } from '@galaxy/shared';
+import type { Fit, RelicPower, SiteKind, Stance, WardenKind } from '@galaxy/shared';
 
 // The small drawn signs of the star chart: one for a ship, one for each relic.
 // Everything is line-work on the 2D canvas, so it reads at any zoom and needs
@@ -53,6 +53,51 @@ export function drawShip(ctx: CanvasRenderingContext2D, x: number, y: number, an
     ctx.strokeStyle = OUTLINE;
     ctx.stroke();
   }
+  ctx.restore();
+}
+
+/**
+ * A warden, dark inside with a bright outline so that it is never taken for a
+ * ship. Each kind has its own shape: a barred diamond, a plated hexagon, a
+ * swept chevron, a long barrel with a sight, and a claw. Those that turn to
+ * face something point along `angle`; the others turn slowly as they stand.
+ */
+export function drawWarden(ctx: CanvasRenderingContext2D, kind: WardenKind, x: number, y: number, angle: number, size: number, color: string, firing: boolean, spin: number): void {
+  const u = size;
+  const outline = (points: readonly (readonly [number, number])[]) => {
+    ctx.beginPath();
+    points.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px * u, py * u) : ctx.lineTo(px * u, py * u)));
+    ctx.closePath();
+  };
+  const hexagon = (r: number) => outline(Array.from({ length: 6 }, (_, i) => [Math.cos((i * Math.PI) / 3) * r, Math.sin((i * Math.PI) / 3) * r] as const));
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(kind === 'sentry' ? spin : kind === 'hulk' ? spin * 0.4 : angle);
+  ctx.strokeStyle = color;
+  ctx.fillStyle = firing ? 'rgba(255, 93, 93, 0.35)' : 'rgba(4, 6, 12, 0.8)';
+  ctx.lineWidth = kind === 'hulk' ? 2.4 : 1.6;
+  if (kind === 'sentry') outline([[0, -1], [1, 0], [0, 1], [-1, 0]]);
+  else if (kind === 'hulk') hexagon(1.2);
+  else if (kind === 'skimmer') outline([[1.2, 0], [-0.9, 0.95], [-0.35, 0], [-0.9, -0.95]]);
+  else if (kind === 'longeye') {
+    ctx.beginPath();
+    ctx.arc(-u * 0.25, 0, u * 0.75, 0, Math.PI * 2);
+  } else outline([[1.1, 0.75], [0.1, 1], [-0.9, 0.55], [-0.9, -0.55], [0.1, -1], [1.1, -0.75], [0.15, -0.3], [0.15, 0.3]]);
+  ctx.fill();
+  ctx.stroke();
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  if (kind === 'sentry') {
+    ctx.moveTo(-u * 0.5, 0);
+    ctx.lineTo(u * 0.5, 0);
+  } else if (kind === 'hulk') hexagon(0.6);
+  else if (kind === 'longeye') {
+    ctx.moveTo(-u * 0.25, 0);
+    ctx.lineTo(u * 1.6, 0);
+    ctx.moveTo(u * 1.15, -u * 0.3);
+    ctx.lineTo(u * 1.15, u * 0.3);
+  }
+  ctx.stroke();
   ctx.restore();
 }
 

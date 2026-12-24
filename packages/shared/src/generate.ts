@@ -25,8 +25,22 @@ const NUCLEI = ['a', 'e', 'i', 'o', 'u', 'a', 'e', 'o', 'ae', 'ai', 'ei', 'ia', 
 const CODAS = ['', '', '', '', 'n', 'r', 's', 'l', 'th', 'x', 'sh', 'm', 'nd', 'rn', 'sk', 'lt'];
 const SUFFIXES = [' Prime', ' Minor', ' Major', ' II', ' III', ' IV', ' V', ' Reach', ' Station'];
 
-const CLIMATES = ['Temperate', 'Arid', 'Frozen', 'Humid', 'Stormy', 'Scorching', 'Mild', 'Thin and cold', 'Dense and hot'];
-const TERRAINS = ['Open plains', 'Shallow seas', 'Mountain chains', 'Dune fields', 'Rainforest', 'Ice shelves', 'Canyon lands', 'Volcanic ridges', 'Archipelagos', 'City sprawl', 'Salt flats', 'Fungal forest'];
+/** Every terrain, and the climates that go with it. */
+const CLIMATES: Record<string, string[]> = {
+  'Open plains': ['Temperate', 'Mild', 'Arid', 'Stormy'],
+  'Shallow seas': ['Temperate', 'Humid', 'Stormy', 'Mild'],
+  'Mountain chains': ['Temperate', 'Mild', 'Stormy', 'Thin and cold'],
+  'Dune fields': ['Arid', 'Scorching'],
+  Rainforest: ['Humid', 'Dense and hot', 'Stormy'],
+  'Ice shelves': ['Frozen', 'Thin and cold'],
+  'Canyon lands': ['Arid', 'Scorching', 'Mild'],
+  'Volcanic ridges': ['Scorching', 'Dense and hot', 'Stormy'],
+  Archipelagos: ['Temperate', 'Humid', 'Stormy', 'Mild'],
+  'City sprawl': ['Temperate', 'Mild', 'Humid', 'Arid'],
+  'Salt flats': ['Arid', 'Scorching', 'Thin and cold'],
+  'Fungal forest': ['Humid', 'Dense and hot', 'Mild'],
+};
+const TERRAINS = Object.keys(CLIMATES);
 const POPULATIONS: Record<Tier, string[]> = {
   1: ['Billions', 'Tens of billions'],
   2: ['Hundreds of millions', 'Billions'],
@@ -329,9 +343,12 @@ export function generateGalaxy(seed: number, count = 800): GalaxyData {
     };
 
     const economy = rng.pick(ECONOMIES);
+    const weather = rng.next();
+    const terrain = rng.pick(TERRAINS);
+    const climates = CLIMATES[terrain]!;
     system.facts = {
-      climate: rng.pick(CLIMATES),
-      terrain: rng.pick(TERRAINS),
+      climate: climates[Math.floor(weather * climates.length)]!,
+      terrain,
       population: rng.pick(POPULATIONS[tier]),
       economy,
     };
