@@ -1,0 +1,67 @@
+import { shipCost } from './game.ts';
+import { createRng, hashString } from './rng.ts';
+
+// The peoples of the free systems. Each system that nobody has taken is home
+// to one, seeded from the map, and its wardens are theirs. What a people make
+// of a pilot is that pilot's own affair: they may be one's allies, another's
+// enemies, and not care about a third.
+//
+// It rests on trust. A people start out warm, wary or hostile to everyone.
+// Clearing raiders from their outskirts and giving them credits earns trust;
+// attacking them loses it all. Below nothing they are enemies, and their
+// wardens fire on sight. At ALLY_TRUST they are allies. Taking their system
+// means destroying their wardens, whatever they thought of you before.
+
+/** Trust at which a people become a pilot's allies. It rises no further. */
+export const ALLY_TRUST = 10;
+/** Trust of a people in someone who has attacked them. */
+export const GRUDGE_TRUST = -12;
+/** Trust earned by destroying a raider in a people's outskirts, and by destroying the raiders' den. */
+export const RAIDER_TRUST = 2;
+export const DEN_TRUST = 8;
+/** What a gift costs, and the trust it earns. Enemies accept none. */
+export const GIFT_COST = 40;
+export const GIFT_TRUST = 3;
+
+/** What allied traders pay, as a share of what holding their system would. */
+export const TRADE_SHARE = 0.5;
+/** What a ship costs when allied shipwrights build it, as a share of its price. */
+export const SHIPWRIGHT_SHARE = 0.75;
+/** Hull mended each second for ships docked with allies, once they have gone a while without being hit. */
+export const ALLY_REPAIR_RATE = 12;
+
+export type Craft = 'traders' | 'shipwrights' | 'wayfarers';
+export type Stance = 'ally' | 'neutral' | 'enemy';
+
+/** What each kind of people does for its allies, beyond what every ally does. */
+export const CRAFT_GIFT: Record<Craft, string> = {
+  traders: 'They pay you half of what holding their system would.',
+  shipwrights: 'They build ships for three quarters of the price.',
+  wayfarers: 'They show you every structure in the outskirts here and in systems one step away.',
+};
+
+export interface People {
+  craft: Craft;
+  /** Their trust in a pilot they know nothing of. */
+  trust: number;
+}
+
+/** The people of a system: the same every time, for a given map. */
+export function peopleOf(seed: number, systemId: string): People {
+  const rng = createRng((hashString(`people|${systemId}`) ^ seed) >>> 0);
+  const craft = (['traders', 'shipwrights', 'wayfarers'] as const)[rng.int(3)]!;
+  const temper = rng.next();
+  // A quarter are warm to strangers, two fifths wary, and the rest hostile.
+  return { craft, trust: temper < 0.25 ? 7 : temper < 0.65 ? 0 : -6 };
+}
+
+export const stanceAt = (trust: number): Stance => (trust < 0 ? 'enemy' : trust >= ALLY_TRUST ? 'ally' : 'neutral');
+
+/** Price of a player's next ship, built by the people named, or in a held system (null). */
+export const shipPrice = (fleetSize: number, builders: Craft | null): number => Math.round(shipCost(fleetSize) * (builders === 'shipwrights' ? SHIPWRIGHT_SHARE : 1));
+
+/** What a people think of a player, where that is not what the map seeds. */
+export interface Trust {
+  system: string;
+  trust: number;
+}

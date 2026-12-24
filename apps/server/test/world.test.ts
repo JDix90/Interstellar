@@ -8,6 +8,13 @@ import {
   wardenPosts,
   type FieldUnit,
   type FieldView,
+  ALLY_TRUST,
+  GIFT_COST,
+  TRADE_SHARE,
+  peopleOf,
+  shipPrice,
+  type Craft,
+  type Trust,
   type SiteKind,
   outskirtsOf,
   COMPASS_TIME,
@@ -791,8 +798,11 @@ describe('World: wardens and flying a system by hand', () => {
     const ada = world.join(undefined, 'Ada').playerId;
     world.tick();
     const home = ships(ada)[0]!.at;
-    const free = (tier: number) => galaxy.systems.find((s) => s.tier === tier && s.id !== home)!.id;
-    return { world, store, clock, deltas, frames, news, run, ships, holder, left, fly, ada, home, free };
+    /** A free system of a tier whose people are of the temper asked for: by default, hostile. */
+    const free = (tier: number, trust = -6, craft?: Craft) => galaxy.systems.find((s) => s.tier === tier && s.id !== home && peopleOf(galaxy.seed, s.id).trust === trust && (!craft || peopleOf(galaxy.seed, s.id).craft === craft))!.id;
+    const trusts: Trust[] = [];
+    world.onTrust = (_to, trust) => trusts.push(trust);
+    return { world, store, clock, deltas, frames, news, trusts, run, ships, holder, left, fly, ada, home, free };
   }
 
   it('starts a new player at a system with no wardens, theirs at once', () => {
@@ -1040,7 +1050,105 @@ describe('World: wardens and flying a system by hand', () => {
     expect(world.helm(ada, home, 0, 0, [second!])).toEqual({ ok: true });
   });
 
+  it('makes allies of a warm people with a gift: they build, and are lost if someone destroys their wardens', () => {
+    const store = new SqliteStore(':memory:');
+    const { world, clock, deltas, news, trusts, run, ships, holder, fly, ada, free } = guarded(store);
+    const target = free(4, 7);
+    expect(world.gift(ada, target)).toMatchObject({ ok: false, code: 'no-ships' });
+    expect(world.build(ada, target)).toMatchObject({ ok: false, code: 'not-yours' });
+    fly(ada, ships(ada)[0]!.id, target);
+    run(30_000);
+    // Docked among neutrals, it takes nothing and is let alone.
+    expect(holder(target)).toBeUndefined();
+    const credits = () => creditsAt(world.snapshot().players.find((p) => p.id === ada)!, clock.now);
+    const before = credits();
+    expect(world.gift(ada, target)).toEqual({ ok: true });
+    expect(credits()).toBeCloseTo(before - GIFT_COST);
+    expect(trusts).toEqual([{ system: target, trust: ALLY_TRUST }]);
+    expect(news.at(-1)!.text).toMatch(/^Gift accepted\. The \w+ of .+ are now your allies\./);
+    expect(deltas.flatMap((d) => d.chronicle ?? []).at(-1)!.text).toMatch(/^Ada and the \w+ of .+ became allies\.$/);
+    expect(world.gift(ada, target)).toMatchObject({ ok: false, code: 'not-welcome' });
+    run(60_000);
+    expect(world.build(ada, target)).toEqual({ ok: true });
+    expect(ships(ada).filter((ship) => ship.at === target)).toHaveLength(2);
+
+    // It is remembered over a restart.
+    const later = new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true);
+    expect(later.trustIn(ada)).toEqual([{ system: target, trust: ALLY_TRUST }]);
+    // Bob attacks them and destroys their warden, with Ada's ships gone home.
+    for (const ship of ships(ada)) fly(ada, ship.id, world.snapshot().players.find((p) => p.id === ada)!.capital!);
+    const bob = world.join(undefined, 'Bob').playerId;
+    fly(bob, ships(bob)[0]!.id, target);
+    expect(world.attack(bob, target)).toEqual({ ok: true });
+    const [spot] = wardenPosts(galaxy.seed, target, 4);
+    world.view(bob, target);
+    world.steer(bob, target, spot!.x, spot!.y);
+    run(25_000);
+    expect(holder(target)).toBe(bob);
+    expect(news.filter((n) => n.to === ada).at(-1)!.text).toMatch(/^Bob destroyed the wardens of .+ were your allies\.$/);
+    expect(world.build(ada, target)).toMatchObject({ ok: false, code: 'not-yours' });
+    store.close();
+  });
+
+  it('pays allies of traders, builds cheaper with shipwrights, and shows wayfarers\u2019 charts', () => {
+    const { world, store, clock, run, ships, fly, ada, free } = guarded();
+    const income = () => world.snapshot().players.find((p) => p.id === ada)!.income;
+    const befriend = (craft: Craft) => {
+      const target = free(4, 7, craft);
+      fly(ada, ships(ada)[0]!.id, target);
+      run(60_000);
+      expect(world.gift(ada, target)).toEqual({ ok: true });
+      return target;
+    };
+    const before = income();
+    const traders = befriend('traders');
+    expect(income()).toBeCloseTo(before + INCOME_BY_TIER[4]! * TRADE_SHARE);
+    // Turning on them ends it.
+    world.attack(ada, traders);
+    expect(income()).toBeCloseTo(before);
+    expect(world.snapshot().chronicle.at(-1)).toMatchObject({ kind: 'betrayal', system: traders });
+
+    const wayfarers = befriend('wayfarers');
+    const charted = store.load().charts.filter((chart) => chart.player === ada);
+    expect(charted.find((chart) => chart.system === wayfarers)!.found).toHaveLength(outskirtsOf(galaxy.seed, wayfarers).sites.length);
+    expect(charted.length).toBeGreaterThan(1);
+
+    const shipwrights = befriend('shipwrights');
+    run(60_000);
+    const credits = () => creditsAt(world.snapshot().players.find((p) => p.id === ada)!, clock.now);
+    const price = shipPrice(ships(ada).length, 'shipwrights');
+    expect(price).toBeLessThan(shipPrice(ships(ada).length, null));
+    const had = credits();
+    expect(world.build(ada, shipwrights)).toEqual({ ok: true });
+    expect(credits()).toBeCloseTo(had - price);
+  });
+
+  it('takes no gifts from an enemy, but a hostile people can be won over by destroying raiders', () => {
+    const { world, news, run, ships, fly, ada, free } = guarded();
+    const target = free(4);
+    fly(ada, ships(ada)[0]!.id, target);
+    run(60_000);
+    expect(world.gift(ada, target)).toMatchObject({ ok: false, code: 'not-welcome' });
+    world.view(ada, target);
+    // Go looking along the raiders' beats until three are down.
+    const beats = outskirtsOf(galaxy.seed, target).raiders;
+    for (let i = 0; i < 400 && (world.trustIn(ada)[0]?.trust ?? -6) < 0; i++) {
+      const beat = beats[i % beats.length]!;
+      const { x, y } = beat[i % beat.length]!;
+      if (ships(ada)[0]!.at !== target) break;
+      world.steer(ada, target, x, y);
+      run(15_000);
+    }
+    expect(world.trustIn(ada)).toEqual([{ system: target, trust: 0 }]);
+    expect(news.some((n) => /noticed, but are still your enemies\.$/.test(n.text))).toBe(true);
+    expect(news.some((n) => /are no longer your enemies\.$/.test(n.text))).toBe(true);
+    expect(world.gift(ada, target)).toEqual({ ok: true });
+  });
+
   it('reads orders about the field', () => {
+    expect(parseClientMessage('{"type":"gift","at":"a"}')).toEqual({ type: 'gift', at: 'a' });
+    expect(parseClientMessage('{"type":"attack","at":"a"}')).toEqual({ type: 'attack', at: 'a' });
+    expect(parseClientMessage('{"type":"attack"}')).toBeNull();
     expect(parseClientMessage('{"type":"helm","system":"a","x":0.7,"y":-0.7,"ships":["s1","s2"]}')).toEqual({ type: 'helm', system: 'a', x: 0.7, y: -0.7, ships: ['s1', 's2'] });
     expect(parseClientMessage('{"type":"helm","system":"a","x":5,"y":0}')).toBeNull();
     expect(parseClientMessage('{"type":"steer","system":"a","x":5,"y":0,"ships":[]}')).toBeNull();

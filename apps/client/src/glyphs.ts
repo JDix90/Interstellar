@@ -1,4 +1,4 @@
-import type { RelicPower, SiteKind } from '@galaxy/shared';
+import type { RelicPower, SiteKind, Stance } from '@galaxy/shared';
 
 // The small drawn signs of the star chart: one for a ship, one for each relic.
 // Everything is line-work on the 2D canvas, so it reads at any zoom and needs
@@ -6,6 +6,8 @@ import type { RelicPower, SiteKind } from '@galaxy/shared';
 
 export const RELIC_COLOR = '#ffd27a';
 export const RAIDER_COLOR = '#ff9f45';
+/** Wardens and their peoples, by what they are to this player. */
+export const STANCE_COLOR: Record<Stance, string> = { ally: '#7fe0a0', neutral: '#a9b8cf', enemy: '#ff5d5d' };
 export const SITE_COLOR: Record<SiteKind, string> = { derelict: '#b9c4d6', beacon: '#7fd4f0', drydock: '#8fe3a5', den: RAIDER_COLOR };
 const OUTLINE = 'rgba(4, 6, 12, 0.9)';
 

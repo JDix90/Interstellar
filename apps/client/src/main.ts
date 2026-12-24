@@ -11,6 +11,10 @@ import {
   HAVEN_RADIUS,
   SHIP_HULL,
   SITE_INFO,
+  ALLY_TRUST,
+  CRAFT_GIFT,
+  GIFT_COST,
+  shipPrice,
   regionAt,
   relicKind,
   riftReachesAt,
@@ -154,6 +158,7 @@ function start(data: GalaxyData): void {
   // Everything about other players comes through the store. The map works
   // without a server; the multiplayer card just says it is offline.
   const store = new GameStore((id) => data.systems[indexById.get(id) ?? -1]?.name ?? id);
+  store.seed = data.seed;
   const ships = new ShipLayer(labelCanvas, data, galaxy.positions, galaxy.overlays.hopPoints);
   const events = new EventLayer(labelCanvas, routeGraph, galaxy.positions, galaxy.overlays.hopPoints);
   const fieldLayer = new FieldLayer(labelCanvas);
@@ -201,7 +206,9 @@ function start(data: GalaxyData): void {
     const supply = holder ? store.supplyOf(selected) : 'supplied';
     const notes = [who];
     const guards = store.wardensAt(selected, data.systems[state.selected]!.tier);
-    if (guards > 0) notes.push(`guarded by ${guards} ${guards === 1 ? 'warden' : 'wardens'}`);
+    const people = store.peopleAt(selected, data.systems[state.selected]!.tier);
+    if (people) notes.push(`home to ${people.craft}, ${people.stance === 'ally' ? 'your allies' : people.stance === 'enemy' ? 'hostile to you' : 'neutral to you'}`);
+    if (guards > 0) notes.push(`${guards} ${guards === 1 ? 'warden' : 'wardens'}`);
     if (holder?.capital === selected) notes.push(holder.id === me.id ? 'your capital' : 'their capital');
     if (level > 0) notes.push(supply === 'dark' ? `defences ${level} of ${MAX_DEFENCE}, down` : `defences ${level} of ${MAX_DEFENCE}`);
     if (supply === 'cut') notes.push(`cut off, reserves last ${formatCountdown(store.darkAt.get(selected)! - store.now())}`);
@@ -242,9 +249,10 @@ function start(data: GalaxyData): void {
 
     const credits = store.myCredits;
     if (holder?.id !== me.id) {
-      // Ships can be built at an ally's system as well as your own.
-      const allied = holder !== undefined && store.relation(holder.id) === 'ally' && supply !== 'dark';
-      const cost = shipCost(fleet.length);
+      // Ships can be built at an ally's system as well as your own, and by peoples who are allies.
+      const builders = people?.stance === 'ally' ? people : null;
+      const allied = builders !== null || (holder !== undefined && store.relation(holder.id) === 'ally' && supply !== 'dark');
+      const cost = shipPrice(fleet.length, builders?.craft ?? null);
       if (!allied) panel.setBuild(null);
       else if (fleet.length >= store.fleetCapOf(me.id)) panel.setBuild({ label: 'Fleet is full', enabled: false });
       else panel.setBuild({ label: `Build a ship here · ${cost} credits`, enabled: credits >= cost });
@@ -342,9 +350,11 @@ function start(data: GalaxyData): void {
     }
     // A friendly ship there holds the way open.
     for (const system of guarded) blockaded.delete(system);
+    // Peoples who are allies pass supply on too.
+    const allies = new Set(store.alliedPeoples);
     const held = (system: string) => {
       const holder = store.holdings.get(system);
-      return holder !== undefined && friendly(holder, system);
+      return holder !== undefined ? friendly(holder, system) : allies.has(system);
     };
     const tree = supplyTree(routeGraph, me.capital, held, (system) => blockaded.has(system));
     // The Lantern supplies from where it rests, as a second capital would.
@@ -484,6 +494,7 @@ function start(data: GalaxyData): void {
       picked.clear();
       seeking = true;
       noticeOnEntry = store.notice;
+      attackAskedAt = -Infinity;
       game.view(system.id);
       // With ships here, start over the main world, where they are flown.
       if (store.myShips.some((ship) => !ship.journey && ship.at === system.id)) commandView();
@@ -661,6 +672,49 @@ function start(data: GalaxyData): void {
     }
   }
 
+  /** When "Attack them" was first pressed: it takes a second press to mean it. */
+  let attackAskedAt = -Infinity;
+  const ATTACK_ASK_MS = 5000;
+
+  /** Shows the people of the system in view: what they make of this player, and how to change it. */
+  function updatePeople(name: string, people: ReturnType<typeof store.peopleAt>, present: boolean): void {
+    el('sysPeople').hidden = people === null;
+    if (!people) return;
+    const who = `The ${people.craft} of ${name}`;
+    const everyAlly = 'let you build here, mend your ships, pass your supply on and fight your enemies here';
+    el('sysPeopleText').textContent =
+      people.stance === 'ally'
+        ? `${who} are your allies. They ${everyAlly}. ${CRAFT_GIFT[people.craft].replace(/^They/, 'They also')}`
+        : people.stance === 'enemy'
+          ? `${who} are your enemies and take no gifts. Destroying raiders or a den in their outskirts may change their minds.`
+          : `${who} are neutral: trust ${people.trust} of ${ALLY_TRUST}. Earn it with gifts, or by clearing raiders from their outskirts. As allies they would ${everyAlly}. ${CRAFT_GIFT[people.craft].replace(/^They/, 'They also')}`;
+    const meter = el('sysTrust');
+    meter.hidden = people.stance !== 'neutral';
+    meter.setAttribute('aria-valuemax', String(ALLY_TRUST));
+    meter.setAttribute('aria-valuenow', String(Math.max(0, people.trust)));
+    meter.querySelector('i')!.style.width = `${(Math.max(0, people.trust) / ALLY_TRUST) * 100}%`;
+    const gift = el<HTMLButtonElement>('sysGift');
+    gift.hidden = !present || people.stance !== 'neutral';
+    gift.textContent = `Give ${GIFT_COST} credits`;
+    gift.disabled = store.myCredits < GIFT_COST;
+    const attack = el<HTMLButtonElement>('sysAttack');
+    const asked = Date.now() - attackAskedAt < ATTACK_ASK_MS;
+    attack.hidden = !present || people.stance === 'enemy';
+    attack.textContent = asked ? 'Press again to attack' : 'Attack them';
+    attack.classList.toggle('sure', asked);
+  }
+  el('sysGift').addEventListener('click', () => closeUp && game.gift(data.systems[closeUp.index]!.id));
+  el('sysAttack').addEventListener('click', () => {
+    if (!closeUp) return;
+    if (Date.now() - attackAskedAt < ATTACK_ASK_MS) {
+      attackAskedAt = -Infinity;
+      game.attack(data.systems[closeUp.index]!.id);
+    } else attackAskedAt = Date.now();
+    updateField();
+  });
+  // Credits grow, and a press goes stale, without a message to say so.
+  setInterval(() => closeUp && updateField(), 500);
+
   /** Says, in the system panel, what guards the system and what this player can do about it. */
   function updateField(): void {
     const note = el('sysField');
@@ -668,6 +722,7 @@ function start(data: GalaxyData): void {
       note.hidden = true;
       el('sysFlight').hidden = true;
       el('sysNews').hidden = true;
+      el('sysPeople').hidden = true;
       document.body.classList.remove('commanding');
       return;
     }
@@ -680,16 +735,22 @@ function start(data: GalaxyData): void {
     const enemies = [...store.ships.values()].filter((ship) => !ship.journey && ship.at === system.id && !friendly(ship.owner, system.id));
     const foes = [...new Set(enemies.map((ship) => store.players.get(ship.owner)?.name ?? 'Another pilot'))].join(' and ');
     const fighting = mine > 0 && enemies.length > 0;
+    const people = store.peopleAt(system.id, system.tier);
+    const siding = people !== null && people.stance !== 'enemy' && store.field?.system === system.id && store.field.roused;
     let text: string;
-    if (fighting) text = `${foes} ${enemies.length === 1 ? 'has a ship' : `${new Set(enemies.map((ship) => ship.owner)).size === 1 ? 'has' : 'have'} ${enemies.length} ships`} here. ${tap} where ${ships} should fly; both sides fire by themselves at whatever comes in range. Nobody can take this system while enemies share it. A ship that is destroyed is gone for good.`;
-    else if (mine > 0 && guards > 0) text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system. ${tap} where ${ships} should fly; firing at whatever comes in range is automatic. Come inside a red ring and its warden wakes. Destroy them all and the system is yours. A ship that is destroyed is gone for good.`;
+    if (fighting && siding) text = `${foes} ${foes.includes(' and ') ? 'are' : 'is'} here, and the wardens have taken their side as allies: come inside a red ring and its warden wakes. ${tap} where ${ships} should fly. A ship that is destroyed is gone for good.`;
+    else if (fighting) text = `${foes} ${enemies.length === 1 ? 'has a ship' : `${new Set(enemies.map((ship) => ship.owner)).size === 1 ? 'has' : 'have'} ${enemies.length} ships`} here. ${tap} where ${ships} should fly; both sides fire by themselves at whatever comes in range. Nobody can take this system while enemies share it. A ship that is destroyed is gone for good.`;
+    else if (mine > 0 && siding) text = `The wardens here have taken the side of an enemy of yours who is their ally. ${tap} where ${ships} should fly. Come inside a red ring and its warden wakes. Destroying one makes an enemy of its people.`;
+    else if (mine > 0 && people?.stance === 'enemy') text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system against you. ${tap} where ${ships} should fly; firing at whatever comes in range is automatic. Come inside a red ring and its warden wakes. Destroy them all and the system is yours. A ship that is destroyed is gone for good.`;
     else if (mine > 0) text = `${tap} to fly ${ships} round ${holder?.id === store.you ? 'your system' : 'this system'}.`;
     else if (holder?.id === store.you) text = 'You hold this system. None of your ships are here.';
     else if (holder) text = `${holder.name} holds this system.`;
-    else if (guards > 0) text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system. Send ships here to see them and take it.`;
+    else if (people?.stance === 'ally') text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} your allies here. None of your ships are here.`;
+    else if (guards > 0) text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system. Send ships here to deal with its people, or to take it.`;
     else text = 'Nothing guards this system. The first ship to dock here takes it.';
     note.textContent = text;
-    note.classList.toggle('danger', fighting || (mine > 0 && guards > 0));
+    note.classList.toggle('danger', fighting || siding || (mine > 0 && people?.stance === 'enemy'));
+    updatePeople(system.name, people, mine > 0);
     // On a phone the list of worlds gives way to the field while ships are being flown.
     document.body.classList.toggle('commanding', mine > 0);
     note.hidden = false;

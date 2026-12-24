@@ -1,4 +1,4 @@
-import { ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, wardenCount, creditsAt, relicKind, relicWielder, type Battle, type ChronicleEntry, type FieldUnit, type FieldView, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide } from '@galaxy/shared';
+import { ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, wardenCount, creditsAt, relicKind, relicWielder, type Battle, type ChronicleEntry, type FieldUnit, type FieldView, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 
 export type Link = 'connecting' | 'online' | 'offline';
@@ -32,12 +32,16 @@ export class GameStore {
   natives = false;
   /** Wardens left at systems where that is not what the map seeds. */
   readonly wardens = new Map<string, number>();
+  /** What peoples think of this player, where that is not what the map seeds. */
+  readonly trust = new Map<string, number>();
+  /** The map's seed, which says who lives where. Set once, by whoever loads the map. */
+  seed = 0;
   /**
    * The space round the system this player is watching, as last sent, with
    * the frame before it so that movement can be smoothed. Times are this
    * device's clock. Changes here do not wake listeners: it is drawn every frame.
    */
-  field: { system: string; at: number; units: Map<string, FieldUnit>; prevAt: number; prev: Map<string, FieldUnit>; sites: FieldView['sites']; hidden: number; echo: FieldView['echo'] } | null = null;
+  field: { system: string; at: number; units: Map<string, FieldUnit>; prevAt: number; prev: Map<string, FieldUnit>; roused: boolean; sites: FieldView['sites']; hidden: number; echo: FieldView['echo'] } | null = null;
   /** How much slower than the quick game the server runs; see the shared rules. */
   pace = 1;
   /** The latest battles anywhere, newest last, with the server time each was heard of. The map flashes them. */
@@ -184,6 +188,8 @@ export class GameStore {
         this.rifts.clear();
         this.relics.clear();
         this.wardens.clear();
+        this.trust.clear();
+        for (const { system, trust } of message.trust) this.trust.set(system, trust);
         this.field = null;
         this.natives = message.natives;
         for (const { system, left } of message.wardens) this.wardens.set(system, left);
@@ -258,11 +264,15 @@ export class GameStore {
         const units = new Map(message.units.map((unit) => [unit.id, unit]));
         // What the interface shows of a field in words: who is there, what has been found and what state it is in.
         const gist = (units: Iterable<string>, sites: FieldView['sites'], hidden: number) => `${[...units].join()}|${sites.map((site) => site.id + (site.spent ? 'x' : '')).join()}|${hidden}`;
+        const wasRoused = this.field?.roused;
         const before = this.field && gist(this.field.units.keys(), this.field.sites, this.field.hidden);
-        this.field = { system: message.system, at: receivedAt, units, prevAt: same ? this.field!.at : receivedAt - 100, prev: same ? this.field!.units : units, sites: message.sites, hidden: message.hidden, echo: message.echo };
-        if (same && before === gist(units.keys(), message.sites, message.hidden)) return;
+        this.field = { system: message.system, at: receivedAt, units, prevAt: same ? this.field!.at : receivedAt - 100, prev: same ? this.field!.units : units, roused: message.roused, sites: message.sites, hidden: message.hidden, echo: message.echo };
+        if (same && wasRoused === message.roused && before === gist(units.keys(), message.sites, message.hidden)) return;
         break;
       }
+      case 'trust':
+        this.trust.set(message.system, message.trust);
+        break;
       case 'news':
         this.notice = message.text;
         break;
@@ -390,6 +400,21 @@ export class GameStore {
   wardensAt(system: string, tier: number): number {
     if (!this.natives || this.holdings.has(system)) return 0;
     return this.wardens.get(system) ?? wardenCount(tier);
+  }
+
+  /** The people of a free system of the given tier, with their trust in this player, or null if it has none. */
+  peopleAt(system: string, tier: number): (People & { stance: Stance }) | null {
+    if (this.wardensAt(system, tier) === 0) return null;
+    const people = peopleOf(this.seed, system);
+    const trust = this.trust.get(system) ?? people.trust;
+    return { craft: people.craft, trust, stance: stanceAt(trust) };
+  }
+
+  /** The systems whose people are this player's allies. */
+  get alliedPeoples(): string[] {
+    if (!this.natives) return [];
+    // Nobody starts out as an ally, so all of them have been heard of from the server.
+    return [...this.trust].filter(([system, trust]) => stanceAt(trust) === 'ally' && !this.holdings.has(system) && this.wardens.get(system) !== 0).map(([system]) => system);
   }
 
   /** Stops showing a field, when this player looks away from it. */

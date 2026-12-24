@@ -1,4 +1,4 @@
-import { createRng } from './rng.ts';
+import { createRng, hashString } from './rng.ts';
 import type { Point } from './field.ts';
 
 // The outskirts: the dark space round a system beyond its inner ring. What is
@@ -54,12 +54,6 @@ export interface Outskirts {
   sites: SitePlan[];
   /** Each raider's beat: the points it flies between, over and over. */
   raiders: Point[][];
-}
-
-function hashString(text: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
-  return h >>> 0;
 }
 
 const ring = (centre: Point, radius: number, from: number, count: number, way: 1 | -1): Point[] =>
