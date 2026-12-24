@@ -4,7 +4,12 @@ import {
   INCOME_BY_TIER,
   MAX_DEFENCE,
   RELOCATE_COST,
+  RENOWN_BY_TIER,
   STOCKPILE_MS,
+  TIDE_MS,
+  TREMOR_MS,
+  CALM_MS,
+  tideSweep,
   WATCH_CYCLE_MS,
   WATCH_WINDOW_MS,
   siegeEndsAt,
@@ -25,10 +30,10 @@ import { World, type Delta } from '../src/world.ts';
 const galaxy = generateGalaxy(7, 200);
 const tierOf = (id: string) => galaxy.systems.find((s) => s.id === id)!.tier;
 
-function setup(store: Store = new MemoryStore(), map: GalaxyData = galaxy) {
+function setup(store: Store = new MemoryStore(), map: GalaxyData = galaxy, tides = false) {
   const clock = { now: 1_000_000 };
   // Always taking the first candidate makes spawn points predictable.
-  const world = new World(map, store, () => clock.now, () => 0);
+  const world = new World(map, store, () => clock.now, () => 0, 1, tides);
   const deltas: Delta[] = [];
   world.onDelta = (delta) => deltas.push(structuredClone(delta));
   const view = {
@@ -210,8 +215,8 @@ describe('World: economy', () => {
 });
 
 /** Two players, each holding a home system with one ship docked at it. */
-function twoPlayers(store?: Store, map?: GalaxyData) {
-  const game = setup(store, map);
+function twoPlayers(store?: Store, map?: GalaxyData, tides = false) {
+  const game = setup(store, map, tides);
   const ada = game.world.join(undefined, 'Ada').playerId;
   const bob = game.world.join(undefined, 'Bob').playerId;
   game.wait(CLAIM_MS);
@@ -331,7 +336,7 @@ describe('World: blockades', () => {
     wait(ship(bob).journey!.stops[1]!.at - clock.now);
     expect(store.ships.get(ship(bob).id)!.journey!.passed).toBe(1);
     // A restart must know X is behind him, and not send him through it again.
-    const later = new World(row, store, () => clock.now + 1, () => 0);
+    const later = new World(row, store, () => clock.now + 1, () => 0, 1, false);
     later.tick();
     expect(later.snapshot().ships.filter((s) => s.owner === bob)[0]!.journey).not.toBeNull();
     expect(store.ships.get(ship(bob).id)!.journey!.passed).toBe(1);
@@ -485,8 +490,8 @@ describe('World: alliances', () => {
     lanes: [{ ...galaxy.lanes[0]!, id: 'line', kind: 'major', via: ['a', 'c', 'd', 'e', 'f', 'b'] }],
   } as GalaxyData;
 
-  function onTheLine(store?: Store) {
-    const game = twoPlayers(store, line);
+  function onTheLine(store?: Store, tides = false) {
+    const game = twoPlayers(store, line, tides);
     expect([game.adaHome, game.bobHome]).toEqual(['a', 'b']);
     const darkAt = (system: string) => game.world.snapshot().holdings.find((h) => h.system === system)!.darkAt;
     /** Sends one ship and waits for it to dock. */
@@ -691,7 +696,7 @@ describe('World: supply', () => {
     reachD();
     wait(STOCKPILE_MS / 2);
     const restarted = () => {
-      const state = new World(line, store, () => clock.now, () => 0).snapshot();
+      const state = new World(line, store, () => clock.now, () => 0, 1, false).snapshot();
       return { ...state, players: state.players.map((p) => ({ ...p, online: true })) };
     };
     expect(world.snapshot().holdings.find((h) => h.system === 'd')!.darkAt).toBeGreaterThan(clock.now);
@@ -707,7 +712,7 @@ describe('World: supply', () => {
     const { world, clock, ada } = onTheLine(store);
     world.tick();
     store.accounts.get(ada)!.capital = null;
-    const later = new World(line, store, () => clock.now, () => 0);
+    const later = new World(line, store, () => clock.now, () => 0, 1, false);
     expect(later.snapshot().players.find((p) => p.id === ada)!.capital).toBe('a');
   });
 });
@@ -715,8 +720,8 @@ describe('World: supply', () => {
 describe('World: pace', () => {
   it('stretches every duration and slows income by the same factor', () => {
     const clock = { now: 1_000_000 };
-    const world = new World(galaxy, new MemoryStore(), () => clock.now, () => 0, 10);
-    const quick = new World(galaxy, new MemoryStore(), () => clock.now, () => 0);
+    const world = new World(galaxy, new MemoryStore(), () => clock.now, () => 0, 10, false);
+    const quick = new World(galaxy, new MemoryStore(), () => clock.now, () => 0, 1, false);
     const [slowId, quickId] = [world.join(undefined, 'Ada').playerId, quick.join(undefined, 'Ada').playerId];
     const slowShip = world.snapshot().ships[0]!;
     const quickShip = quick.snapshot().ships[0]!;
@@ -846,7 +851,7 @@ describe('World: standing orders', () => {
     const [first, second] = chain();
     world.setOrder(ada, first, 'relieve');
     world.setOrder(ada, second, 'patrol', 'c');
-    const later = new World(line, store, () => clock.now, () => 0).snapshot();
+    const later = new World(line, store, () => clock.now, () => 0, 1, false).snapshot();
     expect(later.ships.sort((x, y) => x.id.localeCompare(y.id))).toEqual(world.snapshot().ships.sort((x, y) => x.id.localeCompare(y.id)));
     expect(later.ships.map((s) => s.order.kind).sort()).toContain('patrol');
     store.close();
@@ -960,7 +965,7 @@ describe('World: breaking an alliance', () => {
     const { world, clock, wait, ada, bob } = visiting(store);
     world.unally(bob, ada, 'b');
     wait(reachesA / 2);
-    const restarted = new World(line, store, () => clock.now, () => 0);
+    const restarted = new World(line, store, () => clock.now, () => 0, 1, false);
     const online = (state: ReturnType<World['snapshot']>) => ({ ...state, players: state.players.map((p) => ({ ...p, online: true })) });
     expect(online(restarted.snapshot())).toEqual(world.snapshot());
     clock.now += reachesA / 2;
@@ -970,6 +975,123 @@ describe('World: breaking an alliance', () => {
     // In both, the two ships at A fought when it arrived, and each player got a new one.
     expect(restarted.snapshot().ships.map((s) => s.at).sort()).toEqual(world.snapshot().ships.map((s) => s.at).sort());
     expect(restarted.snapshot().ships.map((s) => s.at).sort()).toEqual(['a', 'b']);
+    store.close();
+  });
+});
+
+describe('World: the Tide', () => {
+  // The world is made at this time, so the first Tide starts a calm later. With
+  // the test's fixed dice it rises at A, Ada's home, and reaches each system
+  // down the line a fifth of its length after the one before.
+  const startAt = 1_000_000 + CALM_MS;
+  const step = TIDE_MS / 5;
+
+  it('keeps its origin to itself until the tremor', () => {
+    const { world, deltas, clock, wait } = onTheLine(undefined, true);
+    expect(world.snapshot().tide).toEqual({ n: 1, origin: null, tremorAt: startAt - TREMOR_MS, startAt, last: null });
+    wait(startAt - TREMOR_MS - clock.now - 1);
+    expect(world.snapshot().tide.origin).toBeNull();
+    deltas.length = 0;
+    wait(1);
+    expect(deltas).toEqual([{ tide: { n: 1, origin: 'a', tremorAt: startAt - TREMOR_MS, startAt, last: null } }]);
+  });
+
+  it('swallows each system as it arrives: the holder banks Renown and the system is free again', () => {
+    const { world, deltas, clock, ship, holder, player, wait, ada, bob } = onTheLine(undefined, true);
+    world.fortify(ada, 'a');
+    wait(startAt - clock.now - 1);
+    expect(holder('a')).toBe(ada);
+    deltas.length = 0;
+    wait(1);
+    expect(holder('a')).toBeUndefined();
+    expect(deltas.at(-1)!.freed).toEqual(['a']);
+    expect(player(ada)).toMatchObject({ renown: RENOWN_BY_TIER[1], tideRenown: RENOWN_BY_TIER[1], capital: null, income: 0 });
+    // Her ship is still there and claims it afresh, without its defences.
+    expect(ship(ada).claim).toEqual({ startedAt: startAt, doneAt: startAt + CLAIM_MS });
+    wait(CLAIM_MS);
+    expect(holder('a')).toBe(ada);
+    expect(player(ada).capital).toBe('a');
+    expect(world.snapshot().holdings.find((h) => h.system === 'a')!.defence).toBe(0);
+    // It is swallowed once in a Tide, so it is safe now. Bob's home, at the far end, is not yet touched.
+    expect(holder('b')).toBe(bob);
+    expect(player(bob).renown).toBe(0);
+  });
+
+  it('ends when it has crossed the map, names a winner, and the next one rises after a calm', () => {
+    const { world, deltas, clock, ship, holder, player, wait, send, ada, bob } = onTheLine(undefined, true);
+    // Ada takes her home back behind the wave, then C before the wave gets there.
+    wait(startAt + CLAIM_MS - clock.now);
+    send(ada, ship(ada).id, 'c');
+    wait(CLAIM_MS);
+    expect(holder('c')).toBe(ada);
+    wait(startAt + step - clock.now);
+    expect(holder('c')).toBeUndefined();
+    expect(player(ada).tideRenown).toBe(RENOWN_BY_TIER[1]! + RENOWN_BY_TIER[4]!);
+
+    wait(startAt + TIDE_MS - clock.now - 1);
+    expect(holder('b')).toBe(bob);
+    expect(world.snapshot().tide.n).toBe(1);
+    deltas.length = 0;
+    wait(1);
+    const ended = startAt + TIDE_MS;
+    const next = { n: 2, origin: null, tremorAt: ended + CALM_MS - TREMOR_MS, startAt: ended + CALM_MS, last: { n: 1, winner: ada, renown: 9 } };
+    expect(deltas.at(-1)!.tide).toEqual(next);
+    expect(world.snapshot().tide).toEqual(next);
+    // What was banked is kept; the count for the Tide starts again.
+    expect(player(ada)).toMatchObject({ renown: 9, tideRenown: 0 });
+    expect(player(bob)).toMatchObject({ renown: 8, tideRenown: 0 });
+    // The next one comes, and swallows what was settled since.
+    wait(ended + CALM_MS - clock.now);
+    expect(world.snapshot().tide.origin).toBe('a');
+    expect(holder('a')).toBeUndefined();
+    expect(player(ada).renown).toBe(17);
+  });
+
+  it('banks nothing for a system that has gone dark', () => {
+    const { clock, holder, player, wait, darkAt, reachD, ada } = onTheLine(undefined, true);
+    reachD();
+    // D is cut off from A, and by the time the Tide gets there its reserves are long gone.
+    expect(darkAt('d')).not.toBeNull();
+    wait(startAt + step * 2 - clock.now);
+    expect(holder('d')).toBeUndefined();
+    expect(player(ada).renown).toBe(RENOWN_BY_TIER[1]);
+  });
+
+  it('starts a claim that was under way afresh when it passes', () => {
+    const { clock, ship, holder, wait, send, bob } = onTheLine(undefined, true);
+    // Bob docks at F a few seconds before the Tide gets there.
+    const reachesF = startAt + step * 4;
+    wait(reachesF - 5000 - clock.now);
+    send(bob, ship(bob).id, 'f');
+    expect(ship(bob).claim!.doneAt).toBeLessThan(reachesF + CLAIM_MS);
+    wait(reachesF - clock.now);
+    expect(ship(bob).claim).toEqual({ startedAt: reachesF, doneAt: reachesF + CLAIM_MS });
+    wait(CLAIM_MS);
+    expect(holder('f')).toBe(bob);
+  });
+
+  it('starts a pilot who joins during a Tide in its wake', () => {
+    const { world, clock, ship, wait } = twoPlayers(undefined, undefined, true);
+    wait(startAt + TIDE_MS / 4 - clock.now);
+    const { origin } = world.snapshot().tide;
+    const graph = buildRouteGraph(galaxy);
+    const sweep = tideSweep(graph, origin!, startAt, 1);
+    const carol = world.join(undefined, 'Carol').playerId;
+    expect(sweep[graph.index.get(ship(carol).at)!]).toBeLessThanOrEqual(clock.now);
+  });
+
+  it('carries on after a restart', () => {
+    const store = new SqliteStore(':memory:');
+    const { world, clock, wait } = onTheLine(store, true);
+    wait(startAt + step * 1.5 - clock.now);
+    const restarted = new World(line, store, () => clock.now, () => 0);
+    const online = (state: ReturnType<World['snapshot']>) => ({ ...state, players: state.players.map((p) => ({ ...p, online: true })) });
+    expect(online(restarted.snapshot())).toEqual(world.snapshot());
+    clock.now += TIDE_MS + CALM_MS;
+    restarted.tick();
+    world.tick();
+    expect(online(restarted.snapshot())).toEqual(world.snapshot());
+    expect(restarted.snapshot().tide).toMatchObject({ n: 2, origin: 'a' });
     store.close();
   });
 });
@@ -985,7 +1107,7 @@ describe('World: saving', () => {
     first.world.move(playerId, first.ships(playerId)[0]!.id, elsewhere(60, home));
     const before = first.world.snapshot();
 
-    const second = new World(galaxy, store, () => first.clock.now + 500);
+    const second = new World(galaxy, store, () => first.clock.now + 500, Math.random, 1, false);
     expect(second.join(token, undefined).playerId).toBe(playerId);
     const after = second.snapshot();
     expect(after.holdings).toEqual(before.holdings);
@@ -1005,7 +1127,7 @@ describe('World: saving', () => {
     first.world.ally(first.bob, first.ada);
     first.world.ally(carol, first.ada);
 
-    const second = new World(galaxy, store, () => first.clock.now);
+    const second = new World(galaxy, store, () => first.clock.now, Math.random, 1, false);
     const after = second.snapshot();
     expect(after.holdings.find((h) => h.system === first.adaHome)).toEqual({ system: first.adaHome, owner: first.ada, defence: 2, darkAt: null });
     expect(after.players.find((p) => p.id === first.ada)).toMatchObject({ allies: [first.bob], offers: [] });

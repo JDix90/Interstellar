@@ -1,4 +1,4 @@
-import { creditsAt, type Battle, type Holding, type Player, type Rift, type ServerMessage, type Ship } from '@galaxy/shared';
+import { creditsAt, type Battle, type Holding, type Player, type Rift, type ServerMessage, type Ship, type Tide } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 
 export type Link = 'connecting' | 'online' | 'offline';
@@ -22,6 +22,8 @@ export class GameStore {
   readonly darkAt = new Map<string, number>();
   /** Alliances that are breaking: the break is still spreading across the map. */
   readonly rifts = new Map<string, Rift>();
+  /** The Tide rising or under way. */
+  tide: Tide | null = null;
   /** How much slower than the quick game the server runs; see the shared rules. */
   pace = 1;
   /** The latest news for this player: a refusal from the server, a battle, or a change of alliance. */
@@ -132,6 +134,7 @@ export class GameStore {
         this.holdings.clear();
         this.defences.clear();
         this.rifts.clear();
+        this.tide = message.tide;
         for (const rift of message.rifts) this.rifts.set(rift.id, rift);
         for (const player of message.players) this.players.set(player.id, player);
         for (const ship of message.ships) this.ships.set(ship.id, ship);
@@ -159,6 +162,13 @@ export class GameStore {
         }
         for (const id of message.gone ?? []) this.ships.delete(id);
         this.reportSupply(message.holdings ?? []);
+        // The Tide taking systems is bigger news than the cuts it causes, so it is reported after them.
+        this.reportTide(message.tide, message.freed ?? []);
+        for (const system of message.freed ?? []) {
+          this.holdings.delete(system);
+          this.defences.delete(system);
+          this.darkAt.delete(system);
+        }
         for (const holding of message.holdings ?? []) this.hold(holding);
         // News of a cut that has since been mended is no longer news.
         if (this.you && this.notice?.endsWith('cut off from your capital.') && this.cutOffOf(this.you) === 0) this.notice = null;
@@ -185,6 +195,24 @@ export class GameStore {
       if ((rift.by === this.you && rift.with === playerId) || (rift.with === this.you && rift.by === playerId)) return rift;
     }
     return null;
+  }
+
+  /** Tells this player what the Tide has done: taken systems of theirs, given its origin away, or ended. Call before the systems are freed. */
+  private reportTide(tide: Tide | undefined, freed: string[]): void {
+    const before = this.tide;
+    if (tide) this.tide = tide;
+    const mine = freed.filter((system) => this.holdings.get(system) === this.you);
+    // Players are updated first, so a capital the Tide took is already gone from this player.
+    if (mine.length > 0 && this.me?.capital === null) this.notice = `The Tide took ${mine.length === 1 ? this.systemName(mine[0]!) : `${mine.length} of your systems`}, and your capital with it. What they were worth is banked as Renown. Plant a new capital behind the Tide.`;
+    else if (mine.length === 1) this.notice = `The Tide took ${this.systemName(mine[0]!)}. What it was worth is banked as Renown.`;
+    else if (mine.length > 1) this.notice = `The Tide took ${mine.length} of your systems. What they were worth is banked as Renown.`;
+    if (!tide || !before) return;
+    if (tide.origin !== null && before.origin === null) {
+      this.notice = `A tremor: Tide ${tide.n} will rise at ${this.systemName(tide.origin)} in ${formatCountdown(tide.startAt - this.now())} and spread from there.`;
+    } else if (tide.n > before.n && tide.last) {
+      const { winner, renown, n } = tide.last;
+      this.notice = winner === null ? `Tide ${n} is over. Nobody banked any Renown.` : `Tide ${n} is over. ${winner === this.you ? 'You' : this.nameOf(winner)} banked the most: ${renown} Renown.`;
+    }
   }
 
   /** Tells this player when a siege of one of their systems begins. Call before the ship is stored. */

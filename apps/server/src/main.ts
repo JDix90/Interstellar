@@ -27,7 +27,8 @@ const galaxy = validateGalaxy(JSON.parse(readFileSync(galaxyFile, 'utf8')));
 const store = new SqliteStore(dbFile);
 const pace = Number(env.GALAXY_PACE ?? 1);
 if (!(pace > 0)) throw new Error('GALAXY_PACE must be a number above zero.');
-const world = new World(galaxy, store, Date.now, Math.random, pace);
+// GALAXY_TIDE=off runs a game the Tide never sweeps.
+const world = new World(galaxy, store, Date.now, Math.random, pace, process.env.GALAXY_TIDE !== 'off');
 const server = await startServer({ world, port, host, allowedOrigins });
 
 const { players, ships } = world.snapshot();

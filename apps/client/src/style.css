@@ -613,6 +613,21 @@ body.in-system #hint {
   font-variant-numeric: tabular-nums;
 }
 
+.fleet-tide {
+  margin-top: 6px !important;
+  padding: 5px 8px;
+  font-size: 12px;
+  border-left: 2px solid var(--accent);
+  background: rgba(127, 216, 200, 0.07);
+}
+.fleet-tide.near {
+  border-left-color: var(--warm);
+  background: rgba(255, 207, 112, 0.09);
+}
+.fleet-tide:empty {
+  display: none;
+}
+
 .fleet-watch {
   display: flex;
   align-items: center;

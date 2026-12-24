@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { Player, ServerMessage, Ship } from '@galaxy/shared';
 import { GameStore } from '../src/store.ts';
 
-const ada: Player = { id: 'p1', name: 'Ada', color: '#fff', online: true, credits: 10, income: 5, asOf: 0, capital: null, watch: 0, allies: [], offers: [] };
-const bob: Player = { id: 'p2', name: 'Bob', color: '#000', online: true, credits: 0, income: 0, asOf: 0, capital: null, watch: 0, allies: [], offers: [] };
+const ada: Player = { id: 'p1', name: 'Ada', color: '#fff', online: true, credits: 10, income: 5, asOf: 0, capital: null, watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] };
+const bob: Player = { id: 'p2', name: 'Bob', color: '#000', online: true, credits: 0, income: 0, asOf: 0, capital: null, watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] };
 const adaShip: Ship = { id: 's1', owner: 'p1', at: 'alpha', journey: null, claim: null, order: { kind: 'guard' } };
 const bobShip: Ship = { id: 's2', owner: 'p2', at: 'beta', journey: null, claim: null, order: { kind: 'guard' } };
-const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [] };
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, last: null } };
 
 describe('GameStore', () => {
   it('takes the whole state from a welcome and tells listeners', () => {
@@ -136,5 +136,22 @@ describe('GameStore', () => {
 
     store.apply({ type: 'delta', now: 0, healed: ['r1'] }, 0);
     expect(store.riftWith('p2')).toBeNull();
+  });
+
+  it('follows the Tide: its tremor, the systems it frees and how it ends', () => {
+    const store = new GameStore((id) => id.toUpperCase());
+    const now = Date.now();
+    store.apply({ ...welcome, now }, now);
+    store.apply({ type: 'delta', now, tide: { n: 1, origin: 'beta', tremorAt: now, startAt: now + 24_000, last: null } }, now);
+    expect(store.notice).toMatch(/^A tremor: Tide 1 will rise at BETA in 0:2\d and spread from there\.$/);
+
+    store.apply({ type: 'delta', now, freed: ['alpha'], players: [{ ...ada, renown: 8, tideRenown: 8 }] }, now);
+    expect(store.systemsOf('p1')).toBe(0);
+    expect(store.defenceLevelsOf('p1')).toBe(0);
+    expect(store.notice).toBe('The Tide took ALPHA, and your capital with it. What they were worth is banked as Renown. Plant a new capital behind the Tide.');
+
+    store.apply({ type: 'delta', now, tide: { n: 2, origin: null, tremorAt: now + 48_000, startAt: now + 72_000, last: { n: 1, winner: 'p1', renown: 8 } } }, now);
+    expect(store.notice).toBe('Tide 1 is over. You banked the most: 8 Renown.');
+    expect(store.tide!.n).toBe(2);
   });
 });

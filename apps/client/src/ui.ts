@@ -4,12 +4,14 @@ import {
   LY_PER_SQUARE,
   MAX_FLEET,
   NAME_MAX_LENGTH,
+  TIDE_MS,
   WATCH_CYCLE_MS,
   WATCH_WINDOW_MS,
   gridLabel,
   nextWatch,
   paced,
   searchSystems,
+  tidePhase,
   type GalaxyData,
   type Route,
   type StarSystem,
@@ -556,6 +558,8 @@ export function setupFleet(
     /** "Start now" beside the watch was clicked. */
     onWatch(): void;
     selectedShip(): string | null;
+    /** Server time the Tide reaches a system, or null while its origin is unknown. */
+    tideAt(system: string): number | null;
     /** The system selected on the map, which a patrol would run to. */
     selectedSystem(): string | null;
   },
@@ -608,7 +612,29 @@ export function setupFleet(
     const held = store.systemsOf(me.id);
     const cutOff = store.cutOffOf(me.id);
     const supply = held > 0 && me.capital === null ? ' · no capital' : cutOff > 0 ? ` · ${cutOff} cut off` : '';
-    el('fleetWealth').textContent = `${Math.floor(store.myCredits)} credits · ${formatRate(me.income)} · ${plural(held, 'system')}${supply}`;
+    el('fleetWealth').textContent = `${Math.floor(store.myCredits)} credits · ${formatRate(me.income)} · ${plural(held, 'system')}${supply} · ${me.renown} Renown`;
+    const tideLine = el('fleetTide');
+    const tide = store.tide;
+    let tideText = '';
+    let near = false;
+    if (tide && tide.startAt < Number.MAX_SAFE_INTEGER) {
+      const phase = tidePhase(tide, now);
+      if (phase === 'calm') tideText = `Calm. A tremor will give Tide ${tide.n}'s origin away in ${formatCountdown(tide.tremorAt - now)}.`;
+      else {
+        const from = nameOf(tide.origin!);
+        const capitalAt = me.capital ? handlers.tideAt(me.capital) : null;
+        const reaches = capitalAt !== null && capitalAt > now ? ` It reaches your capital in ${formatCountdown(capitalAt - now)}.` : '';
+        near = capitalAt !== null && capitalAt > now && capitalAt - now < paced(TIDE_MS, store.pace) / 8;
+        if (phase === 'tremor') tideText = `Tide ${tide.n} rises at ${from} in ${formatCountdown(tide.startAt - now)}.${reaches}`;
+        else {
+          const whole = paced(TIDE_MS, store.pace);
+          const done = Math.min(1, (now - tide.startAt) / whole);
+          tideText = `Tide ${tide.n} is sweeping out from ${from}: ${Math.round(done * 100)}% of the way, ${formatCountdown(tide.startAt + whole - now)} left. You have banked ${me.tideRenown} Renown in it.${reaches}`;
+        }
+      }
+    }
+    if (tideLine.textContent !== tideText) tideLine.textContent = tideText;
+    tideLine.classList.toggle('near', near);
     el('fleetNotice').textContent = store.notice ?? '';
     const cycle = paced(WATCH_CYCLE_MS, store.pace);
     const next = nextWatch(me.watch, now, store.pace);
@@ -652,11 +678,11 @@ export function setupFleet(
       }
     }
 
-    // Everyone who holds something or is here now, biggest holdings first.
+    // Everyone who holds something, has banked Renown or is here now: most Renown first, then biggest holdings.
     const ranked = [...store.players.values()]
       .map((p) => ({ p, systems: store.systemsOf(p.id) }))
-      .filter(({ p, systems }) => systems > 0 || p.online || store.relation(p.id) !== 'none')
-      .sort((a, b) => b.systems - a.systems || a.p.name.localeCompare(b.p.name))
+      .filter(({ p, systems }) => systems > 0 || p.renown > 0 || p.online || store.relation(p.id) !== 'none')
+      .sort((a, b) => b.p.renown - a.p.renown || b.systems - a.systems || a.p.name.localeCompare(b.p.name))
       .slice(0, MAX_STANDINGS);
     standings(
       ranked.map(({ p, systems }) => {
@@ -666,7 +692,7 @@ export function setupFleet(
           id: p.id,
           color: p.color,
           title: p.id === me.id ? `${p.name} (you)` : p.name,
-          detail: `${breaking ? 'Alliance breaking · ' : pactNote[relation]}${plural(systems, 'system')} · ${plural(store.shipsOf(p.id).length, 'ship')}${p.online ? '' : ' · away'}`,
+          detail: `${breaking ? 'Alliance breaking · ' : pactNote[relation]}${p.renown} Renown · ${plural(systems, 'system')} · ${plural(store.shipsOf(p.id).length, 'ship')}${p.online ? '' : ' · away'}`,
           dim: !p.online,
           // No new alliance can be made with someone while a break with them is still spreading.
           action: p.id === me.id || breaking ? null : pactButton[relation],

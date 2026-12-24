@@ -104,6 +104,10 @@ export interface Player {
   watch: number;
   /** The system their supply runs from, or null if they have none: not yet claimed, or lost. */
   capital: string | null;
+  /** Renown banked over every Tide. It is never lost. */
+  renown: number;
+  /** Renown banked during the Tide now under way, or the one that will come next. */
+  tideRenown: number;
   /** Ids of the players this one is allied with. Always mutual. */
   allies: string[];
   /** Ids of the players this one has offered an alliance to and is waiting on. */

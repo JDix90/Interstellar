@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Claim, Holding, Journey, Order, Rift, Ship } from '@galaxy/shared';
+import type { Claim, Holding, Journey, Order, Rift, Ship, Tide } from '@galaxy/shared';
 
 /** A saved player. The token itself is never stored, only its hash. */
 export interface Account {
@@ -13,6 +13,8 @@ export interface Account {
   /** Credits held at the moment `asOf`; see creditsAt() in the shared rules. */
   credits: number;
   asOf: number;
+  renown: number;
+  tideRenown: number;
   /** A server time at which one of this player's watches begins. */
   watch: number;
   /** The system this player's supply runs from, or null. */
@@ -28,7 +30,13 @@ export interface SavedRift extends Rift {
   done: number;
 }
 
+/** The Tide as the server keeps it: with how many systems it has swallowed so far. */
+export interface SavedTide extends Tide {
+  done: number;
+}
+
 export interface Saved {
+  tide: SavedTide | null;
   accounts: Account[];
   ships: Ship[];
   holdings: Holding[];
@@ -46,6 +54,8 @@ export interface Store {
   saveShip(ship: Ship): void;
   deleteShip(id: string): void;
   saveHolding(holding: Holding): void;
+  deleteHolding(system: string): void;
+  saveTide(tide: SavedTide): void;
   saveRift(rift: SavedRift): void;
   deleteRift(id: string): void;
   close(): void;
@@ -57,6 +67,7 @@ export class MemoryStore implements Store {
   readonly ships = new Map<string, Ship>();
   readonly holdings = new Map<string, Holding>();
   readonly rifts = new Map<string, SavedRift>();
+  tide: SavedTide | null = null;
 
   load(): Saved {
     return {
@@ -64,6 +75,7 @@ export class MemoryStore implements Store {
       ships: [...this.ships.values()].map((ship) => structuredClone(ship)),
       holdings: [...this.holdings.values()].map((holding) => ({ ...holding })),
       rifts: [...this.rifts.values()].map((rift) => ({ ...rift })),
+      tide: this.tide ? { ...this.tide } : null,
     };
   }
 
@@ -81,6 +93,14 @@ export class MemoryStore implements Store {
 
   saveHolding(holding: Holding): void {
     this.holdings.set(holding.system, { ...holding });
+  }
+
+  deleteHolding(system: string): void {
+    this.holdings.delete(system);
+  }
+
+  saveTide({ n, origin, tremorAt, startAt, last, done }: SavedTide): void {
+    this.tide = { n, origin, tremorAt, startAt, last: last && { ...last }, done };
   }
 
   saveRift(rift: SavedRift): void {
@@ -176,6 +196,9 @@ export class SqliteStore implements Store {
     this.addColumn('holdings', 'dark_at', 'INTEGER');
     this.addColumn('accounts', 'watch', 'INTEGER');
     this.addColumn('ships', 'standing', 'TEXT');
+    this.addColumn('accounts', 'renown', 'REAL NOT NULL DEFAULT 0');
+    this.addColumn('accounts', 'tide_renown', 'REAL NOT NULL DEFAULT 0');
+    this.db.exec('CREATE TABLE IF NOT EXISTS tide (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL);');
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS rifts (
         id TEXT PRIMARY KEY,
@@ -195,7 +218,7 @@ export class SqliteStore implements Store {
 
   load(): Saved {
     const accounts = this.db
-      .prepare('SELECT id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch FROM accounts ORDER BY created_at')
+      .prepare('SELECT id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown FROM accounts ORDER BY created_at')
       .all()
       .map((row) => ({
         id: String(row.id),
@@ -211,6 +234,8 @@ export class SqliteStore implements Store {
         capital: typeof row.capital === 'string' ? row.capital : null,
         // Accounts from before watches existed keep watch at the hour they first joined.
         watch: row.watch === null ? Number(row.created_at) : Number(row.watch),
+        renown: Number(row.renown),
+        tideRenown: Number(row.tide_renown),
       }));
     const ships = this.db
       .prepare('SELECT id, owner, at_system, journey, claim, standing FROM ships')
@@ -236,19 +261,27 @@ export class SqliteStore implements Store {
       .prepare('SELECT id, by_player, with_player, origin, at, done FROM rifts')
       .all()
       .map((row) => ({ id: String(row.id), by: String(row.by_player), with: String(row.with_player), origin: String(row.origin), at: Number(row.at), done: Number(row.done) }));
-    return { accounts, ships, holdings, rifts };
+    let tide: SavedTide | null = null;
+    try {
+      const row = this.db.prepare('SELECT state FROM tide WHERE id = 1').get();
+      if (row) tide = JSON.parse(String(row.state)) as SavedTide;
+    } catch {
+      // An unreadable Tide is started afresh.
+    }
+    return { accounts, ships, holdings, rifts, tide };
   }
 
   saveAccount(account: Account): void {
     this.db
       .prepare(
-        `INSERT INTO accounts (id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO accounts (id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, color = excluded.color, credits = excluded.credits,
-           as_of = excluded.as_of, allies = excluded.allies, offers = excluded.offers, capital = excluded.capital, watch = excluded.watch`,
+           as_of = excluded.as_of, allies = excluded.allies, offers = excluded.offers, capital = excluded.capital, watch = excluded.watch,
+           renown = excluded.renown, tide_renown = excluded.tide_renown`,
       )
       .run(
         account.id, account.name, account.color, account.tokenHash, account.createdAt, account.credits, account.asOf,
-        JSON.stringify(account.allies), JSON.stringify(account.offers), account.capital, account.watch,
+        JSON.stringify(account.allies), JSON.stringify(account.offers), account.capital, account.watch, account.renown, account.tideRenown,
       );
   }
 
@@ -275,6 +308,16 @@ export class SqliteStore implements Store {
          ON CONFLICT (system) DO UPDATE SET owner = excluded.owner, defence = excluded.defence, dark_at = excluded.dark_at`,
       )
       .run(holding.system, holding.owner, holding.defence, holding.darkAt);
+  }
+
+  deleteHolding(system: string): void {
+    this.db.prepare('DELETE FROM holdings WHERE system = ?').run(system);
+  }
+
+  saveTide({ n, origin, tremorAt, startAt, last, done }: SavedTide): void {
+    this.db
+      .prepare('INSERT INTO tide (id, state) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET state = excluded.state')
+      .run(JSON.stringify({ n, origin, tremorAt, startAt, last, done }));
   }
 
   saveRift(rift: SavedRift): void {

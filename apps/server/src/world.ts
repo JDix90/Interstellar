@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
+  CALM_MS,
   CLAIM_MS,
   CREDIT_CAP,
   INCOME_BY_TIER,
@@ -7,7 +8,9 @@ import {
   MAX_FLEET,
   PLAYER_COLORS,
   RELOCATE_COST,
+  RENOWN_BY_TIER,
   STOCKPILE_MS,
+  TREMOR_MS,
   WATCH_CYCLE_MS,
   buildRouteGraph,
   cleanName,
@@ -19,6 +22,7 @@ import {
   riftReachesAt,
   shipCost,
   siegeEndsAt,
+  tideSweep,
   supplyTree,
   travelHoursFrom,
   type Battle,
@@ -28,10 +32,11 @@ import {
   type Order,
   type Player,
   type Rift,
+  type Tide,
   type RouteGraph,
   type Ship,
 } from '@galaxy/shared';
-import type { Account, SavedRift, Store } from './store.ts';
+import type { Account, SavedRift, SavedTide, Store } from './store.ts';
 
 export type Outcome = { ok: true } | { ok: false; code: ErrorCode; message: string };
 
@@ -47,6 +52,10 @@ export interface Delta {
   rifts?: Rift[];
   /** Ids of rifts that have finished spreading. */
   healed?: string[];
+  /** Systems that no longer have a holder. */
+  freed?: string[];
+  /** The Tide, when anything about it but its progress has changed. */
+  tide?: Tide;
 }
 
 /** A rift with the order in which it reaches each system. */
@@ -55,6 +64,7 @@ interface OpenRift extends SavedRift {
 }
 
 const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+const publicTide = ({ n, origin, tremorAt, startAt, last }: Tide): Tide => ({ n, origin, tremorAt, startAt, last });
 const publicRift = ({ id, by, with: other, origin, at }: Rift): Rift => ({ id, by, with: other, origin, at });
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -97,6 +107,10 @@ export class World {
   /** Alliances that are breaking, by id, and the id of the one between each pair of players. */
   private readonly rifts = new Map<string, OpenRift>();
   private readonly riftOf = new Map<string, string>();
+  /** The Tide rising or under way, and once its origin is known, the order it swallows systems in. */
+  private tide!: SavedTide;
+  private tideQueue: { system: string; at: number }[] = [];
+  private tideChanged = false;
   /** The moment being played out: the time of the event in hand, or of the call. */
   private clock = 0;
   /** Travel hours from a system to every other, worked out once per system asked about. */
@@ -108,7 +122,7 @@ export class World {
   /** What has changed since the last delta went out. */
   private touched = { players: new Set<string>(), ships: new Set<string>(), holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[] };
 
-  constructor(galaxy: GalaxyData, store: Store, now: () => number = Date.now, random: () => number = Math.random, pace = 1) {
+  constructor(galaxy: GalaxyData, store: Store, now: () => number = Date.now, random: () => number = Math.random, pace = 1, tides = true) {
     this.pace = pace > 0 ? pace : 1;
     this.graph = buildRouteGraph(galaxy);
     this.store = store;
@@ -164,6 +178,16 @@ export class World {
 
     const t = now();
     this.clock = t;
+    if (!tides) {
+      // A game without the Tide: the first one never comes.
+      this.tide = { n: 1, origin: null, tremorAt: Number.MAX_SAFE_INTEGER, startAt: Number.MAX_SAFE_INTEGER, last: null, done: 0 };
+    } else if (saved.tide && (saved.tide.origin === null || this.tierOf.has(saved.tide.origin))) {
+      this.tide = saved.tide;
+      this.queueTide();
+    } else {
+      this.tide = this.nextTide(1, t, null);
+      this.store.saveTide(this.tide);
+    }
     for (const account of this.accounts.values()) {
       if (this.fleetOf(account.id).length === 0) this.launch(account.id, t);
     }
@@ -199,6 +223,8 @@ export class World {
         allies: [],
         offers: [],
         capital: null,
+        renown: 0,
+        tideRenown: 0,
         watch: now % paced(WATCH_CYCLE_MS, this.pace),
       };
       this.accounts.set(account.id, account);
@@ -543,8 +569,9 @@ export class World {
   }
 
   /** The whole game state, for a player who has just joined. */
-  snapshot(): { players: Player[]; ships: Ship[]; holdings: Holding[]; rifts: Rift[] } {
+  snapshot(): { players: Player[]; ships: Ship[]; holdings: Holding[]; rifts: Rift[]; tide: Tide } {
     return {
+      tide: publicTide(this.tide),
       rifts: [...this.rifts.values()].map(publicRift),
       players: [...this.accounts.values()].map((account) => this.player(account)),
       ships: [...this.ships.values()],
@@ -576,6 +603,11 @@ export class World {
         dueAt = next.at;
         run = () => this.frontArrives(rift, next.system, next.at);
       }
+      const rising = this.tide.origin === null ? this.tide.tremorAt : this.tideQueue[this.tide.done]!.at;
+      if (rising <= now && rising < dueAt) {
+        dueAt = rising;
+        run = () => (this.tide.origin === null ? this.tremor() : this.swallow(this.tideQueue[this.tide.done]!.system, rising));
+      }
       const crossing = this.nextCrossing(Math.min(now, dueAt));
       if (crossing && crossing.at < dueAt) {
         dueAt = crossing.at;
@@ -595,6 +627,83 @@ export class World {
       if (this.supplyStale) this.resupply(dueAt);
     }
     this.clock = now;
+  }
+
+  /** The Tide that follows one ending at `t`. */
+  private nextTide(n: number, t: number, last: Tide['last']): SavedTide {
+    return { n, origin: null, tremorAt: t + paced(CALM_MS - TREMOR_MS, this.pace), startAt: t + paced(CALM_MS, this.pace), last, done: 0 };
+  }
+
+  /** Works out the order the Tide swallows systems in, once its origin is known. */
+  private queueTide(): void {
+    const { origin, startAt } = this.tide;
+    if (origin === null) {
+      this.tideQueue = [];
+      return;
+    }
+    const sweep = tideSweep(this.graph, origin, startAt, this.pace);
+    this.tideQueue = this.graph.ids.map((system, i) => ({ system, at: sweep[i]! })).sort((x, y) => x.at - y.at || x.system.localeCompare(y.system));
+  }
+
+  /** The tremor: the next Tide's origin is chosen, anywhere on the map, and made known. */
+  private tremor(): void {
+    const ids = this.graph.ids;
+    this.tide.origin = ids[Math.min(ids.length - 1, Math.floor(this.random() * ids.length))]!;
+    this.queueTide();
+    this.store.saveTide(this.tide);
+    this.tideChanged = true;
+  }
+
+  /**
+   * The Tide reaches a system. Its holder banks Renown for it, unless it had
+   * gone dark, and it is free again: no holder, no defences. Ships docked there
+   * stay, and start claiming it afresh.
+   */
+  private swallow(system: string, t: number): void {
+    this.tide.done++;
+    const holder = this.accounts.get(this.holdings.get(system) ?? '');
+    const docked = this.dockedAt(system);
+    if (holder) {
+      const gain = this.dark.has(system) ? 0 : RENOWN_BY_TIER[this.tierOf.get(system) ?? 0] ?? 0;
+      holder.renown += gain;
+      holder.tideRenown += gain;
+      if (holder.capital === system) holder.capital = null;
+      this.holdings.delete(system);
+      this.defences.delete(system);
+      this.darkAt.delete(system);
+      this.dark.delete(system);
+      this.store.deleteHolding(system);
+      this.touched.holdings.add(system);
+      this.reprice(holder.id, t);
+      this.supplyStale = true;
+    }
+    if (holder || docked.some((ship) => ship.claim)) {
+      for (const ship of docked) ship.claim = null;
+      for (const ship of docked) {
+        this.beginClaim(ship, t);
+        this.changed(ship);
+      }
+    }
+    if (this.tide.done < this.tideQueue.length) {
+      this.store.saveTide(this.tide);
+      return;
+    }
+    // It has crossed the whole map. Whoever banked the most during it wins it.
+    let winner: Account | null = null;
+    for (const account of this.accounts.values()) {
+      if (account.tideRenown > (winner?.tideRenown ?? 0)) winner = account;
+    }
+    const last = { n: this.tide.n, winner: winner?.id ?? null, renown: winner?.tideRenown ?? 0 };
+    for (const account of this.accounts.values()) {
+      if (account.tideRenown === 0) continue;
+      account.tideRenown = 0;
+      this.store.saveAccount(account);
+      this.touched.players.add(account.id);
+    }
+    this.tide = this.nextTide(this.tide.n + 1, t, last);
+    this.tideQueue = [];
+    this.store.saveTide(this.tide);
+    this.tideChanged = true;
   }
 
   /** A cut-off system's reserves run out. Any siege of it is now no slower than claiming a free system. */
@@ -920,11 +1029,17 @@ export class World {
     if (capital && candidates.includes(capital)) candidates = [capital];
     // New players and players with nothing left start at the most prominent
     // kind of free system, at the one furthest from the other players.
-    for (let tier = 1; tier <= 4 && candidates.length === 0; tier++) {
-      candidates = this.furthestFromOthers(
-        owner,
-        [...this.tierOf].filter(([system, tr]) => tr === tier && !this.holdings.has(system) && !occupied.has(system)).map(([system]) => system),
-      );
+    // While a Tide is sweeping they start in its wake, where everything is free again.
+    const wake = new Set(this.tideQueue.slice(0, this.tide.done).map((next) => next.system));
+    for (const inWake of wake.size > 0 ? [true, false] : [false]) {
+      for (let tier = 1; tier <= 4 && candidates.length === 0; tier++) {
+        candidates = this.furthestFromOthers(
+          owner,
+          [...this.tierOf]
+            .filter(([system, tr]) => tr === tier && !this.holdings.has(system) && !occupied.has(system) && (!inWake || wake.has(system)))
+            .map(([system]) => system),
+        );
+      }
     }
     if (candidates.length === 0) candidates = [...this.tierOf.keys()].filter(safe);
     if (candidates.length === 0) candidates = [...this.tierOf.keys()];
@@ -1020,6 +1135,8 @@ export class World {
       asOf: account.asOf,
       capital: account.capital,
       watch: account.watch,
+      renown: account.renown,
+      tideRenown: account.tideRenown,
       allies: [...account.allies],
       offers: [...account.offers],
     };
@@ -1036,7 +1153,12 @@ export class World {
     const delta: Delta = {};
     if (players.size) delta.players = [...players].map((id) => this.player(this.accounts.get(id)!));
     if (ships.size) delta.ships = [...ships].map((id) => this.ships.get(id)!);
-    if (holdings.size) delta.holdings = [...holdings].map((system) => this.holding(system));
+    const held = [...holdings].filter((system) => this.holdings.has(system));
+    const freed = [...holdings].filter((system) => !this.holdings.has(system));
+    if (held.length) delta.holdings = held.map((system) => this.holding(system));
+    if (freed.length) delta.freed = freed;
+    if (this.tideChanged) delta.tide = publicTide(this.tide);
+    this.tideChanged = false;
     if (gone.length) delta.gone = gone;
     if (battles.length) delta.battles = battles;
     if (rifts.length) delta.rifts = rifts;

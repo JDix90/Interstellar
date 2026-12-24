@@ -1,4 +1,4 @@
-import { CLAIM_MS, MAX_DEFENCE, RELOCATE_COST, STOCKPILE_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
+import { CALM_MS, CLAIM_MS, MAX_DEFENCE, RELOCATE_COST, STOCKPILE_MS, TIDE_MS, TREMOR_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
 import { formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -78,8 +78,13 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Allies',
-    body: () => 'Standings lists the other pilots. Press "Ally" beside one to offer an alliance; it starts when they accept. Allies do not fight, block or take from each other, and supply runs through an ally\'s systems as if they were yours. Either side can break it, and ships then docked together fight at once, so choose where you park. That is everything: go and take the galaxy.',
+    body: () => 'Standings lists the other pilots. Press "Ally" beside one to offer an alliance; it starts when they accept. Allies do not fight, block or take from each other, and supply runs through an ally\'s systems as if they were yours. Either side can break it, and ships then docked together fight at once, so choose where you park.',
     spot: '#fleetPilots',
+  },
+  {
+    title: 'The Tide',
+    body: (pace) => `Nothing here lasts. Every so often a Tide rises at a system nobody can predict and sweeps the whole galaxy in ${formatSpan(TIDE_MS * pace)}, spreading along the routes ships fly. A tremor names its origin ${formatSpan(TREMOR_MS * pace)} before. Each system it reaches is swallowed: its holder banks Renown for it, which is never lost, and the system is free again for anyone, defences gone. A system that has gone dark banks nothing. Ships are not harmed, and one docked there starts claiming at once. So hold as much as you can, well supplied, in the Tide's path, then settle again behind it. After ${formatSpan(CALM_MS * pace)} of calm the next one comes. Standings rank pilots by Renown. That is everything: go and take the galaxy.`,
+    spot: '#fleetTide',
   },
 ];
 

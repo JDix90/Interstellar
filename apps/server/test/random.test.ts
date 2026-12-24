@@ -16,6 +16,7 @@ import {
   type Holding,
   type Player,
   type Rift,
+  type Tide,
   type Ship,
 } from '@galaxy/shared';
 import { MemoryStore } from '../src/store.ts';
@@ -38,8 +39,8 @@ function play(seed: number, steps: number) {
   const clock = { now: 5_000_000 };
   const store = new MemoryStore();
   const world = new World(galaxy, store, () => clock.now, () => rng.next());
-  const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>() };
-  const counts = { battles: 0, blockades: 0, shotDown: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, sieges: 0, patrols: 0 };
+  const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null };
+  const counts = { battles: 0, blockades: 0, shotDown: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, sieges: 0, patrols: 0, swallowed: 0, tides: 0 };
   world.onDelta = (delta) => {
     for (const player of delta.players ?? []) {
       if (seen.players.get(player.id)?.capital && !player.capital) counts.exiles++;
@@ -52,6 +53,14 @@ function play(seed: number, steps: number) {
       if (before && before.owner !== holding.owner) counts.captures++;
       if (holding.darkAt !== null && (before?.owner !== holding.owner || before.darkAt === null)) counts.cutOff++;
       seen.holdings.set(holding.system, { ...holding });
+    }
+    for (const system of delta.freed ?? []) {
+      counts.swallowed++;
+      seen.holdings.delete(system);
+    }
+    if (delta.tide) {
+      if (seen.tide && delta.tide.n > seen.tide.n) counts.tides++;
+      seen.tide = delta.tide;
     }
     for (const rift of delta.rifts ?? []) {
       counts.rifts++;
@@ -100,8 +109,8 @@ function play(seed: number, steps: number) {
   return { counts, store, world, clock };
 }
 
-function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; holdings: Map<string, Holding>; rifts: Map<string, Rift> }, counts: { sieges: number }): void {
-  const { players, ships, holdings, rifts } = world.snapshot();
+function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; holdings: Map<string, Holding>; rifts: Map<string, Rift>; tide: Tide | null }, counts: { sieges: number }): void {
+  const { players, ships, holdings, rifts, tide } = world.snapshot();
   const player = new Map(players.map((p) => [p.id, p]));
   /** Enemies at a system: different, not allied, and any break between them has got that far. */
   const hostile = (a: string, b: string, at: string) => {
@@ -114,6 +123,9 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
   // What a client pieced together from deltas is what the server has.
   expect(byId([...seen.players.values()])).toEqual(byId(players));
   expect(byId([...seen.rifts.values()])).toEqual(byId(rifts));
+  // The client is told of the Tide when it joins and whenever it changes.
+  if (seen.tide) expect(seen.tide).toEqual(tide);
+  expect(tide.origin === null).toBe(now < tide.tremorAt);
   for (const rift of rifts) {
     // A rift is between two players who are no longer allies, and has not yet reached everywhere.
     expect(player.get(rift.by)!.allies).not.toContain(rift.with);
@@ -149,6 +161,8 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     expect(p.offers.filter((id) => id === p.id || p.allies.includes(id) || !player.has(id))).toEqual([]);
     expect(new Set([...p.allies, ...p.offers]).size).toBe(p.allies.length + p.offers.length);
     expect(p.watch >= 0 && p.watch < WATCH_CYCLE_MS).toBe(true);
+    expect(p.tideRenown).toBeGreaterThanOrEqual(0);
+    expect(p.renown).toBeGreaterThanOrEqual(p.tideRenown);
   }
   for (const h of holdings) {
     expect(player.has(h.owner)).toBe(true);
@@ -194,6 +208,8 @@ describe('World: random play', () => {
     expect(counts.healed).toBeGreaterThan(0);
     expect(counts.sieges).toBeGreaterThan(0);
     expect(counts.patrols).toBeGreaterThan(0);
+    expect(counts.swallowed).toBeGreaterThan(20);
+    expect(counts.tides).toBeGreaterThan(0);
   });
 
   it('comes back from a restart exactly as it was', () => {
@@ -202,6 +218,7 @@ describe('World: random play', () => {
     const after = new World(galaxy, store, () => clock.now).snapshot();
     expect(byId(after.ships)).toEqual(byId(before.ships));
     expect(byId(after.rifts)).toEqual(byId(before.rifts));
+    expect(after.tide).toEqual(before.tide);
     expect(after.holdings.sort((a, b) => a.system.localeCompare(b.system))).toEqual(before.holdings.sort((a, b) => a.system.localeCompare(b.system)));
     expect(byId(after.players).map((p) => ({ ...p, online: true }))).toEqual(byId(before.players));
   });

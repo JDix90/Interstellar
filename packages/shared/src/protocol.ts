@@ -1,8 +1,9 @@
 import { NAME_MAX_LENGTH, type Battle, type Holding, type Player, type Rift, type Ship } from './game.ts';
+import type { Tide } from './tide.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -52,13 +53,14 @@ export type ErrorCode =
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; holdings: Holding[]; rifts: Rift[] }
+  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; holdings: Holding[]; rifts: Rift[]; tide: Tide }
   /**
    * Only what changed. Each player, ship or holding listed replaces the copy
    * the client holds; `gone` lists ships that no longer exist, `rifts` ones
    * that have just opened and `healed` the ids of ones that have finished spreading.
+   * `freed` lists systems that no longer have a holder; `tide` replaces the Tide.
    */
-  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[] }
+  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide }
   | { type: 'error'; code: ErrorCode; message: string };
 
 const isShortString = (value: unknown, max: number): value is string =>

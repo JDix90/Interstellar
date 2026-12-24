@@ -192,13 +192,14 @@ for (let step = 1; step <= (minutes * 60_000) / STEP_MS; step++) {
   const line = players.map((id) => {
     const p = state.players.find((q) => q.id === id)!;
     const mine = state.holdings.filter((h) => h.owner === id);
-    return `${mine.length}(${mine.filter((h) => isDark(h, clock.now)).length})/${p.income}/${state.ships.filter((s) => s.owner === id).length}`.padEnd(14);
+    return `${mine.length}(${mine.filter((h) => isDark(h, clock.now)).length})/${p.income}/${state.ships.filter((s) => s.owner === id).length}/${p.renown}`.padEnd(18);
   });
-  console.log(`${String((step * STEP_MS) / 60_000).padStart(3)} min  ${line.join(' ')}  held ${state.holdings.length} of ${galaxy.systems.length}`);
+  console.log(`${String((step * STEP_MS) / 60_000).padStart(3)} min  ${line.join(' ')}  held ${state.holdings.length} of ${galaxy.systems.length}  tide ${state.tide.n}${state.tide.origin && clock.now >= state.tide.startAt ? ' sweeping' : ''}`);
 }
 console.log(
   `Ships built ${totals.built}, defence levels bought ${totals.fortified}. Ship fights ${totals.fights}, blockade interceptions ${totals.blockades}, ` +
     `ships shot down by defences ${totals.shotDown}, systems captured from another player ${totals.captures}.\n` +
     `Sieges begun ${totals.sieges}, broken by a relieving ship ${totals.relieved}. Ships lost crossing on a lane ${totals.crossings}.\n` +
+    `Tides finished ${world.snapshot().tide.n - 1}; last winner ${world.snapshot().players.findIndex((p) => p.id === world.snapshot().tide.last?.winner) + 1 || 'nobody'} with ${world.snapshot().tide.last?.renown ?? 0} Renown.\n` +
     `Times a system was cut off ${totals.cutOff}, of which it went dark ${totals.wentDark}. Raids sent ${totals.raids}, capitals lost ${totals.exiles}, capitals moved ${totals.moved}.`,
 );

@@ -70,7 +70,9 @@ The game:
 - **Betrayal.** Breaking an alliance starts at one system, which the breaker must hold or have a ship docked at, and spreads from there at ship speed. The two are enemies only where the break has arrived: until then, elsewhere, their ships still dock together and supply still runs through each other's systems. When it arrives at a system, ships of theirs there are treated as having just arrived: defences fire, ships fight, and whoever is left begins a siege. Both see the break and its origin at once. No new alliance between the two can be made until it has crossed the whole map.
 - **Supply.** Your first system is your capital. A system you hold is supplied while a chain of systems held by you or your allies links it to the capital, each a lane or a short jump from the next. An enemy ship docked on the chain cuts off everything beyond it. A cut-off system runs on reserves for 20 seconds, then goes dark: it earns nothing, nothing can be built there, its defences are down and it is taken as fast as a free one.
 - **Capitals.** Moving your capital costs 150 credits, to any system of yours that has not gone dark. If your capital is captured you have none, and everything you hold starts running down its reserves, until you plant a new one at a system you still hold (free) or claim another.
-- **Fair starts.** A new pilot starts at the prominent free system furthest, in travel time, from everyone else.
+- **The Tide.** Nothing is held for ever. After 72 seconds of calm a Tide rises at a system chosen at random and sweeps the whole galaxy in 288 seconds, reaching each system in proportion to its travel time from the origin. A tremor makes the origin known 24 seconds before it starts. Each system it reaches is swallowed: it has no holder and no defences again, and anyone may claim it. Ships are not harmed; one docked there starts claiming afresh at once, so a capital with a ship on it is back in 8 seconds. Each system is swallowed once per Tide, then the calm and the next Tide follow. `GALAXY_TIDE=off` runs a server without it.
+- **Renown.** When a system is swallowed its holder banks Renown for it: 8, 4, 2 or 1 by tier, nothing if it had gone dark. Renown is never lost and is what the standings rank by. Whoever banks the most during a Tide wins that Tide.
+- **Fair starts.** A new pilot starts at the prominent free system furthest, in travel time, from everyone else; while a Tide is sweeping, at one in its wake.
 - **Nobody is knocked out.** A player who loses their last ship gets a new one, at a system of theirs or a free one.
 
 Select a system and choose "Send ship here" to move the selected ship; pick which ship in the card's list or by clicking it on the map. Ordering a ship that is already under way redirects it from its next stop. The numbers are constants at the top of `packages/shared/src/game.ts`.
@@ -79,7 +81,7 @@ A tutorial opens on a player's first visit and from the "?" button afterwards. I
 
 **Pace.** All the times above are for the quick game. Set `GALAXY_PACE` on the server to stretch them: at pace N every duration is N times longer and income N times slower, while prices stay the same. At 600 a claim takes 80 minutes, reserves last 3.3 hours and crossing the galaxy takes hours. The map words times and rates to suit.
 
-`npm run sim -- [bots] [minutes] [seed] [careless] [raiders] [reserve]` plays the game with simple bots on a fake clock and prints how fast they expand, earn and fight. The current numbers came from two rounds of it. Bots give orders every half second without fail, so they expand much faster than people will: four of them hold all 800 systems after about eight minutes, and past about 50 systems income outruns anything there is to buy.
+`npm run sim -- [bots] [minutes] [seed] [careless] [raiders] [reserve]` plays the game with simple bots on a fake clock and prints how fast they expand, earn and fight. The current numbers came from two rounds of it. Bots give orders every half second without fail, so they expand much faster than people will: without the Tide four of them hold all 800 systems after about eight minutes. With it the map never fills: over twenty minutes they peak at around 580 systems just before each Tide and fall to around 200 as it passes, and capitals are lost and replanted every Tide. Past about 50 systems income still outruns anything there is to buy.
 
 How it fits together:
 
@@ -101,7 +103,7 @@ With supply lines, bots that expand outwards from what they hold pace much as be
 
 ## Not built yet
 
-Planned next, in order: the Tide and Renown; relics; then interface work, a chronicle, and hosting.
+Planned next, in order: relics; then interface work, a chronicle, and hosting.
 
 
 Matchmaking or separate game rooms (there is one shared galaxy), a way to win or end a round, fights between ships that cross on a lane, and upkeep or anything else that keeps credits scarce late on. Ships are not shown inside star-system close-ups. Also sign-in with real accounts, Postgres, and anything needed to run the server on the public internet (TLS, per-address connection limits, running more than one server process).

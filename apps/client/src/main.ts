@@ -12,6 +12,8 @@ import {
   shipCost,
   supplyTree,
   systemDetail,
+  tidePhase,
+  tideSweep,
   validateGalaxy,
   worldToGrid,
   type GalaxyData,
@@ -153,6 +155,16 @@ function start(data: GalaxyData): void {
   let selectedShip: string | null = null;
 
   /** Brings the details panel's game lines up to date: who holds the system, and what this player can do there. */
+  /** When the Tide reaches each system, worked out once per Tide. */
+  let sweep: { key: string; at: Float64Array } | null = null;
+  function tideAt(system: string): number | null {
+    const tide = store.tide;
+    if (!tide || tide.origin === null) return null;
+    const key = `${tide.n}|${tide.origin}|${tide.startAt}|${store.pace}`;
+    if (sweep?.key !== key) sweep = { key, at: tideSweep(routeGraph, tide.origin, tide.startAt, store.pace) };
+    return sweep.at[routeGraph.index.get(system) ?? -1] ?? null;
+  }
+
   function updateOrders(): void {
     const me = store.link === 'online' ? store.me : null;
     const selected = state.selected >= 0 ? data.systems[state.selected]!.id : null;
@@ -174,6 +186,12 @@ function start(data: GalaxyData): void {
     if (level > 0) notes.push(supply === 'dark' ? `defences ${level} of ${MAX_DEFENCE}, down` : `defences ${level} of ${MAX_DEFENCE}`);
     if (supply === 'cut') notes.push(`cut off, reserves last ${formatCountdown(store.darkAt.get(selected)! - store.now())}`);
     if (supply === 'dark') notes.push('gone dark');
+    const reached = tideAt(selected);
+    if (reached !== null && store.tide) {
+      const now = store.now();
+      if (reached > now) notes.push(`the Tide reaches here in ${formatCountdown(reached - now)}`);
+      else if (tidePhase(store.tide, now) === 'sweeping') notes.push('the Tide has passed');
+    }
     panel.setOwner({ text: notes.join(' · '), color: holder?.color ?? null });
 
     const fleet = store.myShips;
@@ -257,6 +275,7 @@ function start(data: GalaxyData): void {
     },
     onFind: (playerId) => flyToShip(store.shipsOf(playerId)[0]?.id),
     selectedSystem: () => (state.selected >= 0 ? data.systems[state.selected]!.id : null),
+    tideAt,
     onPact(playerId) {
       const relation = store.relation(playerId);
       if (relation === 'none' || relation === 'invited') game.ally(playerId);
