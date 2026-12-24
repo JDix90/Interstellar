@@ -275,6 +275,54 @@ button:hover {
   grid-column: 1 / -1;
 }
 
+.fits {
+  padding-top: 4px;
+  font-size: 13px;
+}
+
+.fits[hidden] {
+  display: none;
+}
+
+.fits > span {
+  color: var(--muted);
+}
+
+.fits > div {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.fits button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 5px 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.fits button canvas {
+  position: static;
+  width: 24px;
+  height: 24px;
+}
+
+.fits button[aria-pressed='true'] {
+  color: var(--text);
+  border-color: var(--route);
+}
+
+.fits p {
+  margin: 8px 0 0;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
 .layers {
   display: flex;
   flex-wrap: wrap;
@@ -1292,6 +1340,11 @@ body.in-system #chronicleBtn {
   /* What can be done here comes first; the sheet is too short for everything. */
   .panel .actions .span {
     order: -1;
+  }
+
+  /* It only says that the ship is here already. */
+  #pSend:disabled {
+    display: none;
   }
 
   #pCopy {

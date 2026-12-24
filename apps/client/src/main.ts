@@ -9,7 +9,8 @@ import {
   gridLabel,
   FIELD_RADIUS,
   HAVEN_RADIUS,
-  SHIP_HULL,
+  FITS,
+  refitPrice,
   SITE_INFO,
   ALLY_TRUST,
   CRAFT_GIFT,
@@ -18,7 +19,6 @@ import {
   regionAt,
   relicKind,
   riftReachesAt,
-  shipCost,
   supplyTree,
   systemDetail,
   tidePhase,
@@ -26,6 +26,7 @@ import {
   travelHoursFrom,
   validateGalaxy,
   worldToGrid,
+  type Fit,
   type GalaxyData,
   type Route,
   type StarSystem,
@@ -120,7 +121,12 @@ function start(data: GalaxyData): void {
     onCentre: () => state.selected >= 0 && focus(state.selected),
     onViewSystem: (system) => enterSystem(indexOf(system)),
     onSend: (system) => selectedShip && game.move(selectedShip, system.id),
-    onBuild: (system) => game.build(system.id),
+    onBuild: (system) => game.build(system.id, chosenFit),
+    onPickFit(fit) {
+      chosenFit = fit;
+      updateOrders();
+    },
+    onRefit: () => selectedShip && game.refit(selectedShip, chosenFit),
     onFortify: (system) => game.fortify(system.id),
     onCapital: (system) => game.capital(system.id),
     onRelicMove(system) {
@@ -172,6 +178,9 @@ function start(data: GalaxyData): void {
     profile ? `atlas.token.${profile}` : 'atlas.token',
   );
 
+  /** The fit that the next ship built, or refitted, will have. */
+  let chosenFit: Fit = 'cutter';
+
   /** The ship that "Send ship here" commands. Chosen in the ship list or by clicking a ship on the map. */
   let selectedShip: string | null = null;
 
@@ -193,6 +202,8 @@ function start(data: GalaxyData): void {
       panel.setOwner(null);
       panel.setSend(null);
       panel.setBuild(null);
+      panel.setFits(null);
+      panel.setRefit(null);
       panel.setFortify(null);
       panel.setCapital(null);
       panel.setRelic(null);
@@ -248,14 +259,27 @@ function start(data: GalaxyData): void {
     else panel.setSend({ label, enabled: true });
 
     const credits = store.myCredits;
-    if (holder?.id !== me.id) {
-      // Ships can be built at an ally's system as well as your own, and by peoples who are allies.
-      const builders = people?.stance === 'ally' ? people : null;
-      const allied = builders !== null || (holder !== undefined && store.relation(holder.id) === 'ally' && supply !== 'dark');
+    // Ships can be built and refitted at an ally's system as well as your own, and by peoples who are allies.
+    const builders = people?.stance === 'ally' ? people : null;
+    const yard = builders !== null || (holder !== undefined && friendly(holder.id, selected) && supply !== 'dark');
+    const full = fleet.length >= store.fleetCapOf(me.id);
+    const refittable = yard && dockedHere;
+    panel.setFits(yard && (!full || refittable) ? chosenFit : null);
+    const name = FITS[chosenFit].name;
+    if (!yard) panel.setBuild(null);
+    else if (full) panel.setBuild({ label: 'Fleet is full', enabled: false });
+    else {
       const cost = shipPrice(fleet.length, builders?.craft ?? null);
-      if (!allied) panel.setBuild(null);
-      else if (fleet.length >= store.fleetCapOf(me.id)) panel.setBuild({ label: 'Fleet is full', enabled: false });
-      else panel.setBuild({ label: `Build a ship here · ${cost} credits`, enabled: credits >= cost });
+      panel.setBuild({ label: `Build a ${name} here · ${cost} credits`, enabled: credits >= cost });
+    }
+    if (!refittable) panel.setRefit(null);
+    else {
+      const which = fleet.length > 1 ? `Ship ${fleet.indexOf(ship) + 1}` : 'your ship';
+      const cost = refitPrice(builders?.craft ?? null);
+      if (ship.fit === chosenFit) panel.setRefit({ label: `${which[0]!.toUpperCase()}${which.slice(1)} is a ${name}`, enabled: false });
+      else panel.setRefit({ label: `Refit ${which} as a ${name} · ${cost} credits`, enabled: credits >= cost });
+    }
+    if (holder?.id !== me.id) {
       panel.setFortify(null);
       panel.setCapital(null);
       return;
@@ -265,14 +289,8 @@ function start(data: GalaxyData): void {
     else if (supply === 'dark') panel.setCapital({ label: 'Gone dark: link it up to use it', enabled: false });
     else panel.setCapital({ label: `Move capital here · ${RELOCATE_COST} credits`, enabled: credits >= RELOCATE_COST });
     if (supply === 'dark') {
-      panel.setBuild(null);
       panel.setFortify(null);
       return;
-    }
-    if (fleet.length >= store.fleetCapOf(me.id)) panel.setBuild({ label: 'Fleet is full', enabled: false });
-    else {
-      const cost = shipCost(fleet.length);
-      panel.setBuild({ label: `Build a ship here · ${cost} credits`, enabled: credits >= cost });
     }
     if (level >= MAX_DEFENCE) panel.setFortify({ label: 'Defences at full strength', enabled: false });
     else {
@@ -634,7 +652,7 @@ function start(data: GalaxyData): void {
   function updateShipButtons(): void {
     const here = shipsHere();
     const row = el('sysShips');
-    const key = here.join();
+    const key = here.map((id) => `${id}:${store.ships.get(id)?.fit}`).join();
     if (row.dataset.ships !== key) {
       row.dataset.ships = key;
       const button = (label: string, title: string, onClick: (e: MouseEvent) => void) => {
@@ -652,7 +670,8 @@ function start(data: GalaxyData): void {
           updateField();
         })] : []),
         ...here.map((id, i) => {
-          const b = button(String(i + 1), `Ship ${i + 1}`, () => pickShip(id, true));
+          const fit = FITS[store.ships.get(id)?.fit ?? 'cutter'].name;
+          const b = button(`${i + 1} ${fit}`, `Ship ${i + 1}, a ${fit}`, () => pickShip(id, true));
           b.dataset.ship = id;
           b.append(document.createElement('i'));
           return b;
@@ -664,7 +683,8 @@ function start(data: GalaxyData): void {
       const id = b.dataset.ship;
       b.setAttribute('aria-pressed', String(id ? !some || picked.has(id) : !some));
       const bar = b.querySelector('i');
-      const share = (store.field?.units.get(id ?? '')?.hull ?? SHIP_HULL) / SHIP_HULL;
+      const unit = store.field?.units.get(id ?? '');
+      const share = unit ? unit.hull / unit.max : 1;
       if (bar) {
         bar.style.width = `${Math.round(share * 100)}%`;
         bar.classList.toggle('low', share < 0.3);

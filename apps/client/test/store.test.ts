@@ -5,8 +5,8 @@ import { GameStore } from '../src/store.ts';
 
 const ada: Player = { id: 'p1', name: 'Ada', color: '#fff', online: true, credits: 10, income: 5, asOf: 0, capital: null, watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] };
 const bob: Player = { id: 'p2', name: 'Bob', color: '#000', online: true, credits: 0, income: 0, asOf: 0, capital: null, watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] };
-const adaShip: Ship = { id: 's1', owner: 'p1', at: 'alpha', journey: null, claim: null, order: { kind: 'guard' } };
-const bobShip: Ship = { id: 's2', owner: 'p2', at: 'beta', journey: null, claim: null, order: { kind: 'guard' } };
+const adaShip: Ship = { id: 's1', owner: 'p1', at: 'alpha', journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' };
+const bobShip: Ship = { id: 's2', owner: 'p2', at: 'beta', journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' };
 const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, wardens: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, last: null } };
 
 describe('GameStore', () => {

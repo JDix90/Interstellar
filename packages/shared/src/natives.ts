@@ -1,3 +1,4 @@
+import { REFIT_COST } from './fits.ts';
 import { shipCost } from './game.ts';
 import { createRng, hashString } from './rng.ts';
 
@@ -59,6 +60,9 @@ export const stanceAt = (trust: number): Stance => (trust < 0 ? 'enemy' : trust 
 
 /** Price of a player's next ship, built by the people named, or in a held system (null). */
 export const shipPrice = (fleetSize: number, builders: Craft | null): number => Math.round(shipCost(fleetSize) * (builders === 'shipwrights' ? SHIPWRIGHT_SHARE : 1));
+
+/** Price of changing a ship's fit, in the same places. */
+export const refitPrice = (builders: Craft | null): number => Math.round(REFIT_COST * (builders === 'shipwrights' ? SHIPWRIGHT_SHARE : 1));
 
 /** What a people think of a player, where that is not what the map seeds. */
 export interface Trust {

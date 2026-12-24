@@ -1,3 +1,4 @@
+import type { Fit } from './fits.ts';
 import { findRoute, hopHours, type RouteGraph } from './route.ts';
 
 // Game rules shared by the server, which decides, and the client, which
@@ -160,6 +161,8 @@ export interface Ship {
   journey: Journey | null;
   claim: Claim | null;
   order: Order;
+  /** What it is equipped for: see fits.ts. */
+  fit: Fit;
 }
 
 /**

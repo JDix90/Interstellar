@@ -207,7 +207,7 @@ describe('the outskirts', () => {
     play(field, t, SALVAGE_MS / 2);
     expect(field.view('ada', [0]).sites[0]!.progress).toBeGreaterThan(0.4);
     const events = play(field, t + SALVAGE_MS / 2, 20_000);
-    expect(events.flatMap((e) => e.stripped)).toEqual([{ site: 0, by: 'ada' }]);
+    expect(events.flatMap((e) => e.stripped)).toEqual([{ site: 0, by: 'ada', tended: false }]);
     expect(field.view('ada', [0]).sites[0]).toMatchObject({ spent: true, progress: 0 });
   });
 

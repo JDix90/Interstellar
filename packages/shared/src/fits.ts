@@ -1,0 +1,106 @@
+// Fits: what a ship is equipped for. Every ship is built with one, and any
+// yard can change it later for a fee. They all cost the same, because each
+// gives something up for what it is good at: hull times damage comes out
+// about level for the three that are built to fight, so none beats the rest
+// one against one by much, and what wins is having the right ones together.
+//
+// What a fit changes: how a ship flies and fights in the space round a system
+// (see field.ts), how far it sees in the outskirts, and how long its journeys
+// between systems take. Ships that only meet in passing, in a lane or at a
+// blockade, still destroy each other whatever their fits.
+
+/** How something flies: top speed, main engine and thruster power (units per second, per second), and how fast it turns (radians per second). */
+export interface Handling {
+  speed: number;
+  engine: number;
+  thrusters: number;
+  turn: number;
+}
+
+export type Fit = 'cutter' | 'runner' | 'lance' | 'bulwark' | 'tender';
+
+export interface FitInfo {
+  name: string;
+  /** What it is for, in one or two short sentences. */
+  text: string;
+  hull: number;
+  /** Damage dealt each second it has a target in range. */
+  damage: number;
+  range: number;
+  /** Sent at an enemy it is firing at, it holds this far off while that enemy lives. */
+  standoff: number;
+  handling: Handling;
+  /** How far it sees in the outskirts. */
+  sensors: number;
+  /** How long its journeys between systems take, as a share of a cutter's. */
+  travel: number;
+}
+
+export const FITS: Record<Fit, FitInfo> = {
+  cutter: {
+    name: 'Cutter',
+    text: 'Good at everything, best at nothing.',
+    hull: 100,
+    damage: 10,
+    range: 15,
+    standoff: 9,
+    handling: { speed: 14, engine: 7, thrusters: 4, turn: 2.2 },
+    sensors: 45,
+    travel: 1,
+  },
+  runner: {
+    name: 'Runner',
+    text: 'Quick between systems and within them, and sees far in the outskirts. Outruns what it cannot fight.',
+    hull: 70,
+    damage: 8,
+    range: 14,
+    standoff: 9,
+    handling: { speed: 20, engine: 11, thrusters: 6, turn: 3 },
+    sensors: 70,
+    travel: 0.7,
+  },
+  lance: {
+    name: 'Lance',
+    text: 'Hits hardest, from furthest off, and breaks easily. Keep something in front of it.',
+    hull: 60,
+    damage: 15,
+    range: 19,
+    standoff: 12,
+    handling: { speed: 11, engine: 5, thrusters: 3.5, turn: 1.7 },
+    sensors: 45,
+    travel: 1,
+  },
+  bulwark: {
+    name: 'Bulwark',
+    text: 'Twice the hull, and enemies in range fire on it before anything else. Slow, with light guns.',
+    hull: 200,
+    damage: 5,
+    range: 14,
+    standoff: 7,
+    handling: { speed: 10, engine: 4.5, thrusters: 3.5, turn: 1.6 },
+    sensors: 45,
+    travel: 1.25,
+  },
+  tender: {
+    name: 'Tender',
+    text: 'Mends the ship beside it that needs it most, even under fire, and gets twice as much from a derelict. Barely armed.',
+    hull: 80,
+    damage: 4,
+    range: 13,
+    standoff: 11,
+    handling: { speed: 13, engine: 6.5, thrusters: 4, turn: 2 },
+    sensors: 45,
+    travel: 1,
+  },
+};
+
+export const FIT_IDS = Object.keys(FITS) as Fit[];
+export const isFit = (value: unknown): value is Fit => typeof value === 'string' && Object.hasOwn(FITS, value);
+
+/** What changing a ship's fit costs. */
+export const REFIT_COST = 25;
+/** Hull a tender mends each second on one other ship, and how near that must be. It does nothing for itself beyond what every ship does. */
+export const TENDER_RATE = 6;
+export const TENDER_RANGE = 16;
+/** How many times over a derelict pays if a tender is among the ships stripping it. */
+export const TENDER_SALVAGE = 2;

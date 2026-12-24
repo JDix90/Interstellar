@@ -1,8 +1,10 @@
 import { RIFT_COLOR, TIDE_COLOR } from './events.ts';
 import { formatAgo, formatCountdown, formatRate } from './format.ts';
-import { RELIC_COLOR } from './glyphs.ts';
+import { RELIC_COLOR, drawShip } from './glyphs.ts';
 import {
   BODY_LABEL,
+  FITS,
+  FIT_IDS,
   LY_PER_SQUARE,
   NAME_MAX_LENGTH,
   TIDE_MS,
@@ -16,6 +18,7 @@ import {
   tidePhase,
   type ChronicleEntry,
   type ChronicleKind,
+  type Fit,
   type GalaxyData,
   type Route,
   type StarSystem,
@@ -139,6 +142,25 @@ async function copyLink(button: HTMLButtonElement, link: string): Promise<void> 
   }
 }
 
+/** A small picture of a fit's shape, pointing up. */
+function fitIcon(fit: Fit): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  const px = Math.max(2, Math.ceil(devicePixelRatio));
+  canvas.width = canvas.height = 24 * px;
+  canvas.setAttribute('aria-hidden', 'true');
+  const ctx = canvas.getContext('2d')!;
+  ctx.scale(px, px);
+  drawShip(ctx, 12, 13, -Math.PI / 2, 8, '#dfe7f5', false, fit);
+  return canvas;
+}
+
+/** The numbers behind a fit, in a line. */
+function fitFigures(fit: Fit): string {
+  const { hull, damage, range, handling, travel } = FITS[fit];
+  const journeys = travel === 1 ? '' : `, journeys take ${Math.round(Math.abs(travel - 1) * 100)}% ${travel < 1 ? 'less' : 'more'} time`;
+  return `Hull ${hull}, guns ${damage} at range ${range}, speed ${handling.speed}${journeys}.`;
+}
+
 export interface Panel {
   show(system: StarSystem): void;
   hide(): void;
@@ -146,6 +168,10 @@ export interface Panel {
   setSend(state: { label: string; enabled: boolean } | null): void;
   /** Sets the "build a ship" button, or hides it with null where this player cannot build. */
   setBuild(state: { label: string; enabled: boolean } | null): void;
+  /** Shows the choice of fits for building or refitting, with the one chosen, or hides it with null. */
+  setFits(chosen: Fit | null): void;
+  /** The button that changes the selected ship's fit to the one chosen. */
+  setRefit(state: { label: string; enabled: boolean } | null): void;
   /** Sets the "add defences" button, or hides it with null where this player cannot fortify. */
   setFortify(state: { label: string; enabled: boolean } | null): void;
   /** The button that makes this system the player's capital. */
@@ -168,6 +194,8 @@ export function setupPanel(
     onRouteTo(system: StarSystem): void;
     onSend(system: StarSystem): void;
     onBuild(system: StarSystem): void;
+    onPickFit(fit: Fit): void;
+    onRefit(): void;
     onFortify(system: StarSystem): void;
     onCapital(system: StarSystem): void;
     onRelicMove(system: StarSystem): void;
@@ -187,6 +215,17 @@ export function setupPanel(
   send.addEventListener('click', () => current && handlers.onSend(current));
   const build = el<HTMLButtonElement>('pBuild');
   build.addEventListener('click', () => current && handlers.onBuild(current));
+  const refit = el<HTMLButtonElement>('pRefit');
+  refit.addEventListener('click', handlers.onRefit);
+  const fits = el('pFits');
+  const fitButtons = FIT_IDS.map((fit) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.append(fitIcon(fit), FITS[fit].name);
+    button.addEventListener('click', () => handlers.onPickFit(fit));
+    return button;
+  });
+  fits.querySelector('div')!.append(...fitButtons);
   const fortify = el<HTMLButtonElement>('pFortify');
   fortify.addEventListener('click', () => current && handlers.onFortify(current));
   const capital = el<HTMLButtonElement>('pCapital');
@@ -239,6 +278,14 @@ export function setupPanel(
     },
     setSend: (state) => setButton(send, state),
     setBuild: (state) => setButton(build, state),
+    setRefit: (state) => setButton(refit, state),
+    setFits(chosen) {
+      fits.hidden = chosen === null;
+      if (chosen === null) return;
+      fitButtons.forEach((button, i) => button.setAttribute('aria-pressed', String(FIT_IDS[i] === chosen)));
+      const text = `${FITS[chosen].text} ${fitFigures(chosen)}`;
+      if (el('pFitText').textContent !== text) el('pFitText').textContent = text;
+    },
     setFortify: (state) => setButton(fortify, state),
     setCapital: (state) => setButton(capital, state),
     setRelicMove: (state) => setButton(relicMove, state),
@@ -702,7 +749,7 @@ export function setupFleet(
         else if (ship.order.kind === 'patrol') detail += ' · on patrol';
         const cargo = store.cargoOf(ship.id);
         if (cargo) detail += ` · carrying ${relicKind(cargo.id).name.replace(/^The/, 'the')}`;
-        return { id: ship.id, color: me.color, title: `Ship ${i + 1}`, detail, pressed: ship.id === selected };
+        return { id: ship.id, color: me.color, title: `Ship ${i + 1} · ${FITS[ship.fit].name}`, detail, pressed: ship.id === selected };
       }),
     );
     const chosen = ships.findIndex((ship) => ship.id === selected);

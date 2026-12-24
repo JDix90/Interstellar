@@ -10,10 +10,13 @@ import {
   outskirtsOf,
   REPAIR_DELAY_MS,
   REPAIR_RATE,
-  SHIP_HULL,
+  FITS,
+  TENDER_SALVAGE,
+  refitPrice,
   wardenCount,
   wardenPosts,
   type FieldEvents,
+  type Fit,
   type FieldView,
   type Outskirts,
   type Wardens,
@@ -394,7 +397,7 @@ export class World {
       } else {
         const stops = ship.journey.stops;
         if (stops[stops.length - 1]!.id !== to) {
-          const redirected = redirectJourney(this.graph, ship.journey, to, now, this.blockadesAgainst(playerId), this.speedOf(playerId));
+          const redirected = redirectJourney(this.graph, ship.journey, to, now, this.blockadesAgainst(playerId), this.speedOf(ship));
           if (!redirected) return fail('unknown-system', 'No route leads there.');
           ship.journey = redirected;
         }
@@ -410,7 +413,7 @@ export class World {
 
   /** Sends a docked ship on its way. Leaving abandons a claim in progress; a fleetmate still docked there starts it afresh. */
   private depart(ship: Ship, to: string, t: number): void {
-    ship.journey = planJourney(this.graph, ship.at, to, t, this.blockadesAgainst(ship.owner), this.speedOf(ship.owner));
+    ship.journey = planJourney(this.graph, ship.at, to, t, this.blockadesAgainst(ship.owner), this.speedOf(ship));
     if (ship.claim) {
       ship.claim = null;
       const heir = this.dockedAt(ship.at).find((s) => s.owner === ship.owner);
@@ -464,25 +467,60 @@ export class World {
     return { ok: true };
   }
 
+  /** Whether a player can have ships worked on at a system, and if so the allied people who would do it, if any. */
+  private yard(playerId: string, at: string, t: number): { builders: People | null } | { refused: Outcome } {
+    const holder = this.holdings.get(at);
+    // Peoples who are allies build ships too.
+    const builders = this.stance(playerId, at) === 'ally' ? this.peopleAt(at) : null;
+    if (!builders && (holder === undefined || this.hostile(holder, playerId, at, t))) return { refused: fail('not-yours', 'You can only build and refit at a system held by you or an ally, or whose people are your allies.') };
+    if (this.contested(playerId, at, t)) return { refused: fail('contested', 'Enemy ships are docked there.') };
+    if (this.dark.has(at)) return { refused: fail('cut-off', holder === playerId ? 'That system is cut off from your capital and has gone dark.' : 'That system is cut off from its capital and has gone dark.') };
+    return { builders };
+  }
+
+  /** Changes the fit of a docked ship, anywhere its owner could build one. */
+  refit(playerId: string, shipId: string, fit: Fit): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      const account = this.accounts.get(playerId);
+      if (!account) return fail('not-joined', 'Join before refitting.');
+      const ship = this.ships.get(shipId);
+      if (!ship || ship.owner !== playerId) return fail('unknown-ship', 'That ship is not yours to command.');
+      if (ship.fit === fit) return { ok: true };
+      if (ship.journey) return fail('no-presence', 'A ship can only be refitted while it is docked.');
+      if (this.roaming(ship)) return fail('no-presence', 'Bring that ship in from the outskirts to refit it.');
+      const yard = this.yard(playerId, ship.at, now);
+      if ('refused' in yard) return yard.refused;
+      const cost = refitPrice(yard.builders?.craft ?? null);
+      if (!this.pay(account, cost, now)) return fail('too-poor', `A refit costs ${cost} credits.`);
+      // It is as damaged after as before.
+      const kept = this.hulls.get(ship.id);
+      if (kept) this.hulls.set(ship.id, { hull: (kept.hull / FITS[ship.fit].hull) * FITS[fit].hull, at: kept.at });
+      this.fields.get(ship.at)?.refit(ship.id, fit);
+      ship.fit = fit;
+      this.changed(ship);
+      return { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
   /** Buys a ship at a system the player or one of their allies holds. */
-  build(playerId: string, at: string): Outcome {
+  build(playerId: string, at: string, fit: Fit = 'cutter'): Outcome {
     const now = this.now();
     this.advance(now);
     const outcome = ((): Outcome => {
       const account = this.accounts.get(playerId);
       if (!account) return fail('not-joined', 'Join before building.');
-      const holder = this.holdings.get(at);
-      // Peoples who are allies build ships too.
-      const builders = this.stance(playerId, at) === 'ally' ? this.peopleAt(at) : null;
-      if (!builders && (holder === undefined || this.hostile(holder, playerId, at, now))) return fail('not-yours', 'You can only build at a system held by you or an ally, or whose people are your allies.');
-      if (this.contested(playerId, at, now)) return fail('contested', 'Enemy ships are docked there.');
-      if (this.dark.has(at)) return fail('cut-off', holder === playerId ? 'That system is cut off from your capital and has gone dark.' : 'That system is cut off from its capital and has gone dark.');
+      const yard = this.yard(playerId, at, now);
+      if ('refused' in yard) return yard.refused;
       const fleet = this.fleetOf(playerId).length;
       const most = MAX_FLEET + (this.wields(playerId, 'anvil') ? ANVIL_SHIPS : 0);
       if (fleet >= most) return fail('fleet-full', `Your fleet can have at most ${most} ships.`);
-      const cost = shipPrice(fleet, builders?.craft ?? null);
+      const cost = shipPrice(fleet, yard.builders?.craft ?? null);
       if (!this.pay(account, cost, now)) return fail('too-poor', `Your next ship costs ${cost} credits.`);
-      this.changed({ id: newShipId(now), owner: playerId, at, journey: null, claim: null, order: { kind: 'guard' } });
+      this.changed({ id: newShipId(now), owner: playerId, at, journey: null, claim: null, order: { kind: 'guard' }, fit });
       return { ok: true };
     })();
     this.finish(now);
@@ -599,9 +637,9 @@ export class World {
     return relic !== undefined && relicWielder(relic, (system) => this.holdings.get(system), (system) => this.dark.has(system)) === playerId;
   }
 
-  /** The pace a player's ships fly at: the game's, or quicker for whoever wields the Compass. */
-  private speedOf(playerId: string): number {
-    return this.wields(playerId, 'compass') ? this.pace * COMPASS_TIME : this.pace;
+  /** The pace a ship travels at: the game's, or quicker for a quick fit and for whoever wields the Compass. */
+  private speedOf(ship: Ship): number {
+    return this.pace * FITS[ship.fit].travel * (this.wields(ship.owner, 'compass') ? COMPASS_TIME : 1);
   }
 
   /** Offers another player an alliance, or accepts the one they offered. */
@@ -967,14 +1005,15 @@ export class World {
         const kept = this.hulls.get(ship.id);
         this.hulls.delete(ship.id);
         // Repairs carry on between systems.
-        const hull = kept ? kept.hull + (Math.max(0, t - kept.at - REPAIR_DELAY_MS) / 1000) * REPAIR_RATE : SHIP_HULL;
-        field.add(ship.id, ship.owner, hull, this.random(), (a, b) => this.hostile(a, b, system, t));
+        const hull = kept ? kept.hull + (Math.max(0, t - kept.at - REPAIR_DELAY_MS) / 1000) * REPAIR_RATE : FITS[ship.fit].hull;
+        field.add(ship.id, ship.owner, hull, this.random(), (a, b) => this.hostile(a, b, system, t), ship.fit);
       }
     }
   }
 
   private keepHull(shipId: string, hull: number, t: number): void {
-    if (hull < SHIP_HULL) this.hulls.set(shipId, { hull, at: t });
+    const ship = this.ships.get(shipId);
+    if (ship && hull < FITS[ship.fit].hull) this.hulls.set(shipId, { hull, at: t });
   }
 
   /** Plays every field out to `now`, a step at a time. */
@@ -1037,11 +1076,11 @@ export class World {
       const more = this.chart(player, system, sites.map((site) => site.id));
       this.onNews(player, more ? `The beacon still answers. Everything in the outskirts of ${place} is on your chart.` : 'The beacon has nothing to tell you that you had not found.');
     }
-    for (const { site, by } of events.stripped) {
-      const { worth } = sites[site]!;
+    for (const { site, by, tended } of events.stripped) {
+      const worth = sites[site]!.worth * (tended ? TENDER_SALVAGE : 1);
       this.changeOutskirts(system, { gone: site });
       this.earn(by, worth, t);
-      this.onNews(by, `Derelict stripped: ${worth} credits.`);
+      this.onNews(by, `Derelict stripped: ${worth} credits${tended ? ', twice as much with a tender there' : ''}.`);
     }
     for (const { n, by } of events.lostRaiders) {
       this.changeOutskirts(system, { downed: [...(this.outskirts.get(system)?.downed ?? []), n], downedAt: t });
@@ -1515,7 +1554,7 @@ export class World {
       // A patrol turns round at each end, unless it has found something to claim.
       const [a, b] = ship.order.between;
       if (ship.claim || this.contested(ship.owner, ship.at, t) || (ship.at !== a && ship.at !== b)) ship.order = { kind: 'guard' };
-      else ship.journey = planJourney(this.graph, ship.at, ship.at === a ? b : a, t, this.blockadesAgainst(ship.owner), this.speedOf(ship.owner));
+      else ship.journey = planJourney(this.graph, ship.at, ship.at === a ? b : a, t, this.blockadesAgainst(ship.owner), this.speedOf(ship));
       if (ship.order.kind === 'patrol' && !ship.journey) ship.order = { kind: 'guard' };
     }
     this.changed(ship);
@@ -1681,7 +1720,7 @@ export class World {
     }
     if (candidates.length === 0) candidates = [...this.tierOf.keys()].filter(safe);
     if (candidates.length === 0) candidates = [...this.tierOf.keys()];
-    const ship: Ship = { id: newShipId(t), owner, at: pick(candidates), journey: null, claim: null, order: { kind: 'guard' } };
+    const ship: Ship = { id: newShipId(t), owner, at: pick(candidates), journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' };
     // Whoever starts somewhere new finds it unguarded.
     if (!this.holdings.has(ship.at) && this.wardensAt(ship.at) > 0) this.scatter(ship.at, t, []);
     this.ships.set(ship.id, ship);

@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { RELICS, type ChronicleEntry, type ChronicleKind, type Claim, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust } from '@galaxy/shared';
+import { RELICS, isFit, type ChronicleEntry, type ChronicleKind, type Claim, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust } from '@galaxy/shared';
 
 /** A saved player. The token itself is never stored, only its hash. */
 export interface Account {
@@ -280,6 +280,8 @@ export class SqliteStore implements Store {
     this.addColumn('holdings', 'dark_at', 'INTEGER');
     this.addColumn('accounts', 'watch', 'INTEGER');
     this.addColumn('ships', 'standing', 'TEXT');
+    // Ships from before fits existed are what they always were: cutters.
+    this.addColumn('ships', 'fit', "TEXT NOT NULL DEFAULT 'cutter'");
     this.addColumn('accounts', 'renown', 'REAL NOT NULL DEFAULT 0');
     this.addColumn('accounts', 'tide_renown', 'REAL NOT NULL DEFAULT 0');
     this.db.exec('CREATE TABLE IF NOT EXISTS tide (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL);');
@@ -328,7 +330,7 @@ export class SqliteStore implements Store {
         tideRenown: Number(row.tide_renown),
       }));
     const ships = this.db
-      .prepare('SELECT id, owner, at_system, journey, claim, standing FROM ships')
+      .prepare('SELECT id, owner, at_system, journey, claim, standing, fit FROM ships')
       .all()
       .map((row) => ({
         id: String(row.id),
@@ -337,6 +339,7 @@ export class SqliteStore implements Store {
         journey: parseJourney(row.journey),
         claim: parseClaim(row.claim),
         order: parseOrder(row.standing),
+        fit: isFit(row.fit) ? row.fit : 'cutter',
       }));
     const holdings = this.db
       .prepare('SELECT system, owner, defence, dark_at FROM holdings')
@@ -412,12 +415,12 @@ export class SqliteStore implements Store {
   saveShip(ship: Ship): void {
     this.db
       .prepare(
-        `INSERT INTO ships (id, owner, at_system, journey, claim, standing) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET at_system = excluded.at_system, journey = excluded.journey, claim = excluded.claim, standing = excluded.standing`,
+        `INSERT INTO ships (id, owner, at_system, journey, claim, standing, fit) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET at_system = excluded.at_system, journey = excluded.journey, claim = excluded.claim, standing = excluded.standing, fit = excluded.fit`,
       )
       .run(
         ship.id, ship.owner, ship.at, ship.journey ? JSON.stringify(ship.journey) : null, ship.claim ? JSON.stringify(ship.claim) : null,
-        JSON.stringify(ship.order),
+        JSON.stringify(ship.order), ship.fit,
       );
   }
 

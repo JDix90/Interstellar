@@ -1,4 +1,4 @@
-import type { RelicPower, SiteKind, Stance } from '@galaxy/shared';
+import type { Fit, RelicPower, SiteKind, Stance } from '@galaxy/shared';
 
 // The small drawn signs of the star chart: one for a ship, one for each relic.
 // Everything is line-work on the 2D canvas, so it reads at any zoom and needs
@@ -11,22 +11,48 @@ export const STANCE_COLOR: Record<Stance, string> = { ally: '#7fe0a0', neutral: 
 export const SITE_COLOR: Record<SiteKind, string> = { derelict: '#b9c4d6', beacon: '#7fd4f0', drydock: '#8fe3a5', den: RAIDER_COLOR };
 const OUTLINE = 'rgba(4, 6, 12, 0.9)';
 
-/** A ship: a dart pointing along `angle`, in its owner's colour. This player's own are outlined in white. */
-export function drawShip(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, size: number, color: string, own: boolean): void {
+/**
+ * The outline of each fit, nose to the right, as points for a size of 1. A
+ * dart, a needle with swept wings, a long forked spine, a blunt slab and a
+ * round-shouldered box: told apart by shape alone, even small.
+ */
+const HULLS: Record<Fit, readonly (readonly [number, number])[]> = {
+  cutter: [[1, 0], [-0.75, 0.65], [-0.4, 0], [-0.75, -0.65]],
+  runner: [[1.25, 0], [-0.1, 0.22], [-0.95, 0.75], [-0.6, 0.12], [-0.6, -0.12], [-0.95, -0.75], [-0.1, -0.22]],
+  lance: [[1.45, 0.16], [0.1, 0.24], [-0.25, 0.62], [-0.85, 0.62], [-0.6, 0], [-0.85, -0.62], [-0.25, -0.62], [0.1, -0.24], [1.45, -0.16]],
+  bulwark: [[0.85, 0.42], [0.45, 0.92], [-0.8, 0.92], [-0.95, 0.4], [-0.95, -0.4], [-0.8, -0.92], [0.45, -0.92], [0.85, -0.42]],
+  tender: [[0.95, 0.28], [0.35, 0.68], [-0.5, 0.68], [-0.85, 0.35], [-0.85, -0.35], [-0.5, -0.68], [0.35, -0.68], [0.95, -0.28]],
+};
+
+/** A ship: the shape of its fit pointing along `angle`, in its owner's colour. This player's own are outlined in white. */
+export function drawShip(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, size: number, color: string, own: boolean, fit: Fit = 'cutter'): void {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle);
   ctx.beginPath();
-  ctx.moveTo(size, 0);
-  ctx.lineTo(-size * 0.75, size * 0.65);
-  ctx.lineTo(-size * 0.4, 0);
-  ctx.lineTo(-size * 0.75, -size * 0.65);
+  HULLS[fit].forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px * size, py * size) : ctx.lineTo(px * size, py * size)));
   ctx.closePath();
   ctx.fillStyle = color;
   ctx.fill();
   ctx.lineWidth = own ? 1.5 : 1;
   ctx.strokeStyle = own ? '#ffffff' : OUTLINE;
   ctx.stroke();
+  // A tender carries a cross; a bulwark, a bar across its bows.
+  if (fit === 'tender' || fit === 'bulwark') {
+    ctx.beginPath();
+    if (fit === 'tender') {
+      ctx.moveTo(-size * 0.4, 0);
+      ctx.lineTo(size * 0.35, 0);
+      ctx.moveTo(-size * 0.02, -size * 0.38);
+      ctx.lineTo(-size * 0.02, size * 0.38);
+    } else {
+      ctx.moveTo(size * 0.3, -size * 0.6);
+      ctx.lineTo(size * 0.3, size * 0.6);
+    }
+    ctx.lineWidth = Math.max(1.25, size * 0.17);
+    ctx.strokeStyle = OUTLINE;
+    ctx.stroke();
+  }
   ctx.restore();
 }
 

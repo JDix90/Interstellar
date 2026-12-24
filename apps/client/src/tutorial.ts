@@ -1,4 +1,4 @@
-import { CALM_MS, GIFT_COST, MAX_DEFENCE, RELICS, RELOCATE_COST, WARDENS_BY_TIER, STOCKPILE_MS, TIDE_MS, TREMOR_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
+import { CALM_MS, GIFT_COST, MAX_DEFENCE, REFIT_COST, RELICS, RELOCATE_COST, WARDENS_BY_TIER, STOCKPILE_MS, TIDE_MS, TREMOR_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
 import { formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -70,8 +70,8 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Build a second ship',
-    body: () => `Credits buy ships, at a system you or an ally holds. The first extra one costs ${shipCost(1)} and each one after costs more. Select a system you hold to see the button; it lights up when you can afford it. Ships you send to the same system fly and fight there as one group, so two ships can take what one cannot. Pick which ship takes orders in the Ships list, or by selecting it on the map.`,
-    task: 'Select a system you hold and press "Build a ship here".',
+    body: () => `Credits buy ships, at a system you or an ally holds. The first extra one costs ${shipCost(1)} and each one after costs more. Select a system you hold to see the button; it lights up when you can afford it. Ships you send to the same system fly and fight there as one group, so two ships can take what one cannot. Choose what it is fitted for: a Runner to explore, a Lance to hit hard, a Bulwark to draw fire away from the others, a Tender to mend them, or a Cutter for a bit of everything. They cost the same, and a docked ship can be refitted later for ${REFIT_COST} credits. Pick which ship takes orders in the Ships list, or by selecting it on the map.`,
+    task: 'Select a system you hold, choose a fit and press "Build".',
     done: (now, atStart) => now.ships > atStart.ships,
     spot: '#pBuild',
   },

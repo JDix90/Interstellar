@@ -1,3 +1,4 @@
+import { FITS } from './fits.ts';
 import { createRng, hashString } from './rng.ts';
 import type { Point } from './field.ts';
 
@@ -8,7 +9,7 @@ import type { Point } from './field.ts';
 /** Inside this distance of the main world, raiders do not come and everyone present sees everything. */
 export const HAVEN_RADIUS = 80;
 /** How far a ship sees in the outskirts. */
-export const SENSOR_RANGE = 45;
+export const SENSOR_RANGE = FITS.cutter.sensors;
 /** A ship hears an echo of something it has not found from this far off: a rough direction, no more. */
 export const ECHO_RANGE = 110;
 /** How close a ship must stay to a structure to use it. */

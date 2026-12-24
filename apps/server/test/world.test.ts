@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  FITS,
+  REFIT_COST,
   ANVIL_SHIPS,
   ENTRY_RADIUS,
   FIELD_STEP_MS,
@@ -1123,6 +1125,64 @@ describe('World: wardens and flying a system by hand', () => {
     expect(credits()).toBeCloseTo(had - price);
   });
 
+  it('builds ships with the fit asked for, and refits docked ones for a fee where it could build', () => {
+    const { world, store, clock, run, ships, fly, ada, home, free } = guarded();
+    run(60_000);
+    expect(ships(ada)[0]!.fit).toBe('cutter');
+    expect(world.build(ada, home, 'runner')).toEqual({ ok: true });
+    const runner = ships(ada).find((s) => s.fit === 'runner')!;
+    const cutter = ships(ada).find((s) => s.fit === 'cutter')!;
+    const credits = () => creditsAt(world.snapshot().players.find((p) => p.id === ada)!, clock.now);
+
+    const had = credits();
+    expect(world.refit(ada, cutter.id, 'cutter')).toEqual({ ok: true });
+    expect(credits()).toBe(had);
+    expect(world.refit(ada, cutter.id, 'bulwark')).toEqual({ ok: true });
+    expect(credits()).toBeCloseTo(had - REFIT_COST);
+    expect(store.load().ships.find((s) => s.id === cutter.id)!.fit).toBe('bulwark');
+    expect(world.refit('nobody', cutter.id, 'lance')).toMatchObject({ ok: false, code: 'not-joined' });
+    expect(world.refit(ada, 'nothing', 'lance')).toMatchObject({ ok: false, code: 'unknown-ship' });
+
+    // The same trip, three ways.
+    const target = free(4);
+    const length = (id: string) => {
+      const { stops } = ships(ada).find((s) => s.id === id)!.journey!;
+      return stops.at(-1)!.at - stops[0]!.at;
+    };
+    world.move(ada, runner.id, target);
+    world.move(ada, cutter.id, target);
+    expect(length(runner.id) / length(cutter.id)).toBeCloseTo(FITS.runner.travel / FITS.bulwark.travel, 2);
+    expect(world.refit(ada, runner.id, 'lance')).toMatchObject({ ok: false, code: 'no-presence' });
+    run(length(cutter.id) + 1000);
+    // Docked, but at a system that is not theirs.
+    expect(world.refit(ada, runner.id, 'lance')).toMatchObject({ ok: false, code: 'not-yours' });
+    fly(ada, runner.id, home);
+    expect(world.refit(ada, runner.id, 'lance')).toEqual({ ok: true });
+  });
+
+  it('carries damage through a refit, in view or not, and will not refit a ship in the outskirts', () => {
+    const { world, clock, frames, run, ships, ada, home } = guarded();
+    run(60_000);
+    const id = ships(ada)[0]!.id;
+    const hull = () => frames.at(-1)!.units.find((u) => u.id === id)!;
+    const { hulls } = world as unknown as { hulls: Map<string, { hull: number; at: number }> };
+    hulls.set(id, { hull: 50, at: clock.now });
+    expect(world.refit(ada, id, 'bulwark')).toEqual({ ok: true });
+    world.view(ada, home);
+    run(200);
+    // Half of what it can take, and a moment's mending.
+    expect(hull().max).toBe(200);
+    expect(hull().hull).toBeGreaterThanOrEqual(100);
+    expect(hull().hull).toBeLessThanOrEqual(102);
+    expect(world.refit(ada, id, 'lance')).toEqual({ ok: true });
+    run(100);
+    expect(hull().max).toBe(60);
+    expect(hull().hull).toBeLessThanOrEqual(32);
+    world.steer(ada, home, 150, 0);
+    run(15_000);
+    expect(world.refit(ada, id, 'cutter')).toMatchObject({ ok: false, code: 'no-presence' });
+  });
+
   it('takes no gifts from an enemy, but a hostile people can be won over by destroying raiders', () => {
     const { world, news, run, ships, fly, ada, free } = guarded();
     const target = free(4);
@@ -1814,7 +1874,11 @@ describe('World: saving', () => {
 describe('parseClientMessage', () => {
   it('accepts well-formed messages and drops unknown fields', () => {
     expect(parseClientMessage('{"type":"move","ship":"s_1","to":"abc","extra":1}')).toEqual({ type: 'move', ship: 's_1', to: 'abc' });
-    expect(parseClientMessage('{"type":"build","at":"abc"}')).toEqual({ type: 'build', at: 'abc' });
+    expect(parseClientMessage('{"type":"build","at":"abc","fit":"lance"}')).toEqual({ type: 'build', at: 'abc', fit: 'lance' });
+    expect(parseClientMessage('{"type":"build","at":"abc"}')).toBeNull();
+    expect(parseClientMessage('{"type":"build","at":"abc","fit":"toString"}')).toBeNull();
+    expect(parseClientMessage('{"type":"refit","ship":"s1","fit":"tender"}')).toEqual({ type: 'refit', ship: 's1', fit: 'tender' });
+    expect(parseClientMessage('{"type":"refit","ship":"s1","fit":"yacht"}')).toBeNull();
     expect(parseClientMessage('{"type":"fortify","at":"abc","level":3}')).toEqual({ type: 'fortify', at: 'abc' });
     expect(parseClientMessage('{"type":"capital","at":"abc"}')).toEqual({ type: 'capital', at: 'abc' });
     expect(parseClientMessage('{"type":"ally","with":"p_1"}')).toEqual({ type: 'ally', with: 'p_1' });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  FIT_IDS,
   CREDIT_CAP,
   INCOME_BY_TIER,
   MAX_DEFENCE,
@@ -46,7 +47,7 @@ function play(seed: number, steps: number, natives = false) {
   const store = new MemoryStore();
   const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives);
   const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null };
-  const counts = { gifts: 0, befriended: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, sieges: 0, patrols: 0, swallowed: 0, tides: 0 };
+  const counts = { refits: 0, gifts: 0, befriended: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, sieges: 0, patrols: 0, swallowed: 0, tides: 0 };
   world.onDelta = (delta) => {
     for (const player of delta.players ?? []) {
       if (seen.players.get(player.id)?.capital && !player.capital) counts.exiles++;
@@ -100,8 +101,9 @@ function play(seed: number, steps: number, natives = false) {
     const anywhere = () => (rng.next() < 0.6 ? rng.pick(arena) : rng.pick([...state.ships.map((s) => s.at), ...state.holdings.map((h) => h.system)]));
     // A player with no ships can only build one.
     const roll = mine.length === 0 ? 0.5 : rng.next();
+    if (mine.length > 0 && rng.next() < 0.08 && world.refit(me, rng.pick(mine).id, rng.pick(FIT_IDS)).ok) counts.refits++;
     if (roll < 0.45) world.move(me, rng.pick(mine).id, anywhere());
-    else if (roll < 0.6) world.build(me, held.length ? rng.pick(held) : anywhere());
+    else if (roll < 0.6) world.build(me, held.length ? rng.pick(held) : anywhere(), rng.pick(FIT_IDS));
     else if (roll < 0.72) world.fortify(me, held.length ? rng.pick(held) : anywhere());
     else if (roll < 0.8) world.ally(me, rng.pick(players));
     else if (roll < 0.86) world.unally(me, rng.pick(players), rng.next() < 0.8 && mine.length ? rng.pick([...held, ...mine.map((s) => s.at)]) : anywhere());
@@ -264,7 +266,9 @@ describe('World: random play', () => {
   }, 20_000);
 
   it.each([1, 2, 3])('does so with wardens, and enemies sharing systems (seed %i)', (seed) => {
-    const { counts, store } = play(seed, 2500, true);
+    const { counts, store, world } = play(seed, 2500, true);
+    expect(counts.refits).toBeGreaterThan(5);
+    expect(new Set(world.snapshot().ships.map((s) => s.fit)).size).toBeGreaterThan(1);
     expect(counts.gifts).toBeGreaterThan(5);
     expect(counts.befriended).toBeGreaterThan(0);
     expect(counts.shared).toBeGreaterThan(20);

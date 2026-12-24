@@ -1,13 +1,14 @@
 import { NAME_MAX_LENGTH, type Battle, type Holding, type Player, type Rift, type Ship } from './game.ts';
 import type { ChronicleEntry } from './chronicle.ts';
 import { FIELD_RADIUS, type FieldView } from './field.ts';
+import { isFit, type Fit } from './fits.ts';
 import type { Trust } from './natives.ts';
 import type { Relic } from './relics.ts';
 import type { Tide } from './tide.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 11;
+export const PROTOCOL_VERSION = 12;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -17,7 +18,9 @@ export type ClientMessage =
   /** Send one of my ships to a system. */
   | { type: 'move'; ship: string; to: string }
   /** Buy a ship at a system I hold. */
-  | { type: 'build'; at: string }
+  | { type: 'build'; at: string; fit: Fit }
+  /** Change the fit of one of my ships, docked where I could build one. */
+  | { type: 'refit'; ship: string; fit: Fit }
   /** Buy one defence level for a system I hold. */
   | { type: 'fortify'; at: string }
   /** Offer an alliance to another player, or accept the one they offered. */
@@ -125,6 +128,9 @@ export function parseClientMessage(raw: string): ClientMessage | null {
         ? { type: 'move', ship: message.ship, to: message.to }
         : null;
     case 'build':
+      return isShortString(message.at, 80) && isFit(message.fit) ? { type: 'build', at: message.at, fit: message.fit } : null;
+    case 'refit':
+      return isShortString(message.ship, 40) && isFit(message.fit) ? { type: 'refit', ship: message.ship, fit: message.fit } : null;
     case 'fortify':
     case 'capital':
     case 'gift':
