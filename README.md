@@ -1,0 +1,104 @@
+# Galaxy Atlas (prototype)
+
+An interactive 3D galaxy map built with TypeScript and Three.js. All five planned phases are built: the map core; regions, travel lanes and route-finding; star-system close-ups; a multiplayer server; and a small territory game played on the map. All code and map data are original; the galaxy is generated from a seed.
+
+## Run it
+
+```bash
+npm install
+npm run dev        # the map, at http://localhost:5173
+npm run server     # the game server, in a second terminal
+```
+
+The map works without the game server; the multiplayer card just shows as offline until it is running. Node 24 or later is needed, because the server runs TypeScript directly and uses Node's built-in SQLite.
+
+Other commands:
+
+| Command | What it does |
+|---|---|
+| `npm test` | Runs all tests: shared rules, server and client store |
+| `npm run typecheck` | Typechecks everything |
+| `npm run build` | Production build of the client |
+| `npm run gen -- 1234` | Regenerates `apps/client/public/galaxy.json` from a seed |
+
+## Layout
+
+- `packages/shared` holds everything the client and server both need: the data schema and validator, grid maths, the seeded galaxy generator, search, region lookup (`regionAt`), route-finding (`buildRouteGraph`, `findRoute`), the game rules (`game.ts`) and the message format (`protocol.ts`). It has no browser, Node or Three.js dependencies.
+- `apps/client` is the Three.js app.
+  - `scene.ts` builds the dust cloud, system markers, core glow and grid.
+  - `overlays.ts` draws region shading, lanes and the plotted route.
+  - `systemView.ts` builds the star-system close-up: suns, orbits and shader-drawn worlds.
+  - `camera.ts` is the orbit camera (rotate, pan, zoom to cursor, fly-to, pinch).
+  - `labels.ts` draws names on a 2D canvas with tier-based level of detail and overlap culling, and does pointer picking.
+  - `ui.ts` is the search box, details panel, layer toggles, route planner and multiplayer card.
+  - `store.ts` is the client's copy of the game; `net.ts` keeps it up to date from the server; `ships.ts` draws the ships.
+  - `main.ts` wires it together and handles deep links: `?system=<id>` and `?from=<id>&to=<id>`.
+- `apps/server` is the game server.
+  - `world.ts` is the game itself and the only code that changes it. It knows nothing about sockets.
+  - `server.ts` puts a world on the network; `store.ts` saves it; `main.ts` starts everything.
+- `scripts/gen-galaxy.ts` writes the static map data.
+
+## Using your own map data
+
+The client loads `apps/client/public/galaxy.json` and checks it with `validateGalaxy`. Any file that matches the `GalaxyData` type in `packages/shared/src/schema.ts` will work. Regions must be nested and listed innermost first, each with a closed outline. Systems should be sorted most prominent first (tier 1 to tier 4), because label placement and search ties follow that order.
+
+## Routes
+
+`findRoute` runs A* on travel time. Each hop costs its distance divided by a speed, plus a fixed overhead; the constants are `SPEED` and `HOP_HOURS` in `packages/shared/src/route.ts`. Major lanes are fastest, minor lanes are half that, and open space is much slower, so routes follow lanes where they can. Open-space jumps link each system to its six nearest neighbours within 2.5 squares. If nothing connects two systems, the route is a single direct crossing.
+
+## Star systems
+
+"View star system" in the details panel opens a close-up of that system: its suns, worlds, moons, rings and any asteroid belt. Click a world, or pick it from the list, to follow it. `Esc` steps back out, and `?system=<id>&view=system` links straight to a close-up.
+
+The contents come from `systemDetail(seed, system)` in `packages/shared/src/system.ts`. It is deterministic, so the client and a future server agree without storing anything, and the main world takes its type from the system's `facts.terrain`. To author a system by hand, add a `detail` object to it in the map data and that is used instead. The view is a diagram: orbits are evenly spaced and worlds are drawn oversized. Planet surfaces are generated in a shader (`apps/client/src/systemView.ts`), with no image files.
+
+## Multiplayer
+
+Each browser gets a pilot and one ship the first time it connects. To try two players on one machine, open a second tab with `?profile=two`, which keeps a separate pilot. Everyone plays in one shared, persistent galaxy.
+
+The game:
+
+- **Claim.** A ship that docks at a system you do not hold starts claiming it. A free system takes 8 seconds; one held by another player takes 16. Leaving early gives the claim up.
+- **Earn.** Each system you hold pays credits every second: 4, 2, 1 or 0.5 by tier, most for the prominent ones. Credits stop at 1,000.
+- **Build.** Select a system you hold and choose "Build a ship here". The first extra ship costs 50 credits and each one after costs 50 more, up to 10 ships.
+- **Fight.** A ship that docks where an enemy ship is docked fights it and both are lost. So a docked ship guards a system.
+- **Blockade.** The same happens to a ship that only flies through a system where an enemy is docked. Routes are planned round blockades the server knows about, which usually means a slower trip through open space; a blockade set up after a ship has left still catches it.
+- **Defend.** "Add defences" on a system you hold buys a defence level, up to 3 per system. Each level destroys one enemy ship that tries to dock and is used up doing it. Defences do not stop ships flying through. Your first level costs 30 credits and each further one you own, anywhere, costs 30 more.
+- **Ally.** Offer an alliance from the standings list; it starts when the other pilot accepts. Allies do not fight, block, fire on or claim from each other. Either can end it at any time, and at that moment their ships docked together or at each other's systems are treated as having just arrived: defences fire and ships fight.
+- **Supply.** Your first system is your capital. A system you hold is supplied while a chain of systems held by you or your allies links it to the capital, each a lane or a short jump from the next. An enemy ship docked on the chain cuts off everything beyond it. A cut-off system runs on reserves for 20 seconds, then goes dark: it earns nothing, nothing can be built there, its defences are down and it is taken as fast as a free one.
+- **Capitals.** Moving your capital costs 150 credits, to any system of yours that has not gone dark. If your capital is captured you have none, and everything you hold starts running down its reserves, until you plant a new one at a system you still hold (free) or claim another.
+- **Fair starts.** A new pilot starts at the prominent free system furthest, in travel time, from everyone else.
+- **Nobody is knocked out.** A player who loses their last ship gets a new one, at a system of theirs or a free one.
+
+Select a system and choose "Send ship here" to move the selected ship; pick which ship in the card's list or by clicking it on the map. Ordering a ship that is already under way redirects it from its next stop. The numbers are constants at the top of `packages/shared/src/game.ts`.
+
+A tutorial opens on a player's first visit and from the "?" button afterwards. Its steps are in `apps/client/src/tutorial.ts`; each one with a task finishes when the player has really done it, and takes its numbers from the game's constants.
+
+**Pace.** All the times above are for the quick game. Set `GALAXY_PACE` on the server to stretch them: at pace N every duration is N times longer and income N times slower, while prices stay the same. At 600 a claim takes 80 minutes, reserves last 3.3 hours and crossing the galaxy takes hours. The map words times and rates to suit.
+
+`npm run sim -- [bots] [minutes] [seed] [careless] [raiders]` plays the game with simple bots on a fake clock and prints how fast they expand, earn and fight. The current numbers came from two rounds of it. Bots give orders every half second without fail, so they expand much faster than people will: four of them hold all 800 systems after about eight minutes, and past about 50 systems income outruns anything there is to buy.
+
+How it fits together:
+
+- **The server decides.** Clients send requests (`move`, `build`, `fortify`, `ally`, `unally`, `rename`); the server checks them, plans the route with the same `findRoute` the map uses, and tells everyone what changed. Every message from a client is validated, size-limited and rate-limited.
+- **Nothing steady is streamed.** A journey lists when the ship reaches each stop, a claim says when it completes, and credits come with a rate. One message when something changes is enough: every client works out the present from the shared clock (`journeyProgress` and `creditsAt` in `packages/shared/src/game.ts`). Travel speed is `MS_PER_TRAVEL_HOUR`, currently one second per route hour.
+- **Events play out in order.** The server settles arrivals, battles and claims oldest first, so the result does not depend on how often it ticks or on a restart in between.
+- **Changes only.** A client gets the whole state once, on joining, and after that only the players and ships that changed.
+- **The client renders from a store.** `GameStore` is changed only by server messages; the map and the multiplayer card read from it.
+- **Pilots are guest accounts.** The server issues a random token, which the browser keeps in local storage and presents to resume its pilot. The server stores only a hash of it. There are no passwords or sign-in yet.
+- **State is saved** to a SQLite file, `apps/server/data/atlas.db`, on every change, so pilots, ships, holdings, defences, alliances and credits survive a restart. Delete the file to start afresh. Saving goes through the small `Store` interface in `apps/server/src/store.ts`; a Postgres version is one more class.
+
+Server settings are environment variables: `PORT` (8787), `HOST` (127.0.0.1, so it is not reachable from other machines unless you change it), `ALLOWED_ORIGINS` (the pages allowed to connect, comma-separated), `DB_FILE` and `GALAXY_FILE`. In development the map reaches the server through Vite's proxy at `/ws`; to point it elsewhere set `VITE_SERVER_URL`.
+
+## Controls
+
+Drag to rotate, shift-drag or right-drag to pan, scroll to zoom, double-click to fly. Press `/` to search and `Esc` to close the details panel or step out of a star system. Add `?debug` to the URL to expose `window.__atlas`.
+
+With supply lines, bots that expand outwards from what they hold pace much as before, because the nearest free system is usually next door. Bots told to raid (the last argument) send a ship to sit on the enemy system most others are supplied through; before bots learned to move their capital, one such raid could turn 250 systems dark. `packages/shared/src/route.ts` also has `travelHoursFrom`, the travel time from one system to all others, which is what anything spreading at ship speed will use.
+
+## Not built yet
+
+Planned next, in order: sieges with watch hours and standing orders, betrayal that spreads at ship speed, and fights between ships crossing on a lane; the Tide and Renown; relics; then interface work, a chronicle, and hosting.
+
+
+Matchmaking or separate game rooms (there is one shared galaxy), a way to win or end a round, fights between ships that cross on a lane, and upkeep or anything else that keeps credits scarce late on. Ships are not shown inside star-system close-ups. Also sign-in with real accounts, Postgres, and anything needed to run the server on the public internet (TLS, per-address connection limits, running more than one server process).

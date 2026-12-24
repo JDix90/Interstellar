@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#05070d" />
+    <title>Galaxy Atlas</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="scene" aria-label="3D galaxy map"></canvas>
+    <canvas id="labels" aria-hidden="true"></canvas>
+
+    <!-- Everything on the left shares one column, so its parts make room for each other. -->
+    <div class="left">
+    <header class="top">
+      <h1>Galaxy Atlas <span>prototype</span></h1>
+      <div class="search" role="combobox" aria-expanded="false" aria-owns="results" aria-haspopup="listbox">
+        <input
+          id="search"
+          type="search"
+          placeholder="Search systems or a grid square"
+          autocomplete="off"
+          spellcheck="false"
+          aria-label="Search systems or a grid square"
+          aria-controls="results"
+          aria-autocomplete="list"
+        />
+        <ul id="results" role="listbox" hidden></ul>
+      </div>
+
+      <div class="layers" role="group" aria-label="Map layers">
+        <button type="button" data-layer="regions" aria-pressed="true">Regions</button>
+        <button type="button" data-layer="lanes" aria-pressed="true">Lanes</button>
+        <button type="button" data-layer="names" aria-pressed="true">Names</button>
+        <button type="button" data-layer="grid" aria-pressed="false">Grid</button>
+      </div>
+
+      <button id="routeBtn" class="wide" type="button" aria-expanded="false" aria-controls="routePanel">Plot a route</button>
+
+      <section id="routePanel" class="route" hidden aria-label="Route planner">
+        <div class="route-fields">
+          <label for="routeFrom">From</label>
+          <div class="search" role="combobox" aria-expanded="false" aria-owns="routeFromList" aria-haspopup="listbox">
+            <input id="routeFrom" type="search" placeholder="Starting system" autocomplete="off" spellcheck="false" aria-controls="routeFromList" aria-autocomplete="list" />
+            <ul id="routeFromList" role="listbox" hidden></ul>
+          </div>
+          <label for="routeTo">To</label>
+          <div class="search" role="combobox" aria-expanded="false" aria-owns="routeToList" aria-haspopup="listbox">
+            <input id="routeTo" type="search" placeholder="Destination" autocomplete="off" spellcheck="false" aria-controls="routeToList" aria-autocomplete="list" />
+            <ul id="routeToList" role="listbox" hidden></ul>
+          </div>
+        </div>
+        <p id="routeHelp" class="route-help">Search for two systems, or click them on the map.</p>
+        <div id="routeResult" aria-live="polite" hidden>
+          <div class="route-totals">
+            <div><b id="routeTime"></b><span>travel time</span></div>
+            <div><b id="routeDist"></b><span>distance</span></div>
+            <div><b id="routeJumps"></b><span>jumps</span></div>
+          </div>
+          <ol id="routeLegs"></ol>
+        </div>
+        <div class="actions">
+          <button id="routeSwap" type="button">Swap</button>
+          <button id="routeCopy" type="button">Copy link</button>
+          <button id="routeClear" type="button">Clear</button>
+        </div>
+      </section>
+    </header>
+
+    <section id="fleet" class="fleet" aria-label="Multiplayer">
+      <p class="fleet-link"><i id="fleetDot"></i><span id="fleetLink">Connecting…</span></p>
+      <div id="fleetBody" hidden>
+        <p class="fleet-me"><b id="fleetName"></b><button id="fleetRename" type="button">Rename</button></p>
+        <form id="fleetNameForm" hidden>
+          <input id="fleetNameInput" maxlength="20" autocomplete="off" spellcheck="false" aria-label="Your pilot name" />
+          <button type="submit">Save</button>
+        </form>
+        <p id="fleetWealth" class="fleet-wealth"></p>
+        <p id="fleetNotice" class="fleet-notice" role="status"></p>
+        <h3 id="fleetShipsTitle">Ships</h3>
+        <ul id="fleetShips" aria-labelledby="fleetShipsTitle"></ul>
+        <h3 id="fleetPilotsTitle">Standings</h3>
+        <ol id="fleetPilots" aria-labelledby="fleetPilotsTitle"></ol>
+      </div>
+    </section>
+    </div>
+
+    <aside id="panel" class="panel" hidden aria-live="polite">
+      <button id="panelClose" class="icon" type="button" aria-label="Close details">&times;</button>
+      <p class="region"><i id="pSwatch"></i><span id="pRegion"></span></p>
+      <h2 id="pName"></h2>
+      <div class="chips"><span id="pGrid"></span><span id="pSector"></span></div>
+      <p id="pOwner" class="owner" hidden><i></i><span></span></p>
+      <p id="pDesc" class="desc"></p>
+      <div class="actions">
+        <button id="pSystem" class="primary" type="button">View star system</button>
+        <button id="pRoute" type="button">Route to here</button>
+        <button id="pCentre" type="button">Centre on map</button>
+        <button id="pCopy" class="span" type="button">Copy link</button>
+        <button id="pSend" class="span" type="button" hidden>Send ship here</button>
+        <button id="pBuild" class="span" type="button" hidden>Build a ship here</button>
+        <button id="pFortify" class="span" type="button" hidden>Add defences</button>
+        <button id="pCapital" class="span" type="button" hidden>Move capital here</button>
+      </div>
+      <dl id="pFacts"></dl>
+    </aside>
+
+    <aside id="systemPanel" class="system" hidden aria-label="Star system">
+      <button id="sysBack" type="button">&larr; Back to galaxy</button>
+      <h2 id="sysName"></h2>
+      <p id="sysMeta" class="region"></p>
+      <p id="sysStars" class="system-stars"></p>
+      <ol id="sysBodies"></ol>
+      <p class="route-help">Not to scale. Click a world to follow it.</p>
+    </aside>
+
+    <section id="tutorial" class="tutorial" hidden aria-label="How to play">
+      <button id="tutorialClose" class="icon" type="button" aria-label="Close the tutorial">&times;</button>
+      <p id="tutorialCount" class="tutorial-count"></p>
+      <h2 id="tutorialTitle"></h2>
+      <p id="tutorialBody" aria-live="polite"></p>
+      <p id="tutorialTask" class="tutorial-task" role="status"></p>
+      <div class="tutorial-actions">
+        <button id="tutorialBack" type="button">Back</button>
+        <button id="tutorialNext" class="primary" type="button">Next</button>
+      </div>
+    </section>
+
+    <nav class="tools" aria-label="Map controls">
+      <button id="helpBtn" type="button" aria-label="How to play" title="How to play" aria-controls="tutorial">?</button>
+      <button id="zoomIn" type="button" aria-label="Zoom in">+</button>
+      <button id="zoomOut" type="button" aria-label="Zoom out">&minus;</button>
+      <button id="resetBtn" type="button" aria-label="Reset view" title="Reset view">&#8634;</button>
+    </nav>
+
+    <p id="hint" class="hint">Drag to rotate. Shift-drag to pan. Scroll to zoom. Double-click to fly.</p>
+    <p id="status" class="status" aria-live="polite"></p>
+
+    <div id="fade" class="fade"></div>
+    <div id="loader" class="loader"><p id="loaderText">Loading galaxy…</p></div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

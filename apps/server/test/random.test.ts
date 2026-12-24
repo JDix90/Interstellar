@@ -1,0 +1,167 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CREDIT_CAP,
+  INCOME_BY_TIER,
+  MAX_DEFENCE,
+  MAX_FLEET,
+  buildRouteGraph,
+  createRng,
+  creditsAt,
+  generateGalaxy,
+  isDark,
+  supplyTree,
+  type Holding,
+  type Player,
+  type Ship,
+} from '@galaxy/shared';
+import { MemoryStore } from '../src/store.ts';
+import { World } from '../src/world.ts';
+
+// Players doing random things, sensible or not, for a long time. After every
+// step the game must still obey its own rules, and a client that only ever saw
+// the deltas must hold exactly what the server holds.
+
+const galaxy = generateGalaxy(11, 120);
+const tierOf = new Map(galaxy.systems.map((s) => [s.id, s.tier]));
+const graph = buildRouteGraph(galaxy);
+const byId = <T extends { id: string }>(items: T[]) => [...items].sort((a, b) => a.id.localeCompare(b.id));
+/** The server's own bookkeeping on a journey is not sent with every change, so it is left out of comparisons. */
+const sent = (ship: Ship): Ship => (ship.journey ? { ...ship, journey: { stops: ship.journey.stops } } : ship);
+
+function play(seed: number, steps: number) {
+  const rng = createRng(seed);
+  const clock = { now: 5_000_000 };
+  const store = new MemoryStore();
+  const world = new World(galaxy, store, () => clock.now, () => rng.next());
+  const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), holdings: new Map<string, Holding>() };
+  const counts = { battles: 0, blockades: 0, shotDown: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0 };
+  world.onDelta = (delta) => {
+    for (const player of delta.players ?? []) {
+      if (seen.players.get(player.id)?.capital && !player.capital) counts.exiles++;
+      seen.players.set(player.id, structuredClone(player));
+    }
+    for (const ship of delta.ships ?? []) seen.ships.set(ship.id, structuredClone(sent(ship)));
+    for (const id of delta.gone ?? []) seen.ships.delete(id);
+    for (const holding of delta.holdings ?? []) {
+      const before = seen.holdings.get(holding.system);
+      if (before && before.owner !== holding.owner) counts.captures++;
+      if (holding.darkAt !== null && (before?.owner !== holding.owner || before.darkAt === null)) counts.cutOff++;
+      seen.holdings.set(holding.system, { ...holding });
+    }
+    for (const battle of delta.battles ?? []) {
+      counts.battles++;
+      if (battle.passing) counts.blockades++;
+      if (battle.by === 'defences') counts.shotDown++;
+    }
+  };
+  const players = ['Ada', 'Bob', 'Cy', 'Di', 'Ed'].map((name) => world.join(undefined, name).playerId);
+  // Fighting over a few systems makes the interesting cases common.
+  const arena = galaxy.systems.slice(0, 25).map((s) => s.id);
+
+  for (let step = 0; step < steps; step++) {
+    clock.now += rng.int(4000);
+    const me = rng.pick(players);
+    const state = world.snapshot();
+    const mine = state.ships.filter((s) => s.owner === me);
+    const held = state.holdings.filter((h) => h.owner === me).map((h) => h.system);
+    const anywhere = () => (rng.next() < 0.6 ? rng.pick(arena) : rng.pick([...state.ships.map((s) => s.at), ...state.holdings.map((h) => h.system)]));
+    const roll = rng.next();
+    if (roll < 0.45) world.move(me, rng.pick(mine).id, anywhere());
+    else if (roll < 0.6) world.build(me, held.length ? rng.pick(held) : anywhere());
+    else if (roll < 0.72) world.fortify(me, held.length ? rng.pick(held) : anywhere());
+    else if (roll < 0.8) world.ally(me, rng.pick(players));
+    else if (roll < 0.86) world.unally(me, rng.pick(players));
+    else if (roll < 0.9) world.move(rng.pick(players), rng.pick(mine).id, 'nowhere');
+    else if (roll < 0.94) {
+      if (world.setCapital(me, held.length ? rng.pick(held) : anywhere()).ok) counts.moved++;
+    }
+    else world.tick();
+    check(world, clock.now, seen);
+  }
+  return { counts, store, world, clock };
+}
+
+function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; holdings: Map<string, Holding> }): void {
+  const { players, ships, holdings } = world.snapshot();
+  const player = new Map(players.map((p) => [p.id, p]));
+  const hostile = (a: string, b: string) => a !== b && !player.get(a)!.allies.includes(b);
+  const holder = new Map(holdings.map((h) => [h.system, h.owner]));
+
+  // What a client pieced together from deltas is what the server has.
+  expect(byId([...seen.players.values()])).toEqual(byId(players));
+  expect(byId([...seen.ships.values()])).toEqual(byId(ships.map(sent)));
+  expect([...seen.holdings.values()].sort((a, b) => a.system.localeCompare(b.system))).toEqual([...holdings].sort((a, b) => a.system.localeCompare(b.system)));
+
+  for (const p of players) {
+    const fleet = ships.filter((s) => s.owner === p.id);
+    expect(fleet.length).toBeGreaterThanOrEqual(1);
+    expect(fleet.length).toBeLessThanOrEqual(MAX_FLEET);
+    expect(p.credits).toBeGreaterThanOrEqual(0);
+    expect(creditsAt(p, now)).toBeLessThanOrEqual(CREDIT_CAP);
+    const mine = holdings.filter((h) => h.owner === p.id);
+    // Only systems that are not dark earn.
+    expect(p.income).toBe(mine.filter((h) => !isDark(h, now)).reduce((sum, h) => sum + INCOME_BY_TIER[tierOf.get(h.system)!]!, 0));
+    // A capital is always a system its player holds, and a player with systems
+    // lacks one only after losing it.
+    if (p.capital !== null) expect(holder.get(p.capital)).toBe(p.id);
+    // A system is cut off exactly when no chain of friendly systems, free of
+    // enemy ships, links it to the capital.
+    const tree = supplyTree(
+      graph,
+      p.capital,
+      (system) => holder.has(system) && !hostile(holder.get(system)!, p.id),
+      (system) => ships.some((s) => !s.journey && s.at === system && hostile(s.owner, p.id)),
+    );
+    for (const h of mine) expect([h.system, h.darkAt === null]).toEqual([h.system, tree.has(h.system)]);
+    for (const ally of p.allies) expect(player.get(ally)!.allies).toContain(p.id);
+    expect(p.allies).not.toContain(p.id);
+    expect(p.offers.filter((id) => id === p.id || p.allies.includes(id) || !player.has(id))).toEqual([]);
+    expect(new Set([...p.allies, ...p.offers]).size).toBe(p.allies.length + p.offers.length);
+  }
+  for (const h of holdings) {
+    expect(player.has(h.owner)).toBe(true);
+    expect(Number.isInteger(h.defence) && h.defence >= 0 && h.defence <= MAX_DEFENCE).toBe(true);
+  }
+  const dockedBy = new Map<string, string[]>();
+  for (const ship of ships) {
+    expect(player.has(ship.owner)).toBe(true);
+    if (ship.journey) {
+      // Nothing is overdue: the next stop is still ahead.
+      expect(ship.claim).toBeNull();
+      expect(ship.journey.stops[(ship.journey.passed ?? 0) + 1]!.at).toBeGreaterThan(now);
+      continue;
+    }
+    dockedBy.set(ship.at, [...(dockedBy.get(ship.at) ?? []), ship.owner]);
+    if (!ship.claim) continue;
+    expect(ship.claim.doneAt).toBeGreaterThan(now);
+    const held = holder.get(ship.at);
+    if (held) expect(hostile(held, ship.owner)).toBe(true);
+  }
+  // Enemies never sit docked side by side.
+  for (const owners of dockedBy.values()) {
+    for (const a of owners) for (const b of owners) expect(hostile(a, b)).toBe(false);
+  }
+}
+
+describe('World: random play', () => {
+  it.each([1, 2, 3])('keeps to its rules and keeps clients in step (seed %i)', (seed) => {
+    const { counts } = play(seed, 2500);
+    // The run is only worth something if the interesting things happened in it.
+    expect(counts.battles).toBeGreaterThan(20);
+    expect(counts.blockades).toBeGreaterThan(0);
+    expect(counts.shotDown).toBeGreaterThan(0);
+    expect(counts.captures).toBeGreaterThan(0);
+    expect(counts.cutOff).toBeGreaterThan(5);
+    expect(counts.exiles).toBeGreaterThan(0);
+    expect(counts.moved).toBeGreaterThan(0);
+  });
+
+  it('comes back from a restart exactly as it was', () => {
+    const { store, world, clock } = play(4, 800);
+    const before = world.snapshot();
+    const after = new World(galaxy, store, () => clock.now).snapshot();
+    expect(byId(after.ships)).toEqual(byId(before.ships));
+    expect(after.holdings.sort((a, b) => a.system.localeCompare(b.system))).toEqual(before.holdings.sort((a, b) => a.system.localeCompare(b.system)));
+    expect(byId(after.players).map((p) => ({ ...p, online: true }))).toEqual(byId(before.players));
+  });
+});

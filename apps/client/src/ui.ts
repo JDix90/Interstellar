@@ -1,0 +1,637 @@
+import { formatCountdown, formatRate } from './format.ts';
+import {
+  BODY_LABEL,
+  LY_PER_SQUARE,
+  MAX_FLEET,
+  NAME_MAX_LENGTH,
+  gridLabel,
+  searchSystems,
+  type GalaxyData,
+  type Route,
+  type StarSystem,
+  type SystemDetail,
+} from '@galaxy/shared';
+import type { GameStore } from './store.ts';
+import { bodyColor } from './systemView.ts';
+
+const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+/** Turns an input and its list into a keyboard-navigable system picker. */
+function attachAutocomplete(
+  input: HTMLInputElement,
+  list: HTMLUListElement,
+  data: GalaxyData,
+  onPick: (system: StarSystem) => void,
+): void {
+  const box = input.parentElement!;
+  const regionName = new Map(data.regions.map((r) => [r.id, r.name]));
+  let results: StarSystem[] = [];
+  let active = 0;
+
+  const close = () => {
+    list.hidden = true;
+    box.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+  };
+
+  const choose = (system: StarSystem) => {
+    input.value = system.name;
+    close();
+    input.blur();
+    onPick(system);
+  };
+
+  const render = () => {
+    list.replaceChildren();
+    if (!input.value.trim()) return close();
+    if (results.length === 0) {
+      const empty = document.createElement('li');
+      empty.className = 'empty';
+      empty.textContent = 'No systems found';
+      list.append(empty);
+    }
+    results.forEach((system, i) => {
+      const item = document.createElement('li');
+      item.id = `${list.id}-${i}`;
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', String(i === active));
+      const name = document.createElement('span');
+      name.textContent = system.name;
+      const meta = document.createElement('small');
+      meta.textContent = `${regionName.get(system.region) ?? ''} · ${gridLabel(system.gx, system.gy)}`;
+      item.append(name, meta);
+      // mousedown, not click, so it lands before the input's blur closes the list.
+      item.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        choose(system);
+      });
+      list.append(item);
+    });
+    list.hidden = false;
+    box.setAttribute('aria-expanded', 'true');
+    if (results.length) input.setAttribute('aria-activedescendant', `${list.id}-${active}`);
+  };
+
+  input.addEventListener('input', () => {
+    results = searchSystems(data.systems, input.value);
+    active = 0;
+    render();
+  });
+  input.addEventListener('focus', () => {
+    if (input.value.trim()) {
+      results = searchSystems(data.systems, input.value);
+      render();
+    }
+  });
+  input.addEventListener('blur', close);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (!results.length) return;
+      e.preventDefault();
+      active = (active + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length;
+      render();
+    } else if (e.key === 'Enter' && !list.hidden && results[active]) {
+      choose(results[active]!);
+    } else if (e.key === 'Escape') {
+      close();
+      input.blur();
+    }
+  });
+}
+
+/** Main search box. Press "/" anywhere to focus it. */
+export function setupSearch(data: GalaxyData, onPick: (system: StarSystem) => void): void {
+  const input = el<HTMLInputElement>('search');
+  attachAutocomplete(input, el<HTMLUListElement>('results'), data, onPick);
+  window.addEventListener('keydown', (e) => {
+    const typing = document.activeElement instanceof HTMLInputElement;
+    if (e.key === '/' && !typing) {
+      e.preventDefault();
+      input.focus();
+      input.select();
+    }
+  });
+}
+
+function flashButton(button: HTMLButtonElement, text: string): void {
+  const original = button.dataset.label ?? button.textContent ?? '';
+  button.dataset.label = original;
+  button.textContent = text;
+  setTimeout(() => (button.textContent = original), 1600);
+}
+
+async function copyLink(button: HTMLButtonElement, link: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(link);
+    flashButton(button, 'Link copied');
+  } catch {
+    flashButton(button, 'Copy failed');
+  }
+}
+
+export interface Panel {
+  show(system: StarSystem): void;
+  hide(): void;
+  /** Sets the "send ship" button, or hides it with null when there is no ship to send. */
+  setSend(state: { label: string; enabled: boolean } | null): void;
+  /** Sets the "build a ship" button, or hides it with null where this player cannot build. */
+  setBuild(state: { label: string; enabled: boolean } | null): void;
+  /** Sets the "add defences" button, or hides it with null where this player cannot fortify. */
+  setFortify(state: { label: string; enabled: boolean } | null): void;
+  /** The button that makes this system the player's capital. */
+  setCapital(state: { label: string; enabled: boolean } | null): void;
+  /** Says who holds the system, or hides the line with null when not in a game. */
+  setOwner(owner: { text: string; color: string | null } | null): void;
+}
+
+/** Details panel for the selected system. */
+export function setupPanel(
+  data: GalaxyData,
+  handlers: {
+    onClose(): void;
+    onCentre(): void;
+    onViewSystem(system: StarSystem): void;
+    onRouteTo(system: StarSystem): void;
+    onSend(system: StarSystem): void;
+    onBuild(system: StarSystem): void;
+    onFortify(system: StarSystem): void;
+    onCapital(system: StarSystem): void;
+    linkFor(system: StarSystem): string;
+  },
+): Panel {
+  const panel = el<HTMLElement>('panel');
+  const copy = el<HTMLButtonElement>('pCopy');
+  const regions = new Map(data.regions.map((r) => [r.id, r]));
+  let current: StarSystem | null = null;
+
+  el('panelClose').addEventListener('click', handlers.onClose);
+  el('pCentre').addEventListener('click', handlers.onCentre);
+  el('pSystem').addEventListener('click', () => current && handlers.onViewSystem(current));
+  el('pRoute').addEventListener('click', () => current && handlers.onRouteTo(current));
+  const send = el<HTMLButtonElement>('pSend');
+  send.addEventListener('click', () => current && handlers.onSend(current));
+  const build = el<HTMLButtonElement>('pBuild');
+  build.addEventListener('click', () => current && handlers.onBuild(current));
+  const fortify = el<HTMLButtonElement>('pFortify');
+  fortify.addEventListener('click', () => current && handlers.onFortify(current));
+  const capital = el<HTMLButtonElement>('pCapital');
+  capital.addEventListener('click', () => current && handlers.onCapital(current));
+  const owner = el('pOwner');
+  const setButton = (button: HTMLButtonElement, state: { label: string; enabled: boolean } | null) => {
+    button.hidden = state === null;
+    if (!state) return;
+    if (button.textContent !== state.label) button.textContent = state.label;
+    button.disabled = !state.enabled;
+  };
+  copy.addEventListener('click', () => current && copyLink(copy, handlers.linkFor(current)));
+
+  return {
+    show(system) {
+      current = system;
+      const region = regions.get(system.region);
+      el('pSwatch').style.background = region?.color ?? '#888';
+      el('pRegion').textContent = region?.name ?? system.region;
+      el('pName').textContent = system.name;
+      el('pGrid').textContent = `Grid ${gridLabel(system.gx, system.gy)}`;
+      el('pSector').textContent = system.sector;
+      el('pDesc').textContent = system.desc ?? '';
+
+      const facts = el('pFacts');
+      facts.replaceChildren();
+      const rows: [string, string | undefined][] = [
+        ['Climate', system.facts?.climate],
+        ['Terrain', system.facts?.terrain],
+        ['Population', system.facts?.population],
+        ['Economy', system.facts?.economy],
+        ['Also known as', system.aliases?.join(', ')],
+      ];
+      for (const [label, value] of rows) {
+        if (!value) continue;
+        const dt = document.createElement('dt');
+        dt.textContent = label;
+        const dd = document.createElement('dd');
+        dd.textContent = value;
+        facts.append(dt, dd);
+      }
+      panel.hidden = false;
+    },
+    hide() {
+      current = null;
+      panel.hidden = true;
+    },
+    setSend: (state) => setButton(send, state),
+    setBuild: (state) => setButton(build, state),
+    setFortify: (state) => setButton(fortify, state),
+    setCapital: (state) => setButton(capital, state),
+    setOwner(state) {
+      owner.hidden = state === null;
+      if (!state) return;
+      owner.querySelector('span')!.textContent = state.text;
+      const swatch = owner.querySelector('i')!;
+      swatch.style.background = state.color ?? 'transparent';
+      swatch.style.borderColor = state.color ?? '';
+    },
+  };
+}
+
+export type LayerId = 'regions' | 'lanes' | 'names' | 'grid';
+export type LayerState = Record<LayerId, boolean>;
+
+const LAYER_KEY = 'atlas.layers';
+const LAYER_DEFAULTS: LayerState = { regions: true, lanes: true, names: true, grid: false };
+
+/** Layer toggle chips. The choice is remembered in this browser. */
+export function setupLayers(onChange: (layers: LayerState) => void): void {
+  const layers = { ...LAYER_DEFAULTS };
+  try {
+    const saved = JSON.parse(localStorage.getItem(LAYER_KEY) ?? '{}') as Partial<LayerState>;
+    for (const id of Object.keys(layers) as LayerId[]) {
+      if (typeof saved[id] === 'boolean') layers[id] = saved[id];
+    }
+  } catch {
+    // Unreadable or blocked storage: keep the defaults.
+  }
+
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>('.layers button[data-layer]')];
+  const sync = () => {
+    for (const button of buttons) {
+      button.setAttribute('aria-pressed', String(layers[button.dataset.layer as LayerId]));
+    }
+    onChange({ ...layers });
+  };
+  for (const button of buttons) {
+    button.addEventListener('click', () => {
+      const id = button.dataset.layer as LayerId;
+      layers[id] = !layers[id];
+      try {
+        localStorage.setItem(LAYER_KEY, JSON.stringify(layers));
+      } catch {
+        // Not saved; the toggle still applies for this visit.
+      }
+      sync();
+    });
+  }
+  sync();
+}
+
+export function formatDistance(squares: number): string {
+  return `${(Math.round((squares * LY_PER_SQUARE) / 100) * 100).toLocaleString('en')} ly`;
+}
+
+export function formatHours(hours: number): string {
+  if (hours < 1) return `${Math.max(1, Math.round(hours * 60))} min`;
+  if (hours < 10) return `${hours.toFixed(1)} h`;
+  if (hours < 48) return `${Math.round(hours)} h`;
+  const days = Math.floor(hours / 24);
+  const rest = Math.round(hours - days * 24);
+  return rest ? `${days} d ${rest} h` : `${days} d`;
+}
+
+export interface RoutePlanner {
+  readonly isOpen: boolean;
+  open(): void;
+  /** Fills whichever end is empty (start first). Returns false if both are set. */
+  fillEmpty(system: StarSystem): boolean;
+  set(from: StarSystem | null, to: StarSystem | null): void;
+  /** Shows a computed route, or a message when there is none. */
+  show(route: Route | null, message?: string): void;
+}
+
+/** Route planner: two system pickers, a summary and a leg-by-leg breakdown. */
+export function setupRoutePlanner(
+  data: GalaxyData,
+  handlers: {
+    onChange(from: StarSystem | null, to: StarSystem | null): void;
+    linkFor(from: StarSystem, to: StarSystem): string;
+  },
+): RoutePlanner {
+  const toggle = el<HTMLButtonElement>('routeBtn');
+  const panel = el<HTMLElement>('routePanel');
+  const fromInput = el<HTMLInputElement>('routeFrom');
+  const toInput = el<HTMLInputElement>('routeTo');
+  const help = el('routeHelp');
+  const result = el('routeResult');
+  const copy = el<HTMLButtonElement>('routeCopy');
+  const nameById = new Map(data.systems.map((s) => [s.id, s.name]));
+  let from: StarSystem | null = null;
+  let to: StarSystem | null = null;
+
+  const setOpen = (open: boolean) => {
+    panel.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    document.body.classList.toggle('planning', open);
+  };
+
+  const apply = (nextFrom: StarSystem | null, nextTo: StarSystem | null) => {
+    from = nextFrom;
+    to = nextTo;
+    fromInput.value = from?.name ?? '';
+    toInput.value = to?.name ?? '';
+    handlers.onChange(from, to);
+  };
+
+  toggle.addEventListener('click', () => setOpen(Boolean(panel.hidden)));
+  attachAutocomplete(fromInput, el<HTMLUListElement>('routeFromList'), data, (s) => apply(s, to));
+  attachAutocomplete(toInput, el<HTMLUListElement>('routeToList'), data, (s) => apply(from, s));
+  // Clearing a field by hand clears that end of the route.
+  fromInput.addEventListener('input', () => {
+    if (!fromInput.value && from) apply(null, to);
+  });
+  toInput.addEventListener('input', () => {
+    if (!toInput.value && to) apply(from, null);
+  });
+
+  el('routeSwap').addEventListener('click', () => apply(to, from));
+  el('routeClear').addEventListener('click', () => apply(null, null));
+  copy.addEventListener('click', () => {
+    if (from && to) void copyLink(copy, handlers.linkFor(from, to));
+    else flashButton(copy, 'No route yet');
+  });
+
+  return {
+    get isOpen() {
+      return !panel.hidden;
+    },
+    open: () => setOpen(true),
+    fillEmpty(system) {
+      if (!from && system !== to) apply(system, to);
+      else if (!to && system !== from) apply(from, system);
+      else return false;
+      return true;
+    },
+    set(nextFrom, nextTo) {
+      apply(nextFrom, nextTo);
+    },
+    show(route, message) {
+      result.hidden = !route;
+      help.hidden = route !== null;
+      help.textContent = message ?? 'Search for two systems, or click them on the map.';
+      if (!route) return;
+
+      el('routeTime').textContent = formatHours(route.hours);
+      el('routeDist').textContent = formatDistance(route.distance);
+      el('routeJumps').textContent = String(route.jumps);
+
+      const legs = el('routeLegs');
+      legs.replaceChildren();
+      for (const leg of route.legs) {
+        const item = document.createElement('li');
+        const swatch = document.createElement('i');
+        swatch.style.background = leg.color ?? '#5d6b82';
+        const title = document.createElement('span');
+        const end = nameById.get(leg.path[leg.path.length - 1]!) ?? '';
+        const hops = leg.path.length - 1;
+        const label =
+          leg.kind === 'open' ? `Open space, ${hops} ${hops === 1 ? 'jump' : 'jumps'}` : leg.kind === 'minor' ? 'Minor lane' : leg.name;
+        title.textContent = `${label} to ${end}`;
+        const meta = document.createElement('small');
+        meta.textContent = `${formatDistance(leg.distance)} · ${formatHours(leg.hours)}`;
+        item.append(swatch, title, meta);
+        legs.append(item);
+      }
+    },
+  };
+}
+
+export interface SystemPanel {
+  show(system: StarSystem, detail: SystemDetail): void;
+  hide(): void;
+  /** Marks the followed world in the list, or none with -1. */
+  setFocus(body: number): void;
+}
+
+/** Side panel for the star-system close-up: its suns and a list of worlds. */
+export function setupSystemPanel(
+  data: GalaxyData,
+  handlers: { onBack(): void; onFocus(body: number): void },
+): SystemPanel {
+  const panel = el<HTMLElement>('systemPanel');
+  const list = el('sysBodies');
+  const regionName = new Map(data.regions.map((r) => [r.id, r.name]));
+  let buttons: HTMLButtonElement[] = [];
+  let focused = -1;
+
+  el('sysBack').addEventListener('click', handlers.onBack);
+
+  const setFocus = (body: number) => {
+    focused = body;
+    buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === body)));
+  };
+
+  return {
+    show(system, detail) {
+      el('sysName').textContent = `${system.name} system`;
+      el('sysMeta').textContent = `${regionName.get(system.region) ?? system.region} · Grid ${gridLabel(system.gx, system.gy)}`;
+      const kinds = detail.stars.map((star) => star.kind.toLowerCase());
+      el('sysStars').textContent =
+        detail.stars.length === 1 ? `One sun: ${/^[aeiou]/.test(kinds[0]!) ? 'an' : 'a'} ${kinds[0]}.` : `${detail.stars.length} suns: ${kinds.join(', ')}.`;
+
+      list.replaceChildren();
+      buttons = detail.bodies.map((body, i) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        const swatch = document.createElement('i');
+        swatch.style.background = bodyColor(body);
+        const name = document.createElement('b');
+        name.textContent = body.name;
+        if (body.main) name.className = 'main';
+        const meta = document.createElement('small');
+        const parts = [BODY_LABEL[body.kind], `${body.orbit} AU`];
+        if (body.moons) parts.push(`${body.moons} ${body.moons === 1 ? 'moon' : 'moons'}`);
+        if (body.rings) parts.push('rings');
+        meta.textContent = parts.join(' · ');
+        button.append(swatch, name, meta);
+        // Clicking the followed world again returns to the overview.
+        button.addEventListener('click', () => handlers.onFocus(focused === i ? -1 : i));
+        const item = document.createElement('li');
+        item.append(button);
+        list.append(item);
+        return button;
+      });
+      if (detail.beltAfter !== null) {
+        const note = document.createElement('li');
+        const small = document.createElement('small');
+        small.textContent = `Asteroid belt beyond ${detail.bodies[detail.beltAfter]!.name}`;
+        note.append(small);
+        note.style.padding = '6px 8px';
+        list.append(note);
+      }
+      setFocus(-1);
+      panel.hidden = false;
+    },
+    hide() {
+      panel.hidden = true;
+    },
+    setFocus,
+  };
+}
+
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+const MAX_STANDINGS = 6;
+
+/**
+ * A list whose rows are rebuilt only when `key` changes, so buttons keep
+ * their hover and focus while the text inside them is updated in place.
+ */
+function keyedList(list: HTMLElement, onPick: (id: string) => void, onAction?: (id: string) => void) {
+  let built = '';
+  /** `action` labels a second, small button beside the row; null hides it. */
+  return (rows: { id: string; color: string; title: string; detail: string; pressed?: boolean; dim?: boolean; action?: { label: string; hint: string } | null }[]) => {
+    const key = rows.map((r) => `${r.id}|${r.color}`).join('\n');
+    if (key !== built) {
+      built = key;
+      list.replaceChildren(
+        ...rows.map((row) => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          const swatch = document.createElement('i');
+          swatch.style.background = row.color;
+          button.append(swatch, document.createElement('span'), document.createElement('small'));
+          button.addEventListener('click', () => onPick(row.id));
+          const item = document.createElement('li');
+          item.append(button);
+          if (onAction) {
+            const action = document.createElement('button');
+            action.type = 'button';
+            action.className = 'pact';
+            action.addEventListener('click', () => onAction(row.id));
+            item.append(action);
+          }
+          return item;
+        }),
+      );
+    }
+    rows.forEach((row, i) => {
+      const item = list.children[i] as HTMLElement;
+      const button = item.firstElementChild as HTMLButtonElement;
+      const [, title, detail] = button.children as unknown as HTMLElement[];
+      if (title!.textContent !== row.title) title!.textContent = row.title;
+      if (detail!.textContent !== row.detail) detail!.textContent = row.detail;
+      if (row.pressed !== undefined) button.setAttribute('aria-pressed', String(row.pressed));
+      item.classList.toggle('offline', row.dim === true);
+      const action = item.children[1] as HTMLButtonElement | undefined;
+      if (!action) return;
+      action.hidden = !row.action;
+      if (row.action && action.textContent !== row.action.label) {
+        action.textContent = row.action.label;
+        action.title = row.action.hint;
+      }
+    });
+  };
+}
+
+/**
+ * The multiplayer card: connection state, this pilot's name, credits and
+ * ships, and the standings. It only reads the store; orders go out through
+ * `handlers`.
+ */
+export function setupFleet(
+  data: GalaxyData,
+  store: GameStore,
+  handlers: {
+    onRename(name: string): void;
+    /** A ship row was clicked. */
+    onPickShip(shipId: string): void;
+    /** A pilot in the standings was clicked. */
+    onFind(playerId: string): void;
+    /** The alliance button beside a pilot was clicked. */
+    onPact(playerId: string): void;
+    selectedShip(): string | null;
+  },
+): void {
+  const systemName = new Map(data.systems.map((s) => [s.id, s.name]));
+  const nameOf = (id: string) => systemName.get(id) ?? 'an unknown system';
+  const dot = el('fleetDot');
+  const link = el('fleetLink');
+  const body = el('fleetBody');
+  const form = el<HTMLFormElement>('fleetNameForm');
+  const input = el<HTMLInputElement>('fleetNameInput');
+  input.maxLength = NAME_MAX_LENGTH;
+  const shipList = keyedList(el('fleetShips'), handlers.onPickShip);
+  const standings = keyedList(el('fleetPilots'), handlers.onFind, handlers.onPact);
+  const pactButton = {
+    none: { label: 'Ally', hint: 'Offer an alliance' },
+    invited: { label: 'Accept', hint: 'Accept their offer of an alliance' },
+    offered: { label: 'Withdraw', hint: 'Withdraw your offer of an alliance' },
+    ally: { label: 'Break', hint: 'End your alliance' },
+  };
+  const pactNote = { none: '', invited: 'Offers an alliance · ', offered: 'Offer sent · ', ally: 'Ally · ' };
+
+  const render = () => {
+    const online = store.link === 'online';
+    const me = store.me;
+    dot.classList.toggle('online', online);
+    el('fleet').classList.toggle('down', store.link === 'offline');
+    body.hidden = !online || !me;
+    if (!online || !me) {
+      link.textContent =
+        store.link === 'connecting'
+          ? 'Connecting…'
+          : 'Game server not reachable. Your ships and systems are safe and will reappear when it is back. Retrying…';
+      return;
+    }
+
+    const now = store.now();
+    const pilotsOnline = [...store.players.values()].filter((p) => p.online).length;
+    link.textContent = pilotsOnline <= 1 ? 'Online · only you so far' : `Online · ${pilotsOnline} pilots`;
+    el('fleetName').textContent = me.name;
+    const held = store.systemsOf(me.id);
+    const cutOff = store.cutOffOf(me.id);
+    const supply = held > 0 && me.capital === null ? ' · no capital' : cutOff > 0 ? ` · ${cutOff} cut off` : '';
+    el('fleetWealth').textContent = `${Math.floor(store.myCredits)} credits · ${formatRate(me.income)} · ${plural(held, 'system')}${supply}`;
+    el('fleetNotice').textContent = store.notice ?? '';
+
+    const ships = store.myShips;
+    el('fleetShipsTitle').textContent = `Ships · ${ships.length} of ${MAX_FLEET}`;
+    const selected = handlers.selectedShip();
+    shipList(
+      ships.map((ship, i) => {
+        let detail = `Docked at ${nameOf(ship.at)}`;
+        if (ship.journey) {
+          const last = ship.journey.stops[ship.journey.stops.length - 1]!;
+          detail = `To ${nameOf(last.id)} · ${formatCountdown(last.at - now)}`;
+        } else if (ship.claim) {
+          detail = `Claiming ${nameOf(ship.at)} · ${formatCountdown(ship.claim.doneAt - now)}`;
+        }
+        return { id: ship.id, color: me.color, title: `Ship ${i + 1}`, detail, pressed: ship.id === selected };
+      }),
+    );
+
+    // Everyone who holds something or is here now, biggest holdings first.
+    const ranked = [...store.players.values()]
+      .map((p) => ({ p, systems: store.systemsOf(p.id) }))
+      .filter(({ p, systems }) => systems > 0 || p.online || store.relation(p.id) !== 'none')
+      .sort((a, b) => b.systems - a.systems || a.p.name.localeCompare(b.p.name))
+      .slice(0, MAX_STANDINGS);
+    standings(
+      ranked.map(({ p, systems }) => {
+        const relation = store.relation(p.id);
+        return {
+          id: p.id,
+          color: p.color,
+          title: p.id === me.id ? `${p.name} (you)` : p.name,
+          detail: `${pactNote[relation]}${plural(systems, 'system')} · ${plural(store.shipsOf(p.id).length, 'ship')}${p.online ? '' : ' · away'}`,
+          dim: !p.online,
+          action: p.id === me.id ? null : pactButton[relation],
+        };
+      }),
+    );
+  };
+
+  el('fleetRename').addEventListener('click', () => {
+    form.hidden = !form.hidden;
+    if (form.hidden) return;
+    input.value = store.me?.name ?? '';
+    input.select();
+  });
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (input.value.trim()) handlers.onRename(input.value);
+    form.hidden = true;
+  });
+
+  store.subscribe(render);
+  // Countdowns and credits tick even when nothing arrives from the server.
+  setInterval(render, 500);
+  render();
+}

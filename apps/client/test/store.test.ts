@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest';
+import type { Player, ServerMessage, Ship } from '@galaxy/shared';
+import { GameStore } from '../src/store.ts';
+
+const ada: Player = { id: 'p1', name: 'Ada', color: '#fff', online: true, credits: 10, income: 5, asOf: 0, capital: null, allies: [], offers: [] };
+const bob: Player = { id: 'p2', name: 'Bob', color: '#000', online: true, credits: 0, income: 0, asOf: 0, capital: null, allies: [], offers: [] };
+const adaShip: Ship = { id: 's1', owner: 'p1', at: 'alpha', journey: null, claim: null };
+const bobShip: Ship = { id: 's2', owner: 'p2', at: 'beta', journey: null, claim: null };
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }] };
+
+describe('GameStore', () => {
+  it('takes the whole state from a welcome and tells listeners', () => {
+    const store = new GameStore();
+    let calls = 0;
+    store.subscribe(() => calls++);
+    store.apply({ ...welcome, now: 5000 }, 4000);
+    expect(store.link).toBe('online');
+    expect(store.me).toEqual(ada);
+    expect(store.myShips).toEqual([adaShip]);
+    expect(store.shipsOf('p2')).toEqual([bobShip]);
+    expect(store.systemsOf('p1')).toBe(1);
+    expect(store.systemsOf('p2')).toBe(0);
+    expect(store.defenceLevelsOf('p1')).toBe(2);
+    expect(calls).toBe(1);
+    // The server clock is a second ahead of this device's.
+    expect(Math.abs(store.now() - Date.now() - 1000)).toBeLessThan(50);
+  });
+
+  it('replaces only what a delta names, and removes ships that are gone', () => {
+    const store = new GameStore();
+    store.apply(welcome, 0);
+    const moving: Ship = { ...bobShip, journey: { stops: [{ id: 'beta', at: 10, lane: null }, { id: 'gamma', at: 20, lane: null }] } };
+    store.apply({ type: 'delta', now: 0, ships: [moving], players: [{ ...bob, online: false }], holdings: [{ system: 'alpha', owner: 'p2', defence: 0, darkAt: null }] }, 0);
+    expect(store.shipsOf('p2')[0]?.journey?.stops).toHaveLength(2);
+    expect(store.players.get('p2')?.online).toBe(false);
+    expect(store.myShips).toEqual([adaShip]);
+    expect(store.players.get('p1')).toEqual(ada);
+    expect(store.systemsOf('p2')).toBe(1);
+    expect(store.systemsOf('p1')).toBe(0);
+    expect(store.defences.size).toBe(0);
+
+    store.apply({ type: 'delta', now: 0, gone: ['s1'] }, 0);
+    expect(store.myShips).toEqual([]);
+    expect(store.ships.size).toBe(1);
+  });
+
+  it('tells this player about their own battles by name, and not about others', () => {
+    const store = new GameStore((id) => id.toUpperCase());
+    store.apply(welcome, 0);
+    store.apply({ type: 'delta', now: 0, battles: [{ at: 'beta', attacker: 'p1', defender: 'p2', by: 'ship', passing: false }] }, 0);
+    expect(store.notice).toBe("Your ship met Bob's at BETA. Both were lost.");
+    store.apply({ type: 'delta', now: 0, battles: [{ at: 'alpha', attacker: 'p2', defender: 'p1', by: 'ship', passing: false }] }, 0);
+    expect(store.notice).toBe('Bob attacked your ship at ALPHA. Both were lost.');
+    store.apply({ type: 'delta', now: 0, battles: [{ at: 'alpha', attacker: 'p2', defender: 'p1', by: 'defences', passing: false }] }, 0);
+    expect(store.notice).toBe("Your defences at ALPHA destroyed Bob's ship.");
+    store.apply({ type: 'delta', now: 0, battles: [{ at: 'beta', attacker: 'p1', defender: 'p2', by: 'ship', passing: true }] }, 0);
+    expect(store.notice).toBe("Your ship ran into Bob's blockade at BETA. Both ships were lost.");
+    store.setNotice(null);
+    store.apply({ type: 'delta', now: 0, battles: [{ at: 'alpha', attacker: 'p2', defender: 'p3', by: 'ship', passing: false }] }, 0);
+    expect(store.notice).toBeNull();
+  });
+
+  it('follows an alliance from offer to end, and says so', () => {
+    const store = new GameStore();
+    store.apply(welcome, 0);
+    expect(store.relation('p2')).toBe('none');
+    store.apply({ type: 'delta', now: 0, players: [{ ...bob, offers: ['p1'] }] }, 0);
+    expect(store.relation('p2')).toBe('invited');
+    expect(store.notice).toBe('Bob offers you an alliance.');
+    store.apply({ type: 'delta', now: 0, players: [{ ...ada, allies: ['p2'] }, { ...bob, allies: ['p1'] }] }, 0);
+    expect(store.relation('p2')).toBe('ally');
+    expect(store.notice).toBe('You and Bob are now allies.');
+    store.apply({ type: 'delta', now: 0, players: [ada, bob] }, 0);
+    expect(store.relation('p2')).toBe('none');
+    expect(store.notice).toBe('Your alliance with Bob has ended.');
+    store.apply({ type: 'delta', now: 0, players: [{ ...ada, offers: ['p2'] }] }, 0);
+    expect(store.relation('p2')).toBe('offered');
+    expect(store.relation('p1')).toBe('none');
+  });
+
+  it('starts clean after reconnecting, and keeps the last refusal to show', () => {
+    const store = new GameStore();
+    store.apply(welcome, 0);
+    store.apply({ type: 'error', code: 'already-there', message: 'That ship is already there.' });
+    expect(store.notice).toBe('That ship is already there.');
+    store.setLink('offline');
+    store.apply({ ...welcome, players: [ada], ships: [adaShip], holdings: [] }, 0);
+    expect(store.players.size).toBe(1);
+    expect(store.ships.size).toBe(1);
+    expect(store.holdings.size).toBe(0);
+    expect(store.notice).toBeNull();
+    expect(store.link).toBe('online');
+  });
+
+  it('tracks supply, and tells the player when a system is cut off or their capital falls', () => {
+    const store = new GameStore((id) => id.toUpperCase());
+    store.apply({ ...welcome, pace: 600, players: [{ ...ada, capital: 'alpha' }, bob] }, 0);
+    expect(store.pace).toBe(600);
+    expect(store.supplyOf('alpha')).toBe('supplied');
+
+    const soon = store.now() + 60_000;
+    store.apply({ type: 'delta', now: store.now(), holdings: [{ system: 'gamma', owner: 'p1', defence: 0, darkAt: soon }] });
+    expect(store.notice).toBe('GAMMA is cut off from your capital.');
+    expect(store.supplyOf('gamma')).toBe('cut');
+    expect(store.cutOffOf('p1')).toBe(1);
+    // The same news again is not repeated.
+    store.setNotice(null);
+    store.apply({ type: 'delta', now: store.now(), holdings: [{ system: 'gamma', owner: 'p1', defence: 1, darkAt: soon }] });
+    expect(store.notice).toBeNull();
+
+    store.apply({ type: 'delta', now: store.now(), holdings: [{ system: 'gamma', owner: 'p1', defence: 1, darkAt: store.now() - 1 }] });
+    expect(store.supplyOf('gamma')).toBe('dark');
+    store.setNotice('GAMMA is cut off from your capital.');
+    store.apply({ type: 'delta', now: store.now(), holdings: [{ system: 'gamma', owner: 'p1', defence: 1, darkAt: null }] });
+    expect(store.supplyOf('gamma')).toBe('supplied');
+    expect(store.notice).toBeNull();
+    expect(store.cutOffOf('p1')).toBe(0);
+
+    store.apply({ type: 'delta', now: store.now(), players: [{ ...ada, capital: null }] });
+    expect(store.notice).toMatch(/capital has fallen/);
+  });
+});

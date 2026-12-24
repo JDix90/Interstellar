@@ -1,0 +1,227 @@
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import type { Claim, Holding, Journey, Ship } from '@galaxy/shared';
+
+/** A saved player. The token itself is never stored, only its hash. */
+export interface Account {
+  id: string;
+  name: string;
+  color: string;
+  tokenHash: string;
+  createdAt: number;
+  /** Credits held at the moment `asOf`; see creditsAt() in the shared rules. */
+  credits: number;
+  asOf: number;
+  /** The system this player's supply runs from, or null. */
+  capital: string | null;
+  /** Ids of allied players. The world keeps this mutual. */
+  allies: string[];
+  /** Ids of players this one has offered an alliance to. */
+  offers: string[];
+}
+
+export interface Saved {
+  accounts: Account[];
+  ships: Ship[];
+  holdings: Holding[];
+}
+
+/**
+ * Where game state is kept between runs. The world holds everything in memory
+ * and writes each change through; it reads only once, at start-up. Swapping
+ * SQLite for Postgres means writing one more class with these methods.
+ */
+export interface Store {
+  load(): Saved;
+  saveAccount(account: Account): void;
+  saveShip(ship: Ship): void;
+  deleteShip(id: string): void;
+  saveHolding(holding: Holding): void;
+  close(): void;
+}
+
+/** Keeps nothing between runs. For tests. */
+export class MemoryStore implements Store {
+  readonly accounts = new Map<string, Account>();
+  readonly ships = new Map<string, Ship>();
+  readonly holdings = new Map<string, Holding>();
+
+  load(): Saved {
+    return {
+      accounts: [...this.accounts.values()].map((account) => structuredClone(account)),
+      ships: [...this.ships.values()].map((ship) => structuredClone(ship)),
+      holdings: [...this.holdings.values()].map((holding) => ({ ...holding })),
+    };
+  }
+
+  saveAccount(account: Account): void {
+    this.accounts.set(account.id, structuredClone(account));
+  }
+
+  saveShip(ship: Ship): void {
+    this.ships.set(ship.id, structuredClone(ship));
+  }
+
+  deleteShip(id: string): void {
+    this.ships.delete(id);
+  }
+
+  saveHolding(holding: Holding): void {
+    this.holdings.set(holding.system, { ...holding });
+  }
+
+  close(): void {}
+}
+
+function parseClaim(text: unknown): Claim | null {
+  if (typeof text !== 'string') return null;
+  try {
+    const claim = JSON.parse(text) as Claim;
+    return typeof claim.startedAt === 'number' && typeof claim.doneAt === 'number' ? claim : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseIds(text: unknown): string[] {
+  if (typeof text !== 'string') return [];
+  try {
+    const ids: unknown = JSON.parse(text);
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseJourney(text: unknown): Journey | null {
+  if (typeof text !== 'string') return null;
+  try {
+    const journey = JSON.parse(text) as Journey;
+    return Array.isArray(journey.stops) && journey.stops.length >= 2 ? journey : null;
+  } catch {
+    return null;
+  }
+}
+
+/** One SQLite file, using the database built into Node. */
+export class SqliteStore implements Store {
+  private readonly db: DatabaseSync;
+
+  constructor(file: string) {
+    if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
+    this.db = new DatabaseSync(file);
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS accounts (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        color TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS ships (
+        id TEXT PRIMARY KEY,
+        owner TEXT NOT NULL REFERENCES accounts (id),
+        at_system TEXT NOT NULL,
+        journey TEXT
+      );
+      CREATE TABLE IF NOT EXISTS holdings (
+        system TEXT PRIMARY KEY,
+        owner TEXT NOT NULL REFERENCES accounts (id)
+      );
+    `);
+    // Columns added after the first version; files made before then gain them here.
+    this.addColumn('accounts', 'credits', 'REAL NOT NULL DEFAULT 0');
+    this.addColumn('accounts', 'as_of', 'INTEGER NOT NULL DEFAULT 0');
+    this.addColumn('ships', 'claim', 'TEXT');
+    this.addColumn('accounts', 'allies', "TEXT NOT NULL DEFAULT '[]'");
+    this.addColumn('accounts', 'offers', "TEXT NOT NULL DEFAULT '[]'");
+    this.addColumn('holdings', 'defence', 'INTEGER NOT NULL DEFAULT 0');
+    this.addColumn('accounts', 'capital', 'TEXT');
+    this.addColumn('holdings', 'dark_at', 'INTEGER');
+  }
+
+  private addColumn(table: string, column: string, definition: string): void {
+    const columns = this.db.prepare(`PRAGMA table_info(${table})`).all();
+    if (!columns.some((row) => row.name === column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+
+  load(): Saved {
+    const accounts = this.db
+      .prepare('SELECT id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital FROM accounts ORDER BY created_at')
+      .all()
+      .map((row) => ({
+        id: String(row.id),
+        name: String(row.name),
+        color: String(row.color),
+        tokenHash: String(row.token_hash),
+        createdAt: Number(row.created_at),
+        credits: Number(row.credits),
+        // Accounts from before credits existed start earning from when they were made.
+        asOf: Number(row.as_of) || Number(row.created_at),
+        allies: parseIds(row.allies),
+        offers: parseIds(row.offers),
+        capital: typeof row.capital === 'string' ? row.capital : null,
+      }));
+    const ships = this.db
+      .prepare('SELECT id, owner, at_system, journey, claim FROM ships')
+      .all()
+      .map((row) => ({
+        id: String(row.id),
+        owner: String(row.owner),
+        at: String(row.at_system),
+        journey: parseJourney(row.journey),
+        claim: parseClaim(row.claim),
+      }));
+    const holdings = this.db
+      .prepare('SELECT system, owner, defence, dark_at FROM holdings')
+      .all()
+      .map((row) => ({
+        system: String(row.system),
+        owner: String(row.owner),
+        defence: Number(row.defence),
+        darkAt: row.dark_at === null ? null : Number(row.dark_at),
+      }));
+    return { accounts, ships, holdings };
+  }
+
+  saveAccount(account: Account): void {
+    this.db
+      .prepare(
+        `INSERT INTO accounts (id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET name = excluded.name, color = excluded.color, credits = excluded.credits,
+           as_of = excluded.as_of, allies = excluded.allies, offers = excluded.offers, capital = excluded.capital`,
+      )
+      .run(
+        account.id, account.name, account.color, account.tokenHash, account.createdAt, account.credits, account.asOf,
+        JSON.stringify(account.allies), JSON.stringify(account.offers), account.capital,
+      );
+  }
+
+  saveShip(ship: Ship): void {
+    this.db
+      .prepare(
+        `INSERT INTO ships (id, owner, at_system, journey, claim) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET at_system = excluded.at_system, journey = excluded.journey, claim = excluded.claim`,
+      )
+      .run(ship.id, ship.owner, ship.at, ship.journey ? JSON.stringify(ship.journey) : null, ship.claim ? JSON.stringify(ship.claim) : null);
+  }
+
+  deleteShip(id: string): void {
+    this.db.prepare('DELETE FROM ships WHERE id = ?').run(id);
+  }
+
+  saveHolding(holding: Holding): void {
+    this.db
+      .prepare(
+        `INSERT INTO holdings (system, owner, defence, dark_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (system) DO UPDATE SET owner = excluded.owner, defence = excluded.defence, dark_at = excluded.dark_at`,
+      )
+      .run(holding.system, holding.owner, holding.defence, holding.darkAt);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}

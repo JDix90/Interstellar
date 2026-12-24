@@ -1,0 +1,4 @@
+node_modules/
+dist/
+# Saved game state
+apps/server/data/

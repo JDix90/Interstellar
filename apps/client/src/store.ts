@@ -1,0 +1,213 @@
+import { creditsAt, type Battle, type Holding, type Player, type ServerMessage, type Ship } from '@galaxy/shared';
+
+export type Link = 'connecting' | 'online' | 'offline';
+
+/**
+ * The client's copy of the game. Only messages from the server change it; the
+ * map and panels read from it and are told when it changes. It has no network
+ * or page code in it, so it can be tested alone.
+ */
+export class GameStore {
+  link: Link = 'connecting';
+  /** This player's id, once the server has said hello back. */
+  you: string | null = null;
+  readonly players = new Map<string, Player>();
+  readonly ships = new Map<string, Ship>();
+  /** System id to the id of the player who holds it. */
+  readonly holdings = new Map<string, string>();
+  /** Defence levels of held systems; systems with none are not listed. */
+  readonly defences = new Map<string, number>();
+  /** Systems cut off from their holder's capital, and the server time their reserves run out. */
+  readonly darkAt = new Map<string, number>();
+  /** How much slower than the quick game the server runs; see the shared rules. */
+  pace = 1;
+  /** The latest news for this player: a refusal from the server, a battle, or a change of alliance. */
+  notice: string | null = null;
+
+  /** Server clock minus this device's clock, in milliseconds. */
+  private offset = 0;
+  private readonly listeners = new Set<() => void>();
+  private readonly systemName: (id: string) => string;
+
+  /** `systemName` turns a system id into the name shown in notices. */
+  constructor(systemName: (id: string) => string = (id) => id) {
+    this.systemName = systemName;
+  }
+
+  /** Calls `listener` after every change. Returns a function that stops it. */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** The server's clock, which all journey, claim and credit times are measured on. */
+  now(): number {
+    return Date.now() + this.offset;
+  }
+
+  get me(): Player | null {
+    return this.you ? this.players.get(this.you) ?? null : null;
+  }
+
+  /** This player's ships, in a steady order. */
+  get myShips(): Ship[] {
+    return this.you ? this.shipsOf(this.you) : [];
+  }
+
+  /** This player's credits right now. */
+  get myCredits(): number {
+    const me = this.me;
+    return me ? creditsAt(me, this.now()) : 0;
+  }
+
+  shipsOf(playerId: string): Ship[] {
+    return [...this.ships.values()].filter((s) => s.owner === playerId).sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  /** How many systems a player holds. */
+  systemsOf(playerId: string): number {
+    let count = 0;
+    for (const owner of this.holdings.values()) {
+      if (owner === playerId) count++;
+    }
+    return count;
+  }
+
+  /** How many of a player's systems are cut off from their capital. */
+  cutOffOf(playerId: string): number {
+    let count = 0;
+    for (const system of this.darkAt.keys()) {
+      if (this.holdings.get(system) === playerId) count++;
+    }
+    return count;
+  }
+
+  /** Whether a held system is supplied, cut off and running on reserves, or dark. */
+  supplyOf(system: string): 'supplied' | 'cut' | 'dark' {
+    const darkAt = this.darkAt.get(system);
+    return darkAt === undefined ? 'supplied' : this.now() >= darkAt ? 'dark' : 'cut';
+  }
+
+  /** Defence levels a player has across all their systems, which sets the price of their next one. */
+  defenceLevelsOf(playerId: string): number {
+    let levels = 0;
+    for (const [system, level] of this.defences) {
+      if (this.holdings.get(system) === playerId) levels += level;
+    }
+    return levels;
+  }
+
+  /** How this player stands with another: allied, an offer waiting either way, or nothing. */
+  relation(playerId: string): 'ally' | 'offered' | 'invited' | 'none' {
+    const me = this.me;
+    if (!me || playerId === me.id) return 'none';
+    if (me.allies.includes(playerId)) return 'ally';
+    if (me.offers.includes(playerId)) return 'offered';
+    return this.players.get(playerId)?.offers.includes(me.id) ? 'invited' : 'none';
+  }
+
+  setLink(link: Link): void {
+    if (this.link === link) return;
+    this.link = link;
+    this.changed();
+  }
+
+  setNotice(notice: string | null): void {
+    this.notice = notice;
+    this.changed();
+  }
+
+  apply(message: ServerMessage, receivedAt = Date.now()): void {
+    switch (message.type) {
+      case 'welcome':
+        this.you = message.you;
+        this.offset = message.now - receivedAt;
+        this.pace = message.pace;
+        this.darkAt.clear();
+        this.players.clear();
+        this.ships.clear();
+        this.holdings.clear();
+        this.defences.clear();
+        for (const player of message.players) this.players.set(player.id, player);
+        for (const ship of message.ships) this.ships.set(ship.id, ship);
+        for (const holding of message.holdings) this.hold(holding);
+        this.link = 'online';
+        this.notice = null;
+        break;
+      case 'delta':
+        // Every message is a little late, so the largest gap seen is the closest to the truth.
+        this.offset = Math.max(this.offset, message.now - receivedAt);
+        for (const player of message.players ?? []) {
+          this.reportDiplomacy(this.players.get(player.id), player);
+          this.players.set(player.id, player);
+        }
+        for (const ship of message.ships ?? []) this.ships.set(ship.id, ship);
+        for (const id of message.gone ?? []) this.ships.delete(id);
+        this.reportSupply(message.holdings ?? []);
+        for (const holding of message.holdings ?? []) this.hold(holding);
+        // News of a cut that has since been mended is no longer news.
+        if (this.you && this.notice?.endsWith('cut off from your capital.') && this.cutOffOf(this.you) === 0) this.notice = null;
+        for (const battle of message.battles ?? []) this.report(battle);
+        break;
+      case 'error':
+        this.notice = message.message;
+        break;
+    }
+    this.changed();
+  }
+
+  private hold({ system, owner, defence, darkAt }: Holding): void {
+    this.holdings.set(system, owner);
+    if (darkAt === null) this.darkAt.delete(system);
+    else this.darkAt.set(system, darkAt);
+    if (defence > 0) this.defences.set(system, defence);
+    else this.defences.delete(system);
+  }
+
+  private nameOf(playerId: string): string {
+    return this.players.get(playerId)?.name ?? 'Another pilot';
+  }
+
+  /** Tells this player when an alliance of theirs starts or ends, or when one is offered. */
+  private reportDiplomacy(before: Player | undefined, after: Player): void {
+    if (!this.you || !before) return;
+    if (after.id === this.you && before.capital && !after.capital) {
+      this.notice = 'Your capital has fallen. Choose a system you hold and plant a new one.';
+      return;
+    }
+    if (after.id !== this.you) {
+      if (after.offers.includes(this.you) && !before.offers.includes(this.you)) this.notice = `${after.name} offers you an alliance.`;
+      return;
+    }
+    const gained = after.allies.find((id) => !before.allies.includes(id));
+    const lost = before.allies.find((id) => !after.allies.includes(id));
+    if (gained) this.notice = `You and ${this.nameOf(gained)} are now allies.`;
+    else if (lost) this.notice = `Your alliance with ${this.nameOf(lost)} has ended.`;
+  }
+
+  /** Tells this player when systems of theirs are newly cut off from their capital. Call before the holdings are stored. */
+  private reportSupply(holdings: Holding[]): void {
+    const cut = holdings.filter((h) => h.owner === this.you && h.darkAt !== null && !(this.holdings.get(h.system) === this.you && this.darkAt.has(h.system)));
+    if (cut.length === 1) this.notice = `${this.systemName(cut[0]!.system)} is cut off from your capital.`;
+    else if (cut.length > 1) this.notice = `${cut.length} of your systems are cut off from your capital.`;
+  }
+
+  /** Tells this player about a battle they were in. */
+  private report(battle: Battle): void {
+    const where = this.systemName(battle.at);
+    const mine = battle.attacker === this.you;
+    if (!mine && battle.defender !== this.you) return;
+    const them = this.nameOf(mine ? battle.defender : battle.attacker);
+    if (battle.by === 'defences') {
+      this.notice = mine ? `${them}'s defences at ${where} destroyed your ship.` : `Your defences at ${where} destroyed ${them}'s ship.`;
+    } else if (battle.passing) {
+      this.notice = mine ? `Your ship ran into ${them}'s blockade at ${where}. Both ships were lost.` : `${them}'s ship ran into your blockade at ${where}. Both ships were lost.`;
+    } else {
+      this.notice = mine ? `Your ship met ${them}'s at ${where}. Both were lost.` : `${them} attacked your ship at ${where}. Both were lost.`;
+    }
+  }
+
+  private changed(): void {
+    for (const listener of this.listeners) listener();
+  }
+}

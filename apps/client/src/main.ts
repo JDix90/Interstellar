@@ -1,0 +1,544 @@
+import * as THREE from 'three';
+import {
+  GRID,
+  MAX_DEFENCE,
+  MAX_FLEET,
+  RELOCATE_COST,
+  buildRouteGraph,
+  findRoute,
+  fortifyCost,
+  gridLabel,
+  regionAt,
+  shipCost,
+  supplyTree,
+  systemDetail,
+  validateGalaxy,
+  worldToGrid,
+  type GalaxyData,
+  type Route,
+  type StarSystem,
+} from '@galaxy/shared';
+import { OrbitRig } from './camera.ts';
+import { LabelLayer, type LabelState } from './labels.ts';
+import { formatCountdown } from './format.ts';
+import { connectGame } from './net.ts';
+import type { RouteHop } from './overlays.ts';
+import { buildGalaxyScene } from './scene.ts';
+import { ShipLayer } from './ships.ts';
+import { GameStore } from './store.ts';
+import { buildSystemView, type SystemView } from './systemView.ts';
+import { setupTutorial } from './tutorial.ts';
+import { setupFleet, setupLayers, setupPanel, setupRoutePlanner, setupSearch, setupSystemPanel } from './ui.ts';
+
+const FOV = 45;
+/** Camera distance when flying to a system, by tier. */
+const FOCUS_DIST = [0, 60, 44, 34, 26];
+/** Length of the fade between the galaxy and a star system, in milliseconds. */
+const FADE_MS = 320;
+
+const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+async function loadGalaxy(): Promise<GalaxyData> {
+  const response = await fetch('/galaxy.json');
+  if (!response.ok) throw new Error(`Map data request failed (${response.status})`);
+  return validateGalaxy(await response.json());
+}
+
+function start(data: GalaxyData): void {
+  const sceneCanvas = el<HTMLCanvasElement>('scene');
+  const labelCanvas = el<HTMLCanvasElement>('labels');
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const lowPower = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600;
+
+  const renderer = new THREE.WebGLRenderer({ canvas: sceneCanvas, antialias: !lowPower, powerPreference: 'high-performance' });
+  const camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 8000);
+  const rig = new OrbitRig(camera, sceneCanvas);
+  rig.instant = reducedMotion;
+
+  // The star-system close-up has its own camera on the same canvas.
+  const systemCamera = new THREE.PerspectiveCamera(FOV, 1, 0.2, 8000);
+  const systemRig = new OrbitRig(
+    systemCamera,
+    sceneCanvas,
+    { minDist: 5, maxDist: 1000, maxTargetRadius: 400 },
+    { dist: 200, polar: 0.95, azimuth: 0.5 },
+  );
+  systemRig.instant = reducedMotion;
+  systemRig.enabled = false;
+
+  const galaxy = buildGalaxyScene(data, { lowPower, animate: !reducedMotion });
+  const labels = new LabelLayer(labelCanvas, data.systems, galaxy.positions);
+  const indexById = new Map(data.systems.map((s, i) => [s.id, i]));
+  const indexOf = (system: StarSystem) => indexById.get(system.id)!;
+  const routeGraph = buildRouteGraph(data);
+
+  const state: LabelState = { hover: -1, selected: -1, showGrid: false, showNames: true, routeEnds: [], routeStops: [] };
+  let dpr = 1;
+
+  const resize = () => {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(innerWidth, innerHeight, false);
+    for (const cam of [camera, systemCamera]) {
+      cam.aspect = innerWidth / innerHeight;
+      cam.updateProjectionMatrix();
+    }
+    galaxy.resize(innerHeight, FOV, dpr);
+    labels.resize(innerWidth, innerHeight, dpr);
+  };
+  window.addEventListener('resize', resize);
+  resize();
+
+  const setParams = (params: Record<string, string | null>) => {
+    const url = new URL(location.href);
+    for (const [key, value] of Object.entries(params)) {
+      if (value === null) url.searchParams.delete(key);
+      else url.searchParams.set(key, value);
+    }
+    history.replaceState(null, '', url);
+  };
+  const pageUrl = `${location.origin}${location.pathname}`;
+
+  // --- Selection ---------------------------------------------------------
+
+  const panel = setupPanel(data, {
+    onClose: () => select(-1),
+    onCentre: () => state.selected >= 0 && focus(state.selected),
+    onViewSystem: (system) => enterSystem(indexOf(system)),
+    onSend: (system) => selectedShip && game.move(selectedShip, system.id),
+    onBuild: (system) => game.build(system.id),
+    onFortify: (system) => game.fortify(system.id),
+    onCapital: (system) => game.capital(system.id),
+    onRouteTo: (system) => {
+      planner.open();
+      planner.set(currentRoute.from === system ? null : currentRoute.from, system);
+      if (!currentRoute.from) el<HTMLInputElement>('routeFrom').focus();
+    },
+    linkFor: (system) => `${pageUrl}?system=${system.id}`,
+  });
+
+  function focus(index: number): void {
+    rig.flyTo(galaxy.positions[index]!, FOCUS_DIST[data.systems[index]!.tier]);
+  }
+
+  function select(index: number, fly = false): void {
+    state.selected = index;
+    if (index < 0) {
+      panel.hide();
+      setParams({ system: null });
+    } else {
+      const system = data.systems[index]!;
+      panel.show(system);
+      setParams({ system: system.id });
+      if (fly) focus(index);
+    }
+    updateOrders();
+  }
+
+  // --- Multiplayer -----------------------------------------------------------
+
+  // Everything about other players comes through the store. The map works
+  // without a server; the multiplayer card just says it is offline.
+  const store = new GameStore((id) => data.systems[indexById.get(id) ?? -1]?.name ?? id);
+  const ships = new ShipLayer(labelCanvas, data, galaxy.positions, galaxy.overlays.hopPoints);
+  // ?profile=<name> keeps a separate pilot, for trying two players in one browser.
+  const profile = (new URLSearchParams(location.search).get('profile') ?? '').replace(/[^a-z0-9]/gi, '').slice(0, 16);
+  const game = connectGame(
+    store,
+    import.meta.env.VITE_SERVER_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`,
+    profile ? `atlas.token.${profile}` : 'atlas.token',
+  );
+
+  /** The ship that "Send ship here" commands. Chosen in the ship list or by clicking a ship on the map. */
+  let selectedShip: string | null = null;
+
+  /** Brings the details panel's game lines up to date: who holds the system, and what this player can do there. */
+  function updateOrders(): void {
+    const me = store.link === 'online' ? store.me : null;
+    const selected = state.selected >= 0 ? data.systems[state.selected]!.id : null;
+    if (!me || !selected) {
+      panel.setOwner(null);
+      panel.setSend(null);
+      panel.setBuild(null);
+      panel.setFortify(null);
+      panel.setCapital(null);
+      return;
+    }
+
+    const holder = store.players.get(store.holdings.get(selected) ?? '');
+    const level = store.defences.get(selected) ?? 0;
+    const who = !holder ? 'Unclaimed' : holder.id === me.id ? 'Held by you' : `Held by ${holder.name}${store.relation(holder.id) === 'ally' ? ', your ally' : ''}`;
+    const supply = holder ? store.supplyOf(selected) : 'supplied';
+    const notes = [who];
+    if (holder?.capital === selected) notes.push(holder.id === me.id ? 'your capital' : 'their capital');
+    if (level > 0) notes.push(supply === 'dark' ? `defences ${level} of ${MAX_DEFENCE}, down` : `defences ${level} of ${MAX_DEFENCE}`);
+    if (supply === 'cut') notes.push(`cut off, reserves last ${formatCountdown(store.darkAt.get(selected)! - store.now())}`);
+    if (supply === 'dark') notes.push('gone dark');
+    panel.setOwner({ text: notes.join(' · '), color: holder?.color ?? null });
+
+    const fleet = store.myShips;
+    const ship = fleet.find((s) => s.id === selectedShip);
+    const label = fleet.length > 1 && ship ? `Send ship ${fleet.indexOf(ship) + 1} here` : 'Send ship here';
+    const destination = ship?.journey?.stops[ship.journey.stops.length - 1]!.id;
+    if (!ship) panel.setSend(null);
+    else if (!ship.journey && ship.at === selected) panel.setSend({ label: fleet.length > 1 ? 'The selected ship is docked here' : 'Your ship is docked here', enabled: false });
+    else if (destination === selected) panel.setSend({ label: 'On its way here', enabled: false });
+    else panel.setSend({ label, enabled: true });
+
+    if (holder?.id !== me.id) {
+      panel.setBuild(null);
+      panel.setFortify(null);
+      panel.setCapital(null);
+      return;
+    }
+    const credits = store.myCredits;
+    if (me.capital === selected) panel.setCapital(null);
+    else if (me.capital === null) panel.setCapital({ label: 'Plant your capital here', enabled: true });
+    else if (supply === 'dark') panel.setCapital({ label: 'Gone dark: link it up to use it', enabled: false });
+    else panel.setCapital({ label: `Move capital here · ${RELOCATE_COST} credits`, enabled: credits >= RELOCATE_COST });
+    if (supply === 'dark') {
+      panel.setBuild(null);
+      panel.setFortify(null);
+      return;
+    }
+    if (fleet.length >= MAX_FLEET) panel.setBuild({ label: 'Fleet is full', enabled: false });
+    else {
+      const cost = shipCost(fleet.length);
+      panel.setBuild({ label: `Build a ship here · ${cost} credits`, enabled: credits >= cost });
+    }
+    if (level >= MAX_DEFENCE) panel.setFortify({ label: 'Defences at full strength', enabled: false });
+    else {
+      const cost = fortifyCost(store.defenceLevelsOf(me.id));
+      panel.setFortify({ label: `Add defences · ${cost} credits`, enabled: credits >= cost });
+    }
+  }
+
+  /** Works out which systems this player's capital supplies, for the lines the map draws between them. */
+  function updateSupply(): void {
+    const me = store.link === 'online' ? store.me : null;
+    if (!me || me.capital === null || store.holdings.get(me.capital) !== me.id) {
+      ships.supplyLinks = [];
+      return;
+    }
+    const friendly = (id: string) => id === me.id || me.allies.includes(id);
+    const blockaded = new Set<string>();
+    for (const ship of store.ships.values()) {
+      if (!ship.journey && !friendly(ship.owner)) blockaded.add(ship.at);
+    }
+    const tree = supplyTree(routeGraph, me.capital, (system) => friendly(store.holdings.get(system) ?? ''), (system) => blockaded.has(system));
+    ships.supplyLinks = [...tree].filter(([, from]) => from !== null).map(([to, from]) => [indexById.get(to)!, indexById.get(from!)!] as const);
+  }
+
+  store.subscribe(() => {
+    // Keep a ship selected: the first one, if the old choice is gone.
+    const fleet = store.myShips;
+    if (!fleet.some((s) => s.id === selectedShip)) selectedShip = fleet[0]?.id ?? null;
+    updateOrders();
+    updateSupply();
+  });
+  // Credits grow between messages, so what is affordable changes on its own.
+  setInterval(updateOrders, 500);
+
+  const flyToShip = (shipId: string | undefined) => {
+    const ship = shipId ? store.ships.get(shipId) : undefined;
+    const position = ship && ships.worldPosition(ship, store.now());
+    if (position) rig.flyTo(position, Math.min(rig.distance, 90));
+  };
+
+  setupTutorial(store, () => (state.selected >= 0 ? data.systems[state.selected]!.id : null), profile ? `atlas.tutorial.${profile}` : 'atlas.tutorial');
+
+  setupFleet(data, store, {
+    onRename: (name) => game.rename(name),
+    selectedShip: () => selectedShip,
+    onPickShip(shipId) {
+      selectedShip = shipId;
+      updateOrders();
+      flyToShip(shipId);
+    },
+    onFind: (playerId) => flyToShip(store.shipsOf(playerId)[0]?.id),
+    onPact(playerId) {
+      const relation = store.relation(playerId);
+      if (relation === 'none' || relation === 'invited') game.ally(playerId);
+      else game.unally(playerId);
+    },
+  });
+
+  setupSearch(data, (system) => select(indexOf(system), true));
+
+  // --- Star-system close-up ------------------------------------------------
+
+  /** Set while the close-up is showing. */
+  let closeUp: { view: SystemView; index: number; focus: number; hover: number } | null = null;
+  const fade = el('fade');
+
+  /** Runs `swap` behind a fade to black, or at once with reduced motion. */
+  function crossFade(swap: () => void, instant = false): void {
+    if (instant || reducedMotion) return swap();
+    fade.classList.add('on');
+    setTimeout(() => {
+      swap();
+      requestAnimationFrame(() => fade.classList.remove('on'));
+    }, FADE_MS);
+  }
+
+  const systemPanel = setupSystemPanel(data, {
+    onBack: () => exitSystem(),
+    onFocus: (body) => focusBody(body),
+  });
+
+  /** How far to move the subject off centre to clear the system panel: beside it on wide screens, above it on phones. */
+  function clearOfSystemPanel(): [right: number, up: number] {
+    const panel = el('systemPanel');
+    return innerWidth > 640 ? [(panel.offsetWidth + 16) / 2, 0] : [0, panel.offsetHeight / 2];
+  }
+
+  /** Frames the whole system clear of the panel. */
+  function systemOverview(): void {
+    if (!closeUp) return;
+    // Pull back far enough for the widest orbit to fit a narrow screen too.
+    const fit = 1.15 / (Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * systemCamera.aspect);
+    systemRig.home.dist = THREE.MathUtils.clamp(closeUp.view.extent * Math.max(2.2, fit), 90, 1000);
+    systemRig.reset();
+    systemRig.flyTo(new THREE.Vector3(), undefined, ...clearOfSystemPanel());
+  }
+
+  function enterSystem(index: number, instant = false): void {
+    const system = data.systems[index]!;
+    const detail = systemDetail(data.seed, system);
+    // Dive towards the system while the screen fades.
+    rig.flyTo(galaxy.positions[index]!, 8);
+    crossFade(() => {
+      closeUp?.view.dispose();
+      const view = buildSystemView(detail, { animate: !reducedMotion });
+      closeUp = { view, index, focus: -1, hover: -1 };
+      rig.enabled = false;
+      systemRig.enabled = true;
+      document.body.classList.add('in-system');
+      systemPanel.show(system, detail);
+      systemOverview();
+      systemRig.snap();
+      state.selected = index;
+      state.hover = -1;
+      setParams({ system: system.id, view: 'system' });
+    }, instant);
+  }
+
+  function exitSystem(): void {
+    if (!closeUp) return;
+    const { index } = closeUp;
+    crossFade(() => {
+      closeUp?.view.dispose();
+      closeUp = null;
+      systemRig.enabled = false;
+      rig.enabled = true;
+      document.body.classList.remove('in-system');
+      systemPanel.hide();
+      setParams({ view: null });
+      // Pull back out to where the dive started.
+      select(index, true);
+    });
+  }
+
+  /** Follows one world with the camera, or returns to the overview with -1. */
+  function focusBody(body: number): void {
+    if (!closeUp) return;
+    closeUp.focus = body;
+    systemPanel.setFocus(body);
+    if (body < 0) return systemOverview();
+    const position = closeUp.view.bodyPosition(body);
+    // View it from the sunward side, a little off to one side, so most of the
+    // lit face shows.
+    systemRig.lookFrom(Math.atan2(-position.x, -position.z) + 0.75, 1.15);
+    systemRig.flyTo(position, closeUp.view.bodyRadius(body) * 7 + 8, ...clearOfSystemPanel());
+  }
+
+  // --- Routes ------------------------------------------------------------
+
+  const currentRoute: { from: StarSystem | null; to: StarSystem | null; route: Route | null } = {
+    from: null,
+    to: null,
+    route: null,
+  };
+
+  /** Pulls the camera back far enough to see the whole route. */
+  function frameRoute(route: Route): void {
+    const box = new THREE.Box3();
+    for (const id of route.path) box.expandByPoint(galaxy.positions[indexById.get(id)!]!);
+    const size = box.getSize(new THREE.Vector3());
+    const span = Math.max(size.x, size.z * 1.3);
+    // On wide screens the planner covers the left edge, so frame the route beside it.
+    const plannerWidth = innerWidth > 640 ? el('routePanel').offsetWidth + 16 : 0;
+    const dist = THREE.MathUtils.clamp(span * (1.5 + plannerWidth / innerWidth) + 30, 45, 360);
+    rig.flyTo(box.getCenter(new THREE.Vector3()), dist, plannerWidth / 2);
+  }
+
+  const planner = setupRoutePlanner(data, {
+    onChange(from, to) {
+      const route = from && to ? findRoute(routeGraph, from.id, to.id) : null;
+      Object.assign(currentRoute, { from, to, route });
+      setParams({ from: from?.id ?? null, to: to?.id ?? null });
+      state.routeEnds = [from, to].filter((s) => s !== null).map(indexOf);
+
+      if (!route) {
+        state.routeStops = [];
+        galaxy.overlays.setRoute(null);
+        planner.show(null, from && to ? 'Pick two different systems.' : undefined);
+        return;
+      }
+      const hops: RouteHop[] = [];
+      for (const leg of route.legs) {
+        for (let i = 0; i + 1 < leg.path.length; i++) {
+          hops.push({ from: indexById.get(leg.path[i]!)!, to: indexById.get(leg.path[i + 1]!)!, laneId: leg.laneId });
+        }
+      }
+      galaxy.overlays.setRoute(hops);
+      state.routeStops = route.path.slice(1, -1).map((id) => indexById.get(id)!);
+      planner.show(route);
+      frameRoute(route);
+    },
+    linkFor: (from, to) => `${pageUrl}?from=${from.id}&to=${to.id}`,
+  });
+
+  // --- Layers ------------------------------------------------------------
+
+  setupLayers((layers) => {
+    galaxy.overlays.regions.visible = layers.regions;
+    galaxy.overlays.lanes.visible = layers.lanes;
+    galaxy.grid.visible = layers.grid;
+    state.showGrid = layers.grid;
+    state.showNames = layers.names;
+  });
+
+  // --- Pointer: hover feedback, click to select, double-click to fly ------
+
+  const status = el('status');
+  sceneCanvas.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch') return;
+    if (closeUp) {
+      closeUp.hover = systemRig.dragged && e.buttons ? -1 : closeUp.view.pick(e.clientX, e.clientY);
+      sceneCanvas.classList.toggle('pointing', closeUp.hover >= 0);
+      return;
+    }
+    state.hover = rig.dragged && e.buttons ? -1 : labels.pick(e.clientX, e.clientY);
+    sceneCanvas.classList.toggle('pointing', state.hover >= 0 || ships.pick(e.clientX, e.clientY) !== null);
+    const ground = rig.groundAt(e.clientX, e.clientY);
+    if (!ground) return;
+    const { gx, gy } = worldToGrid(ground.x, ground.z);
+    const inside = gx >= 0 && gx < GRID.cols && gy >= 0 && gy < GRID.rows;
+    const region = inside ? regionAt(data.regions, gx, gy) : null;
+    status.textContent = inside ? `Grid ${gridLabel(gx, gy)}${region ? ` · ${region.name}` : ''}` : '';
+  });
+  sceneCanvas.addEventListener('pointerleave', () => {
+    state.hover = -1;
+    if (closeUp) closeUp.hover = -1;
+    status.textContent = '';
+  });
+  sceneCanvas.addEventListener('pointerup', (e) => {
+    if (e.button !== 0) return;
+    if (closeUp) {
+      if (systemRig.dragged) return;
+      const body = closeUp.view.pick(e.clientX, e.clientY);
+      if (body >= 0) focusBody(body);
+      return;
+    }
+    if (rig.dragged) return;
+    // Clicking one of this player's ships selects it for orders.
+    const shipHit = ships.pick(e.clientX, e.clientY);
+    if (shipHit) {
+      selectedShip = shipHit;
+      updateOrders();
+      return;
+    }
+    const hit = labels.pick(e.clientX, e.clientY);
+    if (hit < 0) return;
+    select(hit);
+    // With the planner open, clicks on the map also fill in the route.
+    if (planner.isOpen) planner.fillEmpty(data.systems[hit]!);
+  });
+  sceneCanvas.addEventListener('dblclick', (e) => {
+    if (closeUp) return;
+    const hit = labels.pick(e.clientX, e.clientY);
+    if (hit >= 0) return select(hit, true);
+    const ground = rig.groundAt(e.clientX, e.clientY);
+    if (ground) rig.flyTo(ground, rig.distance * 0.45);
+  });
+
+  // --- Toolbar and keyboard ------------------------------------------------
+
+  const activeRig = () => (closeUp ? systemRig : rig);
+  el('zoomIn').addEventListener('click', () => activeRig().zoomBy(0.6));
+  el('zoomOut').addEventListener('click', () => activeRig().zoomBy(1 / 0.6));
+  el('resetBtn').addEventListener('click', () => (closeUp ? focusBody(-1) : rig.reset()));
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || document.activeElement instanceof HTMLInputElement) return;
+    if (!closeUp) select(-1);
+    else if (closeUp.focus >= 0) focusBody(-1);
+    else exitSystem();
+  });
+
+  const hint = el('hint');
+  sceneCanvas.addEventListener('pointerdown', () => hint.classList.add('gone'), { once: true });
+  sceneCanvas.addEventListener('wheel', () => hint.classList.add('gone'), { once: true, passive: true });
+
+  // --- Deep links: ?system=<id>[&view=system] and ?from=<id>&to=<id> -------
+
+  const query = new URLSearchParams(location.search);
+  const linkedFrom = indexById.get(query.get('from') ?? '');
+  const linkedTo = indexById.get(query.get('to') ?? '');
+  if (linkedFrom !== undefined || linkedTo !== undefined) {
+    planner.open();
+    planner.set(
+      linkedFrom === undefined ? null : data.systems[linkedFrom]!,
+      linkedTo === undefined ? null : data.systems[linkedTo]!,
+    );
+  }
+  const linked = indexById.get(query.get('system') ?? '');
+  if (linked !== undefined) {
+    select(linked, true);
+    if (query.get('view') === 'system') enterSystem(linked, true);
+  }
+
+  if (query.has('debug')) {
+    Object.assign(window, {
+      __atlas: { data, rig, systemRig, state, select, planner, currentRoute, routeGraph, enterSystem, exitSystem, focusBody, closeUp: () => closeUp, store, game, ships, selectedShip: () => selectedShip },
+    });
+  }
+
+  const timer = new THREE.Timer();
+  renderer.setAnimationLoop((timestamp) => {
+    timer.update(timestamp);
+    const dt = Math.min(timer.getDelta(), 0.1);
+    const time = timer.getElapsed();
+
+    if (closeUp) {
+      const { view, focus: followed } = closeUp;
+      const before = followed >= 0 ? view.bodyPosition(followed) : null;
+      view.update(time);
+      // Carry the camera along with the world it is following, turning with
+      // its orbit so the lit side stays in view.
+      if (before) systemRig.follow(before, view.bodyPosition(followed));
+      systemRig.update(dt);
+      renderer.render(view.scene, systemCamera);
+      view.drawLabels(labelCanvas, systemCamera, dpr, closeUp);
+      return;
+    }
+
+    rig.update(dt);
+    galaxy.update(time, rig.distance);
+    renderer.render(galaxy.scene, camera);
+    labels.draw(camera, rig.distance, state);
+    ships.draw(camera, store, selectedShip, innerWidth, innerHeight, dpr);
+  });
+
+  const loader = el('loader');
+  loader.classList.add('done');
+  // Remove it outright so a stalled fade can never leave it over the map.
+  setTimeout(() => loader.remove(), 700);
+}
+
+loadGalaxy()
+  .then(start)
+  .catch((error: unknown) => {
+    console.error(error);
+    el('loaderText').textContent = 'The map could not load. Check your connection and reload the page.';
+  });

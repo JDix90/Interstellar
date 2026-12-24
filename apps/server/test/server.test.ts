@@ -1,0 +1,123 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { PROTOCOL_VERSION, generateGalaxy, type ServerMessage } from '@galaxy/shared';
+import { startServer, type RunningServer } from '../src/server.ts';
+import { MemoryStore } from '../src/store.ts';
+import { World } from '../src/world.ts';
+
+const galaxy = generateGalaxy(7, 200);
+let server: RunningServer | null = null;
+const sockets: WebSocket[] = [];
+
+afterEach(async () => {
+  for (const socket of sockets.splice(0)) socket.close();
+  await server?.close();
+  server = null;
+});
+
+async function boot(): Promise<string> {
+  const world = new World(galaxy, new MemoryStore());
+  server = await startServer({ world, port: 0, host: '127.0.0.1', allowedOrigins: ['http://localhost:5173'], tickMs: 20 });
+  return `ws://127.0.0.1:${server.port}/ws`;
+}
+
+/** A client that queues what it receives, so tests can wait for a particular message. */
+function client(url: string, options?: { headers: Record<string, string> }) {
+  const socket = new WebSocket(url, options as never);
+  sockets.push(socket);
+  const inbox: ServerMessage[] = [];
+  let wake = () => {};
+  socket.addEventListener('message', (event) => {
+    inbox.push(JSON.parse(String(event.data)) as ServerMessage);
+    wake();
+  });
+  const opened = new Promise<void>((resolve, reject) => {
+    socket.addEventListener('open', () => resolve());
+    socket.addEventListener('error', () => reject(new Error('connection refused')));
+  });
+  const closed = new Promise<number>((resolve) => socket.addEventListener('close', (event) => resolve(event.code)));
+  async function next<T extends ServerMessage['type']>(type: T, match: (m: Extract<ServerMessage, { type: T }>) => boolean = () => true) {
+    const deadline = Date.now() + 3000;
+    for (;;) {
+      const i = inbox.findIndex((m) => m.type === type && match(m as never));
+      if (i >= 0) return inbox.splice(i, 1)[0] as Extract<ServerMessage, { type: T }>;
+      if (Date.now() > deadline) throw new Error(`no ${type} message arrived`);
+      await new Promise<void>((resolve) => {
+        wake = resolve;
+        setTimeout(resolve, 50);
+      });
+    }
+  }
+  return { socket, opened, closed, next, send: (message: unknown) => socket.send(typeof message === 'string' ? message : JSON.stringify(message)) };
+}
+
+describe('game server', () => {
+  it('lets two players join and shows each the other moving', async () => {
+    const url = await boot();
+    const ada = client(url);
+    await ada.opened;
+    ada.send({ type: 'hello', version: PROTOCOL_VERSION, name: 'Ada' });
+    const adaWelcome = await ada.next('welcome');
+    expect(adaWelcome.players).toHaveLength(1);
+
+    const bob = client(url);
+    await bob.opened;
+    bob.send({ type: 'hello', version: PROTOCOL_VERSION, name: 'Bob' });
+    const bobWelcome = await bob.next('welcome');
+    expect(bobWelcome.players.map((p) => p.name).sort()).toEqual(['Ada', 'Bob']);
+    expect(bobWelcome.ships).toHaveLength(2);
+    expect(bobWelcome.holdings).toEqual([]);
+    expect(bobWelcome.token).not.toBe(adaWelcome.token);
+
+    // Ada hears about Bob arriving.
+    const joined = await ada.next('delta', (m) => m.players?.some((p) => p.id === bobWelcome.you) ?? false);
+    expect(joined.ships?.[0]?.owner).toBe(bobWelcome.you);
+
+    // Bob orders a move; Ada sees the journey.
+    const bobShip = bobWelcome.ships.find((s) => s.owner === bobWelcome.you)!;
+    const target = galaxy.systems.find((s) => s.id !== bobShip.at)!.id;
+    bob.send({ type: 'move', ship: bobShip.id, to: target });
+    const moved = await ada.next('delta', (m) => m.ships?.some((s) => s.id === bobShip.id && s.journey !== null) ?? false);
+    expect(moved.ships![0]!.journey!.stops.at(-1)!.id).toBe(target);
+
+    // Bob leaves; Ada sees him go offline.
+    bob.socket.close();
+    const left = await ada.next('delta', (m) => m.players?.some((p) => p.id === bobWelcome.you && !p.online) ?? false);
+    expect(left.players).toHaveLength(1);
+  });
+
+  it('answers bad input with errors instead of acting on it', async () => {
+    const url = await boot();
+    const eve = client(url);
+    await eve.opened;
+    eve.send({ type: 'move', ship: 's_1', to: galaxy.systems[0]!.id });
+    expect((await eve.next('error')).code).toBe('not-joined');
+    eve.send('this is not json');
+    expect((await eve.next('error')).code).toBe('bad-message');
+    eve.send({ type: 'hello', version: PROTOCOL_VERSION });
+    const welcome = await eve.next('welcome');
+    eve.send({ type: 'move', ship: welcome.ships[0]!.id, to: 'no-such-system' });
+    expect((await eve.next('error')).code).toBe('unknown-system');
+    eve.send({ type: 'build', at: galaxy.systems[0]!.id });
+    expect((await eve.next('error')).code).toBe('not-yours');
+  });
+
+  it('turns away out-of-date clients, floods and other sites', async () => {
+    const url = await boot();
+    const old = client(url);
+    await old.opened;
+    old.send({ type: 'hello', version: PROTOCOL_VERSION + 1 });
+    expect((await old.next('error')).code).toBe('bad-version');
+    expect(await old.closed).toBe(1008);
+
+    const flood = client(url);
+    await flood.opened;
+    for (let i = 0; i < 60; i++) flood.send({ type: 'move', ship: 's', to: 'x' });
+    expect((await flood.next('error', (m) => m.code === 'too-fast')).code).toBe('too-fast');
+    expect(await flood.closed).toBe(1008);
+
+    const elsewhere = client(url, { headers: { origin: 'https://evil.example' } });
+    await expect(elsewhere.opened).rejects.toThrow();
+    const ours = client(url, { headers: { origin: 'http://localhost:5173' } });
+    await expect(ours.opened).resolves.toBeUndefined();
+  });
+});

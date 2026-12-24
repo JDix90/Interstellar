@@ -1,0 +1,47 @@
+// Starts the game server. Settings come from the environment:
+//   PORT (8787), HOST (127.0.0.1), GALAXY_FILE, DB_FILE, ALLOWED_ORIGINS (comma-separated),
+//   GALAXY_PACE (1): how many times slower than the quick game everything runs. At 600 a
+//   claim takes 80 minutes and crossing the galaxy takes hours.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { validateGalaxy } from '@galaxy/shared';
+import { startServer } from './server.ts';
+import { SqliteStore } from './store.ts';
+import { World } from './world.ts';
+
+const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+const env = process.env;
+
+const galaxyFile = resolve(env.GALAXY_FILE ?? here('../../client/public/galaxy.json'));
+const dbFile = resolve(env.DB_FILE ?? here('../data/atlas.db'));
+const port = Number(env.PORT ?? 8787);
+// Local only unless told otherwise, so a development server is not on the network by accident.
+const host = env.HOST ?? '127.0.0.1';
+const allowedOrigins = (env.ALLOWED_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+const galaxy = validateGalaxy(JSON.parse(readFileSync(galaxyFile, 'utf8')));
+const store = new SqliteStore(dbFile);
+const pace = Number(env.GALAXY_PACE ?? 1);
+if (!(pace > 0)) throw new Error('GALAXY_PACE must be a number above zero.');
+const world = new World(galaxy, store, Date.now, Math.random, pace);
+const server = await startServer({ world, port, host, allowedOrigins });
+
+const { players, ships } = world.snapshot();
+console.log(`Game server on ws://${host}:${server.port}/ws`);
+console.log(`Pace ${pace}. Map: ${galaxy.systems.length} systems (seed ${galaxy.seed}). Saved: ${players.length} players, ${ships.length} ships in ${dbFile}`);
+
+let stopping = false;
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    if (stopping) return;
+    stopping = true;
+    void server.close().then(() => {
+      store.close();
+      process.exit(0);
+    });
+  });
+}

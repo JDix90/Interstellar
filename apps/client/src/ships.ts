@@ -1,0 +1,294 @@
+import * as THREE from 'three';
+import { journeyProgress, type GalaxyData, type Journey, type Ship } from '@galaxy/shared';
+import type { RouteHop } from './overlays.ts';
+import type { GameStore } from './store.ts';
+
+const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+const PICK_RADIUS = 13;
+
+/** A point part-way along a line of points, with `t` from 0 to 1. */
+function along(points: readonly THREE.Vector3[], t: number, out: THREE.Vector3): THREE.Vector3 {
+  const f = THREE.MathUtils.clamp(t, 0, 1) * (points.length - 1);
+  const i = Math.min(Math.floor(f), points.length - 2);
+  return out.lerpVectors(points[i]!, points[i + 1]!, f - i);
+}
+
+/**
+ * Draws the game on the 2D canvas over the galaxy map: who holds which
+ * system, its defences, claims in progress, and every ship. Nothing here is sent by the
+ * server frame by frame; each ship's place is worked out from its journey and
+ * the shared clock.
+ */
+export class ShipLayer {
+  private readonly ctx: CanvasRenderingContext2D;
+  private readonly indexById: Map<string, number>;
+  private readonly positions: readonly THREE.Vector3[];
+  private readonly hopPoints: (hop: RouteHop) => THREE.Vector3[];
+  private readonly world = new THREE.Vector3();
+  private readonly ahead = new THREE.Vector3();
+  private readonly v = new THREE.Vector3();
+  /** Pairs of system indexes joined by this player's supply: each system and the one its supply comes from. */
+  supplyLinks: readonly (readonly [number, number])[] = [];
+  /** Where this player's ships were last drawn, for picking. */
+  private drawn: { id: string; x: number; y: number }[] = [];
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    data: GalaxyData,
+    positions: readonly THREE.Vector3[],
+    hopPoints: (hop: RouteHop) => THREE.Vector3[],
+  ) {
+    this.ctx = canvas.getContext('2d')!;
+    this.indexById = new Map(data.systems.map((s, i) => [s.id, i]));
+    this.positions = positions;
+    this.hopPoints = hopPoints;
+  }
+
+  /** Where a ship is on the map right now (a fresh vector), or null if the map cannot place it. */
+  worldPosition(ship: Ship, now: number): THREE.Vector3 | null {
+    return this.locate(ship, now) ? this.world.clone() : null;
+  }
+
+  /** Id of this player's ship under a canvas position, or null. Uses the last drawn frame. */
+  pick(x: number, y: number): string | null {
+    let best: string | null = null;
+    let bestDistance = PICK_RADIUS;
+    for (const ship of this.drawn) {
+      const d = Math.hypot(ship.x - x, ship.y - y);
+      if (d < bestDistance) {
+        bestDistance = d;
+        best = ship.id;
+      }
+    }
+    return best;
+  }
+
+  /** Draws everything. Call after the labels, with the canvas already sized. */
+  draw(camera: THREE.Camera, store: GameStore, selected: string | null, width: number, height: number, dpr: number): void {
+    this.drawn = [];
+    if (store.link !== 'online') return;
+    const { ctx } = this;
+    const now = store.now();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.lineJoin = 'round';
+
+    // This player's supply: a faint line from each supplied system to the one that feeds it.
+    if (this.supplyLinks.length) {
+      ctx.beginPath();
+      for (const [a, b] of this.supplyLinks) {
+        const from = this.project(this.positions[a]!, camera, width, height, 4000);
+        const to = from && this.project(this.positions[b]!, camera, width, height, 4000);
+        if (!from || !to) continue;
+        ctx.moveTo(from.x, from.y);
+        ctx.lineTo(to.x, to.y);
+      }
+      ctx.lineWidth = 1.25;
+      ctx.strokeStyle = store.me?.color ?? '#ffffff';
+      ctx.globalAlpha = 0.4;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    // Held systems wear a ring in their holder's colour: broken if the system
+    // is cut off from its capital, and faint as well once it has gone dark.
+    for (const [system, holder] of store.holdings) {
+      const index = this.indexById.get(system);
+      const owner = store.players.get(holder);
+      const color = owner?.color;
+      const p = index === undefined || !color ? null : this.project(this.positions[index]!, camera, width, height);
+      if (!p) continue;
+      const supply = store.supplyOf(system);
+      ctx.globalAlpha = supply === 'dark' ? 0.45 : 1;
+      ctx.setLineDash(supply === 'supplied' ? [] : [3.5, 3.5]);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
+      ctx.lineWidth = holder === store.you ? 2.5 : 1.75;
+      ctx.strokeStyle = color!;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // A capital has a second ring.
+      if (owner!.capital === system) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 10.5, 0, Math.PI * 2);
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+      // One pip under the ring for each defence level.
+      const levels = store.defences.get(system) ?? 0;
+      ctx.fillStyle = color!;
+      for (let i = 0; i < levels; i++) {
+        const angle = Math.PI / 2 + (i - (levels - 1) / 2) * 0.5;
+        ctx.beginPath();
+        const reach = owner!.capital === system ? 15.5 : 12.5;
+        ctx.arc(p.x + Math.cos(angle) * reach, p.y + Math.sin(angle) * reach, 2.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // The courses of this player's ships, the selected one brightest.
+    const myColor = store.me?.color ?? '#ffffff';
+    for (const ship of store.myShips) {
+      if (ship.journey) this.drawCourse(camera, ship.journey, now, myColor, ship.id === selected ? 0.9 : 0.35, width, height);
+    }
+
+    /** Ships already drawn at each system, so docked ships fan out instead of stacking. */
+    const docked = new Map<string, number>();
+    /** Owners already named at each system, so a fleet docked together is named once. */
+    const named = new Set<string>();
+    // Draw this player's ships last, the selected one last of all, so they are never hidden.
+    const rank = (ship: Ship) => (ship.id === selected ? 2 : ship.owner === store.you ? 1 : 0);
+    const ships = [...store.ships.values()].sort((a, b) => rank(a) - rank(b));
+    for (const ship of ships) {
+      const owner = store.players.get(ship.owner);
+      if (!owner || !this.locate(ship, now)) continue;
+      const here = this.project(this.world, camera, width, height);
+      if (!here) continue;
+      let { x, y } = here;
+      let angle = -Math.PI / 2;
+      if (ship.journey) {
+        const next = this.project(this.ahead, camera, width, height);
+        if (next && Math.hypot(next.x - x, next.y - y) > 0.01) angle = Math.atan2(next.y - y, next.x - x);
+      } else {
+        if (ship.claim) {
+          // A claim fills in clockwise around the system as it nears completion.
+          const done = THREE.MathUtils.clamp((now - ship.claim.startedAt) / (ship.claim.doneAt - ship.claim.startedAt), 0, 1);
+          ctx.beginPath();
+          ctx.arc(x, y, 16.5, -Math.PI / 2, -Math.PI / 2 + done * Math.PI * 2);
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = owner.color;
+          ctx.stroke();
+        }
+        const slot = docked.get(ship.at) ?? 0;
+        docked.set(ship.at, slot + 1);
+        x -= 14 + slot * 13;
+        y -= 12;
+      }
+
+      const own = ship.owner === store.you;
+      const chosen = ship.id === selected;
+      const size = chosen ? 8.5 : own ? 7.5 : 6.5;
+      ctx.globalAlpha = owner.online ? 1 : 0.4;
+      if (chosen) {
+        ctx.beginPath();
+        ctx.arc(x, y, size + 5, 0, Math.PI * 2);
+        ctx.lineWidth = 1.25;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.stroke();
+      }
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.beginPath();
+      ctx.moveTo(size, 0);
+      ctx.lineTo(-size * 0.75, size * 0.65);
+      ctx.lineTo(-size * 0.4, 0);
+      ctx.lineTo(-size * 0.75, -size * 0.65);
+      ctx.closePath();
+      ctx.fillStyle = owner.color;
+      ctx.fill();
+      ctx.lineWidth = own ? 1.5 : 1;
+      ctx.strokeStyle = own ? '#ffffff' : 'rgba(4, 6, 12, 0.9)';
+      ctx.stroke();
+      ctx.restore();
+      if (own) this.drawn.push({ id: ship.id, x, y });
+
+      const nameKey = ship.journey ? ship.id : `${ship.owner}|${ship.at}`;
+      if (owner.online && !own && !named.has(nameKey)) {
+        named.add(nameKey);
+        ctx.font = `500 11px ${FONT_FAMILY}`;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
+        ctx.strokeText(owner.name, x, y - size - 9);
+        ctx.fillStyle = owner.color;
+        ctx.fillText(owner.name, x, y - size - 9);
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.textAlign = 'left';
+  }
+
+  /** Sets this.world to the ship's position, and this.ahead to a point just in front of it. */
+  private locate(ship: Ship, now: number): boolean {
+    if (!ship.journey) {
+      const index = this.indexById.get(ship.at);
+      if (index === undefined) return false;
+      this.world.copy(this.positions[index]!);
+      return true;
+    }
+    const { hop, t } = journeyProgress(ship.journey, now);
+    const points = this.hopLine(ship.journey, hop);
+    if (!points) return false;
+    along(points, t, this.world);
+    along(points, t + 0.05, this.ahead);
+    // At the very end of a hop there is nothing ahead; look back instead and mirror it.
+    if (this.ahead.distanceToSquared(this.world) < 1e-8) {
+      along(points, t - 0.05, this.ahead);
+      this.ahead.subVectors(this.world, this.ahead).add(this.world);
+    }
+    return true;
+  }
+
+  private hopLine(journey: Journey, hop: number): THREE.Vector3[] | null {
+    const from = this.indexById.get(journey.stops[hop]!.id);
+    const to = this.indexById.get(journey.stops[hop + 1]!.id);
+    if (from === undefined || to === undefined) return null;
+    return this.hopPoints({ from, to, laneId: journey.stops[hop + 1]!.lane });
+  }
+
+  /** The rest of a journey: a dashed line and a ring on the destination. */
+  private drawCourse(camera: THREE.Camera, journey: Journey, now: number, color: string, alpha: number, width: number, height: number): void {
+    const { ctx } = this;
+    const { hop, t, arrived } = journeyProgress(journey, now);
+    if (arrived) return;
+    ctx.beginPath();
+    let pen = false;
+    const lineTo = (point: THREE.Vector3) => {
+      const p = this.project(point, camera, width, height, 4000);
+      if (!p) {
+        pen = false;
+        return;
+      }
+      if (pen) ctx.lineTo(p.x, p.y);
+      else ctx.moveTo(p.x, p.y);
+      pen = true;
+    };
+    for (let i = hop; i + 1 < journey.stops.length; i++) {
+      const points = this.hopLine(journey, i);
+      if (!points) continue;
+      if (i === hop) {
+        lineTo(along(points, t, this.v));
+        const first = Math.floor(t * (points.length - 1)) + 1;
+        for (let k = first; k < points.length; k++) lineTo(points[k]!);
+      } else {
+        for (const point of points) lineTo(point);
+      }
+    }
+    ctx.setLineDash([6, 5]);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = alpha;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const end = this.indexById.get(journey.stops[journey.stops.length - 1]!.id);
+    const target = end === undefined ? null : this.project(this.positions[end]!, camera, width, height);
+    if (target) {
+      ctx.beginPath();
+      ctx.arc(target.x, target.y, 11, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** Canvas coordinates of a world point, or null if it is behind the camera or far off screen. */
+  private project(point: THREE.Vector3, camera: THREE.Camera, width: number, height: number, margin = 40): { x: number; y: number } | null {
+    this.v.copy(point).project(camera);
+    if (this.v.z <= -1 || this.v.z >= 1) return null;
+    const x = (this.v.x * 0.5 + 0.5) * width;
+    const y = (-this.v.y * 0.5 + 0.5) * height;
+    return x > -margin && x < width + margin && y > -margin && y < height + margin ? { x, y } : null;
+  }
+}
