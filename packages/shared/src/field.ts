@@ -76,20 +76,14 @@ export const UNATTENDED_MS = 30_000;
 export const REPAIR_RATE = 4;
 export const REPAIR_DELAY_MS = 5000;
 
-/** Wardens guarding a free system, by its tier (index 1 to 4). Prominent systems are better guarded. */
-export const WARDENS_BY_TIER = [0, 5, 3, 2, 1];
-
-export const wardenCount = (tier: number): number => WARDENS_BY_TIER[tier] ?? 1;
-
 export interface Point {
   x: number;
   y: number;
 }
 
-/** Where a system's wardens stand guard: the same places every time, for a given map. */
-export function wardenPosts(seed: number, systemId: string, tier: number): Point[] {
+/** Where a system's wardens, `count` of them when none are lost, stand guard: the same places every time, for a given map. */
+export function wardenPosts(seed: number, systemId: string, count: number): Point[] {
   const rng = createRng((hashString(`wardens|${systemId}`) ^ seed) >>> 0);
-  const count = wardenCount(tier);
   const turn = rng.range(0, Math.PI * 2);
   return Array.from({ length: count }, (_, i) => {
     const angle = turn + (i / count) * Math.PI * 2 + rng.range(-0.3, 0.3);

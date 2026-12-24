@@ -21,7 +21,8 @@ import {
   tradeShare,
   TENDER_SALVAGE,
   refitPrice,
-  wardenCount,
+  populationOf,
+  startRank,
   wardenKindOf,
   wardenPosts,
   type FieldEvents,
@@ -53,7 +54,8 @@ import {
   COMPASS_TIME,
   CREDIT_CAP,
   CROWN_RENOWN,
-  INCOME_BY_TIER,
+  type Build,
+  type Population,
   MAX_DEFENCE,
   MAX_FLEET,
   PLAYER_COLORS,
@@ -101,6 +103,10 @@ export type Outcome = { ok: true } | { ok: false; code: ErrorCode; message: stri
 export interface Delta {
   players?: Player[];
   ships?: Ship[];
+  /** Ships whose building has begun. */
+  builds?: Build[];
+  /** Ids of ships that were being built and are now finished or lost. */
+  unbuilt?: string[];
   holdings?: Holding[];
   /** Ids of ships that no longer exist. */
   gone?: string[];
@@ -182,6 +188,9 @@ export class World {
   private readonly tierOf = new Map<string, number>();
   private readonly systemName = new Map<string, string>();
   private readonly economy = new Map<string, Economy | null>();
+  private readonly population = new Map<string, Population>();
+  /** Free systems a new pilot might start at, in groups, the best first. */
+  private readonly starts: string[][];
   private readonly wardenKind = new Map<string, WardenKind>();
   /** The systems each player's capital supplies, and what the economies on that supply line give them. */
   private readonly networks = new Map<string, SupplyLine>();
@@ -190,6 +199,8 @@ export class World {
   private readonly accounts = new Map<string, Account>();
   private readonly idByTokenHash = new Map<string, string>();
   private readonly ships = new Map<string, Ship>();
+  /** Ships being built, by the id each will have. */
+  private readonly builds = new Map<string, Build>();
   /** System id to the id of the player who holds it. */
   private readonly holdings = new Map<string, string>();
   /** Defence levels of held systems; systems with none are not listed. */
@@ -222,7 +233,7 @@ export class World {
   /** Open connections per player; someone with two tabs open counts twice. */
   private readonly connections = new Map<string, number>();
   /** What has changed since the last delta went out. */
-  private touched = { players: new Set<string>(), ships: new Set<string>(), holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[], relics: new Set<RelicPower>(), chronicle: [] as ChronicleEntry[], wardens: new Set<string>() };
+  private touched = { players: new Set<string>(), ships: new Set<string>(), builds: new Set<string>(), unbuilt: [] as string[], holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[], relics: new Set<RelicPower>(), chronicle: [] as ChronicleEntry[], wardens: new Set<string>() };
 
   constructor(galaxy: GalaxyData, store: Store, now: () => number = Date.now, random: () => number = Math.random, pace = 1, tides = true, relics = true, natives = false) {
     this.pace = pace > 0 ? pace : 1;
@@ -237,12 +248,21 @@ export class World {
       this.systemName.set(system.id, system.name);
       this.economy.set(system.id, economyOf(system));
       this.wardenKind.set(system.id, wardenKindOf(system));
+      this.population.set(system.id, populationOf(system));
     }
+    // By how many live there first, so that everyone starts out earning the same, and then by prominence.
+    const groups = new Map<number, string[]>();
+    for (const system of galaxy.systems) {
+      const rank = startRank(this.population.get(system.id)!) * 10 + system.tier;
+      groups.set(rank, [...(groups.get(rank) ?? []), system.id]);
+    }
+    this.starts = [...groups].sort(([a], [b]) => a - b).map(([, systems]) => systems);
 
     const saved = store.load();
     this.chronicle = saved.chronicle;
     for (const { system, left } of saved.wardens) {
-      if (this.tierOf.has(system)) this.wardensLeft.set(system, Math.max(0, Math.floor(left)));
+      // A save from before population decided how many there are may count more than there now can be.
+      if (this.tierOf.has(system)) this.wardensLeft.set(system, Math.min(this.population.get(system)!.wardens, Math.max(0, Math.floor(left))));
     }
     for (const outskirts of saved.outskirts) {
       if (this.tierOf.has(outskirts.system)) this.outskirts.set(outskirts.system, outskirts);
@@ -286,6 +306,10 @@ export class World {
       if (!placed || !this.accounts.has(ship.owner)) continue;
       const order: Order = ship.order?.kind === 'patrol' && !ship.order.between.every((id) => this.tierOf.has(id)) ? { kind: 'guard' } : ship.order ?? { kind: 'guard' };
       this.ships.set(ship.id, { ...ship, claim: ship.claim ?? null, order });
+    }
+    for (const build of saved.builds) {
+      if (this.accounts.has(build.owner) && this.tierOf.has(build.at)) this.builds.set(build.id, build);
+      else this.store.deleteBuild(build.id);
     }
     for (const rift of saved.rifts) {
       if (this.accounts.has(rift.by) && this.accounts.has(rift.with) && this.tierOf.has(rift.origin)) this.openRift(rift);
@@ -532,7 +556,11 @@ export class World {
     return outcome;
   }
 
-  /** Buys a ship at a system the player or one of their allies holds. */
+  /**
+   * Starts building a ship at a system the player or one of their allies
+   * holds. It is paid for at once, and takes as long as there are people
+   * there to build it.
+   */
   build(playerId: string, at: string, fit: Fit = 'cutter'): Outcome {
     const now = this.now();
     this.advance(now);
@@ -541,12 +569,16 @@ export class World {
       if (!account) return fail('not-joined', 'Join before building.');
       const yard = this.yard(playerId, at, fit, now);
       if ('refused' in yard) return yard.refused;
-      const fleet = this.fleetOf(playerId).length;
+      if (this.buildsOf(playerId).some((build) => build.at === at)) return fail('busy', 'A ship of yours is already being built there.');
+      const fleet = this.fleetOf(playerId).length + this.buildsOf(playerId).length;
       const most = MAX_FLEET + (this.wields(playerId, 'anvil') ? ANVIL_SHIPS : 0);
       if (fleet >= most) return fail('fleet-full', `Your fleet can have at most ${most} ships.`);
       const cost = shipPrice(fleet, yard.builders?.craft ?? null, yard.goods);
       if (!this.pay(account, cost, now)) return fail('too-poor', `Your next ship costs ${cost} credits.`);
-      this.changed({ id: newShipId(now), owner: playerId, at, journey: null, claim: null, order: { kind: 'guard' }, fit });
+      const build: Build = { id: newShipId(now), owner: playerId, at, fit, startedAt: now, doneAt: now + paced(this.population.get(at)!.buildMs, this.pace) };
+      this.builds.set(build.id, build);
+      this.store.saveBuild(build);
+      this.touched.builds.add(build.id);
       return { ok: true };
     })();
     this.finish(now);
@@ -971,7 +1003,7 @@ export class World {
   /** How many wardens still guard a system. */
   private wardensAt(system: string): number {
     if (!this.natives) return 0;
-    return this.wardensLeft.get(system) ?? wardenCount(this.tierOf.get(system) ?? 4);
+    return this.wardensLeft.get(system) ?? this.population.get(system)?.wardens ?? 0;
   }
 
   private setWardens(system: string, left: number): void {
@@ -1023,7 +1055,7 @@ export class World {
       let field = this.fields.get(system);
       if (!field) {
         const changed = this.outskirts.get(system);
-        field = new Field(wardenPosts(this.seed, system, this.tierOf.get(system) ?? 4), this.wardensAt(system), this.planOf(system), changed?.gone, changed?.downed, this.random, this.wardenKind.get(system));
+        field = new Field(wardenPosts(this.seed, system, this.population.get(system)!.wardens), this.wardensAt(system), this.planOf(system), changed?.gone, changed?.downed, this.random, this.wardenKind.get(system));
         this.fields.set(system, field);
       }
       for (const ship of docked.get(system) ?? []) {
@@ -1173,7 +1205,7 @@ export class World {
   }
 
   /** The whole game state, for a player who has just joined. */
-  snapshot(): { players: Player[]; ships: Ship[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[] } {
+  snapshot(): { players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[] } {
     return {
       natives: this.natives,
       wardens: this.natives ? [...this.wardensLeft].map(([system, left]) => ({ system, left })) : [],
@@ -1183,6 +1215,7 @@ export class World {
       rifts: [...this.rifts.values()].map(publicRift),
       players: [...this.accounts.values()].map((account) => this.player(account)),
       ships: [...this.ships.values()],
+      builds: [...this.builds.values()],
       holdings: [...this.holdings.keys()].map((system) => this.holding(system)),
     };
   }
@@ -1204,6 +1237,13 @@ export class World {
           else if ((ship.journey.passed ?? 0) + 2 < ship.journey.stops.length) this.pass(ship, at);
           else this.arrive(ship, at);
         };
+      }
+      for (const build of this.builds.values()) {
+        // One that has had to wait is finished the moment nothing stops it.
+        const at = Math.max(build.doneAt, this.clock);
+        if (at > now || at >= dueAt || this.dark.has(build.at) || this.contested(build.owner, build.at)) continue;
+        dueAt = at;
+        run = () => this.completeBuild(build);
       }
       for (const rift of this.rifts.values()) {
         const next = rift.queue[rift.done];
@@ -1236,11 +1276,38 @@ export class World {
     this.clock = now;
   }
 
-  /** Works out afresh whatever depends on what has just changed: claims, then relief, then supply. */
+  /** Works out afresh whatever depends on what has just changed: ships being built, then claims, then relief, then supply. */
   private settle(t: number): void {
+    this.settleBuilds(t);
     if (this.claimsStale) this.settleClaims(t);
     if (this.reliefStale) this.dispatchRelief(t);
     if (this.supplyStale) this.resupply(t);
+  }
+
+  /** A ship is finished: it docks where it was built. */
+  private completeBuild(build: Build): void {
+    this.dropBuild(build);
+    const { id, owner, at, fit } = build;
+    this.changed({ id, owner, at, journey: null, claim: null, order: { kind: 'guard' }, fit });
+    this.onNews(owner, `Your new ${FITS[fit].name} is ready at ${this.placeName(at)}.`);
+  }
+
+  private dropBuild(build: Build): void {
+    this.builds.delete(build.id);
+    this.store.deleteBuild(build.id);
+    this.touched.builds.delete(build.id);
+    this.touched.unbuilt.push(build.id);
+  }
+
+  /** Ships being built are lost with the system: when it is taken, or its holder or people are no longer friends of their owner. */
+  private settleBuilds(t: number): void {
+    for (const build of [...this.builds.values()]) {
+      const holder = this.holdings.get(build.at);
+      if (holder !== undefined ? !this.hostile(holder, build.owner, build.at, t) : this.stance(build.owner, build.at) === 'ally') continue;
+      this.dropBuild(build);
+      this.onNews(build.owner, `You can no longer build at ${this.placeName(build.at)}. The ${FITS[build.fit].name} being built there is lost.`);
+      this.relaunch(t, build.owner);
+    }
   }
 
   /**
@@ -1374,7 +1441,8 @@ export class World {
   private goDark(system: string, t: number): void {
     this.dark.add(system);
     this.reprice(this.holdings.get(system)!, t);
-    this.relaunch(t, this.holdings.get(system)!);
+    // An ally may have had nothing left but a ship being built here.
+    this.relaunch(t, this.holdings.get(system)!, ...[...this.builds.values()].filter((build) => build.at === system).map((build) => build.owner));
     const quick = t + paced(CLAIM_MS, this.pace);
     for (const ship of this.dockedAt(system)) {
       if (!ship.claim || ship.claim.doneAt <= quick) continue;
@@ -1653,13 +1721,13 @@ export class World {
 
   /**
    * A lost ship stays lost: its owner builds another at a system they hold.
-   * Only a player with no ships and nowhere to build one is given a ship, so
-   * that nobody is knocked out for good.
+   * Only a player with no ships, none being built and nowhere to build one is
+   * given a ship, so that nobody is knocked out for good.
    */
   private relaunch(t: number, ...owners: string[]): void {
     for (const owner of owners) {
       if (this.fleetOf(owner).length > 0) continue;
-      const canBuild = [...this.holdings].some(([system, holder]) => holder === owner && !this.dark.has(system));
+      const canBuild = [...this.holdings].some(([system, holder]) => holder === owner && !this.dark.has(system)) || this.buildsOf(owner).some((build) => !this.dark.has(build.at));
       if (!canBuild) this.launch(owner, t);
     }
   }
@@ -1766,20 +1834,19 @@ export class World {
     const capital = this.accounts.get(owner)?.capital;
     let candidates = [...this.holdings].filter(([system, holder]) => holder === owner && safe(system)).map(([system]) => system);
     if (capital && candidates.includes(capital)) candidates = [capital];
-    // New players and players with nothing left start at the most prominent
-    // kind of free system, at the one furthest from the other players.
+    // New players and players with nothing left start at the best kind of free
+    // system there is for it, at the one furthest from the other players.
     // While a Tide is sweeping they start in its wake, where everything is free again.
     // They settle on nobody's allies.
     const befriended = new Set([...this.trust.keys()].flatMap((id) => this.alliedPeoples(id)));
     const wake = new Set(this.tideQueue.slice(0, this.tide.done).map((next) => next.system));
+    // Nor on a relic, which must be won.
+    const relics = new Set([...this.relics.values()].map((relic) => relic.at));
     for (const inWake of wake.size > 0 ? [true, false] : [false]) {
-      for (let tier = 1; tier <= 4 && candidates.length === 0; tier++) {
-        candidates = this.furthestFromOthers(
-          owner,
-          [...this.tierOf]
-            .filter(([system, tr]) => tr === tier && !this.holdings.has(system) && !occupied.has(system) && !befriended.has(system) && (!inWake || wake.has(system)))
-            .map(([system]) => system),
-        );
+      for (const systems of this.starts) {
+        if (candidates.length > 0) break;
+        const free = systems.filter((system) => !this.holdings.has(system) && !occupied.has(system) && !befriended.has(system) && !relics.has(system) && (!inWake || wake.has(system)));
+        candidates = this.furthestFromOthers(owner, free);
       }
     }
     if (candidates.length === 0) candidates = [...this.tierOf.keys()].filter(safe);
@@ -1882,11 +1949,15 @@ export class World {
   }
 
   private yieldOf(system: string): number {
-    return (INCOME_BY_TIER[this.tierOf.get(system) ?? 0] ?? 0) / this.pace;
+    return (this.population.get(system)?.pays ?? 0) / this.pace;
   }
 
   private fleetOf(owner: string): Ship[] {
     return [...this.ships.values()].filter((s) => s.owner === owner);
+  }
+
+  private buildsOf(owner: string): Build[] {
+    return [...this.builds.values()].filter((build) => build.owner === owner);
   }
 
   private dockedAt(system: string): Ship[] {
@@ -1912,16 +1983,18 @@ export class World {
   }
 
   private clearTouched(): void {
-    this.touched = { players: new Set(), ships: new Set(), holdings: new Set(), gone: [], battles: [], rifts: [], healed: [], relics: new Set(), chronicle: [], wardens: new Set() };
+    this.touched = { players: new Set(), ships: new Set(), builds: new Set(), unbuilt: [], holdings: new Set(), gone: [], battles: [], rifts: [], healed: [], relics: new Set(), chronicle: [], wardens: new Set() };
   }
 
   /** Sends out everything changed since the last call, as one delta. */
   private flush(): void {
-    const { players, ships, holdings, gone, battles, rifts, healed, relics, chronicle, wardens } = this.touched;
+    const { players, ships, builds, unbuilt, holdings, gone, battles, rifts, healed, relics, chronicle, wardens } = this.touched;
     this.clearTouched();
     const delta: Delta = {};
     if (players.size) delta.players = [...players].map((id) => this.player(this.accounts.get(id)!));
     if (ships.size) delta.ships = [...ships].map((id) => this.ships.get(id)!);
+    if (builds.size) delta.builds = [...builds].map((id) => this.builds.get(id)!);
+    if (unbuilt.length) delta.unbuilt = unbuilt;
     const held = [...holdings].filter((system) => this.holdings.has(system));
     const freed = [...holdings].filter((system) => !this.holdings.has(system));
     if (held.length) delta.holdings = held.map((system) => this.holding(system));

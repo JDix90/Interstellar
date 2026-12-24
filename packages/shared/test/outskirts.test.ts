@@ -16,6 +16,7 @@ import {
   WARDEN_KINDS,
   generateGalaxy,
   outskirtsOf,
+  populationOf,
   wardenPosts,
   type FieldEvents,
   type Outskirts,
@@ -68,8 +69,8 @@ describe('outskirtsOf', () => {
   });
 
   it('has ships arrive where no warden on the map would wake', () => {
-    for (const { id, tier } of galaxy.systems) {
-      for (const post of wardenPosts(galaxy.seed, id, tier)) expect(ENTRY_RADIUS - Math.hypot(post.x, post.y)).toBeGreaterThan(Math.max(...WARDEN_KINDS.map((kind) => WARDENS[kind].aggro)) + 5);
+    for (const system of galaxy.systems) {
+      for (const post of wardenPosts(galaxy.seed, system.id, populationOf(system).wardens)) expect(ENTRY_RADIUS - Math.hypot(post.x, post.y)).toBeGreaterThan(Math.max(...WARDEN_KINDS.map((kind) => WARDENS[kind].aggro)) + 5);
     }
   });
 });

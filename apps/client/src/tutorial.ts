@@ -1,4 +1,4 @@
-import { CALM_MS, GIFT_COST, MAX_DEFENCE, REFIT_COST, RELICS, RELOCATE_COST, WARDENS_BY_TIER, STOCKPILE_MS, TIDE_MS, TREMOR_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
+import { CALM_MS, GIFT_COST, MAX_DEFENCE, REFIT_COST, RELICS, RELOCATE_COST, POPULATIONS, STOCKPILE_MS, TIDE_MS, TREMOR_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
 import { formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -6,6 +6,7 @@ import type { GameStore } from './store.ts';
 export interface Progress {
   /** Systems this player holds. */
   systems: number;
+  /** Ships they have, or are having built. */
   ships: number;
   /** Defence levels this player owns. */
   defences: number;
@@ -38,7 +39,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Pick a destination',
-    body: () => 'Every system you hold pays credits, and prominent ones pay most. To grow, choose another system close to one you hold: select it on the map, or look one up in the search box. Drag to move the map and pinch or scroll to zoom.',
+    body: () => 'Every system you hold pays credits, and the more people live there, the more it pays: the details panel says how much. To grow, choose another system close to one you hold: select it on the map, or look one up in the search box. Drag to move the map and pinch or scroll to zoom.',
     task: 'Select a system you do not hold.',
     done: (now) => now.lookingElsewhere,
     spot: '#search',
@@ -52,7 +53,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Take it',
-    body: () => `Every other free system has a people, guarded by their own wardens: from ${WARDENS_BY_TIER[4]} at the least of them to ${WARDENS_BY_TIER[1]} at the most prominent. The details panel says how many, and whether they are hostile, neutral or your allies. When your ship has docked, press "View star system" and tap or click where it should fly: it has momentum, so it takes time to turn, speed up and stop. It fires by itself at enemies in range. A hostile warden wakes when you come inside its red ring, and gives up if you lead it far enough away. Neutral peoples leave you alone until you press "Attack them". Destroy every warden and the system is yours at once. What they fly depends on their world: Hulks on volcanic ones are tough and slow, Skimmers on ocean ones fast, Longeyes on icy ones shoot far, Lurkers in jungles hide until you are close, and the rest have plain Sentries. One Cutter beats any one warden, not two, and a ship that is destroyed is gone for good: so start with a system that has one.`,
+    body: () => `Every other free system has a people, guarded by their own wardens: from ${POPULATIONS[0]!.wardens} where few live to ${POPULATIONS.at(-1)!.wardens} where most do. The details panel says how many, and whether they are hostile, neutral or your allies. When your ship has docked, press "View star system" and tap or click where it should fly: it has momentum, so it takes time to turn, speed up and stop. It fires by itself at enemies in range. A hostile warden wakes when you come inside its red ring, and gives up if you lead it far enough away. Neutral peoples leave you alone until you press "Attack them". Destroy every warden and the system is yours at once. What they fly depends on their world: Hulks on volcanic ones are tough and slow, Skimmers on ocean ones fast, Longeyes on icy ones shoot far, Lurkers in jungles hide until you are close, and the rest have plain Sentries. One Cutter beats any one warden, not two, and a ship that is destroyed is gone for good: so start with a system that has one.`,
     task: 'Hold a second system.',
     done: (now, atStart) => now.systems >= 2 && (now.systems > atStart.systems || !now.moving),
   },
@@ -70,7 +71,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Build a second ship',
-    body: () => `Credits buy ships, at a system you or an ally holds. The first extra one costs ${shipCost(1)} and each one after costs more. Select a system you hold to see the button; it lights up when you can afford it. Ships you send to the same system fly and fight there as one group, so two ships can take what one cannot. Choose what it is fitted for: a Runner to explore, a Lance to hit hard, a Bulwark to draw fire away from the others, a Tender to mend them, or a Cutter for a bit of everything. A Cutter can be built anywhere, but the others each need the right system on your supply line, taken or befriended: gas or fuel for Runners, research for Lances, ore for Bulwarks, salvage for Tenders. The panel names the nearest one. All fits cost the same, and a docked ship can be refitted later for ${REFIT_COST} credits. Pick which ship takes orders in the Ships list, or by selecting it on the map.`,
+    body: (pace) => `Credits buy ships, at a system you or an ally holds. The first extra one costs ${shipCost(1)} and each one after costs more. Select a system you hold to see the button; it lights up when you can afford it. A ship takes time to build: ${formatSpan(POPULATIONS.at(-1)!.buildMs * pace)} where most people live, up to ${formatSpan(POPULATIONS[0]!.buildMs * pace)} at the smallest outposts, one at a time at each system. If the system is taken before it is done, it is lost. Ships you send to the same system fly and fight there as one group, so two ships can take what one cannot. Choose what it is fitted for: a Runner to explore, a Lance to hit hard, a Bulwark to draw fire away from the others, a Tender to mend them, or a Cutter for a bit of everything. A Cutter can be built anywhere, but the others each need the right system on your supply line, taken or befriended: gas or fuel for Runners, research for Lances, ore for Bulwarks, salvage for Tenders. The panel names the nearest one. All fits cost the same, and a docked ship can be refitted later for ${REFIT_COST} credits. Pick which ship takes orders in the Ships list, or by selecting it on the map.`,
     task: 'Select a system you hold, choose a fit and press "Build".',
     done: (now, atStart) => now.ships > atStart.ships,
     spot: '#pBuild',
@@ -125,7 +126,7 @@ export function progressOf(store: GameStore, selectedSystem: string | null): Pro
   const fleet = store.myShips;
   return {
     systems: me ? store.systemsOf(me) : 0,
-    ships: fleet.length,
+    ships: fleet.length + store.myBuilds.length,
     defences: me ? store.defenceLevelsOf(me) : 0,
     standing: fleet.filter((ship) => ship.order.kind !== 'guard').length,
     moving: fleet.some((ship) => ship.journey !== null),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLEAR_ENTRY, ENTRY_RADIUS, FIELD_RADIUS, FIELD_STEP_MS, Field, REPAIR_DELAY_MS, SHIP_HANDLING, SHIP_HULL, WARDENS_BY_TIER, WARDENS, wardenPosts } from '../src/index.ts';
+import { CLEAR_ENTRY, ENTRY_RADIUS, FIELD_RADIUS, FIELD_STEP_MS, Field, REPAIR_DELAY_MS, SHIP_HANDLING, SHIP_HULL, WARDENS, wardenPosts } from '../src/index.ts';
 
 /** Plays a field for a while. Returns everything lost in that time. */
 function play(field: Field, from: number, ms: number) {
@@ -14,11 +14,11 @@ function play(field: Field, from: number, ms: number) {
 const unit = (field: Field, id: string) => field.frame().find((u) => u.id === id)!;
 
 describe('wardenPosts', () => {
-  it('gives each system the same posts every time, more of them the more prominent it is', () => {
-    for (const tier of [1, 2, 3, 4]) {
-      const posts = wardenPosts(7, 'alpha', tier);
-      expect(posts).toEqual(wardenPosts(7, 'alpha', tier));
-      expect(posts).toHaveLength(WARDENS_BY_TIER[tier]!);
+  it('gives each system the same posts every time, as many as asked for', () => {
+    for (const count of [1, 2, 3, 5]) {
+      const posts = wardenPosts(7, 'alpha', count);
+      expect(posts).toEqual(wardenPosts(7, 'alpha', count));
+      expect(posts).toHaveLength(count);
       for (const post of posts) expect(Math.hypot(post.x, post.y)).toBeLessThan(30);
     }
     expect(wardenPosts(7, 'alpha', 1)).not.toEqual(wardenPosts(7, 'beta', 1));

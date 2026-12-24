@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   FIT_IDS,
   CREDIT_CAP,
-  INCOME_BY_TIER,
+  populationOf,
   MAX_DEFENCE,
   MAX_FLEET,
   WATCH_CYCLE_MS,
@@ -21,7 +21,7 @@ import {
   supplyLine,
   tradeShare,
   outskirtsOf,
-  wardenCount,
+  type Build,
   type Field,
   type Holding,
   type Player,
@@ -38,7 +38,7 @@ import { World } from '../src/world.ts';
 
 const galaxy = generateGalaxy(11, 120);
 const economies = new Map(galaxy.systems.map((s) => [s.id, economyOf(s)]));
-const tierOf = new Map(galaxy.systems.map((s) => [s.id, s.tier]));
+const size = new Map(galaxy.systems.map((s) => [s.id, populationOf(s)]));
 const graph = buildRouteGraph(galaxy);
 const hoursFrom = new Map(galaxy.systems.map((s) => [s.id, travelHoursFrom(graph, s.id)!]));
 const byId = <T extends { id: string }>(items: T[]) => [...items].sort((a, b) => a.id.localeCompare(b.id));
@@ -50,8 +50,8 @@ function play(seed: number, steps: number, natives = false) {
   const clock = { now: 5_000_000 };
   const store = new MemoryStore();
   const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives);
-  const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null };
-  const counts = { refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, sieges: 0, patrols: 0, swallowed: 0, tides: 0 };
+  const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), builds: new Map<string, Build>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null };
+  const counts = { built: 0, unfinished: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, sieges: 0, patrols: 0, swallowed: 0, tides: 0 };
   world.onDelta = (delta) => {
     for (const player of delta.players ?? []) {
       if (seen.players.get(player.id)?.capital && !player.capital) counts.exiles++;
@@ -59,6 +59,13 @@ function play(seed: number, steps: number, natives = false) {
     }
     for (const ship of delta.ships ?? []) seen.ships.set(ship.id, structuredClone(sent(ship)));
     for (const id of delta.gone ?? []) seen.ships.delete(id);
+    for (const build of delta.builds ?? []) seen.builds.set(build.id, { ...build });
+    for (const id of delta.unbuilt ?? []) {
+      // Finished if it is now a ship, and otherwise lost.
+      if (seen.ships.has(id)) counts.built++;
+      else counts.unfinished++;
+      seen.builds.delete(id);
+    }
     for (const holding of delta.holdings ?? []) {
       const before = seen.holdings.get(holding.system);
       if (before && before.owner !== holding.owner) counts.captures++;
@@ -150,13 +157,15 @@ function play(seed: number, steps: number, natives = false) {
       }
       world.tick();
     }
+    // A finished ship that an order has just stopped holding up docks the next time the clock moves.
+    if (world.snapshot().builds.some((build) => build.doneAt <= clock.now)) world.tick();
     check(world, clock.now, seen, counts, natives);
   }
   return { counts, store, world, clock };
 }
 
-function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; holdings: Map<string, Holding>; rifts: Map<string, Rift>; tide: Tide | null }, counts: { sieges: number; shared: number; trade: number; fits: number }, natives: boolean): void {
-  const { players, ships, holdings, rifts, tide } = world.snapshot();
+function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; builds: Map<string, Build>; holdings: Map<string, Holding>; rifts: Map<string, Rift>; tide: Tide | null }, counts: { held: number; sieges: number; shared: number; trade: number; fits: number }, natives: boolean): void {
+  const { players, ships, builds, holdings, rifts, tide } = world.snapshot();
   const player = new Map(players.map((p) => [p.id, p]));
   /** Enemies at a system: different, not allied, and any break between them has got that far. */
   const hostile = (a: string, b: string, at: string) => {
@@ -167,7 +176,7 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
   const holder = new Map(holdings.map((h) => [h.system, h.owner]));
   /** The free systems whose people are a player's allies. */
   const guarded = new Map(world.snapshot().wardens.map((w) => [w.system, w.left]));
-  const befriended = (id: string) => new Set(world.trustIn(id).filter((t) => t.trust >= ALLY_TRUST && !holder.has(t.system) && (guarded.get(t.system) ?? wardenCount(tierOf.get(t.system)!)) > 0).map((t) => t.system));
+  const befriended = (id: string) => new Set(world.trustIn(id).filter((t) => t.trust >= ALLY_TRUST && !holder.has(t.system) && (guarded.get(t.system) ?? size.get(t.system)!.wardens) > 0).map((t) => t.system));
 
   // What a client pieced together from deltas is what the server has.
   expect(byId([...seen.players.values()])).toEqual(byId(players));
@@ -184,19 +193,31 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
   expect(byId([...seen.ships.values()])).toEqual(byId(ships.map(sent)));
   expect([...seen.holdings.values()].sort((a, b) => a.system.localeCompare(b.system))).toEqual([...holdings].sort((a, b) => a.system.localeCompare(b.system)));
 
+  expect(byId([...seen.builds.values()])).toEqual(byId(builds));
+  expect(new Set(builds.map((b) => `${b.owner}|${b.at}`)).size).toBe(builds.length);
+  const dark = (system: string) => holdings.some((h) => h.system === system && isDark(h, now));
+  for (const build of builds) {
+    // Only where its owner could build, and not overdue unless something there holds it up.
+    expect(holder.has(build.at) ? !hostile(holder.get(build.at)!, build.owner, build.at) : befriended(build.owner).has(build.at)).toBe(true);
+    if (build.doneAt > now) continue;
+    counts.held++;
+    expect(dark(build.at) || ships.some((s) => !s.journey && s.at === build.at && hostile(s.owner, build.owner, build.at))).toBe(true);
+  }
+
   /** The most kinds of ship flown at once. */
   counts.fits = Math.max(counts.fits, new Set(ships.map((s) => s.fit)).size);
   for (const p of players) {
     const fleet = ships.filter((s) => s.owner === p.id);
     // Lost ships stay lost, but nobody is left with no ships and nowhere to build one.
-    if (fleet.length === 0) expect(holdings.some((h) => h.owner === p.id && !isDark(h, now))).toBe(true);
-    expect(fleet.length).toBeLessThanOrEqual(MAX_FLEET);
+    const coming = builds.filter((b) => b.owner === p.id);
+    if (fleet.length === 0) expect(holdings.some((h) => h.owner === p.id && !isDark(h, now)) || coming.some((b) => !dark(b.at))).toBe(true);
+    expect(fleet.length + coming.length).toBeLessThanOrEqual(MAX_FLEET);
     expect(p.credits).toBeGreaterThanOrEqual(0);
     expect(creditsAt(p, now)).toBeLessThanOrEqual(CREDIT_CAP);
     const mine = holdings.filter((h) => h.owner === p.id);
     const allies = befriended(p.id);
     if (!natives) expect(allies.size).toBe(0);
-    const trade = [...allies].filter((id) => peopleOf(galaxy.seed, id, economies.get(id)!).craft === 'traders').reduce((sum, id) => sum + INCOME_BY_TIER[tierOf.get(id)!]! * TRADE_SHARE, 0);
+    const trade = [...allies].filter((id) => peopleOf(galaxy.seed, id, economies.get(id)!).craft === 'traders').reduce((sum, id) => sum + size.get(id)!.pays * TRADE_SHARE, 0);
     // A capital is always a system its player holds, and a player with systems
     // lacks one only after losing it.
     if (p.capital !== null) expect(holder.get(p.capital)).toBe(p.id);
@@ -215,7 +236,7 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     // Only systems that are not dark earn, and traders who are allies. Trade on the supply line adds to it all.
     const { goods } = supplyLine(new Set(tree.keys()), (system) => economies.get(system)!, (system) => holder.get(system) === p.id || allies.has(system));
     counts.trade = Math.max(counts.trade, tradeShare(goods));
-    expect(p.income).toBeCloseTo((mine.filter((h) => !isDark(h, now)).reduce((sum, h) => sum + INCOME_BY_TIER[tierOf.get(h.system)!]!, 0) + trade) * tradeShare(goods), 9);
+    expect(p.income).toBeCloseTo((mine.filter((h) => !isDark(h, now)).reduce((sum, h) => sum + size.get(h.system)!.pays, 0) + trade) * tradeShare(goods), 9);
     for (const ally of p.allies) expect(player.get(ally)!.allies).toContain(p.id);
     expect(p.allies).not.toContain(p.id);
     expect(p.offers.filter((id) => id === p.id || p.allies.includes(id) || !player.has(id))).toEqual([]);
@@ -284,6 +305,8 @@ describe('World: random play', () => {
   it.each([1, 2, 3])('does so with wardens, and enemies sharing systems (seed %i)', (seed) => {
     const { counts, store } = play(seed, 2500, true);
     expect(counts.settled).toBeGreaterThan(5);
+    expect(counts.built).toBeGreaterThan(20);
+    expect(counts.unfinished).toBeGreaterThan(0);
     expect(counts.trade).toBeGreaterThan(1);
     expect(counts.refits).toBeGreaterThan(5);
     expect(counts.fits).toBeGreaterThan(1);
@@ -303,6 +326,7 @@ describe('World: random play', () => {
     const before = world.snapshot();
     const after = new World(galaxy, store, () => clock.now).snapshot();
     expect(byId(after.ships)).toEqual(byId(before.ships));
+    expect(byId(after.builds)).toEqual(byId(before.builds));
     expect(byId(after.rifts)).toEqual(byId(before.rifts));
     expect(after.tide).toEqual(before.tide);
     expect(after.holdings.sort((a, b) => a.system.localeCompare(b.system))).toEqual(before.holdings.sort((a, b) => a.system.localeCompare(b.system)));

@@ -70,7 +70,7 @@ export class FieldLayer {
     ctx.stroke();
   }
 
-  draw(store: GameStore, seed: number, system: string, tier: number, kind: WardenKind, project: Project, time: number, dpr: number): void {
+  draw(store: GameStore, seed: number, system: string, kind: WardenKind, project: Project, time: number, dpr: number): void {
     const field = store.field;
     this.placed = [];
     if (store.link !== 'online' || !field || field.system !== system) return;
@@ -115,13 +115,13 @@ export class FieldLayer {
     if (field.echo && placed.has(field.echo.ship)) this.drawEcho(field.echo, placed.get(field.echo.ship)!.unit, project, time);
 
     // Wardens wear what they are to this player: enemies if roused, whatever their people think.
-    const stance = field.roused ? 'enemy' : store.peopleAt(system, tier)?.stance ?? 'enemy';
+    const stance = field.roused ? 'enemy' : store.peopleAt(system)?.stance ?? 'enemy';
     const wardenColor = STANCE_COLOR[stance];
     // The ground each warden in sight guards against this player: come inside and it wakes. Those that hide are not sent until spotted.
     if (wardens.length > 0 && stance === 'enemy') {
       ctx.strokeStyle = 'rgba(255, 93, 93, 0.5)';
       ctx.setLineDash([5, 5]);
-      wardenPosts(seed, system, tier).forEach((post, i) => {
+      wardenPosts(seed, system, store.populationAt(system).wardens).forEach((post, i) => {
         if (wardens.some((warden) => warden.id === `w${i}`)) this.ring(project, post.x, post.y, WARDENS[kind].aggro);
       });
     }

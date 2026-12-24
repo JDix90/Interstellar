@@ -1,4 +1,4 @@
-import { goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, wardenCount, creditsAt, relicKind, relicWielder, type Battle, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide } from '@galaxy/shared';
+import { goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 
 export type Link = 'connecting' | 'online' | 'offline';
@@ -14,6 +14,8 @@ export class GameStore {
   you: string | null = null;
   readonly players = new Map<string, Player>();
   readonly ships = new Map<string, Ship>();
+  /** Ships being built, by the id each will have. */
+  readonly builds = new Map<string, Build>();
   /** System id to the id of the player who holds it. */
   readonly holdings = new Map<string, string>();
   /** Defence levels of held systems; systems with none are not listed. */
@@ -38,6 +40,8 @@ export class GameStore {
   seed = 0;
   /** What a system lives by. Set once, by whoever loads the map. */
   economyAt: (system: string) => Economy | null = () => null;
+  /** How many live at a system, and what that means. Set once, by whoever loads the map. */
+  populationAt: (system: string) => Population = () => populationOf({ tier: 4 });
   /** The systems this player's capital supplies and what they give, worked out by the map from everything else here. */
   line: SupplyLine = { systems: new Set(), goods: {} };
   /**
@@ -191,6 +195,7 @@ export class GameStore {
         this.darkAt.clear();
         this.players.clear();
         this.ships.clear();
+        this.builds.clear();
         this.holdings.clear();
         this.defences.clear();
         this.rifts.clear();
@@ -208,6 +213,7 @@ export class GameStore {
         for (const rift of message.rifts) this.rifts.set(rift.id, rift);
         for (const player of message.players) this.players.set(player.id, player);
         for (const ship of message.ships) this.ships.set(ship.id, ship);
+        for (const build of message.builds) this.builds.set(build.id, build);
         for (const holding of message.holdings) this.hold(holding);
         this.link = 'online';
         this.notice = null;
@@ -226,6 +232,8 @@ export class GameStore {
           if (rift.by === this.you) this.notice = `You have broken with ${this.nameOf(rift.with)} at ${where}. The break spreads from there at ship speed.`;
           else if (rift.with === this.you) this.notice = `${this.nameOf(rift.by)} has broken your alliance at ${where}. The break is spreading from there.`;
         }
+        for (const build of message.builds ?? []) this.builds.set(build.id, build);
+        for (const id of message.unbuilt ?? []) this.builds.delete(id);
         for (const ship of message.ships ?? []) {
           this.reportSiege(this.ships.get(ship.id), ship);
           this.ships.set(ship.id, ship);
@@ -404,15 +412,26 @@ export class GameStore {
     }
   }
 
-  /** How many wardens still guard a system of the given tier. */
-  wardensAt(system: string, tier: number): number {
-    if (!this.natives || this.holdings.has(system)) return 0;
-    return this.wardens.get(system) ?? wardenCount(tier);
+  /** The ships being built for this player, in the order they were begun. */
+  get myBuilds(): Build[] {
+    return [...this.builds.values()].filter((build) => build.owner === this.you).sort((a, b) => a.startedAt - b.startedAt);
   }
 
-  /** The people of a free system of the given tier, with their trust in this player, or null if it has none. */
-  peopleAt(system: string, tier: number): (People & { stance: Stance }) | null {
-    if (this.wardensAt(system, tier) === 0) return null;
+  /** What is happening to a ship being built: `left` is the time until it is done, and `held` what it waits for once it is. */
+  buildState(build: Build): { left: number; held: 'dark' | 'enemy' | null } {
+    const left = Math.max(0, build.doneAt - this.now());
+    return { left, held: left > 0 ? null : this.supplyOf(build.at) === 'dark' ? 'dark' : 'enemy' };
+  }
+
+  /** How many wardens still guard a system. */
+  wardensAt(system: string): number {
+    if (!this.natives || this.holdings.has(system)) return 0;
+    return this.wardens.get(system) ?? this.populationAt(system).wardens;
+  }
+
+  /** The people of a free system, with their trust in this player, or null if it has none. */
+  peopleAt(system: string): (People & { stance: Stance }) | null {
+    if (this.wardensAt(system) === 0) return null;
     const people = peopleOf(this.seed, system, this.economyAt(system));
     const trust = this.trust.get(system) ?? people.trust;
     return { craft: people.craft, trust, stance: stanceAt(trust) };
