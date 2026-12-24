@@ -7,6 +7,7 @@
   --accent: #7fd8c8;
   --warm: #ffcf70;
   --route: #7ff0dc;
+  --relic: #ffd27a;
   --radius: 10px;
   color-scheme: dark;
 }
@@ -186,7 +187,8 @@ button:hover {
   top: 16px;
   right: 16px;
   width: min(340px, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
+  /* Stops short of the map controls in the corner below it. */
+  max-height: calc(100vh - 288px);
   overflow-y: auto;
   padding: 18px;
   background: var(--surface);
@@ -613,6 +615,34 @@ body.in-system #hint {
   font-variant-numeric: tabular-nums;
 }
 
+.fleet-relics {
+  margin-top: 4px !important;
+  color: var(--relic);
+}
+
+.fleet-relics:empty {
+  display: none;
+}
+
+.panel .relic {
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  font-size: 13px;
+  border: 1px solid var(--relic);
+  border-radius: 8px;
+  background: rgba(255, 210, 122, 0.07);
+}
+
+.panel .relic[hidden] {
+  display: none;
+}
+
+.panel .relic b {
+  display: block;
+  color: var(--relic);
+  letter-spacing: 0.04em;
+}
+
 .fleet-tide {
   margin-top: 6px !important;
   padding: 5px 8px;
@@ -875,6 +905,115 @@ body.learning .hint {
   display: none;
 }
 
+/* The chronicle opens beside the map controls. */
+.chronicle {
+  position: fixed;
+  right: 76px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  width: min(380px, calc(100vw - 92px));
+  max-height: min(60vh, 560px);
+  padding: 14px 16px;
+  font-size: 13px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  backdrop-filter: blur(8px);
+  z-index: 4;
+}
+
+.chronicle[hidden] {
+  display: none;
+}
+
+.chronicle .icon {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.chronicle h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.chronicle-sub {
+  margin: 2px 28px 8px 0;
+  color: var(--muted);
+}
+
+.chronicle-sub[hidden] {
+  display: none;
+}
+
+.chronicle ol {
+  margin: 0 -6px;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.chronicle li button {
+  display: grid;
+  grid-template-columns: 3px 1fr;
+  gap: 1px 10px;
+  width: 100%;
+  padding: 6px;
+  text-align: left;
+  background: none;
+  border-color: transparent;
+}
+
+.chronicle li button:hover {
+  border-color: var(--border);
+}
+
+.chronicle li i {
+  grid-row: 1 / 3;
+  align-self: stretch;
+  border-radius: 2px;
+  background: var(--muted);
+}
+
+.chronicle li small {
+  color: var(--muted);
+}
+
+#chronicleBtn {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+#chronicleBtn[aria-expanded='true'] {
+  border-color: var(--route);
+  color: var(--route);
+}
+
+/* Something has been written since the chronicle was last read. */
+#chronicleBtn.unread::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warm);
+}
+
+body.in-system .chronicle,
+body.in-system #chronicleBtn {
+  display: none;
+}
+
 .tools {
   position: fixed;
   right: 16px;
@@ -931,6 +1070,10 @@ body.learning .hint {
   pointer-events: none;
 }
 
+.fleet-toggle {
+  display: none;
+}
+
 /* A window too short for the open planner and even the smallest card: the card steps aside. */
 @media (max-height: 659px) {
   body.planning .fleet {
@@ -939,18 +1082,114 @@ body.learning .hint {
 }
 
 @media (max-width: 640px) {
+  /* A phone: the map keeps the screen. Search and the layer chips sit in two
+     rows at the top; the pilot card is a strip along the bottom that opens
+     into a sheet; details, the planner and the tutorial are sheets too. */
+  .left {
+    top: max(10px, env(safe-area-inset-top));
+    left: 10px;
+    width: calc(100vw - 20px);
+    bottom: max(10px, env(safe-area-inset-bottom));
+  }
+
+  .top h1 {
+    display: none;
+  }
+
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .top > .search,
+  .top > .route {
+    flex: 1 1 100%;
+  }
+
+  .search input {
+    padding: 9px 12px;
+  }
+
+  .layers {
+    flex: 1 1 0;
+    flex-wrap: nowrap;
+    min-width: 0;
+    margin-top: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .layers button {
+    flex: none;
+    padding: 7px 10px;
+    background: var(--surface);
+  }
+
+  .wide {
+    flex: none;
+    width: auto;
+    margin-top: 0;
+    padding: 7px 12px;
+    font-size: 13px;
+  }
+
+  .route {
+    margin-top: 0;
+  }
+
   .panel {
     top: auto;
     bottom: 0;
     right: 0;
     width: 100%;
-    max-height: 48vh;
+    max-height: 46vh;
+    padding: 14px 14px max(14px, env(safe-area-inset-bottom));
     border-radius: var(--radius) var(--radius) 0 0;
   }
 
+  .panel h2 {
+    font-size: 21px;
+    margin-bottom: 8px;
+  }
+
+  .panel .desc,
+  .panel dl {
+    display: none;
+  }
+
+  .panel .actions {
+    margin: 10px 0 0;
+  }
+
+  .panel .actions button {
+    min-height: 40px;
+  }
+
+  /* What can be done here comes first; the sheet is too short for everything. */
+  .panel .actions .span {
+    order: -1;
+  }
+
+  #pCopy {
+    display: none;
+  }
+
+  /* Fingers pinch to zoom, so only help and reset stay, under the top rows. */
   .tools {
-    top: 212px;
+    top: 104px;
+    right: 10px;
     bottom: auto;
+  }
+
+  #zoomIn,
+  #zoomOut {
+    display: none;
+  }
+
+  .tools button {
+    min-width: 40px;
+    min-height: 40px;
   }
 
   .system {
@@ -966,44 +1205,133 @@ body.learning .hint {
     top: 64px;
   }
 
-  /* On a phone the multiplayer card shrinks to its status and ship lines, and
-     gives way to the details sheet and the route planner. */
-  .left {
-    bottom: 12px;
+  .chronicle {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-height: 62vh;
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+    border-radius: var(--radius) var(--radius) 0 0;
   }
 
-  /* On a phone the tutorial goes under the search controls, beside the zoom buttons. */
+  body.chronicling .fleet,
+  body.chronicling .tutorial {
+    display: none;
+  }
+
+  /* The pilot card: a strip, until it is pressed. */
+  .fleet {
+    width: 100%;
+    min-height: 0;
+    padding: 0;
+    max-height: 64vh;
+  }
+
+  .fleet-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 12px;
+    text-align: left;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    background: none;
+    border: 0;
+  }
+
+  .fleet-toggle.near {
+    color: var(--warm);
+  }
+
+  .fleet-toggle i {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-left: 2px solid var(--muted);
+    border-top: 2px solid var(--muted);
+    transform: translateY(2px) rotate(45deg);
+  }
+
+  body.fleet-open .fleet-toggle i {
+    transform: translateY(-2px) rotate(225deg);
+  }
+
+  .fleet > .fleet-link,
+  .fleet > #fleetBody {
+    display: none;
+  }
+
+  .fleet.down > .fleet-link {
+    display: flex;
+    padding: 0 12px 10px;
+  }
+
+  body.fleet-open .fleet > .fleet-link {
+    display: flex;
+    padding: 0 12px;
+  }
+
+  body.fleet-open .fleet > #fleetBody:not([hidden]) {
+    display: flex;
+    padding: 0 12px 12px;
+    overflow-y: auto;
+  }
+
+  body.fleet-open #fleetBody > #fleetShips,
+  body.fleet-open #fleetBody > #fleetPilots {
+    flex: none;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .fleet li button,
+  .fleet-watch button,
+  .fleet-orders button,
+  .fleet li button.pact {
+    min-height: 36px;
+  }
+
+  /* The details sheet and the open planner need the room. */
+  body.planning .fleet,
+  body:has(#panel:not([hidden])) .fleet {
+    display: none;
+  }
+
+  /* The tutorial is a sheet above the strip. While the details sheet is up,
+     which several steps ask for, it moves under the top rows instead. */
   .tutorial {
-    left: 12px;
-    right: 68px;
-    top: 204px;
-    bottom: auto;
+    left: 10px;
+    right: 10px;
+    top: auto;
+    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 54px);
     width: auto;
+    max-height: 40vh;
+    overflow-y: auto;
     padding: 10px 12px;
     font-size: 13px;
+  }
+
+  body:has(#panel:not([hidden])) .tutorial {
+    top: 100px;
+    right: 58px;
+    bottom: auto;
+    max-height: 30vh;
   }
 
   .tutorial h2 {
     font-size: 16px;
   }
 
-  body.planning .tutorial {
+  body.planning .tutorial,
+  body.fleet-open .tutorial {
     display: none;
   }
 
-  .fleet h3,
-  .fleet #fleetPilots,
-  body.planning .fleet,
-  body:has(#panel:not([hidden])) .fleet {
-    display: none;
-  }
-
-  #fleetBody > #fleetShips {
-    max-height: 62px;
-    margin-top: 6px;
-  }
-
-  /* The open planner spans the screen, so the zoom buttons give way to it. */
+  /* The open planner spans the screen, so the buttons give way to it. */
   body.planning .tools {
     display: none;
   }

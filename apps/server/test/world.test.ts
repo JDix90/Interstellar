@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ANVIL_SHIPS,
+  COMPASS_TIME,
+  MAX_FLEET,
+  RELICS,
   CLAIM_MS,
   INCOME_BY_TIER,
   MAX_DEFENCE,
@@ -22,6 +26,7 @@ import {
   buildRouteGraph,
   travelHoursFrom,
   type GalaxyData,
+  type RelicPower,
   type Ship,
 } from '@galaxy/shared';
 import { MemoryStore, SqliteStore, type Store } from '../src/store.ts';
@@ -993,7 +998,10 @@ describe('World: the Tide', () => {
     expect(world.snapshot().tide.origin).toBeNull();
     deltas.length = 0;
     wait(1);
-    expect(deltas).toEqual([{ tide: { n: 1, origin: 'a', tremorAt: startAt - TREMOR_MS, startAt, last: null } }]);
+    expect(deltas).toHaveLength(1);
+    expect(deltas[0]!.tide).toEqual({ n: 1, origin: 'a', tremorAt: startAt - TREMOR_MS, startAt, last: null });
+    // The tremor goes into the chronicle too.
+    expect(deltas[0]!.chronicle).toMatchObject([{ kind: 'tide', system: 'a', at: startAt - TREMOR_MS }]);
   });
 
   it('swallows each system as it arrives: the holder banks Renown and the system is free again', () => {
@@ -1096,6 +1104,233 @@ describe('World: the Tide', () => {
   });
 });
 
+describe('World: relics', () => {
+  const graph = buildRouteGraph(galaxy);
+  /** Where the first pilot to join starts, with the test's fixed dice. */
+  const firstHome = (() => {
+    const { world, ship } = setup();
+    return ship(world.join(undefined, 'Ada').playerId).at;
+  })();
+  /** A game in which a relic already rests at the first pilot's home, which she holds. */
+  function wielding(power: RelicPower, tides = false) {
+    const store = new MemoryStore();
+    store.saveRelic({ id: power, at: firstHome, carrier: null });
+    const game = setup(store, galaxy, tides);
+    const ada = game.world.join(undefined, 'Ada').playerId;
+    expect(game.ship(ada).at).toBe(firstHome);
+    game.wait(CLAIM_MS);
+    return { ...game, ada };
+  }
+  const relic = (world: World, power: RelicPower) => world.snapshot().relics.find((r) => r.id === power)!;
+
+  it('rest at five systems of the second rank, far apart, the same every time; a tiny map has none', () => {
+    const { world } = setup();
+    const relics = world.snapshot().relics;
+    expect(relics.map((r) => r.id)).toEqual(RELICS.map((kind) => kind.power));
+    expect(new Set(relics.map((r) => r.at)).size).toBe(5);
+    for (const r of relics) {
+      expect(tierOf(r.at)).toBe(2);
+      expect(r.carrier).toBeNull();
+    }
+    expect(setup().world.snapshot().relics).toEqual(relics);
+    const tiny: GalaxyData = { ...galaxy, systems: galaxy.systems.slice(0, 12), lanes: [] };
+    expect(setup(new MemoryStore(), tiny).world.snapshot().relics).toEqual([]);
+    expect(new World(galaxy, new MemoryStore(), () => 0, () => 0, 1, false, false).snapshot().relics).toEqual([]);
+  });
+
+  it('is taken aboard only by a ship docked where it rests, at a system its owner holds, and set down wherever that ship docks', () => {
+    const { world, deltas, ship, fly, sit, holder, store } = setup();
+    const ada = world.join(undefined, 'Ada').playerId;
+    sit(ada);
+    const home = ship(ada).at;
+    const site = relic(world, 'anvil').at;
+    expect(world.moveRelic(ada, ship(ada).id, 'load')).toMatchObject({ ok: false, code: 'no-relic' });
+    fly(ada, site);
+    // Docked there, but the claim is not finished: it is not hers yet.
+    expect(world.moveRelic(ada, ship(ada).id, 'load')).toMatchObject({ ok: false, code: 'not-yours' });
+    expect(world.moveRelic(ada, ship(ada).id, 'unload')).toMatchObject({ ok: false, code: 'no-relic' });
+    sit(ada);
+    expect(holder(site)).toBe(ada);
+    deltas.length = 0;
+    expect(world.moveRelic(ada, ship(ada).id, 'load')).toEqual({ ok: true });
+    expect(deltas.at(-1)!.relics).toEqual([{ id: 'anvil', at: site, carrier: ship(ada).id }]);
+    expect(world.moveRelic(ada, ship(ada).id, 'load')).toMatchObject({ ok: false, code: 'no-relic' });
+    world.move(ada, ship(ada).id, home);
+    expect(world.moveRelic(ada, ship(ada).id, 'unload')).toMatchObject({ ok: false, code: 'no-relic' });
+    // A restart in mid-flight keeps it aboard.
+    expect(new World(galaxy, store, () => 1_000_000, () => 0, 1, false).snapshot().relics.find((r) => r.id === 'anvil')).toEqual({ id: 'anvil', at: site, carrier: ship(ada).id });
+    fly(ada, home);
+    expect(world.moveRelic(ada, ship(ada).id, 'unload')).toEqual({ ok: true });
+    expect(relic(world, 'anvil')).toEqual({ id: 'anvil', at: home, carrier: null });
+  });
+
+  it('falls where the ship carrying it is lost, to whoever holds that system', () => {
+    const { world, ship, fly, sit, wait } = setup();
+    const ada = world.join(undefined, 'Ada').playerId;
+    const bob = world.join(undefined, 'Bob').playerId;
+    wait(CLAIM_MS);
+    const site = relic(world, 'crown').at;
+    fly(ada, site);
+    sit(ada);
+    world.moveRelic(ada, ship(ada).id, 'load');
+    const bobHome = ship(bob).at;
+    fly(ada, bobHome);
+    // Both ships are lost, and the Crown lies at Bob's home.
+    expect(relic(world, 'crown')).toEqual({ id: 'crown', at: bobHome, carrier: null });
+  });
+
+  it('the Anvil lets its wielder build more ships, while they hold it', () => {
+    const { world, ada, ships, wait } = wielding('anvil');
+    const home = firstHome;
+    for (let i = 1; i < MAX_FLEET + ANVIL_SHIPS; i++) {
+      wait(400_000);
+      expect(world.build(ada, home)).toEqual({ ok: true });
+    }
+    expect(ships(ada)).toHaveLength(MAX_FLEET + ANVIL_SHIPS);
+    wait(400_000);
+    expect(world.build(ada, home)).toMatchObject({ ok: false, code: 'fleet-full' });
+    // Carried off, it does nothing: the fleet is over the ordinary limit and stays there, but cannot grow.
+    world.moveRelic(ada, ships(ada)[0]!.id, 'load');
+    expect(world.build(ada, home)).toMatchObject({ ok: false, code: 'fleet-full' });
+  });
+
+  it('the Compass shortens every journey its wielder plans', () => {
+    const plain = setup();
+    const p = plain.world.join(undefined, 'Ada').playerId;
+    plain.wait(CLAIM_MS);
+    const to = elsewhere(40, firstHome);
+    plain.world.move(p, plain.ship(p).id, to);
+    const slow = plain.ship(p).journey!.stops;
+    const { world, ada, ship } = wielding('compass');
+    world.move(ada, ship(ada).id, to);
+    const quick = ship(ada).journey!.stops;
+    expect(quick.map((stop) => stop.id)).toEqual(slow.map((stop) => stop.id));
+    expect(quick.at(-1)!.at - quick[0]!.at).toBeCloseTo((slow.at(-1)!.at - slow[0]!.at) * COMPASS_TIME, -1);
+  });
+
+  it('the Lantern supplies from where it rests, and keeps that system lit', () => {
+    const { world, ship, fly, sit, wait } = setup();
+    const ada = world.join(undefined, 'Ada').playerId;
+    sit(ada);
+    const site = relic(world, 'lantern').at;
+    fly(ada, site);
+    sit(ada);
+    // Far from her capital, but the Lantern rests here: it is supplied.
+    const held = () => world.snapshot().holdings.find((h) => h.system === site)!;
+    expect(held().darkAt).toBeNull();
+    world.moveRelic(ada, ship(ada).id, 'load');
+    expect(held().darkAt).not.toBeNull();
+    world.moveRelic(ada, ship(ada).id, 'unload');
+    expect(held().darkAt).toBeNull();
+    wait(STOCKPILE_MS * 3);
+    expect(held().darkAt).toBeNull();
+  });
+
+  describe('and the Tide', () => {
+    const startAt = 1_000_000 + CALM_MS;
+    // With the test's fixed dice the Tide rises at the map's first system.
+    const reaches = tideSweep(graph, galaxy.systems[0]!.id, startAt, 1)[graph.index.get(firstHome)!]!;
+
+    it('takes an ordinary home, for its ordinary worth', () => {
+      const { ada, clock, wait, holder, player } = wielding('compass', true);
+      wait(reaches - clock.now);
+      expect(holder(firstHome)).toBeUndefined();
+      expect(player(ada).renown).toBe(RENOWN_BY_TIER[1]);
+    });
+
+    it('banks half as much again for the Crown\'s wielder', () => {
+      const { ada, clock, wait, holder, player } = wielding('crown', true);
+      wait(reaches - clock.now);
+      expect(holder(firstHome)).toBeUndefined();
+      expect(player(ada).renown).toBe(RENOWN_BY_TIER[1]! * 1.5);
+    });
+
+    it('passes over the system the Anchor rests at', () => {
+      const { world, ada, clock, wait, holder, player } = wielding('anchor', true);
+      wait(10_000);
+      expect(world.fortify(ada, firstHome)).toEqual({ ok: true });
+      wait(reaches - clock.now + 1000);
+      expect(holder(firstHome)).toBe(ada);
+      expect(player(ada)).toMatchObject({ renown: 0, capital: firstHome });
+      expect(world.snapshot().holdings.find((h) => h.system === firstHome)!.defence).toBe(1);
+    });
+  });
+});
+
+describe('World: the chronicle', () => {
+  const texts = (world: World) => world.snapshot().chronicle.map((entry) => entry.text);
+
+  it('records arrivals, alliances and betrayals, in order, and sends each once', () => {
+    const { world, deltas, ship, wait } = setup();
+    const ada = world.join(undefined, 'Ada').playerId;
+    const bob = world.join(undefined, 'Bob').playerId;
+    wait(CLAIM_MS);
+    const adaHome = ship(ada).at;
+    const name = (id: string) => galaxy.systems.find((s) => s.id === id)!.name;
+    expect(texts(world)).toEqual(['Ada entered the galaxy.', 'Bob entered the galaxy.']);
+    expect(world.snapshot().chronicle.map((entry) => entry.id)).toEqual([1, 2]);
+
+    world.ally(ada, bob);
+    world.ally(bob, ada);
+    deltas.length = 0;
+    world.unally(ada, bob, adaHome);
+    expect(texts(world).slice(2)).toEqual(['Ada and Bob made an alliance.', `Ada broke with Bob at ${name(adaHome)}. The break is spreading from there.`]);
+    expect(deltas.flatMap((delta) => delta.chronicle ?? [])).toMatchObject([{ id: 4, kind: 'betrayal', system: adaHome, who: ada }]);
+
+  });
+
+  it('records a capital taken by siege', () => {
+    const { world, ship, fly, sit, wait } = setup();
+    const ada = world.join(undefined, 'Ada').playerId;
+    const bob = world.join(undefined, 'Bob').playerId;
+    wait(CLAIM_MS);
+    const [adaHome, bobHome] = [ship(ada).at, ship(bob).at];
+    const name = (id: string) => galaxy.systems.find((s) => s.id === id)!.name;
+    // Bob leaves home, and Ada takes his capital.
+    fly(bob, elsewhere(30, adaHome, bobHome));
+    fly(ada, bobHome);
+    sit(ada);
+    expect(texts(world).at(-1)).toBe(`Ada took ${name(bobHome)}, Bob's capital.`);
+    expect(world.snapshot().chronicle.at(-1)).toMatchObject({ kind: 'capital', system: bobHome, who: ada });
+  });
+
+  it('records what becomes of relics', () => {
+    const { world, ship, fly, sit } = setup();
+    const ada = world.join(undefined, 'Ada').playerId;
+    sit(ada);
+    const home = ship(ada).at;
+    const site = world.snapshot().relics.find((r) => r.id === 'anvil')!.at;
+    const name = (id: string) => galaxy.systems.find((s) => s.id === id)!.name;
+    fly(ada, site);
+    sit(ada);
+    world.moveRelic(ada, ship(ada).id, 'load');
+    fly(ada, home);
+    world.moveRelic(ada, ship(ada).id, 'unload');
+    expect(texts(world).slice(1)).toEqual([
+      `Ada took ${name(site)}, where The Anvil rests.`,
+      `Ada carried The Anvil off from ${name(site)}.`,
+      `Ada set The Anvil down at ${name(home)}.`,
+    ]);
+  });
+
+  it('records how each Tide ends, and keeps the history across a restart', () => {
+    const store = new SqliteStore(':memory:');
+    const { world, clock, wait } = setup(store, galaxy, true);
+    const ada = world.join(undefined, 'Ada').playerId;
+    wait(CALM_MS + TIDE_MS + 1000);
+    const told = texts(world);
+    expect(told[0]).toBe('Ada entered the galaxy.');
+    expect(told[1]).toMatch(/^A tremor at .+: Tide 1 gathers there\.$/);
+    expect(told[2]).toBe(`Tide 1 crossed the galaxy. Ada banked the most, ${RENOWN_BY_TIER[1]} Renown.`);
+    expect(world.snapshot().chronicle[2]).toMatchObject({ kind: 'tide', who: ada, system: null });
+    const later = new World(galaxy, store, () => clock.now, () => 0, 1, true);
+    expect(later.snapshot().chronicle).toEqual(world.snapshot().chronicle);
+    // New entries carry on counting from where the old ones stopped.
+    later.join(undefined, 'Cy');
+    expect(later.snapshot().chronicle.at(-1)).toMatchObject({ id: told.length + 1, text: 'Cy entered the galaxy.' });
+  });
+});
+
 describe('World: saving', () => {
   it('keeps players, journeys, holdings and credits across a restart', () => {
     const store = new SqliteStore(':memory:');
@@ -1150,6 +1385,13 @@ describe('parseClientMessage', () => {
     expect(parseClientMessage('{"type":"order","ship":"s_1","order":"patrol","to":"abc"}')).toEqual({ type: 'order', ship: 's_1', order: 'patrol', to: 'abc' });
     expect(parseClientMessage('{"type":"watch","at":1234}')).toEqual({ type: 'watch', at: 1234 });
     expect(parseClientMessage('{"type":"hello","version":1}')).toEqual({ type: 'hello', version: 1, token: undefined, name: undefined });
+  });
+
+  it('reads orders about relics', () => {
+    expect(parseClientMessage('{"type":"relic","ship":"s_1","action":"load","x":1}')).toEqual({ type: 'relic', ship: 's_1', action: 'load' });
+    expect(parseClientMessage('{"type":"relic","ship":"s_1","action":"unload"}')).toEqual({ type: 'relic', ship: 's_1', action: 'unload' });
+    expect(parseClientMessage('{"type":"relic","ship":"s_1","action":"steal"}')).toBeNull();
+    expect(parseClientMessage('{"type":"relic","action":"load"}')).toBeNull();
   });
 
   it('rejects anything malformed', () => {

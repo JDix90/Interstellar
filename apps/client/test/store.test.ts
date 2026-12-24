@@ -6,7 +6,7 @@ const ada: Player = { id: 'p1', name: 'Ada', color: '#fff', online: true, credit
 const bob: Player = { id: 'p2', name: 'Bob', color: '#000', online: true, credits: 0, income: 0, asOf: 0, capital: null, watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] };
 const adaShip: Ship = { id: 's1', owner: 'p1', at: 'alpha', journey: null, claim: null, order: { kind: 'guard' } };
 const bobShip: Ship = { id: 's2', owner: 'p2', at: 'beta', journey: null, claim: null, order: { kind: 'guard' } };
-const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, last: null } };
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [], relics: [], chronicle: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, last: null } };
 
 describe('GameStore', () => {
   it('takes the whole state from a welcome and tells listeners', () => {
@@ -153,5 +153,65 @@ describe('GameStore', () => {
     store.apply({ type: 'delta', now, tide: { n: 2, origin: null, tremorAt: now + 48_000, startAt: now + 72_000, last: { n: 1, winner: 'p1', renown: 8 } } }, now);
     expect(store.notice).toBe('Tide 1 is over. You banked the most: 8 Renown.');
     expect(store.tide!.n).toBe(2);
+  });
+
+  it('keeps the latest battles anywhere for the map to flash, and no more than a few', () => {
+    const store = new GameStore();
+    store.apply(welcome, 0);
+    // A battle between two other pilots is no news for this one, but the map still shows it.
+    store.apply({ type: 'delta', now: 0, battles: [{ at: 'gamma', attacker: 'p2', defender: 'p3', by: 'ship', passing: false }] }, 0);
+    expect(store.notice).toBeNull();
+    expect(store.battleLog).toHaveLength(1);
+    expect(store.battleLog[0]!.battle.at).toBe('gamma');
+    for (let i = 0; i < 40; i++) store.apply({ type: 'delta', now: 0, battles: [{ at: `s${i}`, attacker: 'p2', defender: 'p3', by: 'defences', passing: false }] }, 0);
+    expect(store.battleLog).toHaveLength(24);
+    expect(store.battleLog.at(-1)!.battle.at).toBe('s39');
+  });
+
+  it('follows relics: who wields them, what a ship carries, and what they change', () => {
+    const store = new GameStore((id) => id.toUpperCase());
+    store.apply({ ...welcome, relics: [{ id: 'anvil', at: 'alpha', carrier: null }, { id: 'crown', at: 'beta', carrier: null }] }, 0);
+    expect(store.relicAt('alpha')?.id).toBe('anvil');
+    expect(store.relicsOf('p1').map((r) => r.id)).toEqual(['anvil']);
+    expect(store.fleetCapOf('p1')).toBe(13);
+    expect(store.fleetCapOf('p2')).toBe(10);
+    // Nobody holds beta, so nobody wields the Crown.
+    expect(store.wielderOf(store.relics.get('crown')!)).toBeNull();
+
+    // Taken aboard, it does nothing.
+    store.apply({ type: 'delta', now: 0, relics: [{ id: 'anvil', at: 'alpha', carrier: 's1' }] }, 0);
+    expect(store.notice).toContain('The Anvil is aboard your ship');
+    expect(store.cargoOf('s1')?.id).toBe('anvil');
+    expect(store.relicAt('alpha')).toBeNull();
+    expect(store.fleetCapOf('p1')).toBe(10);
+
+    // The ship is lost at Bob's system, and the relic falls there.
+    store.apply({ type: 'delta', now: 0, holdings: [{ system: 'beta', owner: 'p2', defence: 0, darkAt: null }] }, 0);
+    store.apply({ type: 'delta', now: 0, gone: ['s1'], relics: [{ id: 'anvil', at: 'beta', carrier: null }] }, 0);
+    expect(store.notice).toBe('The Anvil has fallen at BETA, which Bob holds.');
+    expect(store.fleetCapOf('p2')).toBe(13);
+    expect(store.relicsOf('p2').map((r) => r.id).sort()).toEqual(['anvil', 'crown']);
+
+    // A relic's system that has gone dark gives its holder nothing.
+    store.apply({ type: 'delta', now: 0, holdings: [{ system: 'beta', owner: 'p2', defence: 0, darkAt: 1 }] }, 0);
+    expect(store.relicsOf('p2')).toEqual([]);
+
+    // Taking a system where a relic rests is news.
+    store.apply({ type: 'delta', now: 0, holdings: [{ system: 'beta', owner: 'p1', defence: 0, darkAt: null }] }, 0);
+    expect(store.notice).toContain('You hold BETA, where The Anvil rests');
+  });
+
+  it('keeps the chronicle in order as entries arrive, and only the latest of it', () => {
+    const store = new GameStore();
+    const entry = (id: number) => ({ id, at: id * 1000, kind: 'tide' as const, text: `Entry ${id}`, system: null, who: null });
+    store.apply({ ...welcome, chronicle: [entry(1), entry(2)] }, 0);
+    store.apply({ type: 'delta', now: 0, chronicle: [entry(3)] }, 0);
+    expect(store.chronicle.map((e) => e.id)).toEqual([1, 2, 3]);
+    store.apply({ type: 'delta', now: 0, chronicle: Array.from({ length: 100 }, (_, i) => entry(4 + i)) }, 0);
+    expect(store.chronicle).toHaveLength(80);
+    expect(store.chronicle.at(-1)!.id).toBe(103);
+    // A fresh welcome replaces it.
+    store.apply({ ...welcome, chronicle: [entry(200)] }, 0);
+    expect(store.chronicle.map((e) => e.id)).toEqual([200]);
   });
 });

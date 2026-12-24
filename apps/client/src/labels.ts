@@ -64,9 +64,9 @@ export class LabelLayer {
   }
 
   /** Index of the system under a canvas position, or -1. Uses the last drawn frame. */
-  pick(x: number, y: number): number {
+  pick(x: number, y: number, radius = PICK_RADIUS): number {
     let best = -1;
-    let bestDist = PICK_RADIUS;
+    let bestDist = radius;
     for (let i = 0; i < this.systems.length; i++) {
       if (!this.onScreen[i]) continue;
       const d = Math.hypot(this.screen[i * 2]! - x, this.screen[i * 2 + 1]! - y);

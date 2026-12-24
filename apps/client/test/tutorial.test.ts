@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { formatCountdown, formatRate, formatSpan } from '../src/format.ts';
 import { STEPS, type Progress } from '../src/tutorial.ts';
 
-const start: Progress = { systems: 0, ships: 1, defences: 0, moving: false, lookingElsewhere: false };
+const start: Progress = { systems: 0, ships: 1, defences: 0, standing: 0, moving: false, lookingElsewhere: false };
 const step = (title: string) => STEPS.find((s) => s.title === title)!;
 
 describe('tutorial steps', () => {
@@ -36,15 +36,26 @@ describe('tutorial steps', () => {
 
     expect(step('Defend what you hold').done!(two, two)).toBe(false);
     expect(step('Defend what you hold').done!({ ...two, defences: 1 }, two)).toBe(true);
+
+    expect(step('Standing orders').done!(two, two)).toBe(false);
+    expect(step('Standing orders').done!({ ...two, standing: 1 }, two)).toBe(true);
+  });
+
+  it('covers everything the game has', () => {
+    const titles = STEPS.map((s) => s.title);
+    for (const title of ['Supply lines', 'Sieges and your watch', 'Allies, and breaking with them', 'Relics', 'The Tide', 'The chronicle']) expect(titles).toContain(title);
+    // Betrayal is explained as it now works: from one system, spreading.
+    expect(step('Allies, and breaking with them').body(1)).toContain('spreads from there at ship speed');
   });
 
   it('does not make a player who already has things do them again to pass', () => {
     // Someone reopening the tutorial with an empire still has to act for the action steps.
-    const veteran: Progress = { systems: 9, ships: 4, defences: 3, moving: false, lookingElsewhere: false };
+    const veteran: Progress = { systems: 9, ships: 4, defences: 3, standing: 2, moving: false, lookingElsewhere: false };
     expect(step('Your first system').done!(veteran, veteran)).toBe(true);
     expect(step('Claim it').done!(veteran, veteran)).toBe(true);
     expect(step('Build a second ship').done!(veteran, veteran)).toBe(false);
     expect(step('Defend what you hold').done!(veteran, veteran)).toBe(false);
+    expect(step('Standing orders').done!(veteran, veteran)).toBe(false);
   });
 
   it('words durations for the pace of the game', () => {

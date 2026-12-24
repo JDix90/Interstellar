@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#05070d" />
     <title>Galaxy Atlas</title>
     <link rel="stylesheet" href="/src/style.css" />
@@ -69,6 +69,8 @@
     </header>
 
     <section id="fleet" class="fleet" aria-label="Multiplayer">
+      <!-- On a phone the card is a strip along the bottom that opens when pressed. -->
+      <button id="fleetToggle" class="fleet-toggle" type="button" aria-expanded="false" aria-controls="fleetBody"><span id="fleetSummary">Connecting…</span><i aria-hidden="true"></i></button>
       <p class="fleet-link"><i id="fleetDot"></i><span id="fleetLink">Connecting…</span></p>
       <div id="fleetBody" hidden>
         <p class="fleet-me"><b id="fleetName"></b><button id="fleetRename" type="button">Rename</button></p>
@@ -77,6 +79,7 @@
           <button type="submit">Save</button>
         </form>
         <p id="fleetWealth" class="fleet-wealth"></p>
+        <p id="fleetRelics" class="fleet-relics"></p>
         <p id="fleetTide" class="fleet-tide"></p>
         <p class="fleet-watch"><span id="fleetWatch"></span><button id="fleetWatchSet" type="button" title="Sieges of your systems end when a watch of yours closes. This moves your watch so that one starts now.">Start now</button></p>
         <p id="fleetNotice" class="fleet-notice" role="status"></p>
@@ -100,6 +103,7 @@
       <h2 id="pName"></h2>
       <div class="chips"><span id="pGrid"></span><span id="pSector"></span></div>
       <p id="pOwner" class="owner" hidden><i></i><span></span></p>
+      <p id="pRelic" class="relic" hidden><b></b><span></span></p>
       <p id="pDesc" class="desc"></p>
       <div class="actions">
         <button id="pSystem" class="primary" type="button">View star system</button>
@@ -110,6 +114,7 @@
         <button id="pBuild" class="span" type="button" hidden>Build a ship here</button>
         <button id="pFortify" class="span" type="button" hidden>Add defences</button>
         <button id="pCapital" class="span" type="button" hidden>Move capital here</button>
+        <button id="pRelicMove" class="span" type="button" hidden>Take the relic aboard</button>
       </div>
       <dl id="pFacts"></dl>
     </aside>
@@ -135,7 +140,18 @@
       </div>
     </section>
 
+    <section id="chronicle" class="chronicle" hidden aria-label="Chronicle">
+      <button id="chronicleClose" class="icon" type="button" aria-label="Close the chronicle">&times;</button>
+      <h2>Chronicle</h2>
+      <p class="chronicle-sub">What has happened in this galaxy, newest first. Press an entry to go where it happened.</p>
+      <ol id="chronicleList"></ol>
+      <p id="chronicleEmpty" class="chronicle-sub" hidden>Nothing has happened yet.</p>
+    </section>
+
     <nav class="tools" aria-label="Map controls">
+      <button id="chronicleBtn" type="button" aria-label="Chronicle" title="Chronicle: the galaxy's history" aria-controls="chronicle" aria-expanded="false">
+        <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M5 3.5h10v13H5z" /><path d="M7.5 7h5M7.5 10h5M7.5 13h3" /></svg>
+      </button>
       <button id="helpBtn" type="button" aria-label="How to play" title="How to play" aria-controls="tutorial">?</button>
       <button id="zoomIn" type="button" aria-label="Zoom in">+</button>
       <button id="zoomOut" type="button" aria-label="Zoom out">&minus;</button>

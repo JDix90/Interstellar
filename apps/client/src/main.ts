@@ -2,18 +2,20 @@ import * as THREE from 'three';
 import {
   GRID,
   MAX_DEFENCE,
-  MAX_FLEET,
   RELOCATE_COST,
   buildRouteGraph,
   findRoute,
   fortifyCost,
   gridLabel,
   regionAt,
+  relicKind,
+  riftReachesAt,
   shipCost,
   supplyTree,
   systemDetail,
   tidePhase,
   tideSweep,
+  travelHoursFrom,
   validateGalaxy,
   worldToGrid,
   type GalaxyData,
@@ -21,6 +23,7 @@ import {
   type StarSystem,
 } from '@galaxy/shared';
 import { OrbitRig } from './camera.ts';
+import { EventLayer, RIFT_COLOR, TIDE_COLOR, tideLabel, type Front } from './events.ts';
 import { LabelLayer, type LabelState } from './labels.ts';
 import { formatCountdown } from './format.ts';
 import { connectGame } from './net.ts';
@@ -30,7 +33,7 @@ import { ShipLayer } from './ships.ts';
 import { GameStore } from './store.ts';
 import { buildSystemView, type SystemView } from './systemView.ts';
 import { setupTutorial } from './tutorial.ts';
-import { setupFleet, setupLayers, setupPanel, setupRoutePlanner, setupSearch, setupSystemPanel } from './ui.ts';
+import { setupChronicle, setupFleet, setupLayers, setupPanel, setupRoutePlanner, setupSearch, setupSystemPanel } from './ui.ts';
 
 const FOV = 45;
 /** Camera distance when flying to a system, by tier. */
@@ -111,6 +114,10 @@ function start(data: GalaxyData): void {
     onBuild: (system) => game.build(system.id),
     onFortify: (system) => game.fortify(system.id),
     onCapital: (system) => game.capital(system.id),
+    onRelicMove(system) {
+      const ship = store.myShips.find((s) => s.id === selectedShip);
+      if (ship && !ship.journey && ship.at === system.id) game.relic(ship.id, store.cargoOf(ship.id) ? 'unload' : 'load');
+    },
     onRouteTo: (system) => {
       planner.open();
       planner.set(currentRoute.from === system ? null : currentRoute.from, system);
@@ -143,6 +150,8 @@ function start(data: GalaxyData): void {
   // without a server; the multiplayer card just says it is offline.
   const store = new GameStore((id) => data.systems[indexById.get(id) ?? -1]?.name ?? id);
   const ships = new ShipLayer(labelCanvas, data, galaxy.positions, galaxy.overlays.hopPoints);
+  const events = new EventLayer(labelCanvas, routeGraph, galaxy.positions, galaxy.overlays.hopPoints);
+  ships.animate = events.animate = !reducedMotion;
   // ?profile=<name> keeps a separate pilot, for trying two players in one browser.
   const profile = (new URLSearchParams(location.search).get('profile') ?? '').replace(/[^a-z0-9]/gi, '').slice(0, 16);
   const game = connectGame(
@@ -174,6 +183,8 @@ function start(data: GalaxyData): void {
       panel.setBuild(null);
       panel.setFortify(null);
       panel.setCapital(null);
+      panel.setRelic(null);
+      panel.setRelicMove(null);
       return;
     }
 
@@ -196,6 +207,23 @@ function start(data: GalaxyData): void {
 
     const fleet = store.myShips;
     const ship = fleet.find((s) => s.id === selectedShip);
+
+    // The relic resting here, and what the selected ship, if it is docked here, can do about one.
+    const resting = store.relicAt(selected);
+    if (!resting) panel.setRelic(null);
+    else {
+      const kind = relicKind(resting.id);
+      const wielder = store.wielderOf(resting);
+      const status = wielder === me.id ? 'You wield it.' : wielder ? `${store.players.get(wielder)?.name ?? 'Another pilot'} wields it.` : holder ? 'This system has gone dark, so nobody wields it.' : 'Nobody holds this system, so nobody wields it.';
+      panel.setRelic({ name: `${kind.name} rests here`, text: `${kind.effect} ${status}` });
+    }
+    const cargo = ship ? store.cargoOf(ship.id) : null;
+    const dockedHere = ship !== undefined && !ship.journey && ship.at === selected;
+    const the = (name: string) => name.replace(/^The/, 'the');
+    if (dockedHere && cargo) panel.setRelicMove({ label: `Set ${the(relicKind(cargo.id).name)} down here`, enabled: true });
+    else if (dockedHere && resting) panel.setRelicMove(holder?.id === me.id ? { label: `Take ${the(relicKind(resting.id).name)} aboard`, enabled: true } : { label: `Hold this system to take ${the(relicKind(resting.id).name)}`, enabled: false });
+    else panel.setRelicMove(null);
+
     const label = fleet.length > 1 && ship ? `Send ship ${fleet.indexOf(ship) + 1} here` : 'Send ship here';
     const destination = ship?.journey?.stops[ship.journey.stops.length - 1]!.id;
     if (!ship) panel.setSend(null);
@@ -219,7 +247,7 @@ function start(data: GalaxyData): void {
       panel.setFortify(null);
       return;
     }
-    if (fleet.length >= MAX_FLEET) panel.setBuild({ label: 'Fleet is full', enabled: false });
+    if (fleet.length >= store.fleetCapOf(me.id)) panel.setBuild({ label: 'Fleet is full', enabled: false });
     else {
       const cost = shipCost(fleet.length);
       panel.setBuild({ label: `Build a ship here · ${cost} credits`, enabled: credits >= cost });
@@ -231,20 +259,87 @@ function start(data: GalaxyData): void {
     }
   }
 
-  /** Works out which systems this player's capital supplies, for the lines the map draws between them. */
+  /** When each alliance now breaking reaches each system, worked out once per break. */
+  const riftSweeps = new Map<string, Float64Array>();
+  function riftAt(riftId: string): Float64Array | null {
+    const rift = store.rifts.get(riftId);
+    if (!rift) return null;
+    let at = riftSweeps.get(riftId);
+    if (!at) {
+      const hours = travelHoursFrom(routeGraph, rift.origin);
+      if (!hours) return null;
+      // As on the server: anywhere that cannot be reached counts as the furthest that can.
+      const furthest = hours.reduce((max, h) => (Number.isFinite(h) && h > max ? h : max), 0);
+      at = hours.map((h) => riftReachesAt(rift, Number.isFinite(h) ? h : furthest, store.pace));
+      riftSweeps.set(riftId, at);
+    }
+    return at;
+  }
+
+  /** Tells the map what is spreading across it: the Tide once its origin is known, and every alliance breaking. */
+  function updateFronts(): void {
+    const fronts: Front[] = [];
+    const tide = store.link === 'online' ? store.tide : null;
+    const origin = tide?.origin ? indexById.get(tide.origin) : undefined;
+    if (tide?.origin && origin !== undefined && tideAt(tide.origin) !== null) {
+      fronts.push({ kind: 'tide', at: sweep!.at, origin, color: TIDE_COLOR, label: tideLabel(store) });
+    }
+    for (const id of riftSweeps.keys()) {
+      if (!store.rifts.has(id)) riftSweeps.delete(id);
+    }
+    if (store.link === 'online') {
+      for (const rift of store.rifts.values()) {
+        const at = riftAt(rift.id);
+        const start = indexById.get(rift.origin);
+        if (!at || start === undefined) continue;
+        const name = (id: string) => (id === store.you ? 'you' : store.players.get(id)?.name ?? 'a pilot');
+        const label = `${name(rift.by)} broke with ${name(rift.with)} here`;
+        fronts.push({ kind: 'rift', at, origin: start, color: RIFT_COLOR, label: label[0]!.toUpperCase() + label.slice(1) });
+      }
+    }
+    events.fronts = fronts;
+  }
+
+  /**
+   * Works out which systems this player's capital supplies, for the lines the
+   * map draws between them, and where enemy ships sit on that supply.
+   */
   function updateSupply(): void {
     const me = store.link === 'online' ? store.me : null;
+    events.blockades = [];
     if (!me || me.capital === null || store.holdings.get(me.capital) !== me.id) {
       ships.supplyLinks = [];
       return;
     }
-    const friendly = (id: string) => id === me.id || me.allies.includes(id);
-    const blockaded = new Set<string>();
+    const now = store.now();
+    // Someone whose alliance with this player is breaking is still a friend where the break has not arrived.
+    const friendly = (id: string, system: string) => {
+      if (id === me.id || me.allies.includes(id)) return true;
+      const rift = store.riftWith(id);
+      const at = rift && riftAt(rift.id);
+      return at ? now < (at[indexById.get(system) ?? -1] ?? 0) : false;
+    };
+    const blockaded = new Map<string, string>();
     for (const ship of store.ships.values()) {
-      if (!ship.journey && !friendly(ship.owner)) blockaded.add(ship.at);
+      if (!ship.journey && !friendly(ship.owner, ship.at)) blockaded.set(ship.at, ship.owner);
     }
-    const tree = supplyTree(routeGraph, me.capital, (system) => friendly(store.holdings.get(system) ?? ''), (system) => blockaded.has(system));
+    const held = (system: string) => {
+      const holder = store.holdings.get(system);
+      return holder !== undefined && friendly(holder, system);
+    };
+    const tree = supplyTree(routeGraph, me.capital, held, (system) => blockaded.has(system));
+    // The Lantern supplies from where it rests, as a second capital would.
+    const lantern = store.relics.get('lantern');
+    if (lantern && lantern.carrier === null && store.holdings.get(lantern.at) === me.id) {
+      for (const [system, from] of supplyTree(routeGraph, lantern.at, held, (system) => blockaded.has(system))) {
+        if (!tree.has(system)) tree.set(system, from);
+      }
+    }
     ships.supplyLinks = [...tree].filter(([, from]) => from !== null).map(([to, from]) => [indexById.get(to)!, indexById.get(from!)!] as const);
+    for (const [system, owner] of blockaded) {
+      const index = indexById.get(system);
+      if (index !== undefined && held(system)) events.blockades.push({ index, color: store.players.get(owner)?.color ?? RIFT_COLOR });
+    }
   }
 
   store.subscribe(() => {
@@ -252,10 +347,16 @@ function start(data: GalaxyData): void {
     const fleet = store.myShips;
     if (!fleet.some((s) => s.id === selectedShip)) selectedShip = fleet[0]?.id ?? null;
     updateOrders();
+    updateFronts();
     updateSupply();
   });
-  // Credits grow between messages, so what is affordable changes on its own.
-  setInterval(updateOrders, 500);
+  // Credits grow between messages, so what is affordable changes on its own;
+  // so do the Tide's countdown and how far a break has spread.
+  setInterval(() => {
+    updateOrders();
+    updateFronts();
+    updateSupply();
+  }, 500);
 
   const flyToShip = (shipId: string | undefined) => {
     const ship = shipId ? store.ships.get(shipId) : undefined;
@@ -297,6 +398,13 @@ function start(data: GalaxyData): void {
       game.order(shipId, order, order === 'patrol' && state.selected >= 0 ? data.systems[state.selected]!.id : undefined);
     },
     onWatch: () => game.watch(store.now()),
+  });
+
+  setupChronicle(store, profile ? `atlas.chronicle.${profile}` : 'atlas.chronicle', (entry) => {
+    // Go to where it happened, or failing that to whoever it was about.
+    const index = entry.system ? indexById.get(entry.system) : undefined;
+    if (index !== undefined) select(index, true);
+    else if (entry.who) flyToShip(store.shipsOf(entry.who)[0]?.id);
   });
 
   setupSearch(data, (system) => select(indexOf(system), true));
@@ -479,13 +587,15 @@ function start(data: GalaxyData): void {
     }
     if (rig.dragged) return;
     // Clicking one of this player's ships selects it for orders.
-    const shipHit = ships.pick(e.clientX, e.clientY);
+    // A fingertip is far less exact than a mouse.
+    const reach = e.pointerType === 'touch' ? 24 : undefined;
+    const shipHit = ships.pick(e.clientX, e.clientY, reach);
     if (shipHit) {
       selectedShip = shipHit;
       updateOrders();
       return;
     }
-    const hit = labels.pick(e.clientX, e.clientY);
+    const hit = labels.pick(e.clientX, e.clientY, reach);
     if (hit < 0) return;
     select(hit);
     // With the planner open, clicks on the map also fill in the route.
@@ -513,6 +623,7 @@ function start(data: GalaxyData): void {
   });
 
   const hint = el('hint');
+  if (matchMedia('(pointer: coarse)').matches) hint.textContent = 'Drag to move. Pinch to zoom. Twist to turn. Two fingers up or down to tilt.';
   sceneCanvas.addEventListener('pointerdown', () => hint.classList.add('gone'), { once: true });
   sceneCanvas.addEventListener('wheel', () => hint.classList.add('gone'), { once: true, passive: true });
 
@@ -536,7 +647,7 @@ function start(data: GalaxyData): void {
 
   if (query.has('debug')) {
     Object.assign(window, {
-      __atlas: { data, rig, systemRig, state, select, planner, currentRoute, routeGraph, enterSystem, exitSystem, focusBody, closeUp: () => closeUp, store, game, ships, selectedShip: () => selectedShip },
+      __atlas: { data, rig, systemRig, state, select, planner, currentRoute, routeGraph, enterSystem, exitSystem, focusBody, closeUp: () => closeUp, store, game, ships, events, selectedShip: () => selectedShip },
     });
   }
 
@@ -556,6 +667,9 @@ function start(data: GalaxyData): void {
       systemRig.update(dt);
       renderer.render(view.scene, systemCamera);
       view.drawLabels(labelCanvas, systemCamera, dpr, closeUp);
+      // The game's ships and holder are shown round the system's main world.
+      const world = view.mainWorld();
+      if (world) ships.drawCloseUp(store, data.systems[closeUp.index]!.id, world, time, dpr);
       return;
     }
 
@@ -563,6 +677,7 @@ function start(data: GalaxyData): void {
     galaxy.update(time, rig.distance);
     renderer.render(galaxy.scene, camera);
     labels.draw(camera, rig.distance, state);
+    events.draw(camera, store, innerWidth, innerHeight, dpr);
     ships.draw(camera, store, selectedShip, innerWidth, innerHeight, dpr);
   });
 

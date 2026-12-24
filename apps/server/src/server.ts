@@ -132,6 +132,8 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
             return world.unally(playerId, message.with, message.at);
           case 'order':
             return world.setOrder(playerId, message.ship, message.order, message.to);
+          case 'relic':
+            return world.moveRelic(playerId, message.ship, message.action);
           case 'watch':
             return world.setWatch(playerId, message.at);
           case 'rename':

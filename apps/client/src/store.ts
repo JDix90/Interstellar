@@ -1,4 +1,4 @@
-import { creditsAt, type Battle, type Holding, type Player, type Rift, type ServerMessage, type Ship, type Tide } from '@galaxy/shared';
+import { ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, creditsAt, relicKind, relicWielder, type Battle, type ChronicleEntry, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 
 export type Link = 'connecting' | 'online' | 'offline';
@@ -22,10 +22,16 @@ export class GameStore {
   readonly darkAt = new Map<string, number>();
   /** Alliances that are breaking: the break is still spreading across the map. */
   readonly rifts = new Map<string, Rift>();
+  /** The latest of the galaxy's history, oldest first. */
+  chronicle: ChronicleEntry[] = [];
+  /** Every relic on the map, by its power. */
+  readonly relics = new Map<RelicPower, Relic>();
   /** The Tide rising or under way. */
   tide: Tide | null = null;
   /** How much slower than the quick game the server runs; see the shared rules. */
   pace = 1;
+  /** The latest battles anywhere, newest last, with the server time each was heard of. The map flashes them. */
+  readonly battleLog: { battle: Battle; at: number }[] = [];
   /** The latest news for this player: a refusal from the server, a battle, or a change of alliance. */
   notice: string | null = null;
 
@@ -102,6 +108,38 @@ export class GameStore {
     return levels;
   }
 
+  /** The relic resting at a system, if there is one. */
+  relicAt(system: string): Relic | null {
+    for (const relic of this.relics.values()) {
+      if (relic.carrier === null && relic.at === system) return relic;
+    }
+    return null;
+  }
+
+  /** The relic a ship is carrying, if any. */
+  cargoOf(shipId: string): Relic | null {
+    for (const relic of this.relics.values()) {
+      if (relic.carrier === shipId) return relic;
+    }
+    return null;
+  }
+
+  /** Who wields a relic right now: see relicWielder() in the shared rules. */
+  wielderOf(relic: Relic): string | null {
+    return relicWielder(relic, (system) => this.holdings.get(system), (system) => this.supplyOf(system) === 'dark');
+  }
+
+  /** The relics a player wields. */
+  relicsOf(playerId: string): Relic[] {
+    return [...this.relics.values()].filter((relic) => this.wielderOf(relic) === playerId);
+  }
+
+  /** The most ships a player may have. */
+  fleetCapOf(playerId: string): number {
+    const anvil = this.relics.get('anvil');
+    return MAX_FLEET + (anvil && this.wielderOf(anvil) === playerId ? ANVIL_SHIPS : 0);
+  }
+
   /** How this player stands with another: allied, an offer waiting either way, or nothing. */
   relation(playerId: string): 'ally' | 'offered' | 'invited' | 'none' {
     const me = this.me;
@@ -134,6 +172,10 @@ export class GameStore {
         this.holdings.clear();
         this.defences.clear();
         this.rifts.clear();
+        this.relics.clear();
+        this.chronicle = [...message.chronicle];
+        this.battleLog.length = 0;
+        for (const relic of message.relics) this.relics.set(relic.id, relic);
         this.tide = message.tide;
         for (const rift of message.rifts) this.rifts.set(rift.id, rift);
         for (const player of message.players) this.players.set(player.id, player);
@@ -160,6 +202,11 @@ export class GameStore {
           this.reportSiege(this.ships.get(ship.id), ship);
           this.ships.set(ship.id, ship);
         }
+        // Before ships that were lost are forgotten: one of them may have been carrying it.
+        for (const relic of message.relics ?? []) {
+          this.reportRelic(this.relics.get(relic.id), relic);
+          this.relics.set(relic.id, relic);
+        }
         for (const id of message.gone ?? []) this.ships.delete(id);
         this.reportSupply(message.holdings ?? []);
         // The Tide taking systems is bigger news than the cuts it causes, so it is reported after them.
@@ -169,10 +216,22 @@ export class GameStore {
           this.defences.delete(system);
           this.darkAt.delete(system);
         }
-        for (const holding of message.holdings ?? []) this.hold(holding);
+        for (const holding of message.holdings ?? []) {
+          const relic = this.relicAt(holding.system);
+          if (relic && holding.owner === this.you && this.holdings.get(holding.system) !== this.you) {
+            const kind = relicKind(relic.id);
+            this.notice = `You hold ${this.systemName(holding.system)}, where ${kind.name} rests. While it is supplied: ${kind.effect}`;
+          }
+          this.hold(holding);
+        }
         // News of a cut that has since been mended is no longer news.
         if (this.you && this.notice?.endsWith('cut off from your capital.') && this.cutOffOf(this.you) === 0) this.notice = null;
-        for (const battle of message.battles ?? []) this.report(battle);
+        for (const battle of message.battles ?? []) {
+          this.battleLog.push({ battle, at: this.now() });
+          this.report(battle);
+        }
+        this.battleLog.splice(0, Math.max(0, this.battleLog.length - 24));
+        if (message.chronicle?.length) this.chronicle = [...this.chronicle, ...message.chronicle].slice(-CHRONICLE_SENT);
         break;
       case 'error':
         this.notice = message.message;
@@ -213,6 +272,21 @@ export class GameStore {
       const { winner, renown, n } = tide.last;
       this.notice = winner === null ? `Tide ${n} is over. Nobody banked any Renown.` : `Tide ${n} is over. ${winner === this.you ? 'You' : this.nameOf(winner)} banked the most: ${renown} Renown.`;
     }
+  }
+
+  /** Tells this player when a relic they had a hand in is taken aboard, set down or lost. Call before lost ships are forgotten. */
+  private reportRelic(before: Relic | undefined, after: Relic): void {
+    const kind = relicKind(after.id);
+    const ownerOf = (shipId: string | null | undefined) => (shipId ? this.ships.get(shipId)?.owner : undefined);
+    if (after.carrier !== null) {
+      if (ownerOf(after.carrier) === this.you) this.notice = `${kind.name} is aboard your ship. It does nothing until it is set down at a system you hold.`;
+      else if (this.holdings.get(after.at) === this.you) this.notice = `${this.nameOf(ownerOf(after.carrier) ?? '')} has carried ${kind.name} off from ${this.systemName(after.at)}.`;
+      return;
+    }
+    const holder = this.holdings.get(after.at);
+    const where = this.systemName(after.at);
+    if (holder === this.you) this.notice = `${kind.name} rests at ${where}, which you hold. ${kind.effect}`;
+    else if (ownerOf(before?.carrier) === this.you) this.notice = holder ? `${kind.name} has fallen at ${where}, which ${this.nameOf(holder)} holds.` : `${kind.name} has fallen at ${where}. Whoever holds that system wields it.`;
   }
 
   /** Tells this player when a siege of one of their systems begins. Call before the ship is stored. */

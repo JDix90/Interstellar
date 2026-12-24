@@ -1,4 +1,4 @@
-import { CALM_MS, CLAIM_MS, MAX_DEFENCE, RELOCATE_COST, STOCKPILE_MS, TIDE_MS, TREMOR_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
+import { CALM_MS, CLAIM_MS, MAX_DEFENCE, RELICS, RELOCATE_COST, STOCKPILE_MS, TIDE_MS, TREMOR_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
 import { formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -9,6 +9,8 @@ export interface Progress {
   ships: number;
   /** Defence levels this player owns. */
   defences: number;
+  /** Ships of theirs with a standing order other than to guard. */
+  standing: number;
   /** True while one of their ships is travelling. */
   moving: boolean;
   /** True while the details panel shows a system this player does not hold. */
@@ -30,13 +32,13 @@ export interface Step {
 export const STEPS: Step[] = [
   {
     title: 'Your first system',
-    body: (pace) => `The arrow in your colour is your ship. A ship docked at a system nobody holds claims it, which takes ${formatSpan(CLAIM_MS * pace)}: watch the arc fill in around it. A ring in your colour marks a system you hold, and the double ring is your capital.`,
+    body: (pace) => `The dart in your colour is your ship. A ship docked at a system nobody holds claims it, which takes ${formatSpan(CLAIM_MS * pace)}: watch the arc fill in around it. A ring in your colour marks a system you hold, and the double ring is your capital.`,
     task: 'Wait for your ship to claim a system.',
     done: (now) => now.systems >= 1,
   },
   {
     title: 'Pick a destination',
-    body: () => 'Every system you hold pays credits, and prominent ones pay most. To grow, choose another system close to one you hold: click it on the map, or look one up in the search box.',
+    body: () => 'Every system you hold pays credits, and prominent ones pay most. To grow, choose another system close to one you hold: select it on the map, or look one up in the search box. Drag to move the map and pinch or scroll to zoom.',
     task: 'Select a system you do not hold.',
     done: (now) => now.lookingElsewhere,
     spot: '#search',
@@ -50,41 +52,62 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Claim it',
-    body: () => 'When the ship docks it starts the claim by itself. If it leaves early the claim is lost, so let it finish. The card on the left counts down the journey and then the claim.',
+    body: () => 'When the ship docks it starts the claim by itself. If it leaves early the claim is lost, so let it finish. Your pilot card counts down the journey and then the claim; on a phone it is the strip along the bottom, and opens when pressed.',
     task: 'Hold a second system.',
     done: (now, atStart) => now.systems >= 2 && (now.systems > atStart.systems || !now.moving),
   },
   {
     title: 'Supply lines',
-    body: (pace) => `A system pays only while a chain of your systems links it to your capital, each one a lane or a short jump from the next. The faint lines show the chain. A system off it has a broken ring: it runs on reserves for ${formatSpan(STOCKPILE_MS * pace)}, then goes dark. A dark system earns nothing, cannot build, loses its defences and is taken as fast as a free one. So grow outwards from what you hold. You can move your capital for ${RELOCATE_COST} credits.`,
+    body: (pace) => `A system pays only while a chain of your systems links it to your capital, each one a lane or a short jump from the next. The dashes flowing out from your capital show the chain. A system off it has a broken ring: it runs on reserves for ${formatSpan(STOCKPILE_MS * pace)}, then goes dark. A dark system earns nothing, cannot build, loses its defences and is taken as fast as a free one. So grow outwards from what you hold. You can move your capital for ${RELOCATE_COST} credits.`,
   },
   {
     title: 'Build a second ship',
-    body: () => `Credits buy ships. The first extra one costs ${shipCost(1)} and each one after costs more. Select a system you hold to see the button; it lights up when you can afford it. Pick which ship takes orders in the Ships list, or by clicking it on the map.`,
+    body: () => `Credits buy ships. The first extra one costs ${shipCost(1)} and each one after costs more. Select a system you hold to see the button; it lights up when you can afford it. Pick which ship takes orders in the Ships list, or by selecting it on the map.`,
     task: 'Select a system you hold and press "Build a ship here".',
     done: (now, atStart) => now.ships > atStart.ships,
     spot: '#pBuild',
   },
   {
+    title: 'Standing orders',
+    body: () => 'This game runs while you are away, so every ship has a standing order. "Guard" stays where it is sent. "Relieve" flies by itself to break any siege of your systems or an ally\'s. "Patrol" shuttles between where the ship is and the system you have selected, fighting what it meets and stopping to claim anything free. The buttons are under the Ships list in your pilot card.',
+    task: 'Give one of your ships the "Relieve" or "Patrol" order.',
+    done: (now, atStart) => now.standing > atStart.standing,
+    spot: '#fleetOrders',
+  },
+  {
+    title: 'Sieges and your watch',
+    body: (pace) => `Another pilot's ship takes a supplied system from you by siege: on the map, a ring in their colour tightening round it. A siege lasts until your next watch is over. A watch comes round every ${formatSpan(WATCH_CYCLE_MS * pace)} and lasts ${formatSpan(WATCH_WINDOW_MS * pace)}; when it opens, the ring turns solid and reads "Watch open". That is your last chance to break the siege, by getting a ship there to fight the besieger. Set your watch for when you will be playing: "Start now" in your pilot card moves it to this hour. A system that has gone dark gets no such grace.`,
+    spot: '#fleetWatchSet',
+  },
+  {
     title: 'Defend what you hold',
-    body: (pace) => `Another pilot's ship can take a system from you by siege. A siege lasts until your next watch is over: a watch comes round every ${formatSpan(WATCH_CYCLE_MS * pace)} and lasts ${formatSpan(WATCH_WINDOW_MS * pace)}, and you choose when it starts. Send a ship to break the siege, or give one the "Relieve" order and it goes by itself. A defence level destroys one enemy ship that tries to dock, and is used up doing it. A system takes up to ${MAX_DEFENCE}. Your first level costs ${fortifyCost(0)} credits and each further one costs more.`,
+    body: () => `A defence level destroys one enemy ship that tries to dock, and is used up doing it. A system takes up to ${MAX_DEFENCE}, shown as pips under its ring. Your first level costs ${fortifyCost(0)} credits and each further one costs more.`,
     task: 'Select a system you hold and press "Add defences".',
     done: (now, atStart) => now.defences > atStart.defences,
     spot: '#pFortify',
   },
   {
     title: 'Fights and blockades',
-    body: () => 'A ship that reaches a system where an enemy ship is docked fights it, and both are lost. That is true even if it was only flying through, so a docked ship blockades its system. It also stops supply passing through, which cuts off everything beyond it: one ship in the right place can starve a whole region. If your capital falls, plant a new one at any system you still hold. Nobody is knocked out: lose your last ship and you get a new one.',
+    body: () => 'A ship that reaches a system where an enemy ship is docked fights it, and both are lost; the map flashes where it happens. That is true even if it was only flying through, so a docked ship blockades its system, and enemies that meet head-on in a lane fight too. A docked enemy also stops supply passing: a barred ring marks one sitting on your chain, and everything beyond it is cut off. One ship in the right place can starve a whole region. If your capital falls, plant a new one at any system you still hold. Nobody is knocked out: lose your last ship and you get a new one.',
   },
   {
-    title: 'Allies',
-    body: () => 'Standings lists the other pilots. Press "Ally" beside one to offer an alliance; it starts when they accept. Allies do not fight, block or take from each other, and supply runs through an ally\'s systems as if they were yours. Either side can break it, and ships then docked together fight at once, so choose where you park.',
+    title: 'Allies, and breaking with them',
+    body: () => 'Standings lists the other pilots. Press "Ally" beside one to offer an alliance; it starts when they accept. Allies do not fight, block or take from each other, and supply runs through an ally\'s systems as if they were yours. Either side can break it, but not everywhere at once: the break starts at one system the breaker holds or has a ship at, and spreads from there at ship speed, as red points running down the lanes. Where it has not arrived, you are still allies. So a betrayal can be seen coming, and its first hours belong to whoever planned it.',
     spot: '#fleetPilots',
   },
   {
+    title: 'Relics',
+    body: () => `The gold signs on the map are relics: ${RELICS.length} of them, each resting at a system. Hold that system, supplied, and you wield the relic; select the system to read what it does. A docked ship can take a relic aboard and set it down at another system, which is how you bring one home or keep one from an enemy. It does nothing while it is carried, and if the ship is lost it falls where that happened, for whoever holds the place.`,
+  },
+  {
     title: 'The Tide',
-    body: (pace) => `Nothing here lasts. Every so often a Tide rises at a system nobody can predict and sweeps the whole galaxy in ${formatSpan(TIDE_MS * pace)}, spreading along the routes ships fly. A tremor names its origin ${formatSpan(TREMOR_MS * pace)} before. Each system it reaches is swallowed: its holder banks Renown for it, which is never lost, and the system is free again for anyone, defences gone. A system that has gone dark banks nothing. Ships are not harmed, and one docked there starts claiming at once. So hold as much as you can, well supplied, in the Tide's path, then settle again behind it. After ${formatSpan(CALM_MS * pace)} of calm the next one comes. Standings rank pilots by Renown. That is everything: go and take the galaxy.`,
+    body: (pace) => `Nothing here lasts. Every so often a Tide rises at a system nobody can predict and sweeps the whole galaxy in ${formatSpan(TIDE_MS * pace)}, as blue points spreading along the routes ships fly. A tremor names its origin ${formatSpan(TREMOR_MS * pace)} before, and rings pulse there. Each system it reaches is swallowed: its holder banks Renown for it, which is never lost, and the system is free again for anyone, defences gone. A system that has gone dark banks nothing. Ships are not harmed, and one docked there starts claiming at once. So hold as much as you can, well supplied, in the Tide's path, then settle again behind it. After ${formatSpan(CALM_MS * pace)} of calm the next one comes. Standings rank pilots by Renown.`,
     spot: '#fleetTide',
+  },
+  {
+    title: 'The chronicle',
+    body: () => 'Everything that matters is written down: each Tide and who banked the most in it, capitals taken, alliances made and broken, and what becomes of the relics. The chronicle button among the map controls opens it, and shows a dot when there is something new, so you can see what happened while you were away. That is everything: go and take the galaxy.',
+    spot: '#chronicleBtn',
   },
 ];
 
@@ -96,6 +119,7 @@ export function progressOf(store: GameStore, selectedSystem: string | null): Pro
     systems: me ? store.systemsOf(me) : 0,
     ships: fleet.length,
     defences: me ? store.defenceLevelsOf(me) : 0,
+    standing: fleet.filter((ship) => ship.order.kind !== 'guard').length,
     moving: fleet.some((ship) => ship.journey !== null),
     lookingElsewhere: selectedSystem !== null && store.holdings.get(selectedSystem) !== me,
   };

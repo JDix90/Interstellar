@@ -15,6 +15,8 @@ export interface GameLink {
   order(ship: string, order: 'guard' | 'relieve' | 'patrol', to?: string): void;
   /** Moves this player's watch so that one begins at server time `at`. */
   watch(at: number): void;
+  /** Has a docked ship take aboard the relic where it is, or set down the one it carries. */
+  relic(ship: string, action: 'load' | 'unload'): void;
   rename(name: string): void;
 }
 
@@ -92,6 +94,7 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
     unally: (playerId, at) => send(at ? { type: 'unally', with: playerId, at } : { type: 'unally', with: playerId }),
     order: (ship, order, to) => send(order === 'patrol' ? { type: 'order', ship, order, to } : { type: 'order', ship, order }),
     watch: (at) => send({ type: 'watch', at }),
+    relic: (ship, action) => send({ type: 'relic', ship, action }),
     rename: (name) => send({ type: 'rename', name }),
   };
 }
