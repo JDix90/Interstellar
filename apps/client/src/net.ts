@@ -5,7 +5,7 @@ const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 15_000;
 
 export interface GameLink {
-  move(ship: string, to: string): void;
+  move(ships: string[], to: string): void;
   build(at: string, fit: Fit): void;
   /** Changes the fit of a docked ship. */
   refit(ship: string, fit: Fit): void;
@@ -99,7 +99,7 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
   open();
 
   return {
-    move: (ship, to) => send({ type: 'move', ship, to }),
+    move: (ships, to) => send({ type: 'move', ships, to }),
     build: (at, fit) => send({ type: 'build', at, fit }),
     refit: (ship, fit) => send({ type: 'refit', ship, fit }),
     fortify: (at) => send({ type: 'fortify', at }),

@@ -353,6 +353,12 @@ export class Field {
     return this.ships.get(shipId)?.hull;
   }
 
+  /** Sets a ship's hull after a battle that was settled elsewhere. */
+  setHull(shipId: string, hull: number): void {
+    const ship = this.ships.get(shipId);
+    if (ship) ship.hull = Math.min(ship.max, hull);
+  }
+
   private shipsOf(owner: string, ids?: readonly string[]): ShipBody[] {
     return [...this.ships.values()].filter((ship) => ship.owner === owner && (!ids || ids.includes(ship.id)));
   }

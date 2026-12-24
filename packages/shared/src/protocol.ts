@@ -8,15 +8,15 @@ import type { Tide } from './tide.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 15;
+export const PROTOCOL_VERSION = 16;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
 export type ClientMessage =
   /** First message on every connection. A token resumes a saved player; without one a new player is made. */
   | { type: 'hello'; version: number; token?: string; name?: string }
-  /** Send one of my ships to a system. */
-  | { type: 'move'; ship: string; to: string }
+  /** Send ships of mine to a system. Those that set out from the same place go as a convoy. */
+  | { type: 'move'; ships: string[]; to: string }
   /** Buy a ship at a system I hold. */
   | { type: 'build'; at: string; fit: Fit }
   /** Change the fit of one of my ships, docked where I could build one. */
@@ -104,6 +104,8 @@ export type ServerMessage =
   | { type: 'news'; text: string }
   | { type: 'error'; code: ErrorCode; message: string };
 
+const isShipList = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.length <= 32 && value.every((id) => isShortString(id, 40));
+
 const isShortString = (value: unknown, max: number): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= max;
 
@@ -127,9 +129,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return { type: 'hello', version: message.version, token: message.token, name: message.name };
     }
     case 'move':
-      return isShortString(message.ship, 40) && isShortString(message.to, 80)
-        ? { type: 'move', ship: message.ship, to: message.to }
-        : null;
+      return isShipList(message.ships) && isShortString(message.to, 80) ? { type: 'move', ships: message.ships, to: message.to } : null;
     case 'build':
       return isShortString(message.at, 80) && isFit(message.fit) ? { type: 'build', at: message.at, fit: message.fit } : null;
     case 'refit':
@@ -164,7 +164,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       if (!isShortString(message.system, 80) || !fits(x) || !fits(y)) return null;
       const order = { type: message.type, system: message.system, x, y } as const;
       if (ships === undefined) return order;
-      return Array.isArray(ships) && ships.length > 0 && ships.length <= 32 && ships.every((id) => isShortString(id, 40)) ? { ...order, ships: ships as string[] } : null;
+      return isShipList(ships) ? { ...order, ships } : null;
     }
     case 'rename':
       return isShortString(message.name, NAME_MAX_LENGTH * 4) ? { type: 'rename', name: message.name } : null;

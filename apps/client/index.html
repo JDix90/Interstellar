@@ -84,8 +84,18 @@
         <p id="fleetTide" class="fleet-tide"></p>
         <p class="fleet-watch"><span id="fleetWatch"></span><button id="fleetWatchSet" type="button" title="Sieges of your systems end when a watch of yours closes. This moves your watch so that one starts now.">Start now</button></p>
         <p id="fleetNotice" class="fleet-notice" role="status"></p>
+        <section id="fleetBattle" class="fleet-battle" role="status" aria-labelledby="battleTitle" hidden>
+          <p><b id="battleTitle"></b><button id="battleDismiss" type="button">Dismiss</button></p>
+          <p id="battleWhere"></p>
+          <dl id="battleSides"></dl>
+          <p id="battleWhy"></p>
+        </section>
         <h3 id="fleetShipsTitle">Ships</h3>
         <ul id="fleetShips" aria-labelledby="fleetShipsTitle"></ul>
+        <div id="fleetConvoy" class="fleet-orders" role="group" aria-label="Convoy" hidden>
+          <span id="fleetConvoyText"></span>
+          <button id="fleetConvoyAll" type="button"></button>
+        </div>
         <div id="fleetOrders" class="fleet-orders" role="group" aria-labelledby="fleetOrdersFor" hidden>
           <span id="fleetOrdersFor"></span>
           <button type="button" data-order="guard" title="Stay where it is sent">Guard</button>

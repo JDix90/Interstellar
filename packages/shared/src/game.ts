@@ -1,3 +1,4 @@
+import type { Force } from './battle.ts';
 import { defenceShare, type Goods } from './economy.ts';
 import type { Fit } from './fits.ts';
 import { findRoute, hopHours, type RouteGraph } from './route.ts';
@@ -9,9 +10,10 @@ import { findRoute, hopHours, type RouteGraph } from './route.ts';
 //
 // The loop: a ship that docks at a system its owner does not hold starts
 // claiming it. Held systems earn credits. Credits buy more ships, which take
-// time to build, and defences. A ship that reaches a system where an enemy ship is docked fights
-// it, and both are lost; that holds for systems it only passes through, so a
-// docked ship blockades the lanes through its system. Defences destroy enemy
+// time to build, and defences. Ships sent together fly as a convoy. Enemies that
+// meet on the way settle it there and then (see battle.ts); that holds for a
+// system a convoy only passes through, so docked ships blockade the lanes
+// through their system. Defences destroy enemy
 // ships that try to dock. Allies do none of this to each other.
 //
 // Supply: each player has a capital. A system they hold is supplied while a
@@ -136,6 +138,14 @@ export interface Journey {
    * out position from the clock and should not read this; their copy goes stale.
    */
   passed?: number;
+  /**
+   * Set when it is flying with others: every ship of a convoy has the same
+   * one, and the same stops and times. They go at the pace of the slowest and
+   * fight as one.
+   */
+  convoy?: string;
+  /** When it turned back from a battle in the middle of a hop, if it did. Its first stop is then timed as if it had flown the hop from the far end. */
+  turnedAt?: number;
 }
 
 /** A docked ship taking the system it is at. The system changes hands at `doneAt` if the ship is still there. */
@@ -218,12 +228,12 @@ export const isDark = (holding: Pick<Holding, 'darkAt'>, now: number): boolean =
 /** A ship reached a system and was fought there. */
 export interface Battle {
   at: string;
-  /** Player whose ship arrived. It was lost. */
+  /** Player whose ship or convoy arrived. Unless `forces` says otherwise, one ship of theirs was lost. */
   attacker: string;
   /** Player whose docked ship or defences met it. */
   defender: string;
   /**
-   * 'ship': a docked ship fought it and was lost too. 'defences': the system's defences shot it down, and lost a level.
+   * 'ship': two sets of ships settled it between them, as told in `forces`. 'defences': the system's defences shot it down, and lost a level.
    * 'wardens': the wardens guarding a free system destroyed it; `defender` is then empty. 'raiders': the same, by raiders in a system's outskirts.
    * 'guns': the defender's ships destroyed it in the space round a system, and only it was lost.
    */
@@ -235,6 +245,8 @@ export interface Battle {
    * systems they were flying between. `at` is then where the attacker was heading.
    */
   between?: [string, string];
+  /** For a battle settled between two sets of ships: what each side had and lost. */
+  forces?: { attacker: Force; defender: Force };
 }
 
 /**
@@ -274,6 +286,23 @@ export function planJourney(graph: RouteGraph, fromId: string, toId: string, dep
   return { stops };
 }
 
+/**
+ * Turns a ship round part-way along the hop it is on, or at the end of it: it
+ * goes back to where that hop began, at the speed it came. `hop` is the index
+ * of the stop the hop began at.
+ */
+export function turnBack(journey: Journey, hop: number, now: number): Journey {
+  const from = journey.stops[hop]!;
+  const to = journey.stops[hop + 1]!;
+  return {
+    stops: [
+      { id: to.id, at: Math.round(now - (to.at - now)), lane: null },
+      { id: from.id, at: Math.max(Math.round(now) + 1, Math.round(now + (now - from.at))), lane: to.lane },
+    ],
+    turnedAt: Math.round(now),
+  };
+}
+
 export interface JourneyProgress {
   /** Index of the stop the ship last passed; it is between `hop` and `hop + 1`. */
   hop: number;
@@ -304,7 +333,9 @@ export function redirectJourney(graph: RouteGraph, journey: Journey, toId: strin
   const { hop } = journeyProgress(journey, now);
   const from = journey.stops[hop]!;
   const next = journey.stops[hop + 1]!;
-  if (next.id === toId) return { stops: [from, next] };
+  // One that has turned back part-way is still the way round it was.
+  const turned = hop === 0 && journey.turnedAt !== undefined ? { turnedAt: journey.turnedAt } : {};
+  if (next.id === toId) return { stops: [from, next], ...turned };
   const onward = planJourney(graph, next.id, toId, next.at, avoid, pace);
-  return onward ? { stops: [from, next, ...onward.stops.slice(1)] } : null;
+  return onward ? { stops: [from, next, ...onward.stops.slice(1)], ...turned } : null;
 }

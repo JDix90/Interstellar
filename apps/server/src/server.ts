@@ -130,7 +130,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       const outcome = ((): Outcome => {
         switch (message.type) {
           case 'move':
-            return world.move(playerId, message.ship, message.to);
+            return world.move(playerId, message.ships, message.to);
           case 'build':
             return world.build(playerId, message.at, message.fit);
           case 'refit':

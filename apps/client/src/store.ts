@@ -1,7 +1,19 @@
-import { goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide } from '@galaxy/shared';
+import { battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 
 export type Link = 'connecting' | 'online' | 'offline';
+
+/** A battle as told to one of the two who fought it. */
+export interface BattleReport {
+  title: string;
+  where: string;
+  /** This player's side first. */
+  sides: { name: string; force: Force }[];
+  why: string;
+}
+
+/** How many undismissed reports are kept. */
+const REPORTS_KEPT = 5;
 
 /**
  * The client's copy of the game. Only messages from the server change it; the
@@ -52,6 +64,8 @@ export class GameStore {
   field: { system: string; at: number; units: Map<string, FieldUnit>; prevAt: number; prev: Map<string, FieldUnit>; roused: boolean; sites: FieldView['sites']; hidden: number; echo: FieldView['echo'] } | null = null;
   /** How much slower than the quick game the server runs; see the shared rules. */
   pace = 1;
+  /** Accounts of battles this player's ships settled out of sight, newest last, until they are dismissed. */
+  readonly reports: BattleReport[] = [];
   /** The latest battles anywhere, newest last, with the server time each was heard of. The map flashes them. */
   readonly battleLog: { battle: Battle; at: number }[] = [];
   /** The latest news for this player: a refusal from the server, a battle, or a change of alliance. */
@@ -395,21 +409,53 @@ export class GameStore {
     const mine = battle.attacker === this.you;
     if (!mine && battle.defender !== this.you) return;
     const them = this.nameOf(mine ? battle.defender : battle.attacker);
+    if (battle.forces) {
+      this.reports.push(this.account(battle, them, mine));
+      this.reports.splice(0, Math.max(0, this.reports.length - REPORTS_KEPT));
+      return;
+    }
     if (battle.by === 'raiders') {
       this.notice = `Raiders destroyed your ship in the outskirts of ${where}. It is gone for good: build another at a system you or an ally holds.`;
     } else if (battle.by === 'wardens') {
       this.notice = `The wardens of ${where} destroyed your ship. It is gone for good: build another at a system you or an ally holds.`;
     } else if (battle.by === 'guns') {
       this.notice = mine ? `${them} destroyed your ship at ${where}. It is gone for good: build another at a system you or an ally holds.` : `Your ships destroyed one of ${them}'s at ${where}.`;
-    } else if (battle.between) {
-      this.notice = `Your ship met ${them}'s in flight between ${this.systemName(battle.between[0])} and ${this.systemName(battle.between[1])}. Both were lost.`;
-    } else if (battle.by === 'defences') {
-      this.notice = mine ? `${them}'s defences at ${where} destroyed your ship.` : `Your defences at ${where} destroyed ${them}'s ship.`;
-    } else if (battle.passing) {
-      this.notice = mine ? `Your ship ran into ${them}'s blockade at ${where}. Both ships were lost.` : `${them}'s ship ran into your blockade at ${where}. Both ships were lost.`;
     } else {
-      this.notice = mine ? `Your ship met ${them}'s at ${where}. Both were lost.` : `${them} attacked your ship at ${where}. Both were lost.`;
+      this.notice = mine ? `${them}'s defences at ${where} destroyed your ship.` : `Your defences at ${where} destroyed ${them}'s ship.`;
     }
+  }
+
+  /** Puts a battle in words for one of the two who fought it. */
+  private account(battle: Battle, them: string, attacked: boolean): BattleReport {
+    const { attacker, defender } = battle.forces!;
+    const [mine, theirs] = attacked ? [attacker, defender] : [defender, attacker];
+    const winner = battleWinner(mine, theirs);
+    const title =
+      winner === 'a' ? (theirs.fled ? `You drove ${them} off` : `You beat ${them}`)
+      : winner === 'b' ? (mine.fled ? `${them} drove you off` : `${them} beat you`)
+      : mine.fled ? `You and ${them} both broke off`
+      : `You and ${them} destroyed each other`;
+    const at = this.systemName(battle.at);
+    const where = battle.between
+      ? `In flight between ${this.systemName(battle.between[0])} and ${this.systemName(battle.between[1])}.`
+      : battle.passing
+        ? attacked ? `Your ships ran into their blockade at ${at}.` : `They ran into your blockade at ${at}.`
+        : `At ${at}.`;
+    const reasons = winner === null ? [] : winner === 'a' ? battleReasons(mine, theirs) : battleReasons(theirs, mine);
+    const why = winner === null ? 'The two sides were an even match.' : reasons.length === 0 ? 'There was little between the two sides.' : `${winner === 'a' ? 'You' : 'They'} had ${inWords(reasons)}.`;
+    const left = mine.ships.length - mine.lost.length;
+    const next =
+      left === 0 ? 'Ships lost are gone for good.'
+      : !mine.fled ? (mine.hullLeft < mine.hull ? 'Damage mends once your ships dock.' : '')
+      : battle.between || attacked ? 'What is left is heading back to its last stop.'
+      : 'What is left stays there, but let them pass.';
+    return { title, where, sides: [{ name: 'You', force: mine }, { name: them, force: theirs }], why: [why, next].filter(Boolean).join(' ') };
+  }
+
+  /** Puts the newest report away, which shows the one before it. */
+  dismissReport(): void {
+    this.reports.pop();
+    this.changed();
   }
 
   /** The ships being built for this player, in the order they were begun. */

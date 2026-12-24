@@ -68,7 +68,8 @@ export class ShipLayer {
   }
 
   /** Draws everything. Call after the labels, with the canvas already sized. */
-  draw(camera: THREE.Camera, store: GameStore, selected: string | null, width: number, height: number, dpr: number): void {
+  /** `convoy` is every ship the next order would go to, the selected one included. */
+  draw(camera: THREE.Camera, store: GameStore, selected: string | null, convoy: ReadonlySet<string>, width: number, height: number, dpr: number): void {
     this.drawn = [];
     if (store.link !== 'online') return;
     const { ctx } = this;
@@ -184,8 +185,13 @@ export class ShipLayer {
 
     // The courses of this player's ships, the selected one brightest.
     const myColor = store.me?.color ?? '#ffffff';
-    for (const ship of store.myShips) {
-      if (ship.journey) this.drawCourse(camera, ship.journey, now, myColor, ship.id === selected ? 0.9 : 0.35, width, height);
+    const drawnCourses = new Set<string>();
+    for (const ship of [...store.myShips].sort((a, b) => Number(convoy.has(b.id)) - Number(convoy.has(a.id)))) {
+      // A convoy has one course between it.
+      const key = ship.journey?.convoy ?? ship.id;
+      if (drawnCourses.has(key)) continue;
+      drawnCourses.add(key);
+      if (ship.journey) this.drawCourse(camera, ship.journey, now, myColor, convoy.has(ship.id) ? 0.9 : 0.35, width, height);
     }
 
     // Ships being built, below the system they are being built at.
@@ -201,6 +207,8 @@ export class ShipLayer {
 
     /** Ships already drawn at each system, so docked ships fan out instead of stacking. */
     const docked = new Map<string, number>();
+    /** Ships already drawn of each convoy, which flies in formation behind the first. */
+    const flying = new Map<string, number>();
     /** Owners already named at each system, so a fleet docked together is named once. */
     const named = new Set<string>();
     // Draw this player's ships last, the selected one last of all, so they are never hidden.
@@ -216,6 +224,12 @@ export class ShipLayer {
       if (ship.journey) {
         const next = this.project(this.ahead, camera, width, height);
         if (next && Math.hypot(next.x - x, next.y - y) > 0.01) angle = Math.atan2(next.y - y, next.x - x);
+        const n = ship.journey.convoy === undefined ? 0 : (flying.get(ship.journey.convoy) ?? 0);
+        if (ship.journey.convoy !== undefined) flying.set(ship.journey.convoy, n + 1);
+        const row = Math.ceil(n / 2);
+        const side = n % 2 === 0 ? row : -row;
+        x += -Math.cos(angle) * row * 10 - Math.sin(angle) * side * 9;
+        y += -Math.sin(angle) * row * 10 + Math.cos(angle) * side * 9;
       } else {
         if (ship.claim) {
           const done = THREE.MathUtils.clamp((now - ship.claim.startedAt) / (ship.claim.doneAt - ship.claim.startedAt), 0, 1);
@@ -238,13 +252,14 @@ export class ShipLayer {
 
       const own = ship.owner === store.you;
       const chosen = ship.id === selected;
+      const along = !chosen && convoy.has(ship.id);
       const size = chosen ? 8.5 : own ? 7.5 : 6.5;
       ctx.globalAlpha = owner.online ? 1 : 0.4;
-      if (chosen) {
+      if (chosen || along) {
         ctx.beginPath();
-        ctx.arc(x, y, size + 5, 0, Math.PI * 2);
-        ctx.lineWidth = 1.25;
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.arc(x, y, size + (chosen ? 5 : 3), 0, Math.PI * 2);
+        ctx.lineWidth = chosen ? 1.25 : 1;
+        ctx.strokeStyle = chosen ? 'rgba(255, 255, 255, 0.85)' : 'rgba(255, 255, 255, 0.45)';
         ctx.stroke();
       }
       drawShip(ctx, x, y, angle, size, owner.color, own, ship.fit);
@@ -254,7 +269,7 @@ export class ShipLayer {
       ctx.globalAlpha = owner.online ? 1 : 0.4;
       if (own) this.drawn.push({ id: ship.id, x, y });
 
-      const nameKey = ship.journey ? ship.id : `${ship.owner}|${ship.at}`;
+      const nameKey = ship.journey ? (ship.journey.convoy ?? ship.id) : `${ship.owner}|${ship.at}`;
       if (owner.online && !own && !named.has(nameKey)) {
         named.add(nameKey);
         ctx.font = `500 11px ${FONT_FAMILY}`;

@@ -75,7 +75,7 @@ describe('game server', () => {
     // Bob orders a move; Ada sees the journey.
     const bobShip = bobWelcome.ships.find((s) => s.owner === bobWelcome.you)!;
     const target = galaxy.systems.find((s) => s.id !== bobShip.at)!.id;
-    bob.send({ type: 'move', ship: bobShip.id, to: target });
+    bob.send({ type: 'move', ships: [bobShip.id], to: target });
     const moved = await ada.next('delta', (m) => m.ships?.some((s) => s.id === bobShip.id && s.journey !== null) ?? false);
     expect(moved.ships![0]!.journey!.stops.at(-1)!.id).toBe(target);
 
@@ -89,13 +89,13 @@ describe('game server', () => {
     const url = await boot();
     const eve = client(url);
     await eve.opened;
-    eve.send({ type: 'move', ship: 's_1', to: galaxy.systems[0]!.id });
+    eve.send({ type: 'move', ships: ['s_1'], to: galaxy.systems[0]!.id });
     expect((await eve.next('error')).code).toBe('not-joined');
     eve.send('this is not json');
     expect((await eve.next('error')).code).toBe('bad-message');
     eve.send({ type: 'hello', version: PROTOCOL_VERSION });
     const welcome = await eve.next('welcome');
-    eve.send({ type: 'move', ship: welcome.ships[0]!.id, to: 'no-such-system' });
+    eve.send({ type: 'move', ships: [welcome.ships[0]!.id], to: 'no-such-system' });
     expect((await eve.next('error')).code).toBe('unknown-system');
     eve.send({ type: 'build', at: galaxy.systems[0]!.id, fit: 'cutter' });
     expect((await eve.next('error')).code).toBe('not-yours');
@@ -111,7 +111,7 @@ describe('game server', () => {
 
     const flood = client(url);
     await flood.opened;
-    for (let i = 0; i < 60; i++) flood.send({ type: 'move', ship: 's', to: 'x' });
+    for (let i = 0; i < 60; i++) flood.send({ type: 'move', ships: ['s'], to: 'x' });
     expect((await flood.next('error', (m) => m.code === 'too-fast')).code).toBe('too-fast');
     expect(await flood.closed).toBe(1008);
 

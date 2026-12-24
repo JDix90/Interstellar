@@ -12,6 +12,7 @@ import {
   wardenKindOf,
   wardenNames,
   goodsText,
+  fleetText,
   LY_PER_SQUARE,
   NAME_MAX_LENGTH,
   TIDE_MS,
@@ -31,7 +32,7 @@ import {
   type StarSystem,
   type SystemDetail,
 } from '@galaxy/shared';
-import type { GameStore } from './store.ts';
+import type { BattleReport, GameStore } from './store.ts';
 import { bodyColor } from './systemView.ts';
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -672,6 +673,12 @@ export function setupFleet(
     /** "Start now" beside the watch was clicked. */
     onWatch(): void;
     selectedShip(): string | null;
+    /** Every ship the next order to fly somewhere goes to: the selected one and those going with it. */
+    convoy(): ReadonlySet<string>;
+    /** Adds a ship docked beside the selected one to the convoy, or leaves it out again. */
+    onJoinConvoy(shipId: string): void;
+    /** Adds every ship docked beside the selected one, or leaves them all out again if they are in already. */
+    onWholeConvoy(): void;
     /** Server time the Tide reaches a system, or null while its origin is unknown. */
     tideAt(system: string): number | null;
     /** The system selected on the map, which a patrol would run to. */
@@ -686,7 +693,17 @@ export function setupFleet(
   const form = el<HTMLFormElement>('fleetNameForm');
   const input = el<HTMLInputElement>('fleetNameInput');
   input.maxLength = NAME_MAX_LENGTH;
-  const shipList = keyedList(el('fleetShips'), handlers.onPickShip);
+  const shipList = keyedList(el('fleetShips'), handlers.onPickShip, (shipId) => {
+    handlers.onJoinConvoy(shipId);
+    render();
+  });
+  const report = el('fleetBattle');
+  let reported: BattleReport | null = null;
+  el('battleDismiss').addEventListener('click', () => store.dismissReport());
+  el('fleetConvoyAll').addEventListener('click', () => {
+    handlers.onWholeConvoy();
+    render();
+  });
   const standings = keyedList(el('fleetPilots'), handlers.onFind, handlers.onPact, handlers.onDecline);
   const pactButton = {
     none: { label: 'Ally', hint: 'Offer an alliance' },
@@ -777,6 +794,27 @@ export function setupFleet(
     toggle.classList.toggle('near', near);
     tideLine.classList.toggle('near', near);
     el('fleetNotice').textContent = store.notice ?? '';
+    const latest = store.reports.at(-1) ?? null;
+    if (latest !== reported) {
+      reported = latest;
+      report.hidden = latest === null;
+      if (latest) {
+        el('battleTitle').textContent = latest.title;
+        el('battleWhere').textContent = latest.where;
+        el('battleWhy').textContent = latest.why;
+        el('battleSides').replaceChildren(
+          ...latest.sides.flatMap(({ name, force }) => {
+            const who = document.createElement('dt');
+            who.textContent = name;
+            const what = document.createElement('dd');
+            const all = force.lost.length === force.ships.length;
+            const share = Math.max(1, Math.round((force.hullLeft / force.hull) * 100));
+            what.textContent = `${fleetText(force.ships)} · lost ${all ? (force.ships.length === 1 ? 'it' : 'them all') : force.lost.length === 0 ? 'none' : fleetText(force.lost)}${all ? '' : ` · ${share}% of its hull left`}`;
+            return [who, what];
+          }),
+        );
+      }
+    }
     const cycle = paced(WATCH_CYCLE_MS, store.pace);
     const next = nextWatch(me.watch, now, store.pace);
     const open = next - cycle + paced(WATCH_WINDOW_MS, store.pace) - now;
@@ -785,6 +823,8 @@ export function setupFleet(
     const ships = store.myShips;
     el('fleetShipsTitle').textContent = `Ships · ${ships.length} of ${store.fleetCapOf(me.id)}${store.myBuilds.length > 0 ? ` · ${store.myBuilds.length} being built` : ''}`;
     const selected = handlers.selectedShip();
+    const convoy = handlers.convoy();
+    const lead = ships.find((ship) => ship.id === selected);
     shipList([
       ...ships.map((ship, i) => {
         let detail = `Docked at ${nameOf(ship.at)}`;
@@ -799,7 +839,10 @@ export function setupFleet(
         else if (ship.order.kind === 'patrol') detail += ' · on patrol';
         const cargo = store.cargoOf(ship.id);
         if (cargo) detail += ` · carrying ${relicKind(cargo.id).name.replace(/^The/, 'the')}`;
-        return { id: ship.id, color: me.color, title: `Ship ${i + 1} · ${FITS[ship.fit].name}`, detail, pressed: ship.id === selected };
+        return { id: ship.id, color: me.color, title: `Ship ${i + 1} · ${FITS[ship.fit].name}`, detail, pressed: ship.id === selected,
+          // Ships docked beside the selected one can be sent along with it.
+          action: !lead || lead.journey || ship.journey || ship === lead || ship.at !== lead.at ? null : convoy.has(ship.id) ? { label: 'Leave out', hint: 'Do not send this ship with the selected one' } : { label: 'Add', hint: 'Send this ship with the selected one, as a convoy' },
+        };
       }),
       ...store.myBuilds.map((build) => {
         const { left, held } = store.buildState(build);
@@ -808,6 +851,21 @@ export function setupFleet(
       }),
     ]);
     const chosen = ships.findIndex((ship) => ship.id === selected);
+    // The convoy the next order goes to, and a shortcut to everything docked beside the selected ship.
+    const beside = lead && !lead.journey ? ships.filter((ship) => !ship.journey && ship.at === lead.at) : [];
+    el('fleetConvoy').hidden = convoy.size < 2 && beside.length < 2;
+    if (!el('fleetConvoy').hidden) {
+      const members = ships.filter((ship) => convoy.has(ship.id));
+      const slowest = members.reduce((a, b) => (FITS[b.fit].travel > FITS[a.fit].travel ? b : a), members[0]!);
+      const mixed = members.some((ship) => FITS[ship.fit].travel !== FITS[slowest.fit].travel);
+      const pace = mixed ? `, at the pace of a ${FITS[slowest.fit].name}` : '';
+      const text = members.length < 2 ? 'Ships sent together fly and fight as a convoy.' : `Convoy of ${members.length}: ${fleetText(members.map((ship) => ship.fit))}${pace}`;
+      if (el('fleetConvoyText').textContent !== text) el('fleetConvoyText').textContent = text;
+      const all = el('fleetConvoyAll');
+      all.hidden = beside.length < 2;
+      const label = convoy.size === beside.length ? 'Just the selected ship' : `All ${beside.length} at ${nameOf(lead!.at)}`;
+      if (all.textContent !== label) all.textContent = label;
+    }
     orders.hidden = chosen < 0;
     if (chosen >= 0) {
       const ship = ships[chosen]!;
@@ -875,6 +933,7 @@ const CHRONICLE_LABEL: Record<ChronicleKind, string> = {
   conquest: 'Conquest',
   alliance: 'Alliance',
   betrayal: 'Betrayal',
+  battle: 'Battle',
   relic: 'Relic',
 };
 

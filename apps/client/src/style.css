@@ -908,6 +908,53 @@ body.in-system #hint {
   display: none;
 }
 
+.fleet-battle {
+  margin-top: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.fleet-battle[hidden] {
+  display: none;
+}
+
+.fleet-battle p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.fleet-battle p:first-child {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--warm);
+}
+
+.fleet-battle button {
+  flex: none;
+  width: auto;
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.fleet-battle dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 8px;
+  margin: 6px 0;
+}
+
+.fleet-battle dt {
+  font-weight: 600;
+}
+
+.fleet-battle dd {
+  margin: 0;
+}
+
 .fleet h3 {
   margin: 12px 0 4px;
   padding-top: 8px;
@@ -932,6 +979,11 @@ body.in-system #hint {
   min-height: 44px;
   max-height: 132px;
   overflow-y: auto;
+}
+
+/* Room for two ships at least, however much is above them. */
+#fleetBody > #fleetShips:has(li:nth-child(2)) {
+  min-height: 88px;
 }
 
 #fleetBody > #fleetPilots {
@@ -1514,6 +1566,7 @@ body.in-system #chronicleBtn {
   .fleet li button,
   .fleet-watch button,
   .fleet-orders button,
+  .fleet-battle button,
   .fleet li button.pact {
     min-height: 36px;
   }

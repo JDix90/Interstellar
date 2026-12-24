@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Player, ServerMessage, Ship } from '@galaxy/shared';
+import type { Fit, Player, ServerMessage, Ship } from '@galaxy/shared';
 import { ALLY_TRUST, peopleOf } from '@galaxy/shared';
 import { GameStore } from '../src/store.ts';
 
@@ -48,14 +48,8 @@ describe('GameStore', () => {
   it('tells this player about their own battles by name, and not about others', () => {
     const store = new GameStore((id) => id.toUpperCase());
     store.apply(welcome, 0);
-    store.apply({ type: 'delta', now: 0, battles: [{ at: 'beta', attacker: 'p1', defender: 'p2', by: 'ship', passing: false }] }, 0);
-    expect(store.notice).toBe("Your ship met Bob's at BETA. Both were lost.");
-    store.apply({ type: 'delta', now: 0, battles: [{ at: 'alpha', attacker: 'p2', defender: 'p1', by: 'ship', passing: false }] }, 0);
-    expect(store.notice).toBe('Bob attacked your ship at ALPHA. Both were lost.');
     store.apply({ type: 'delta', now: 0, battles: [{ at: 'alpha', attacker: 'p2', defender: 'p1', by: 'defences', passing: false }] }, 0);
     expect(store.notice).toBe("Your defences at ALPHA destroyed Bob's ship.");
-    store.apply({ type: 'delta', now: 0, battles: [{ at: 'beta', attacker: 'p1', defender: 'p2', by: 'ship', passing: true }] }, 0);
-    expect(store.notice).toBe("Your ship ran into Bob's blockade at BETA. Both ships were lost.");
     // Fights flown by hand lose one side's ship at a time, unless both go at once.
     const shot = { at: 'alpha', attacker: 'p2', defender: 'p1', by: 'guns', passing: false } as const;
     const lost = { ...shot, attacker: 'p1', defender: 'p2' } as const;
@@ -130,7 +124,7 @@ describe('GameStore', () => {
     expect(store.notice).toMatch(/capital has fallen/);
   });
 
-  it('tracks a breaking alliance, and reports sieges and fights in flight', () => {
+  it('tracks a breaking alliance, and reports sieges', () => {
     const store = new GameStore((id) => id.toUpperCase());
     store.apply(welcome, 0);
     const rift = { id: 'r1', by: 'p2', with: 'p1', origin: 'beta', at: 0 };
@@ -140,9 +134,6 @@ describe('GameStore', () => {
 
     store.apply({ type: 'delta', now: 0, ships: [{ ...bobShip, at: 'alpha', claim: { startedAt: 0, doneAt: Date.now() + 90_000 } }] }, 0);
     expect(store.notice).toMatch(/^Bob is besieging ALPHA\. It falls in 1:(30|29) unless the siege is broken\.$/);
-
-    store.apply({ type: 'delta', now: 0, gone: ['s1', 's2'], battles: [{ at: 'alpha', attacker: 'p2', defender: 'p1', by: 'ship', passing: true, between: ['beta', 'alpha'] }] }, 0);
-    expect(store.notice).toBe("Your ship met Bob's in flight between BETA and ALPHA. Both were lost.");
 
     store.apply({ type: 'delta', now: 0, healed: ['r1'] }, 0);
     expect(store.riftWith('p2')).toBeNull();
@@ -163,6 +154,31 @@ describe('GameStore', () => {
     store.apply({ type: 'delta', now, tide: { n: 2, origin: null, tremorAt: now + 48_000, startAt: now + 72_000, last: { n: 1, winner: 'p1', renown: 8 } } }, now);
     expect(store.notice).toBe('Tide 1 is over. You banked the most: 8 Renown.');
     expect(store.tide!.n).toBe(2);
+  });
+
+  it('accounts for battles settled out of sight, newest first, until they are dismissed', () => {
+    const store = new GameStore((id) => id.toUpperCase());
+    store.apply(welcome, 0);
+    const force = (ships: Fit[], lost: Fit[], hullLeft: number, fled = false) => ({ ships, lost, guns: ships.length * 10, hull: ships.length * 100, hullLeft, fled });
+    const strong = force(['cutter', 'cutter', 'cutter'], [], 210);
+    const weak = force(['cutter', 'cutter'], ['cutter'], 60, true);
+    const battle = { at: 'alpha', attacker: 'p1', defender: 'p2', by: 'ship', passing: true } as const;
+    store.apply({ type: 'delta', now: 0, battles: [{ ...battle, between: ['beta', 'alpha'], forces: { attacker: strong, defender: weak } }] }, 0);
+    expect(store.reports.at(-1)).toMatchObject({
+      title: 'You drove Bob off',
+      where: 'In flight between BETA and ALPHA.',
+      why: 'You had more ships, heavier guns (30 damage a second to 20) and more hull (300 to 200). Damage mends once your ships dock.',
+    });
+    store.apply({ type: 'delta', now: 0, battles: [{ ...battle, forces: { attacker: weak, defender: strong } }] }, 0);
+    expect(store.reports.at(-1)).toMatchObject({ title: 'Bob drove you off', where: 'Your ships ran into their blockade at ALPHA.' });
+    expect(store.reports.at(-1)!.why).toMatch(/^They had more ships.*What is left is heading back to its last stop\.$/);
+    const single = force(['cutter'], ['cutter'], 0);
+    store.apply({ type: 'delta', now: 0, battles: [{ ...battle, forces: { attacker: single, defender: single } }] }, 0);
+    expect(store.reports.at(-1)).toMatchObject({ title: 'You and Bob destroyed each other', why: 'The two sides were an even match. Ships lost are gone for good.' });
+    store.apply({ type: 'delta', now: 0, battles: [{ ...battle, attacker: 'p3', forces: { attacker: single, defender: single } }] }, 0);
+    expect(store.reports).toHaveLength(3);
+    store.dismissReport();
+    expect(store.reports.at(-1)!.title).toBe('Bob drove you off');
   });
 
   it('keeps the latest battles anywhere for the map to flash, and no more than a few', () => {
