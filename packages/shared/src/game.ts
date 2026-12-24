@@ -19,6 +19,21 @@ import { findRoute, hopHours, type RouteGraph } from './route.ts';
 // its reserves for a while, then goes dark: it earns nothing, its defences
 // are down, nothing can be built there and it is taken as fast as a free one.
 //
+// Sieges: taking a supplied system from another player is a siege. It ends,
+// and the system changes hands, at the close of its holder's next watch: a
+// window that comes round once a cycle, at an hour the holder chooses. So a
+// holder always gets one whole watch in which to break the siege, by sending
+// a ship to fight the besieger. Dark systems get no such protection.
+//
+// Standing orders: each ship has one. 'guard' stays put. 'relieve' flies to
+// the nearest siege of a system its owner or an ally holds. 'patrol' shuttles
+// between two systems. Ships of hostile players that cross on the same hop
+// fight, and both are lost, so a patrol sweeps its route.
+//
+// Breaking an alliance does not take effect everywhere at once. It starts at
+// one system, chosen by the player who breaks it, and spreads from there at
+// ship speed. Until it reaches a system, the two are still allies there.
+//
 // Pace: every duration below is for the quick game, pace 1. A server running
 // at pace N makes each of them N times longer and income N times slower, so
 // the same game plays out over hours or days. Prices do not change.
@@ -29,8 +44,25 @@ export const NAME_MAX_LENGTH = 20;
 
 /** Time a docked ship needs to claim a system nobody holds, in milliseconds. */
 export const CLAIM_MS = 8000;
-/** Time to take a system from another player. */
-export const CAPTURE_MS = 16_000;
+/** How often each player's watch comes round. At pace 600 this is a day. */
+export const WATCH_CYCLE_MS = 144_000;
+/** How long a watch lasts. At pace 600 this is two hours. */
+export const WATCH_WINDOW_MS = 12_000;
+
+/**
+ * When a siege that starts at `start` ends: at the close of the holder's
+ * first watch to begin at or after it. `watch` is any moment one of the
+ * holder's watches begins.
+ */
+export function siegeEndsAt(watch: number, start: number, pace: number): number {
+  const cycle = paced(WATCH_CYCLE_MS, pace);
+  return watch + Math.ceil((start - watch) / cycle) * cycle + paced(WATCH_WINDOW_MS, pace);
+}
+
+/** When a player's next watch begins, at or after `now`. */
+export function nextWatch(watch: number, now: number, pace: number): number {
+  return siegeEndsAt(watch, now, pace) - paced(WATCH_WINDOW_MS, pace);
+}
 /** Credits a held system earns each second, by its tier (index 1 to 4). */
 export const INCOME_BY_TIER = [0, 4, 2, 1, 0.5];
 /** Credits stop piling up here, so long absences do not buy an armada. */
@@ -68,6 +100,8 @@ export interface Player {
   income: number;
   /** Server time `credits` was counted, in milliseconds. */
   asOf: number;
+  /** A server time at which one of their watches begins; another begins every cycle after. */
+  watch: number;
   /** The system their supply runs from, or null if they have none: not yet claimed, or lost. */
   capital: string | null;
   /** Ids of the players this one is allied with. Always mutual. */
@@ -106,6 +140,14 @@ export interface Claim {
   doneAt: number;
 }
 
+/** What a ship does when left alone. */
+export type Order =
+  | { kind: 'guard' }
+  /** Flies to the nearest siege of a system its owner or an ally holds. */
+  | { kind: 'relieve' }
+  /** Shuttles between two systems until it is given another order or starts a claim. */
+  | { kind: 'patrol'; between: [string, string] };
+
 export interface Ship {
   id: string;
   owner: string;
@@ -113,7 +155,27 @@ export interface Ship {
   at: string;
   journey: Journey | null;
   claim: Claim | null;
+  order: Order;
 }
+
+/**
+ * An alliance that is breaking. Where the break has arrived the two players
+ * are enemies; elsewhere they are still allies. It reaches a system at `at`
+ * plus the travel time there from `origin`, and is dropped once it has
+ * reached them all.
+ */
+export interface Rift {
+  id: string;
+  /** The player who broke the alliance. */
+  by: string;
+  with: string;
+  /** The system where it started. */
+  origin: string;
+  at: number;
+}
+
+/** When a rift reaches a system, given the travel hours there from its origin. */
+export const riftReachesAt = (rift: Pick<Rift, 'at'>, hours: number, pace: number): number => rift.at + hours * MS_PER_TRAVEL_HOUR * pace;
 
 /** A system and the player who holds it. Systems nobody holds are not listed. */
 export interface Holding {
@@ -142,6 +204,11 @@ export interface Battle {
   by: 'ship' | 'defences';
   /** True if the attacker was only passing through, so ran into a blockade. */
   passing: boolean;
+  /**
+   * Set when the two ships met in flight rather than at a system: the two
+   * systems they were flying between. `at` is then where the attacker was heading.
+   */
+  between?: [string, string];
 }
 
 /**

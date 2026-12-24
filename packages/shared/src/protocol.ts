@@ -1,8 +1,8 @@
-import { NAME_MAX_LENGTH, type Battle, type Holding, type Player, type Ship } from './game.ts';
+import { NAME_MAX_LENGTH, type Battle, type Holding, type Player, type Rift, type Ship } from './game.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -17,8 +17,15 @@ export type ClientMessage =
   | { type: 'fortify'; at: string }
   /** Offer an alliance to another player, or accept the one they offered. */
   | { type: 'ally'; with: string }
-  /** Withdraw my offer to a player, turn theirs down, or end our alliance. */
-  | { type: 'unally'; with: string }
+  /**
+   * Withdraw my offer to a player, turn theirs down, or break our alliance.
+   * Breaking one needs `at`: a system I hold or have a ship docked at, where the break starts.
+   */
+  | { type: 'unally'; with: string; at?: string }
+  /** Give one of my ships a standing order. A patrol runs between where the ship is and `to`. */
+  | { type: 'order'; ship: string; order: 'guard' | 'relieve' | 'patrol'; to?: string }
+  /** Move my watch so that one begins at this server time. Sieges already under way are not affected. */
+  | { type: 'watch'; at: number }
   /** Make a system I hold my capital. */
   | { type: 'capital'; at: string }
   | { type: 'rename'; name: string };
@@ -36,18 +43,22 @@ export type ErrorCode =
   | 'fleet-full'
   | 'max-defence'
   | 'unknown-player'
+  | 'no-presence'
+  | 'rift'
+  | 'bad-order'
   | 'too-poor'
   | 'bad-name'
   | 'too-fast';
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; holdings: Holding[] }
+  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; holdings: Holding[]; rifts: Rift[] }
   /**
    * Only what changed. Each player, ship or holding listed replaces the copy
-   * the client holds; `gone` lists ships that no longer exist.
+   * the client holds; `gone` lists ships that no longer exist, `rifts` ones
+   * that have just opened and `healed` the ids of ones that have finished spreading.
    */
-  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[] }
+  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[] }
   | { type: 'error'; code: ErrorCode; message: string };
 
 const isShortString = (value: unknown, max: number): value is string =>
@@ -81,8 +92,17 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'capital':
       return isShortString(message.at, 80) ? { type: message.type, at: message.at } : null;
     case 'ally':
+      return isShortString(message.with, 40) ? { type: 'ally', with: message.with } : null;
     case 'unally':
-      return isShortString(message.with, 40) ? { type: message.type, with: message.with } : null;
+      if (!isShortString(message.with, 40) || (message.at !== undefined && !isShortString(message.at, 80))) return null;
+      return message.at === undefined ? { type: 'unally', with: message.with } : { type: 'unally', with: message.with, at: message.at };
+    case 'order': {
+      if (!isShortString(message.ship, 40)) return null;
+      if (message.order === 'guard' || message.order === 'relieve') return { type: 'order', ship: message.ship, order: message.order };
+      return message.order === 'patrol' && isShortString(message.to, 80) ? { type: 'order', ship: message.ship, order: 'patrol', to: message.to } : null;
+    }
+    case 'watch':
+      return typeof message.at === 'number' && Number.isFinite(message.at) && message.at >= 0 ? { type: 'watch', at: message.at } : null;
     case 'rename':
       return isShortString(message.name, NAME_MAX_LENGTH * 4) ? { type: 'rename', name: message.name } : null;
     default:

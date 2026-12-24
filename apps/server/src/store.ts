@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Claim, Holding, Journey, Ship } from '@galaxy/shared';
+import type { Claim, Holding, Journey, Order, Rift, Ship } from '@galaxy/shared';
 
 /** A saved player. The token itself is never stored, only its hash. */
 export interface Account {
@@ -13,6 +13,8 @@ export interface Account {
   /** Credits held at the moment `asOf`; see creditsAt() in the shared rules. */
   credits: number;
   asOf: number;
+  /** A server time at which one of this player's watches begins. */
+  watch: number;
   /** The system this player's supply runs from, or null. */
   capital: string | null;
   /** Ids of allied players. The world keeps this mutual. */
@@ -21,10 +23,16 @@ export interface Account {
   offers: string[];
 }
 
+/** A rift as the server keeps it: with how many systems it has reached so far. */
+export interface SavedRift extends Rift {
+  done: number;
+}
+
 export interface Saved {
   accounts: Account[];
   ships: Ship[];
   holdings: Holding[];
+  rifts: SavedRift[];
 }
 
 /**
@@ -38,6 +46,8 @@ export interface Store {
   saveShip(ship: Ship): void;
   deleteShip(id: string): void;
   saveHolding(holding: Holding): void;
+  saveRift(rift: SavedRift): void;
+  deleteRift(id: string): void;
   close(): void;
 }
 
@@ -46,12 +56,14 @@ export class MemoryStore implements Store {
   readonly accounts = new Map<string, Account>();
   readonly ships = new Map<string, Ship>();
   readonly holdings = new Map<string, Holding>();
+  readonly rifts = new Map<string, SavedRift>();
 
   load(): Saved {
     return {
       accounts: [...this.accounts.values()].map((account) => structuredClone(account)),
       ships: [...this.ships.values()].map((ship) => structuredClone(ship)),
       holdings: [...this.holdings.values()].map((holding) => ({ ...holding })),
+      rifts: [...this.rifts.values()].map((rift) => ({ ...rift })),
     };
   }
 
@@ -71,6 +83,15 @@ export class MemoryStore implements Store {
     this.holdings.set(holding.system, { ...holding });
   }
 
+  saveRift(rift: SavedRift): void {
+    const { id, by, with: other, origin, at, done } = rift;
+    this.rifts.set(id, { id, by, with: other, origin, at, done });
+  }
+
+  deleteRift(id: string): void {
+    this.rifts.delete(id);
+  }
+
   close(): void {}
 }
 
@@ -82,6 +103,19 @@ function parseClaim(text: unknown): Claim | null {
   } catch {
     return null;
   }
+}
+
+function parseOrder(text: unknown): Order {
+  try {
+    const order = JSON.parse(String(text)) as Order;
+    if (order.kind === 'relieve') return { kind: 'relieve' };
+    if (order.kind === 'patrol' && Array.isArray(order.between) && order.between.length === 2 && order.between.every((id) => typeof id === 'string')) {
+      return { kind: 'patrol', between: [order.between[0], order.between[1]] };
+    }
+  } catch {
+    // Anything unreadable is the default.
+  }
+  return { kind: 'guard' };
 }
 
 function parseIds(text: unknown): string[] {
@@ -140,6 +174,18 @@ export class SqliteStore implements Store {
     this.addColumn('holdings', 'defence', 'INTEGER NOT NULL DEFAULT 0');
     this.addColumn('accounts', 'capital', 'TEXT');
     this.addColumn('holdings', 'dark_at', 'INTEGER');
+    this.addColumn('accounts', 'watch', 'INTEGER');
+    this.addColumn('ships', 'standing', 'TEXT');
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS rifts (
+        id TEXT PRIMARY KEY,
+        by_player TEXT NOT NULL,
+        with_player TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        done INTEGER NOT NULL
+      );
+    `);
   }
 
   private addColumn(table: string, column: string, definition: string): void {
@@ -149,7 +195,7 @@ export class SqliteStore implements Store {
 
   load(): Saved {
     const accounts = this.db
-      .prepare('SELECT id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital FROM accounts ORDER BY created_at')
+      .prepare('SELECT id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch FROM accounts ORDER BY created_at')
       .all()
       .map((row) => ({
         id: String(row.id),
@@ -163,9 +209,11 @@ export class SqliteStore implements Store {
         allies: parseIds(row.allies),
         offers: parseIds(row.offers),
         capital: typeof row.capital === 'string' ? row.capital : null,
+        // Accounts from before watches existed keep watch at the hour they first joined.
+        watch: row.watch === null ? Number(row.created_at) : Number(row.watch),
       }));
     const ships = this.db
-      .prepare('SELECT id, owner, at_system, journey, claim FROM ships')
+      .prepare('SELECT id, owner, at_system, journey, claim, standing FROM ships')
       .all()
       .map((row) => ({
         id: String(row.id),
@@ -173,6 +221,7 @@ export class SqliteStore implements Store {
         at: String(row.at_system),
         journey: parseJourney(row.journey),
         claim: parseClaim(row.claim),
+        order: parseOrder(row.standing),
       }));
     const holdings = this.db
       .prepare('SELECT system, owner, defence, dark_at FROM holdings')
@@ -183,29 +232,36 @@ export class SqliteStore implements Store {
         defence: Number(row.defence),
         darkAt: row.dark_at === null ? null : Number(row.dark_at),
       }));
-    return { accounts, ships, holdings };
+    const rifts = this.db
+      .prepare('SELECT id, by_player, with_player, origin, at, done FROM rifts')
+      .all()
+      .map((row) => ({ id: String(row.id), by: String(row.by_player), with: String(row.with_player), origin: String(row.origin), at: Number(row.at), done: Number(row.done) }));
+    return { accounts, ships, holdings, rifts };
   }
 
   saveAccount(account: Account): void {
     this.db
       .prepare(
-        `INSERT INTO accounts (id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO accounts (id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, color = excluded.color, credits = excluded.credits,
-           as_of = excluded.as_of, allies = excluded.allies, offers = excluded.offers, capital = excluded.capital`,
+           as_of = excluded.as_of, allies = excluded.allies, offers = excluded.offers, capital = excluded.capital, watch = excluded.watch`,
       )
       .run(
         account.id, account.name, account.color, account.tokenHash, account.createdAt, account.credits, account.asOf,
-        JSON.stringify(account.allies), JSON.stringify(account.offers), account.capital,
+        JSON.stringify(account.allies), JSON.stringify(account.offers), account.capital, account.watch,
       );
   }
 
   saveShip(ship: Ship): void {
     this.db
       .prepare(
-        `INSERT INTO ships (id, owner, at_system, journey, claim) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET at_system = excluded.at_system, journey = excluded.journey, claim = excluded.claim`,
+        `INSERT INTO ships (id, owner, at_system, journey, claim, standing) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET at_system = excluded.at_system, journey = excluded.journey, claim = excluded.claim, standing = excluded.standing`,
       )
-      .run(ship.id, ship.owner, ship.at, ship.journey ? JSON.stringify(ship.journey) : null, ship.claim ? JSON.stringify(ship.claim) : null);
+      .run(
+        ship.id, ship.owner, ship.at, ship.journey ? JSON.stringify(ship.journey) : null, ship.claim ? JSON.stringify(ship.claim) : null,
+        JSON.stringify(ship.order),
+      );
   }
 
   deleteShip(id: string): void {
@@ -219,6 +275,19 @@ export class SqliteStore implements Store {
          ON CONFLICT (system) DO UPDATE SET owner = excluded.owner, defence = excluded.defence, dark_at = excluded.dark_at`,
       )
       .run(holding.system, holding.owner, holding.defence, holding.darkAt);
+  }
+
+  saveRift(rift: SavedRift): void {
+    this.db
+      .prepare(
+        `INSERT INTO rifts (id, by_player, with_player, origin, at, done) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET done = excluded.done`,
+      )
+      .run(rift.id, rift.by, rift.with, rift.origin, rift.at, rift.done);
+  }
+
+  deleteRift(id: string): void {
+    this.db.prepare('DELETE FROM rifts WHERE id = ?').run(id);
   }
 
   close(): void {

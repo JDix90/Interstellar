@@ -256,11 +256,28 @@ function start(data: GalaxyData): void {
       flyToShip(shipId);
     },
     onFind: (playerId) => flyToShip(store.shipsOf(playerId)[0]?.id),
+    selectedSystem: () => (state.selected >= 0 ? data.systems[state.selected]!.id : null),
     onPact(playerId) {
       const relation = store.relation(playerId);
       if (relation === 'none' || relation === 'invited') game.ally(playerId);
-      else game.unally(playerId);
+      else if (relation === 'offered') game.unally(playerId);
+      else {
+        // A break starts where this player is: the selected system if they are
+        // there, else where the selected ship is docked, else their capital.
+        const docked = store.myShips.filter((s) => !s.journey);
+        const present = (id: string | null | undefined) => id != null && (store.holdings.get(id) === store.you || docked.some((s) => s.at === id));
+        const chosen = state.selected >= 0 ? data.systems[state.selected]!.id : null;
+        const flagship = docked.find((s) => s.id === selectedShip)?.at;
+        const origin = [chosen, flagship, store.me?.capital, docked[0]?.at].find(present);
+        if (origin) game.unally(playerId, origin);
+        else store.setNotice('Dock a ship or hold a system first: a break has to start somewhere you are.');
+      }
     },
+    onDecline: (playerId) => game.unally(playerId),
+    onOrder(shipId, order) {
+      game.order(shipId, order, order === 'patrol' && state.selected >= 0 ? data.systems[state.selected]!.id : undefined);
+    },
+    onWatch: () => game.watch(store.now()),
   });
 
   setupSearch(data, (system) => select(indexOf(system), true));

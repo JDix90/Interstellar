@@ -77,9 +77,16 @@
           <button type="submit">Save</button>
         </form>
         <p id="fleetWealth" class="fleet-wealth"></p>
+        <p class="fleet-watch"><span id="fleetWatch"></span><button id="fleetWatchSet" type="button" title="Sieges of your systems end when a watch of yours closes. This moves your watch so that one starts now.">Start now</button></p>
         <p id="fleetNotice" class="fleet-notice" role="status"></p>
         <h3 id="fleetShipsTitle">Ships</h3>
         <ul id="fleetShips" aria-labelledby="fleetShipsTitle"></ul>
+        <div id="fleetOrders" class="fleet-orders" role="group" aria-labelledby="fleetOrdersFor" hidden>
+          <span id="fleetOrdersFor"></span>
+          <button type="button" data-order="guard" title="Stay where it is sent">Guard</button>
+          <button type="button" data-order="relieve" title="Fly to break any siege of your systems or an ally's">Relieve</button>
+          <button type="button" data-order="patrol" title="Fly back and forth between where it is and the system selected on the map">Patrol</button>
+        </div>
         <h3 id="fleetPilotsTitle">Standings</h3>
         <ol id="fleetPilots" aria-labelledby="fleetPilotsTitle"></ol>
       </div>

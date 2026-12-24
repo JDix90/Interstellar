@@ -1,4 +1,5 @@
-import { creditsAt, type Battle, type Holding, type Player, type ServerMessage, type Ship } from '@galaxy/shared';
+import { creditsAt, type Battle, type Holding, type Player, type Rift, type ServerMessage, type Ship } from '@galaxy/shared';
+import { formatCountdown } from './format.ts';
 
 export type Link = 'connecting' | 'online' | 'offline';
 
@@ -19,6 +20,8 @@ export class GameStore {
   readonly defences = new Map<string, number>();
   /** Systems cut off from their holder's capital, and the server time their reserves run out. */
   readonly darkAt = new Map<string, number>();
+  /** Alliances that are breaking: the break is still spreading across the map. */
+  readonly rifts = new Map<string, Rift>();
   /** How much slower than the quick game the server runs; see the shared rules. */
   pace = 1;
   /** The latest news for this player: a refusal from the server, a battle, or a change of alliance. */
@@ -128,6 +131,8 @@ export class GameStore {
         this.ships.clear();
         this.holdings.clear();
         this.defences.clear();
+        this.rifts.clear();
+        for (const rift of message.rifts) this.rifts.set(rift.id, rift);
         for (const player of message.players) this.players.set(player.id, player);
         for (const ship of message.ships) this.ships.set(ship.id, ship);
         for (const holding of message.holdings) this.hold(holding);
@@ -141,7 +146,17 @@ export class GameStore {
           this.reportDiplomacy(this.players.get(player.id), player);
           this.players.set(player.id, player);
         }
-        for (const ship of message.ships ?? []) this.ships.set(ship.id, ship);
+        for (const id of message.healed ?? []) this.rifts.delete(id);
+        for (const rift of message.rifts ?? []) {
+          this.rifts.set(rift.id, rift);
+          const where = this.systemName(rift.origin);
+          if (rift.by === this.you) this.notice = `You have broken with ${this.nameOf(rift.with)} at ${where}. The break spreads from there at ship speed.`;
+          else if (rift.with === this.you) this.notice = `${this.nameOf(rift.by)} has broken your alliance at ${where}. The break is spreading from there.`;
+        }
+        for (const ship of message.ships ?? []) {
+          this.reportSiege(this.ships.get(ship.id), ship);
+          this.ships.set(ship.id, ship);
+        }
         for (const id of message.gone ?? []) this.ships.delete(id);
         this.reportSupply(message.holdings ?? []);
         for (const holding of message.holdings ?? []) this.hold(holding);
@@ -162,6 +177,20 @@ export class GameStore {
     else this.darkAt.set(system, darkAt);
     if (defence > 0) this.defences.set(system, defence);
     else this.defences.delete(system);
+  }
+
+  /** The break under way between this player and another, if there is one. */
+  riftWith(playerId: string): Rift | null {
+    for (const rift of this.rifts.values()) {
+      if ((rift.by === this.you && rift.with === playerId) || (rift.with === this.you && rift.by === playerId)) return rift;
+    }
+    return null;
+  }
+
+  /** Tells this player when a siege of one of their systems begins. Call before the ship is stored. */
+  private reportSiege(before: Ship | undefined, after: Ship): void {
+    if (!after.claim || before?.claim || after.owner === this.you || this.holdings.get(after.at) !== this.you) return;
+    this.notice = `${this.nameOf(after.owner)} is besieging ${this.systemName(after.at)}. It falls in ${formatCountdown(after.claim.doneAt - this.now())} unless the siege is broken.`;
   }
 
   private nameOf(playerId: string): string {
@@ -198,7 +227,9 @@ export class GameStore {
     const mine = battle.attacker === this.you;
     if (!mine && battle.defender !== this.you) return;
     const them = this.nameOf(mine ? battle.defender : battle.attacker);
-    if (battle.by === 'defences') {
+    if (battle.between) {
+      this.notice = `Your ship met ${them}'s in flight between ${this.systemName(battle.between[0])} and ${this.systemName(battle.between[1])}. Both were lost.`;
+    } else if (battle.by === 'defences') {
       this.notice = mine ? `${them}'s defences at ${where} destroyed your ship.` : `Your defences at ${where} destroyed ${them}'s ship.`;
     } else if (battle.passing) {
       this.notice = mine ? `Your ship ran into ${them}'s blockade at ${where}. Both ships were lost.` : `${them}'s ship ran into your blockade at ${where}. Both ships were lost.`;

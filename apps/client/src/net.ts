@@ -10,7 +10,11 @@ export interface GameLink {
   fortify(at: string): void;
   capital(at: string): void;
   ally(playerId: string): void;
-  unally(playerId: string): void;
+  /** `at` is where a break of an alliance starts; it is not needed to withdraw or decline an offer. */
+  unally(playerId: string, at?: string): void;
+  order(ship: string, order: 'guard' | 'relieve' | 'patrol', to?: string): void;
+  /** Moves this player's watch so that one begins at server time `at`. */
+  watch(at: number): void;
   rename(name: string): void;
 }
 
@@ -85,7 +89,9 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
     fortify: (at) => send({ type: 'fortify', at }),
     capital: (at) => send({ type: 'capital', at }),
     ally: (playerId) => send({ type: 'ally', with: playerId }),
-    unally: (playerId) => send({ type: 'unally', with: playerId }),
+    unally: (playerId, at) => send(at ? { type: 'unally', with: playerId, at } : { type: 'unally', with: playerId }),
+    order: (ship, order, to) => send(order === 'patrol' ? { type: 'order', ship, order, to } : { type: 'order', ship, order }),
+    watch: (at) => send({ type: 'watch', at }),
     rename: (name) => send({ type: 'rename', name }),
   };
 }

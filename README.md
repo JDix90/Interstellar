@@ -58,13 +58,16 @@ Each browser gets a pilot and one ship the first time it connects. To try two pl
 
 The game:
 
-- **Claim.** A ship that docks at a system you do not hold starts claiming it. A free system takes 8 seconds; one held by another player takes 16. Leaving early gives the claim up.
+- **Claim.** A ship that docks at a system you do not hold starts claiming it. A free system takes 8 seconds; one held by another player is taken by siege (below). Leaving early gives the claim up.
 - **Earn.** Each system you hold pays credits every second: 4, 2, 1 or 0.5 by tier, most for the prominent ones. Credits stop at 1,000.
 - **Build.** Select a system you hold and choose "Build a ship here". The first extra ship costs 50 credits and each one after costs 50 more, up to 10 ships.
-- **Fight.** A ship that docks where an enemy ship is docked fights it and both are lost. So a docked ship guards a system.
+- **Siege.** Taking a supplied system from its holder lasts until the holder's next watch is over. A watch comes round every 144 seconds and lasts 12; each pilot chooses when theirs starts ("Start now" in the pilot card), and a siege keeps the end it was given. A siege that begins during a watch waits for the next one. The holder breaks it by getting a ship there to fight the besieger. A dark system falls as fast as a free one, even mid-siege.
+- **Standing orders.** Each ship has one, set in the pilot card for the selected ship. *Guard*: stay put. *Relieve*: fly to any siege of your systems or an ally's that does not already have enough help on the way. *Patrol*: fly back and forth between two systems until it finds something to claim or is given a destination by hand.
+- **Fight.** A ship that docks where an enemy ship is docked fights it and both are lost. So a docked ship guards a system. Enemy ships flying the same lane or jump in opposite directions also meet and are both lost.
 - **Blockade.** The same happens to a ship that only flies through a system where an enemy is docked. Routes are planned round blockades the server knows about, which usually means a slower trip through open space; a blockade set up after a ship has left still catches it.
 - **Defend.** "Add defences" on a system you hold buys a defence level, up to 3 per system. Each level destroys one enemy ship that tries to dock and is used up doing it. Defences do not stop ships flying through. Your first level costs 30 credits and each further one you own, anywhere, costs 30 more.
-- **Ally.** Offer an alliance from the standings list; it starts when the other pilot accepts. Allies do not fight, block, fire on or claim from each other. Either can end it at any time, and at that moment their ships docked together or at each other's systems are treated as having just arrived: defences fire and ships fight.
+- **Ally.** Offer an alliance from the standings list; it starts when the other pilot accepts. Allies do not fight, block, fire on or claim from each other. An offer can be withdrawn or declined.
+- **Betrayal.** Breaking an alliance starts at one system, which the breaker must hold or have a ship docked at, and spreads from there at ship speed. The two are enemies only where the break has arrived: until then, elsewhere, their ships still dock together and supply still runs through each other's systems. When it arrives at a system, ships of theirs there are treated as having just arrived: defences fire, ships fight, and whoever is left begins a siege. Both see the break and its origin at once. No new alliance between the two can be made until it has crossed the whole map.
 - **Supply.** Your first system is your capital. A system you hold is supplied while a chain of systems held by you or your allies links it to the capital, each a lane or a short jump from the next. An enemy ship docked on the chain cuts off everything beyond it. A cut-off system runs on reserves for 20 seconds, then goes dark: it earns nothing, nothing can be built there, its defences are down and it is taken as fast as a free one.
 - **Capitals.** Moving your capital costs 150 credits, to any system of yours that has not gone dark. If your capital is captured you have none, and everything you hold starts running down its reserves, until you plant a new one at a system you still hold (free) or claim another.
 - **Fair starts.** A new pilot starts at the prominent free system furthest, in travel time, from everyone else.
@@ -76,7 +79,7 @@ A tutorial opens on a player's first visit and from the "?" button afterwards. I
 
 **Pace.** All the times above are for the quick game. Set `GALAXY_PACE` on the server to stretch them: at pace N every duration is N times longer and income N times slower, while prices stay the same. At 600 a claim takes 80 minutes, reserves last 3.3 hours and crossing the galaxy takes hours. The map words times and rates to suit.
 
-`npm run sim -- [bots] [minutes] [seed] [careless] [raiders]` plays the game with simple bots on a fake clock and prints how fast they expand, earn and fight. The current numbers came from two rounds of it. Bots give orders every half second without fail, so they expand much faster than people will: four of them hold all 800 systems after about eight minutes, and past about 50 systems income outruns anything there is to buy.
+`npm run sim -- [bots] [minutes] [seed] [careless] [raiders] [reserve]` plays the game with simple bots on a fake clock and prints how fast they expand, earn and fight. The current numbers came from two rounds of it. Bots give orders every half second without fail, so they expand much faster than people will: four of them hold all 800 systems after about eight minutes, and past about 50 systems income outruns anything there is to buy.
 
 How it fits together:
 
@@ -98,7 +101,7 @@ With supply lines, bots that expand outwards from what they hold pace much as be
 
 ## Not built yet
 
-Planned next, in order: sieges with watch hours and standing orders, betrayal that spreads at ship speed, and fights between ships crossing on a lane; the Tide and Renown; relics; then interface work, a chronicle, and hosting.
+Planned next, in order: the Tide and Renown; relics; then interface work, a chronicle, and hosting.
 
 
 Matchmaking or separate game rooms (there is one shared galaxy), a way to win or end a round, fights between ships that cross on a lane, and upkeep or anything else that keeps credits scarce late on. Ships are not shown inside star-system close-ups. Also sign-in with real accounts, Postgres, and anything needed to run the server on the public internet (TLS, per-address connection limits, running more than one server process).

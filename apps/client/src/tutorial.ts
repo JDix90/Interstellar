@@ -1,4 +1,4 @@
-import { CAPTURE_MS, CLAIM_MS, MAX_DEFENCE, RELOCATE_COST, STOCKPILE_MS, fortifyCost, shipCost } from '@galaxy/shared';
+import { CLAIM_MS, MAX_DEFENCE, RELOCATE_COST, STOCKPILE_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
 import { formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -67,7 +67,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Defend what you hold',
-    body: (pace) => `Another pilot's ship can take a system from you in ${formatSpan(CAPTURE_MS * pace)}. A defence level destroys one enemy ship that tries to dock, and is used up doing it. A system takes up to ${MAX_DEFENCE}. Your first level costs ${fortifyCost(0)} credits and each further one costs more.`,
+    body: (pace) => `Another pilot's ship can take a system from you by siege. A siege lasts until your next watch is over: a watch comes round every ${formatSpan(WATCH_CYCLE_MS * pace)} and lasts ${formatSpan(WATCH_WINDOW_MS * pace)}, and you choose when it starts. Send a ship to break the siege, or give one the "Relieve" order and it goes by itself. A defence level destroys one enemy ship that tries to dock, and is used up doing it. A system takes up to ${MAX_DEFENCE}. Your first level costs ${fortifyCost(0)} credits and each further one costs more.`,
     task: 'Select a system you hold and press "Add defences".',
     done: (now, atStart) => now.defences > atStart.defences,
     spot: '#pFortify',

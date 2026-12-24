@@ -129,7 +129,11 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
           case 'ally':
             return world.ally(playerId, message.with);
           case 'unally':
-            return world.unally(playerId, message.with);
+            return world.unally(playerId, message.with, message.at);
+          case 'order':
+            return world.setOrder(playerId, message.ship, message.order, message.to);
+          case 'watch':
+            return world.setWatch(playerId, message.at);
           case 'rename':
             return world.rename(playerId, message.name);
         }

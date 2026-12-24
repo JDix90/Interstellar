@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { Player, ServerMessage, Ship } from '@galaxy/shared';
 import { GameStore } from '../src/store.ts';
 
-const ada: Player = { id: 'p1', name: 'Ada', color: '#fff', online: true, credits: 10, income: 5, asOf: 0, capital: null, allies: [], offers: [] };
-const bob: Player = { id: 'p2', name: 'Bob', color: '#000', online: true, credits: 0, income: 0, asOf: 0, capital: null, allies: [], offers: [] };
-const adaShip: Ship = { id: 's1', owner: 'p1', at: 'alpha', journey: null, claim: null };
-const bobShip: Ship = { id: 's2', owner: 'p2', at: 'beta', journey: null, claim: null };
-const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }] };
+const ada: Player = { id: 'p1', name: 'Ada', color: '#fff', online: true, credits: 10, income: 5, asOf: 0, capital: null, watch: 0, allies: [], offers: [] };
+const bob: Player = { id: 'p2', name: 'Bob', color: '#000', online: true, credits: 0, income: 0, asOf: 0, capital: null, watch: 0, allies: [], offers: [] };
+const adaShip: Ship = { id: 's1', owner: 'p1', at: 'alpha', journey: null, claim: null, order: { kind: 'guard' } };
+const bobShip: Ship = { id: 's2', owner: 'p2', at: 'beta', journey: null, claim: null, order: { kind: 'guard' } };
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [] };
 
 describe('GameStore', () => {
   it('takes the whole state from a welcome and tells listeners', () => {
@@ -118,5 +118,23 @@ describe('GameStore', () => {
 
     store.apply({ type: 'delta', now: store.now(), players: [{ ...ada, capital: null }] });
     expect(store.notice).toMatch(/capital has fallen/);
+  });
+
+  it('tracks a breaking alliance, and reports sieges and fights in flight', () => {
+    const store = new GameStore((id) => id.toUpperCase());
+    store.apply(welcome, 0);
+    const rift = { id: 'r1', by: 'p2', with: 'p1', origin: 'beta', at: 0 };
+    store.apply({ type: 'delta', now: 0, rifts: [rift] }, 0);
+    expect(store.riftWith('p2')).toEqual(rift);
+    expect(store.notice).toBe('Bob has broken your alliance at BETA. The break is spreading from there.');
+
+    store.apply({ type: 'delta', now: 0, ships: [{ ...bobShip, at: 'alpha', claim: { startedAt: 0, doneAt: Date.now() + 90_000 } }] }, 0);
+    expect(store.notice).toMatch(/^Bob is besieging ALPHA\. It falls in 1:(30|29) unless the siege is broken\.$/);
+
+    store.apply({ type: 'delta', now: 0, gone: ['s1', 's2'], battles: [{ at: 'alpha', attacker: 'p2', defender: 'p1', by: 'ship', passing: true, between: ['beta', 'alpha'] }] }, 0);
+    expect(store.notice).toBe("Your ship met Bob's in flight between BETA and ALPHA. Both were lost.");
+
+    store.apply({ type: 'delta', now: 0, healed: ['r1'] }, 0);
+    expect(store.riftWith('p2')).toBeNull();
   });
 });

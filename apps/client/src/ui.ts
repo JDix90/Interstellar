@@ -4,7 +4,11 @@ import {
   LY_PER_SQUARE,
   MAX_FLEET,
   NAME_MAX_LENGTH,
+  WATCH_CYCLE_MS,
+  WATCH_WINDOW_MS,
   gridLabel,
+  nextWatch,
+  paced,
   searchSystems,
   type GalaxyData,
   type Route,
@@ -473,10 +477,11 @@ const MAX_STANDINGS = 6;
  * A list whose rows are rebuilt only when `key` changes, so buttons keep
  * their hover and focus while the text inside them is updated in place.
  */
-function keyedList(list: HTMLElement, onPick: (id: string) => void, onAction?: (id: string) => void) {
+function keyedList(list: HTMLElement, onPick: (id: string) => void, onAction?: (id: string) => void, onSecond?: (id: string) => void) {
   let built = '';
-  /** `action` labels a second, small button beside the row; null hides it. */
-  return (rows: { id: string; color: string; title: string; detail: string; pressed?: boolean; dim?: boolean; action?: { label: string; hint: string } | null }[]) => {
+  type Action = { label: string; hint: string } | null;
+  /** `action` and `second` label small buttons beside the row; null hides one. */
+  return (rows: { id: string; color: string; title: string; detail: string; pressed?: boolean; dim?: boolean; action?: Action; second?: Action }[]) => {
     const key = rows.map((r) => `${r.id}|${r.color}`).join('\n');
     if (key !== built) {
       built = key;
@@ -497,6 +502,13 @@ function keyedList(list: HTMLElement, onPick: (id: string) => void, onAction?: (
             action.addEventListener('click', () => onAction(row.id));
             item.append(action);
           }
+          if (onSecond) {
+            const second = document.createElement('button');
+            second.type = 'button';
+            second.className = 'pact';
+            second.addEventListener('click', () => onSecond(row.id));
+            item.append(second);
+          }
           return item;
         }),
       );
@@ -509,13 +521,15 @@ function keyedList(list: HTMLElement, onPick: (id: string) => void, onAction?: (
       if (detail!.textContent !== row.detail) detail!.textContent = row.detail;
       if (row.pressed !== undefined) button.setAttribute('aria-pressed', String(row.pressed));
       item.classList.toggle('offline', row.dim === true);
-      const action = item.children[1] as HTMLButtonElement | undefined;
-      if (!action) return;
-      action.hidden = !row.action;
-      if (row.action && action.textContent !== row.action.label) {
-        action.textContent = row.action.label;
-        action.title = row.action.hint;
-      }
+      [row.action, row.second].forEach((wanted, n) => {
+        const action = item.children[n + 1] as HTMLButtonElement | undefined;
+        if (!action) return;
+        action.hidden = !wanted;
+        if (wanted && action.textContent !== wanted.label) {
+          action.textContent = wanted.label;
+          action.title = wanted.hint;
+        }
+      });
     });
   };
 }
@@ -536,7 +550,14 @@ export function setupFleet(
     onFind(playerId: string): void;
     /** The alliance button beside a pilot was clicked. */
     onPact(playerId: string): void;
+    /** The button to turn down a pilot's offer was clicked. */
+    onDecline(playerId: string): void;
+    onOrder(shipId: string, order: 'guard' | 'relieve' | 'patrol'): void;
+    /** "Start now" beside the watch was clicked. */
+    onWatch(): void;
     selectedShip(): string | null;
+    /** The system selected on the map, which a patrol would run to. */
+    selectedSystem(): string | null;
   },
 ): void {
   const systemName = new Map(data.systems.map((s) => [s.id, s.name]));
@@ -548,13 +569,22 @@ export function setupFleet(
   const input = el<HTMLInputElement>('fleetNameInput');
   input.maxLength = NAME_MAX_LENGTH;
   const shipList = keyedList(el('fleetShips'), handlers.onPickShip);
-  const standings = keyedList(el('fleetPilots'), handlers.onFind, handlers.onPact);
+  const standings = keyedList(el('fleetPilots'), handlers.onFind, handlers.onPact, handlers.onDecline);
   const pactButton = {
     none: { label: 'Ally', hint: 'Offer an alliance' },
     invited: { label: 'Accept', hint: 'Accept their offer of an alliance' },
     offered: { label: 'Withdraw', hint: 'Withdraw your offer of an alliance' },
-    ally: { label: 'Break', hint: 'End your alliance' },
+    ally: { label: 'Break', hint: 'Break your alliance. The break starts at the system you have selected if you hold it or have a ship there, otherwise where your selected ship is docked or at your capital, and spreads from there at ship speed.' },
   };
+  const orders = el('fleetOrders');
+  const orderButtons = [...orders.querySelectorAll<HTMLButtonElement>('button[data-order]')];
+  for (const button of orderButtons) {
+    button.addEventListener('click', () => {
+      const ship = handlers.selectedShip();
+      if (ship) handlers.onOrder(ship, button.dataset.order as 'guard' | 'relieve' | 'patrol');
+    });
+  }
+  el('fleetWatchSet').addEventListener('click', handlers.onWatch);
   const pactNote = { none: '', invited: 'Offers an alliance · ', offered: 'Offer sent · ', ally: 'Ally · ' };
 
   const render = () => {
@@ -580,6 +610,10 @@ export function setupFleet(
     const supply = held > 0 && me.capital === null ? ' · no capital' : cutOff > 0 ? ` · ${cutOff} cut off` : '';
     el('fleetWealth').textContent = `${Math.floor(store.myCredits)} credits · ${formatRate(me.income)} · ${plural(held, 'system')}${supply}`;
     el('fleetNotice').textContent = store.notice ?? '';
+    const cycle = paced(WATCH_CYCLE_MS, store.pace);
+    const next = nextWatch(me.watch, now, store.pace);
+    const open = next - cycle + paced(WATCH_WINDOW_MS, store.pace) - now;
+    el('fleetWatch').textContent = open > 0 ? `On watch · ${formatCountdown(open)} left` : `Next watch in ${formatCountdown(next - now)}`;
 
     const ships = store.myShips;
     el('fleetShipsTitle').textContent = `Ships · ${ships.length} of ${MAX_FLEET}`;
@@ -591,11 +625,32 @@ export function setupFleet(
           const last = ship.journey.stops[ship.journey.stops.length - 1]!;
           detail = `To ${nameOf(last.id)} · ${formatCountdown(last.at - now)}`;
         } else if (ship.claim) {
-          detail = `Claiming ${nameOf(ship.at)} · ${formatCountdown(ship.claim.doneAt - now)}`;
+          const besieging = store.holdings.has(ship.at) && !store.darkAt.has(ship.at);
+          detail = `${besieging ? 'Besieging' : 'Claiming'} ${nameOf(ship.at)} · ${formatCountdown(ship.claim.doneAt - now)}`;
         }
+        if (ship.order.kind === 'relieve') detail += ' · relieves sieges';
+        else if (ship.order.kind === 'patrol') detail += ' · on patrol';
         return { id: ship.id, color: me.color, title: `Ship ${i + 1}`, detail, pressed: ship.id === selected };
       }),
     );
+    const chosen = ships.findIndex((ship) => ship.id === selected);
+    orders.hidden = chosen < 0;
+    if (chosen >= 0) {
+      const ship = ships[chosen]!;
+      const stops = ship.journey?.stops;
+      const base = stops ? stops[stops.length - 1]!.id : ship.at;
+      const target = handlers.selectedSystem();
+      const patrol = ship.order.kind === 'patrol' ? ship.order.between : null;
+      el('fleetOrdersFor').textContent = `Standing order for Ship ${chosen + 1}${patrol ? `: patrolling ${nameOf(patrol[0])} to ${nameOf(patrol[1])}` : ''}`;
+      for (const button of orderButtons) {
+        const kind = button.dataset.order!;
+        button.setAttribute('aria-pressed', String(ship.order.kind === kind));
+        if (kind !== 'patrol') continue;
+        button.disabled = !target || target === base;
+        const label = button.disabled ? 'Patrol: select a system' : `Patrol to ${nameOf(target!)}`;
+        if (button.textContent !== label) button.textContent = label;
+      }
+    }
 
     // Everyone who holds something or is here now, biggest holdings first.
     const ranked = [...store.players.values()]
@@ -606,13 +661,16 @@ export function setupFleet(
     standings(
       ranked.map(({ p, systems }) => {
         const relation = store.relation(p.id);
+        const breaking = store.riftWith(p.id) !== null;
         return {
           id: p.id,
           color: p.color,
           title: p.id === me.id ? `${p.name} (you)` : p.name,
-          detail: `${pactNote[relation]}${plural(systems, 'system')} · ${plural(store.shipsOf(p.id).length, 'ship')}${p.online ? '' : ' · away'}`,
+          detail: `${breaking ? 'Alliance breaking · ' : pactNote[relation]}${plural(systems, 'system')} · ${plural(store.shipsOf(p.id).length, 'ship')}${p.online ? '' : ' · away'}`,
           dim: !p.online,
-          action: p.id === me.id ? null : pactButton[relation],
+          // No new alliance can be made with someone while a break with them is still spreading.
+          action: p.id === me.id || breaking ? null : pactButton[relation],
+          second: relation === 'invited' ? { label: 'Decline', hint: 'Turn down their offer of an alliance' } : null,
         };
       }),
     );

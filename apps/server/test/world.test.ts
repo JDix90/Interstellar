@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CAPTURE_MS,
   CLAIM_MS,
   INCOME_BY_TIER,
   MAX_DEFENCE,
   RELOCATE_COST,
   STOCKPILE_MS,
+  WATCH_CYCLE_MS,
+  WATCH_WINDOW_MS,
+  siegeEndsAt,
   creditsAt,
   fortifyCost,
   generateGalaxy,
@@ -39,6 +41,10 @@ function setup(store: Store = new MemoryStore(), map: GalaxyData = galaxy) {
     wait(ms: number) {
       clock.now += ms;
       world.tick();
+    },
+    /** Waits for a player's ship to finish the claim or siege it is on. */
+    sit(playerId: string) {
+      view.wait(view.ship(playerId).claim!.doneAt - clock.now);
     },
     /** Sends a ship and waits for it to arrive. */
     fly(playerId: string, to: string) {
@@ -236,13 +242,16 @@ describe('World: conflict', () => {
     expect(world.snapshot().ships).toHaveLength(2);
   });
 
-  it('lets a ship take an undefended enemy system, which takes longer', () => {
-    const { world, ship, holder, player, wait, fly, ada, bob, adaHome } = twoPlayers();
+  it('takes an enemy system by siege, which lasts until its holder\'s next watch is over', () => {
+    const { world, clock, ship, holder, player, wait, fly, ada, bob, adaHome } = twoPlayers();
     // Ada's ship leaves home; Bob's arrives while it is away.
     expect(world.move(ada, ship(ada).id, elsewhere(150, adaHome))).toEqual({ ok: true });
     fly(bob, adaHome);
-    expect(ship(bob).claim).toMatchObject({ doneAt: ship(bob).claim!.startedAt + CAPTURE_MS });
-    wait(CAPTURE_MS - 1);
+    const ends = siegeEndsAt(player(ada).watch, clock.now, 1);
+    expect(ship(bob).claim).toEqual({ startedAt: clock.now, doneAt: ends });
+    expect(ends - clock.now).toBeGreaterThanOrEqual(WATCH_WINDOW_MS);
+    expect(ends - clock.now).toBeLessThan(WATCH_CYCLE_MS + WATCH_WINDOW_MS);
+    wait(ends - clock.now - 1);
     expect(holder(adaHome)).toBe(ada);
     wait(1);
     expect(holder(adaHome)).toBe(bob);
@@ -316,19 +325,16 @@ describe('World: blockades', () => {
 
   it('passes a stop only once, even after a restart', () => {
     const store = new MemoryStore();
-    const { world, ship, wait, clock, ada, bob } = twoPlayers(store, row);
-    world.move(bob, ship(bob).id, 'a');
-    world.move(ada, ship(ada).id, 'x');
-    // Ada is still on her way to X when Bob flies through it; the two do not meet.
+    const { world, ship, wait, clock, bob } = twoPlayers(store, row);
+    // Bob flies to M, the system next to Ada's home, through X.
+    world.move(bob, ship(bob).id, 'm');
     wait(ship(bob).journey!.stops[1]!.at - clock.now);
     expect(store.ships.get(ship(bob).id)!.journey!.passed).toBe(1);
-    // Ada then docks at X, behind Bob. A restart must not send him through it again.
-    wait(ship(bob).journey!.stops[2]!.at - clock.now);
-    expect(ship(ada)).toMatchObject({ at: 'x', journey: null });
-    expect(store.ships.get(ship(bob).id)!.journey!.passed).toBe(2);
+    // A restart must know X is behind him, and not send him through it again.
     const later = new World(row, store, () => clock.now + 1, () => 0);
     later.tick();
     expect(later.snapshot().ships.filter((s) => s.owner === bob)[0]!.journey).not.toBeNull();
+    expect(store.ships.get(ship(bob).id)!.journey!.passed).toBe(1);
     expect(later.snapshot().ships).toHaveLength(2);
   });
 });
@@ -419,7 +425,7 @@ describe('World: alliances', () => {
     expect(defence(adaHome)).toBe(1);
     expect(world.build(ada, adaHome)).toEqual({ ok: true });
     expect(ships(ada)).toHaveLength(2);
-    wait(CAPTURE_MS * 2);
+    wait(WATCH_CYCLE_MS * 2);
     expect(holder(adaHome)).toBe(ada);
   });
 
@@ -431,7 +437,7 @@ describe('World: alliances', () => {
     world.ally(ada, bob);
     world.ally(bob, ada);
     expect(ship(bob).claim).toBeNull();
-    wait(CAPTURE_MS * 2);
+    wait(WATCH_CYCLE_MS * 2);
     expect(holder(adaHome)).toBe(ada);
   });
 
@@ -442,10 +448,12 @@ describe('World: alliances', () => {
     fly(bob, adaHome);
     const adaShip = ship(ada).id;
     deltas.length = 0;
-    expect(world.unally(bob, ada)).toEqual({ ok: true });
+    // Bob breaks the alliance where his ship sits, so it takes effect there at once.
+    expect(world.unally(bob, ada, adaHome)).toEqual({ ok: true });
 
     // Bob's visiting ship is shot down by the defences before it can fight Ada's.
     const ended = deltas.at(-1)!;
+    expect(ended.rifts).toEqual([{ id: expect.any(String), by: bob, with: ada, origin: adaHome, at: expect.any(Number) }]);
     expect(ended.battles).toEqual([{ at: adaHome, attacker: bob, defender: ada, by: 'defences', passing: false }]);
     expect(ended.players?.map((p) => p.allies)).toEqual([[], []]);
     expect(ship(ada).id).toBe(adaShip);
@@ -458,18 +466,17 @@ describe('World: alliances', () => {
   });
 
   it('starts a capture when a former ally is left alone at the other\u2019s system', () => {
-    const { world, ship, holder, wait, fly, ada, bob, adaHome } = allies();
+    const { world, ship, holder, sit, fly, ada, bob, adaHome } = allies();
     world.move(ada, ship(ada).id, elsewhere(150, adaHome));
     fly(bob, adaHome);
     expect(ship(bob).claim).toBeNull();
-    world.unally(ada, bob);
-    expect(ship(bob).claim).toMatchObject({ doneAt: ship(bob).claim!.startedAt + CAPTURE_MS });
-    wait(CAPTURE_MS);
+    world.unally(ada, bob, adaHome);
+    expect(ship(bob).claim).not.toBeNull();
+    sit(bob);
     expect(holder(adaHome)).toBe(bob);
   });
 });
 
-describe('World: supply', () => {
   // Six systems in a row on one lane, too far apart to jump between except
   // along it. Ada starts at one end and Bob at the other.
   const line = {
@@ -511,6 +518,7 @@ describe('World: supply', () => {
     return { ...game, darkAt, send, reachD, chain };
   }
 
+describe('World: supply', () => {
   it("makes a player's first system their capital", () => {
     const { player, ada, bob } = onTheLine();
     expect(player(ada).capital).toBe('a');
@@ -554,18 +562,18 @@ describe('World: supply', () => {
     // C itself is still reached from the capital, but passes nothing on to D.
     expect([darkAt('a'), darkAt('c'), darkAt('d')]).toEqual([null, null, clock.now + STOCKPILE_MS]);
     // Bob leaves before he has taken C, and the chain is whole again.
-    wait(CAPTURE_MS / 2);
+    wait(1000);
     send(bob, ship(bob).id, 'e');
     expect(world.snapshot().holdings.find((h) => h.system === 'c')!.owner).toBe(ada);
     expect(darkAt('d')).toBeNull();
   });
 
   it('leaves a dark system undefended and as quick to take as a free one', () => {
-    const { world, deltas, ship, holder, defence, wait, darkAt, send, chain, ada, bob } = onTheLine();
+    const { world, clock, deltas, ship, holder, defence, wait, darkAt, send, chain, ada, bob } = onTheLine();
     chain();
     expect(world.fortify(ada, 'd')).toEqual({ ok: true });
     send(bob, ship(bob).id, 'c');
-    wait(CAPTURE_MS);
+    wait(ship(bob).claim!.doneAt - clock.now);
     expect(holder('c')).toBe(bob);
     wait(STOCKPILE_MS);
     expect(darkAt('d')).not.toBeNull();
@@ -591,7 +599,10 @@ describe('World: supply', () => {
     world.ally(ada, bob);
     world.ally(bob, ada);
     expect(darkAt('d')).toBeNull();
-    world.unally(ada, bob);
+    // The break starts at Ada's capital and reaches C, one hop away, a little later.
+    world.unally(ada, bob, 'a');
+    expect(darkAt('d')).toBeNull();
+    wait(3100);
     expect(darkAt('d')).not.toBeNull();
   });
 
@@ -629,14 +640,14 @@ describe('World: supply', () => {
   });
 
   it('sends a player whose capital falls into exile until they plant a new one', () => {
-    const { world, clock, ship, player, holder, wait, fly, ada, bob, adaHome } = twoPlayers();
+    const { world, clock, ship, player, holder, wait, sit, fly, ada, bob, adaHome } = twoPlayers();
     // Ada's only ship claims a far-off system while Bob takes her home.
     const outpost = elsewhere(150, adaHome);
     fly(ada, outpost);
     wait(CLAIM_MS);
     expect(holder(outpost)).toBe(ada);
     fly(bob, adaHome);
-    wait(CAPTURE_MS);
+    sit(bob);
     expect(holder(adaHome)).toBe(bob);
     expect(player(ada).capital).toBeNull();
     expect(world.snapshot().holdings.find((h) => h.system === outpost)!.darkAt).not.toBeNull();
@@ -651,10 +662,10 @@ describe('World: supply', () => {
   });
 
   it('makes the next system an exile claims their capital', () => {
-    const { world, ship, player, wait, fly, ada, bob, adaHome } = twoPlayers();
+    const { world, ship, player, wait, sit, fly, ada, bob, adaHome } = twoPlayers();
     world.move(ada, ship(ada).id, elsewhere(150, adaHome));
     fly(bob, adaHome);
-    wait(CAPTURE_MS);
+    sit(bob);
     expect(player(ada).capital).toBeNull();
     const next = elsewhere(151, adaHome);
     fly(ada, next);
@@ -724,6 +735,245 @@ describe('World: pace', () => {
   });
 });
 
+describe('World: sieges', () => {
+  it('ends a siege at the watch its holder had when it began, wherever the watch moves to', () => {
+    const { world, clock, ship, holder, player, wait, send, chain, ada, bob } = onTheLine();
+    chain();
+    expect(world.setWatch(ada, clock.now + 30_000)).toEqual({ ok: true });
+    expect(player(ada).watch).toBe((clock.now + 30_000) % WATCH_CYCLE_MS);
+    // Bob reaches D before that watch begins, so the siege ends when it closes.
+    const ends = clock.now + 30_000 + WATCH_WINDOW_MS;
+    send(bob, ship(bob).id, 'd');
+    expect(ship(bob).claim!.doneAt).toBe(ends);
+    world.setWatch(ada, clock.now + 100_000);
+    expect(ship(bob).claim!.doneAt).toBe(ends);
+    wait(ends - clock.now - 1);
+    expect(holder('d')).toBe(ada);
+    wait(1);
+    expect(holder('d')).toBe(bob);
+  });
+
+  it('makes a siege that begins during a watch wait for the next one', () => {
+    const { world, clock, ship, send, chain, ada, bob } = onTheLine();
+    chain();
+    world.setWatch(ada, clock.now + 8_000);
+    send(bob, ship(bob).id, 'd');
+    // Bob docks a little after the watch began.
+    expect(ship(bob).claim!.doneAt).toBe(clock.now - 1300 + WATCH_CYCLE_MS + WATCH_WINDOW_MS);
+  });
+
+  it('is no slower than claiming a free system once the system goes dark', () => {
+    const { world, clock, ship, ships, holder, wait, darkAt, reachD, ada, bob } = onTheLine();
+    const [, second] = reachD();
+    // Ada's ship leaves D, which is cut off; Bob besieges it before its reserves run out.
+    world.move(ada, second, 'a');
+    world.move(bob, ship(bob).id, 'd');
+    wait(ship(bob).journey!.stops.at(-1)!.at - clock.now);
+    const dark = darkAt('d')!;
+    expect(dark).toBeGreaterThan(clock.now);
+    expect(ship(bob).claim!.doneAt).toBeGreaterThan(dark + CLAIM_MS);
+    wait(dark - clock.now);
+    expect(ship(bob).claim!.doneAt).toBe(dark + CLAIM_MS);
+    wait(CLAIM_MS);
+    expect(holder('d')).toBe(bob);
+    expect(ships(ada)).toHaveLength(2);
+  });
+});
+
+describe('World: standing orders', () => {
+  it('sends a ship ordered to relieve to break a siege', () => {
+    const { world, deltas, ship, ships, holder, wait, send, chain, ada, bob } = onTheLine();
+    const [first, second] = chain();
+    expect(world.setOrder(ada, first, 'relieve')).toEqual({ ok: true });
+    deltas.length = 0;
+    send(bob, ship(bob).id, 'd');
+    // The relieving ship sets out by itself; the one on guard stays.
+    const fleet = () => new Map(ships(ada).map((s) => [s.id, s]));
+    expect(fleet().get(first)!.journey!.stops.at(-1)!.id).toBe('d');
+    expect(fleet().get(second)).toMatchObject({ at: 'a', journey: null });
+    wait(10_000);
+    expect(deltas.flatMap((d) => d.battles ?? [])).toEqual([{ at: 'd', attacker: ada, defender: bob, by: 'ship', passing: false }]);
+    expect(holder('d')).toBe(ada);
+    wait(WATCH_CYCLE_MS * 2);
+    expect(holder('d')).toBe(ada);
+  });
+
+  it("relieves an ally's siege too", () => {
+    const { world, ship, ships, wait, send, reachD, ada, bob } = onTheLine();
+    reachD();
+    const carol = world.join(undefined, 'Carol').playerId;
+    world.ally(ada, bob);
+    world.ally(bob, ada);
+    world.setOrder(bob, ship(bob).id, 'relieve');
+    // Carol starts at a free system in the middle and besieges D, which is Ada's.
+    for (const s of ships(ada)) world.move(ada, s.id, 'a');
+    wait(7000);
+    send(carol, ship(carol).id, 'd');
+    expect(ship(bob).journey!.stops.at(-1)!.id).toBe('d');
+  });
+
+  it('shuttles a patrolling ship between two systems until it is told otherwise', () => {
+    const { world, clock, ships, wait, chain, ada } = onTheLine();
+    const [first] = chain();
+    const one = () => ships(ada).find((s) => s.id === first)!;
+    expect(world.setOrder(ada, first, 'patrol', 'a')).toMatchObject({ ok: false, code: 'bad-order' });
+    expect(world.setOrder(ada, first, 'patrol', 'nowhere')).toMatchObject({ ok: false, code: 'unknown-system' });
+    expect(world.setOrder(ada, first, 'patrol', 'c')).toEqual({ ok: true });
+    expect(one()).toMatchObject({ order: { kind: 'patrol', between: ['a', 'c'] } });
+    for (const end of ['c', 'a', 'c']) {
+      expect(one().journey!.stops.at(-1)!.id).toBe(end);
+      wait(one().journey!.stops.at(-1)!.at - clock.now);
+    }
+    expect(one().journey!.stops.map((s) => s.id)).toEqual(['c', 'a']);
+    // An order given by hand ends the patrol.
+    world.move(ada, first, 'd');
+    expect(one().order).toEqual({ kind: 'guard' });
+    wait(20_000);
+    expect(one()).toMatchObject({ at: 'd', journey: null });
+  });
+
+  it('ends a patrol that finds something to claim', () => {
+    const { world, clock, ships, wait, chain, ada } = onTheLine();
+    const [first] = chain();
+    world.setOrder(ada, first, 'patrol', 'e');
+    wait(ships(ada).find((s) => s.id === first)!.journey!.stops.at(-1)!.at - clock.now);
+    expect(ships(ada).find((s) => s.id === first)).toMatchObject({ at: 'e', journey: null, order: { kind: 'guard' }, claim: expect.anything() });
+  });
+
+  it('keeps orders across a restart', () => {
+    const store = new SqliteStore(':memory:');
+    const { world, clock, chain, ada } = onTheLine(store);
+    const [first, second] = chain();
+    world.setOrder(ada, first, 'relieve');
+    world.setOrder(ada, second, 'patrol', 'c');
+    const later = new World(line, store, () => clock.now, () => 0).snapshot();
+    expect(later.ships.sort((x, y) => x.id.localeCompare(y.id))).toEqual(world.snapshot().ships.sort((x, y) => x.id.localeCompare(y.id)));
+    expect(later.ships.map((s) => s.order.kind).sort()).toContain('patrol');
+    store.close();
+  });
+});
+
+describe('World: ships crossing', () => {
+  it('destroys both when enemies meet flying the same hop in opposite directions', () => {
+    const { world, deltas, ship, ships, wait, clock, ada, bob } = onTheLine();
+    const [adaShip, bobShip] = [ship(ada).id, ship(bob).id];
+    world.move(ada, adaShip, 'b');
+    world.move(bob, bobShip, 'a');
+    // They set out together from opposite ends, so they meet half way, between D and E.
+    const half = (ship(ada).journey!.stops.at(-1)!.at - clock.now) / 2;
+    deltas.length = 0;
+    wait(half - 1);
+    expect(deltas.some((d) => d.battles)).toBe(false);
+    wait(1);
+    const met = deltas.find((d) => d.battles)!;
+    expect(met.battles).toEqual([{ at: 'd', attacker: bob, defender: ada, by: 'ship', passing: true, between: ['e', 'd'] }]);
+    expect(met.gone?.sort()).toEqual([adaShip, bobShip].sort());
+    // Each gets a new ship at home.
+    expect([ships(ada)[0]!.at, ships(bob)[0]!.at]).toEqual(['a', 'b']);
+  });
+
+  it('lets allies pass each other', () => {
+    const { world, ship, wait, ada, bob } = onTheLine();
+    world.ally(ada, bob);
+    world.ally(bob, ada);
+    world.move(ada, ship(ada).id, 'b');
+    world.move(bob, ship(bob).id, 'a');
+    wait(30_000);
+    expect([ship(ada).at, ship(bob).at]).toEqual(['b', 'a']);
+  });
+
+  it('does nothing to ships flying the same way', () => {
+    const { world, ship, ships, wait, send, ada, bob } = onTheLine();
+    send(bob, ship(bob).id, 'e');
+    world.move(ada, ship(ada).id, 'd');
+    world.move(bob, ship(bob).id, 'f');
+    wait(30_000);
+    expect([ships(ada).length, ships(bob).length]).toEqual([1, 1]);
+    expect([ship(ada).at, ship(bob).at]).toEqual(['d', 'f']);
+  });
+});
+
+describe('World: breaking an alliance', () => {
+  /** Ada and Bob allied on the line, with Bob's ship docked beside Ada's at her home, A. */
+  function visiting(store?: Store) {
+    const game = onTheLine(store);
+    game.world.ally(game.ada, game.bob);
+    game.world.ally(game.bob, game.ada);
+    game.send(game.bob, game.ship(game.bob).id, 'a');
+    return game;
+  }
+  // The break starts at Bob's home, B, five hops of 3.1 hours from A.
+  const reachesA = 5 * 3100;
+
+  it('needs a system the breaker holds or has a ship at to start from', () => {
+    const { world, player, ada, bob } = visiting();
+    expect(world.unally(bob, ada)).toMatchObject({ ok: false, code: 'no-presence' });
+    expect(world.unally(bob, ada, 'e')).toMatchObject({ ok: false, code: 'no-presence' });
+    expect(world.unally(ada, bob, 'b')).toMatchObject({ ok: false, code: 'no-presence' });
+    expect(player(ada).allies).toEqual([bob]);
+  });
+
+  it('spreads from where it starts at ship speed, and only then turns ships on each other', () => {
+    const { world, deltas, ships, player, wait, ada, bob } = visiting();
+    deltas.length = 0;
+    expect(world.unally(bob, ada, 'b')).toEqual({ ok: true });
+    expect(player(ada).allies).toEqual([]);
+    expect(world.snapshot().rifts).toEqual([{ id: expect.any(String), by: bob, with: ada, origin: 'b', at: expect.any(Number) }]);
+    // Nobody can patch it up while it spreads.
+    expect(world.ally(ada, bob)).toMatchObject({ ok: false, code: 'rift' });
+
+    // At A, the far end, they are still at peace: the two ships sit side by side.
+    wait(reachesA - 1);
+    expect(deltas.some((d) => d.battles)).toBe(false);
+    expect([ships(ada)[0]!.at, ships(bob)[0]!.at]).toEqual(['a', 'a']);
+    expect(ships(bob)[0]!.claim).toBeNull();
+
+    wait(1);
+    const arrived = deltas.find((d) => d.battles)!;
+    expect(arrived.battles).toEqual([{ at: 'a', attacker: bob, defender: ada, by: 'ship', passing: false }]);
+    // A was the last system it had to reach, so the rift is over.
+    expect(arrived.healed).toHaveLength(1);
+    expect(world.snapshot().rifts).toEqual([]);
+    expect(world.ally(ada, bob)).toEqual({ ok: true });
+  });
+
+  it('lets supply run through the old ally until the break gets there', () => {
+    const { world, ship, wait, darkAt, send, reachD, ada, bob } = onTheLine();
+    // Bob holds C, between Ada's capital and her system at D.
+    send(bob, ship(bob).id, 'c');
+    wait(CLAIM_MS);
+    send(bob, ship(bob).id, 'b');
+    reachD();
+    world.ally(ada, bob);
+    world.ally(bob, ada);
+    expect(darkAt('d')).toBeNull();
+    world.unally(bob, ada, 'b');
+    // C is four hops from B.
+    wait(4 * 3100 - 1);
+    expect(darkAt('d')).toBeNull();
+    wait(1);
+    expect(darkAt('d')).not.toBeNull();
+  });
+
+  it('carries on spreading after a restart', () => {
+    const store = new SqliteStore(':memory:');
+    const { world, clock, wait, ada, bob } = visiting(store);
+    world.unally(bob, ada, 'b');
+    wait(reachesA / 2);
+    const restarted = new World(line, store, () => clock.now, () => 0);
+    const online = (state: ReturnType<World['snapshot']>) => ({ ...state, players: state.players.map((p) => ({ ...p, online: true })) });
+    expect(online(restarted.snapshot())).toEqual(world.snapshot());
+    clock.now += reachesA / 2;
+    restarted.tick();
+    world.tick();
+    expect(online(restarted.snapshot()).rifts).toEqual([]);
+    // In both, the two ships at A fought when it arrived, and each player got a new one.
+    expect(restarted.snapshot().ships.map((s) => s.at).sort()).toEqual(world.snapshot().ships.map((s) => s.at).sort());
+    expect(restarted.snapshot().ships.map((s) => s.at).sort()).toEqual(['a', 'b']);
+    store.close();
+  });
+});
+
 describe('World: saving', () => {
   it('keeps players, journeys, holdings and credits across a restart', () => {
     const store = new SqliteStore(':memory:');
@@ -773,11 +1023,15 @@ describe('parseClientMessage', () => {
     expect(parseClientMessage('{"type":"capital","at":"abc"}')).toEqual({ type: 'capital', at: 'abc' });
     expect(parseClientMessage('{"type":"ally","with":"p_1"}')).toEqual({ type: 'ally', with: 'p_1' });
     expect(parseClientMessage('{"type":"unally","with":"p_1"}')).toEqual({ type: 'unally', with: 'p_1' });
+    expect(parseClientMessage('{"type":"unally","with":"p_1","at":"abc"}')).toEqual({ type: 'unally', with: 'p_1', at: 'abc' });
+    expect(parseClientMessage('{"type":"order","ship":"s_1","order":"relieve","to":"x"}')).toEqual({ type: 'order', ship: 's_1', order: 'relieve' });
+    expect(parseClientMessage('{"type":"order","ship":"s_1","order":"patrol","to":"abc"}')).toEqual({ type: 'order', ship: 's_1', order: 'patrol', to: 'abc' });
+    expect(parseClientMessage('{"type":"watch","at":1234}')).toEqual({ type: 'watch', at: 1234 });
     expect(parseClientMessage('{"type":"hello","version":1}')).toEqual({ type: 'hello', version: 1, token: undefined, name: undefined });
   });
 
   it('rejects anything malformed', () => {
-    for (const raw of ['', 'nope', '[]', 'null', '{"type":"move"}', '{"type":"move","to":"abc"}', '{"type":"move","ship":"s","to":5}', '{"type":"build"}', '{"type":"fortify","at":7}', '{"type":"ally"}', '{"type":"unally","with":""}', '{"type":"hello"}', '{"type":"teleport","to":"abc"}', `{"type":"move","ship":"s","to":"${'x'.repeat(2000)}"}`]) {
+    for (const raw of ['', 'nope', '[]', 'null', '{"type":"move"}', '{"type":"move","to":"abc"}', '{"type":"move","ship":"s","to":5}', '{"type":"build"}', '{"type":"fortify","at":7}', '{"type":"ally"}', '{"type":"unally","with":""}', '{"type":"unally","with":"p","at":5}', '{"type":"order","ship":"s","order":"patrol"}', '{"type":"order","ship":"s","order":"flee"}', '{"type":"watch","at":"noon"}', '{"type":"watch","at":-1}', '{"type":"hello"}', '{"type":"teleport","to":"abc"}', `{"type":"move","ship":"s","to":"${'x'.repeat(2000)}"}`]) {
       expect(parseClientMessage(raw)).toBeNull();
     }
   });

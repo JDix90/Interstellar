@@ -1,6 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
-  CAPTURE_MS,
   CLAIM_MS,
   CREDIT_CAP,
   INCOME_BY_TIER,
@@ -9,6 +8,7 @@ import {
   PLAYER_COLORS,
   RELOCATE_COST,
   STOCKPILE_MS,
+  WATCH_CYCLE_MS,
   buildRouteGraph,
   cleanName,
   creditsAt,
@@ -16,18 +16,22 @@ import {
   paced,
   planJourney,
   redirectJourney,
+  riftReachesAt,
   shipCost,
+  siegeEndsAt,
   supplyTree,
   travelHoursFrom,
   type Battle,
   type ErrorCode,
   type GalaxyData,
   type Holding,
+  type Order,
   type Player,
+  type Rift,
   type RouteGraph,
   type Ship,
 } from '@galaxy/shared';
-import type { Account, Store } from './store.ts';
+import type { Account, SavedRift, Store } from './store.ts';
 
 export type Outcome = { ok: true } | { ok: false; code: ErrorCode; message: string };
 
@@ -39,7 +43,19 @@ export interface Delta {
   /** Ids of ships that no longer exist. */
   gone?: string[];
   battles?: Battle[];
+  /** Rifts that have just opened. */
+  rifts?: Rift[];
+  /** Ids of rifts that have finished spreading. */
+  healed?: string[];
 }
+
+/** A rift with the order in which it reaches each system. */
+interface OpenRift extends SavedRift {
+  queue: { system: string; at: number }[];
+}
+
+const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+const publicRift = ({ id, by, with: other, origin, at }: Rift): Rift => ({ id, by, with: other, origin, at });
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 const newId = (prefix: string) => `${prefix}_${randomBytes(6).toString('hex')}`;
@@ -76,6 +92,13 @@ export class World {
   private readonly dark = new Set<string>();
   /** Set when something that supply depends on has changed since it was last worked out. */
   private supplyStale = false;
+  /** Set when a siege has begun or a ship has come free, so relief may need sending. */
+  private reliefStale = false;
+  /** Alliances that are breaking, by id, and the id of the one between each pair of players. */
+  private readonly rifts = new Map<string, OpenRift>();
+  private readonly riftOf = new Map<string, string>();
+  /** The moment being played out: the time of the event in hand, or of the call. */
+  private clock = 0;
   /** Travel hours from a system to every other, worked out once per system asked about. */
   private readonly hoursFrom = new Map<string, Float64Array>();
   /** Credits per second each player earns from the systems they hold that are not dark. */
@@ -83,7 +106,7 @@ export class World {
   /** Open connections per player; someone with two tabs open counts twice. */
   private readonly connections = new Map<string, number>();
   /** What has changed since the last delta went out. */
-  private touched = { players: new Set<string>(), ships: new Set<string>(), holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[] };
+  private touched = { players: new Set<string>(), ships: new Set<string>(), holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[] };
 
   constructor(galaxy: GalaxyData, store: Store, now: () => number = Date.now, random: () => number = Math.random, pace = 1) {
     this.pace = pace > 0 ? pace : 1;
@@ -130,16 +153,23 @@ export class World {
     for (const ship of saved.ships) {
       // Skip ships the current map cannot place, such as after the map data changed.
       const placed = this.tierOf.has(ship.at) && (ship.journey?.stops.every((s) => this.tierOf.has(s.id)) ?? true);
-      if (placed && this.accounts.has(ship.owner)) this.ships.set(ship.id, { ...ship, claim: ship.claim ?? null });
+      if (!placed || !this.accounts.has(ship.owner)) continue;
+      const order: Order = ship.order?.kind === 'patrol' && !ship.order.between.every((id) => this.tierOf.has(id)) ? { kind: 'guard' } : ship.order ?? { kind: 'guard' };
+      this.ships.set(ship.id, { ...ship, claim: ship.claim ?? null, order });
+    }
+    for (const rift of saved.rifts) {
+      if (this.accounts.has(rift.by) && this.accounts.has(rift.with) && this.tierOf.has(rift.origin)) this.openRift(rift);
+      else this.store.deleteRift(rift.id);
     }
 
     const t = now();
+    this.clock = t;
     for (const account of this.accounts.values()) {
       if (this.fleetOf(account.id).length === 0) this.launch(account.id, t);
     }
     // Ships saved before claiming existed, or docked by an older version, start claiming now.
     for (const ship of this.ships.values()) {
-      if (ship.journey || ship.claim || this.dockedAt(ship.at).some((s) => this.hostile(s.owner, ship.owner))) continue;
+      if (ship.journey || ship.claim || this.dockedAt(ship.at).some((s) => this.hostile(s.owner, ship.owner, ship.at))) continue;
       this.beginClaim(ship, t);
       if (ship.claim) this.store.saveShip(ship);
     }
@@ -169,6 +199,7 @@ export class World {
         allies: [],
         offers: [],
         capital: null,
+        watch: now % paced(WATCH_CYCLE_MS, this.pace),
       };
       this.accounts.set(account.id, account);
       this.idByTokenHash.set(account.tokenHash, account.id);
@@ -219,31 +250,80 @@ export class World {
       const ship = this.ships.get(shipId);
       if (!ship || ship.owner !== playerId) return fail('unknown-ship', 'That ship is not yours to command.');
       if (!this.tierOf.has(to)) return fail('unknown-system', 'That system is not on the map.');
-
       if (!ship.journey) {
         if (ship.at === to) return fail('already-there', 'That ship is already there.');
-        ship.journey = planJourney(this.graph, ship.at, to, now, this.blockadesAgainst(playerId), this.pace);
-        // Leaving abandons a claim in progress; a fleetmate still docked there starts it afresh.
-        if (ship.claim) {
-          ship.claim = null;
-          const heir = this.dockedAt(ship.at).find((s) => s.owner === playerId);
-          if (heir) {
-            this.beginClaim(heir, now);
-            this.changed(heir);
-          }
-        }
+        this.depart(ship, to, now);
       } else {
         const stops = ship.journey.stops;
-        if (stops[stops.length - 1]!.id === to) return { ok: true };
-        const redirected = redirectJourney(this.graph, ship.journey, to, now, this.blockadesAgainst(playerId), this.pace);
-        if (!redirected) return fail('unknown-system', 'No route leads there.');
-        ship.journey = redirected;
+        if (stops[stops.length - 1]!.id !== to) {
+          const redirected = redirectJourney(this.graph, ship.journey, to, now, this.blockadesAgainst(playerId), this.pace);
+          if (!redirected) return fail('unknown-system', 'No route leads there.');
+          ship.journey = redirected;
+        }
       }
+      // An order given by hand ends a patrol.
+      if (ship.order.kind === 'patrol') ship.order = { kind: 'guard' };
       this.changed(ship);
       return { ok: true };
     })();
     this.finish(now);
     return outcome;
+  }
+
+  /** Sends a docked ship on its way. Leaving abandons a claim in progress; a fleetmate still docked there starts it afresh. */
+  private depart(ship: Ship, to: string, t: number): void {
+    ship.journey = planJourney(this.graph, ship.at, to, t, this.blockadesAgainst(ship.owner), this.pace);
+    if (ship.claim) {
+      ship.claim = null;
+      const heir = this.dockedAt(ship.at).find((s) => s.owner === ship.owner);
+      if (heir) {
+        this.beginClaim(heir, t);
+        this.changed(heir);
+      }
+    }
+    this.changed(ship);
+  }
+
+  /**
+   * Gives a ship its standing order. A patrol runs between where the ship is,
+   * or is heading, and `to`, and starts at once.
+   */
+  setOrder(playerId: string, shipId: string, kind: Order['kind'], to?: string): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before giving orders.');
+      const ship = this.ships.get(shipId);
+      if (!ship || ship.owner !== playerId) return fail('unknown-ship', 'That ship is not yours to command.');
+      if (kind !== 'patrol') {
+        ship.order = { kind };
+        this.changed(ship);
+        return { ok: true };
+      }
+      const stops = ship.journey?.stops;
+      const base = stops ? stops[stops.length - 1]!.id : ship.at;
+      if (!to || !this.tierOf.has(to)) return fail('unknown-system', 'That system is not on the map.');
+      if (to === base) return fail('bad-order', 'A patrol needs two different systems.');
+      ship.order = { kind: 'patrol', between: [base, to] };
+      if (!ship.journey) this.depart(ship, to, now);
+      else this.changed(ship);
+      return { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  /** Moves a player's watch so that one begins at `at`. Sieges already under way keep the end they were given. */
+  setWatch(playerId: string, at: number): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const account = this.accounts.get(playerId);
+    if (!account) return fail('not-joined', 'Join before setting a watch.');
+    account.watch = at % paced(WATCH_CYCLE_MS, this.pace);
+    this.store.saveAccount(account);
+    this.touched.players.add(playerId);
+    this.finish(now);
+    return { ok: true };
   }
 
   /** Buys a ship at a system the player holds. */
@@ -254,13 +334,13 @@ export class World {
       const account = this.accounts.get(playerId);
       if (!account) return fail('not-joined', 'Join before building.');
       if (this.holdings.get(at) !== playerId) return fail('not-yours', 'You can only build at a system you hold.');
-      if (this.dockedAt(at).some((s) => this.hostile(s.owner, playerId))) return fail('contested', 'Enemy ships are docked there.');
+      if (this.dockedAt(at).some((s) => this.hostile(s.owner, playerId, at))) return fail('contested', 'Enemy ships are docked there.');
       if (this.dark.has(at)) return fail('cut-off', 'That system is cut off from your capital and has gone dark.');
       const fleet = this.fleetOf(playerId).length;
       if (fleet >= MAX_FLEET) return fail('fleet-full', `A fleet can have at most ${MAX_FLEET} ships.`);
       const cost = shipCost(fleet);
       if (!this.pay(account, cost, now)) return fail('too-poor', `Your next ship costs ${cost} credits.`);
-      this.changed({ id: newShipId(now), owner: playerId, at, journey: null, claim: null });
+      this.changed({ id: newShipId(now), owner: playerId, at, journey: null, claim: null, order: { kind: 'guard' } });
       return { ok: true };
     })();
     this.finish(now);
@@ -275,7 +355,7 @@ export class World {
       const account = this.accounts.get(playerId);
       if (!account) return fail('not-joined', 'Join before fortifying.');
       if (this.holdings.get(at) !== playerId) return fail('not-yours', 'You can only fortify a system you hold.');
-      if (this.dockedAt(at).some((s) => this.hostile(s.owner, playerId))) return fail('contested', 'Enemy ships are docked there.');
+      if (this.dockedAt(at).some((s) => this.hostile(s.owner, playerId, at))) return fail('contested', 'Enemy ships are docked there.');
       if (this.dark.has(at)) return fail('cut-off', 'That system is cut off from your capital and has gone dark.');
       const level = this.defences.get(at) ?? 0;
       if (level >= MAX_DEFENCE) return fail('max-defence', 'Its defences are already at full strength.');
@@ -306,7 +386,7 @@ export class World {
       if (!account) return fail('not-joined', 'Join before choosing a capital.');
       if (this.holdings.get(at) !== playerId) return fail('not-yours', 'Your capital must be a system you hold.');
       if (account.capital === at) return { ok: true };
-      if (this.dockedAt(at).some((s) => this.hostile(s.owner, playerId))) return fail('contested', 'Enemy ships are docked there.');
+      if (this.dockedAt(at).some((s) => this.hostile(s.owner, playerId, at))) return fail('contested', 'Enemy ships are docked there.');
       if (account.capital !== null) {
         if (this.dark.has(at)) return fail('cut-off', 'That system has gone dark. Link it to your capital first.');
         if (!this.pay(account, RELOCATE_COST, now)) return fail('too-poor', `Moving your capital costs ${RELOCATE_COST} credits.`);
@@ -331,6 +411,7 @@ export class World {
       if (!me) return fail('not-joined', 'Join before making alliances.');
       if (!other || other === me) return fail('unknown-player', 'There is no such pilot to ally with.');
       if (me.allies.includes(otherId) || me.offers.includes(otherId)) return { ok: true };
+      if (this.riftOf.has(pairKey(playerId, otherId))) return fail('rift', 'Your break with them is still spreading. Wait until it has run its course.');
       if (!other.offers.includes(playerId)) {
         me.offers.push(otherId);
       } else {
@@ -341,7 +422,7 @@ export class World {
         // Allies do not take each other's systems: claims under way on them stop.
         for (const ship of this.ships.values()) {
           const holder = this.holdings.get(ship.at);
-          if (ship.claim && holder && [me.id, other.id].includes(ship.owner) && !this.hostile(ship.owner, holder)) {
+          if (ship.claim && holder && [me.id, other.id].includes(ship.owner) && !this.hostile(ship.owner, holder, ship.at)) {
             ship.claim = null;
             this.changed(ship);
           }
@@ -358,12 +439,11 @@ export class World {
   }
 
   /**
-   * Withdraws an offer to a player, turns theirs down, or ends an alliance with
-   * them. When an alliance ends, ships of the two sides that are docked
-   * together, or at each other's systems, are treated as having just arrived:
-   * defences fire on them and they fight.
+   * Withdraws an offer to a player, turns theirs down, or breaks an alliance
+   * with them. A break starts at `origin`, a system the player holds or has a
+   * ship docked at, and spreads from there at ship speed: see frontArrives().
    */
-  unally(playerId: string, otherId: string): Outcome {
+  unally(playerId: string, otherId: string, origin?: string): Outcome {
     const now = this.now();
     this.advance(now);
     const outcome = ((): Outcome => {
@@ -373,6 +453,10 @@ export class World {
       if (!other || other === me) return fail('unknown-player', 'There is no such pilot.');
       const wereAllies = me.allies.includes(otherId);
       if (!wereAllies && !me.offers.includes(otherId) && !other.offers.includes(playerId)) return { ok: true };
+      if (wereAllies) {
+        const present = origin !== undefined && (this.holdings.get(origin) === playerId || this.dockedAt(origin).some((s) => s.owner === playerId));
+        if (!present) return fail('no-presence', 'Choose a system you hold, or have a ship docked at, for the break to start from.');
+      }
       me.offers = me.offers.filter((id) => id !== otherId);
       other.offers = other.offers.filter((id) => id !== playerId);
       me.allies = me.allies.filter((id) => id !== otherId);
@@ -382,28 +466,73 @@ export class World {
         this.touched.players.add(account.id);
       }
       if (!wereAllies) return { ok: true };
-      this.supplyStale = true;
 
-      // Ships sitting at the other side's systems face them first, then ships
-      // docked together elsewhere; within each, the side that ended it moves first.
-      const visiting = (ship: Ship) => this.holdings.get(ship.at) === (ship.owner === playerId ? otherId : playerId);
-      const docked = [...this.fleetOf(playerId), ...this.fleetOf(otherId)]
-        .filter((ship) => !ship.journey)
-        .sort((x, y) => Number(visiting(y)) - Number(visiting(x)) || Number(y.owner === playerId) - Number(x.owner === playerId) || x.id.localeCompare(y.id));
-      for (const ship of docked) {
-        if (!this.ships.has(ship.id)) continue;
-        const theirs = ship.owner === playerId ? otherId : playerId;
-        const exposed = visiting(ship) || this.dockedAt(ship.at).some((s) => s.owner === theirs);
-        if (!exposed || !this.engage(ship, ship.at, now, false)) continue;
-        if (!ship.claim) {
-          this.beginClaim(ship, now);
-          if (ship.claim) this.changed(ship);
-        }
-      }
+      const rift = this.openRift({ id: newId('r'), by: playerId, with: otherId, origin: origin!, at: now, done: 0 });
+      this.store.saveRift(rift);
+      this.touched.rifts.push(publicRift(rift));
+      // It reaches its origin at once.
+      this.advance(now);
       return { ok: true };
     })();
     this.finish(now);
     return outcome;
+  }
+
+  /** Starts tracking a rift, working out when it reaches each system. */
+  private openRift(saved: SavedRift): OpenRift {
+    const hours = this.hoursTo(saved.origin);
+    const queue = this.graph.ids
+      .map((system, i) => ({ system, at: riftReachesAt(saved, hours[i]!, this.pace) }))
+      .sort((x, y) => x.at - y.at || x.system.localeCompare(y.system));
+    const rift: OpenRift = { ...saved, queue };
+    this.rifts.set(rift.id, rift);
+    this.riftOf.set(pairKey(rift.by, rift.with), rift.id);
+    return rift;
+  }
+
+  /** Travel hours from a system to every system. Any that cannot be reached count as the furthest that can. */
+  private hoursTo(system: string): Float64Array {
+    let hours = this.hoursFrom.get(system);
+    if (!hours) {
+      hours = travelHoursFrom(this.graph, system)!;
+      const furthest = hours.reduce((max, h) => (Number.isFinite(h) && h > max ? h : max), 0);
+      this.hoursFrom.set(system, (hours = hours.map((h) => (Number.isFinite(h) ? h : furthest))));
+    }
+    return hours;
+  }
+
+  /**
+   * A rift reaches a system. From now on the two players are enemies there:
+   * a ship of one sitting at the other's system is fired on by its defences,
+   * ships of the two docked together fight, and whoever is left starts a claim.
+   */
+  private frontArrives(rift: OpenRift, system: string, t: number): void {
+    rift.done++;
+    const pair = [rift.by, rift.with];
+    const theirs = (owner: string) => (owner === rift.by ? rift.with : rift.by);
+    const visiting = (ship: Ship) => this.holdings.get(system) === theirs(ship.owner);
+    // Visitors first, then the rest; within each, the side that broke it moves first.
+    const docked = this.dockedAt(system)
+      .filter((ship) => pair.includes(ship.owner))
+      .sort((x, y) => Number(visiting(y)) - Number(visiting(x)) || Number(y.owner === rift.by) - Number(x.owner === rift.by) || x.id.localeCompare(y.id));
+    if (docked.length > 0 || pair.includes(this.holdings.get(system) ?? '')) this.supplyStale = true;
+    for (const ship of docked) {
+      if (!this.ships.has(ship.id)) continue;
+      const exposed = visiting(ship) || this.dockedAt(system).some((s) => s.owner === theirs(ship.owner));
+      if (!exposed || !this.engage(ship, system, t, false)) continue;
+      if (!ship.claim) {
+        this.beginClaim(ship, t);
+        if (ship.claim) this.changed(ship);
+      }
+    }
+    if (rift.done < rift.queue.length) {
+      this.store.saveRift(rift);
+      return;
+    }
+    this.rifts.delete(rift.id);
+    this.riftOf.delete(pairKey(rift.by, rift.with));
+    this.store.deleteRift(rift.id);
+    this.touched.healed.push(rift.id);
   }
 
   /** Brings the game up to the present: arrivals, battles and finished claims. Call it regularly. */
@@ -414,8 +543,9 @@ export class World {
   }
 
   /** The whole game state, for a player who has just joined. */
-  snapshot(): { players: Player[]; ships: Ship[]; holdings: Holding[] } {
+  snapshot(): { players: Player[]; ships: Ship[]; holdings: Holding[]; rifts: Rift[] } {
     return {
+      rifts: [...this.rifts.values()].map(publicRift),
       players: [...this.accounts.values()].map((account) => this.player(account)),
       ships: [...this.ships.values()],
       holdings: [...this.holdings.keys()].map((system) => this.holding(system)),
@@ -428,35 +558,143 @@ export class World {
    */
   private advance(now: number): void {
     for (;;) {
-      let due: Ship | null = null;
+      let run: (() => void) | null = null;
       let dueAt = Infinity;
       for (const ship of this.ships.values()) {
         const at = ship.journey ? ship.journey.stops[(ship.journey.passed ?? 0) + 1]!.at : ship.claim ? ship.claim.doneAt : Infinity;
-        if (at <= now && at < dueAt) {
-          due = ship;
-          dueAt = at;
-        }
+        if (at > now || at >= dueAt) continue;
+        dueAt = at;
+        run = () => {
+          if (!ship.journey) this.completeClaim(ship, at);
+          else if ((ship.journey.passed ?? 0) + 2 < ship.journey.stops.length) this.pass(ship, at);
+          else this.arrive(ship, at);
+        };
+      }
+      for (const rift of this.rifts.values()) {
+        const next = rift.queue[rift.done];
+        if (!next || next.at > now || next.at >= dueAt) continue;
+        dueAt = next.at;
+        run = () => this.frontArrives(rift, next.system, next.at);
+      }
+      const crossing = this.nextCrossing(Math.min(now, dueAt));
+      if (crossing && crossing.at < dueAt) {
+        dueAt = crossing.at;
+        run = () => this.cross(crossing.first, crossing.second, crossing.at);
       }
       // Reserves running out. On a tie this goes first, so that a system's
       // holder is never counted as paid past the moment it went dark.
-      let fading: string | null = null;
       for (const [system, at] of this.darkAt) {
-        if (at <= now && at <= dueAt && !this.dark.has(system)) {
-          fading = system;
-          dueAt = at;
-        }
+        if (at > now || at > dueAt || this.dark.has(system)) continue;
+        dueAt = at;
+        run = () => this.goDark(system, at);
       }
-      if (fading) {
-        this.dark.add(fading);
-        this.reprice(this.holdings.get(fading)!, dueAt);
-        continue;
-      }
-      if (!due) return;
-      if (!due.journey) this.completeClaim(due, dueAt);
-      else if ((due.journey.passed ?? 0) + 2 < due.journey.stops.length) this.pass(due, dueAt);
-      else this.arrive(due, dueAt);
+      if (!run) break;
+      this.clock = dueAt;
+      run();
+      if (this.reliefStale) this.dispatchRelief(dueAt);
       if (this.supplyStale) this.resupply(dueAt);
     }
+    this.clock = now;
+  }
+
+  /** A cut-off system's reserves run out. Any siege of it is now no slower than claiming a free system. */
+  private goDark(system: string, t: number): void {
+    this.dark.add(system);
+    this.reprice(this.holdings.get(system)!, t);
+    const quick = t + paced(CLAIM_MS, this.pace);
+    for (const ship of this.dockedAt(system)) {
+      if (!ship.claim || ship.claim.doneAt <= quick) continue;
+      ship.claim = { startedAt: ship.claim.startedAt, doneAt: quick };
+      this.changed(ship);
+    }
+  }
+
+  /**
+   * The earliest moment, no later than `limit`, at which two ships of hostile
+   * players flying the same hop in opposite directions meet. Null if there is none.
+   */
+  private nextCrossing(limit: number): { first: Ship; second: Ship; at: number } | null {
+    const hops = new Map<string, { ship: Ship; up: boolean; depart: number; arrive: number; a: string; b: string }[]>();
+    for (const ship of this.ships.values()) {
+      const stops = ship.journey?.stops;
+      if (!stops) continue;
+      for (let i = ship.journey!.passed ?? 0; i + 1 < stops.length && stops[i]!.at < limit; i++) {
+        const [a, b] = [stops[i]!.id, stops[i + 1]!.id];
+        const key = `${pairKey(a, b)}|${stops[i + 1]!.lane ?? ''}`;
+        const hop = { ship, up: a < b, depart: stops[i]!.at, arrive: stops[i + 1]!.at, a, b };
+        const sharing = hops.get(key);
+        if (sharing) sharing.push(hop);
+        else hops.set(key, [hop]);
+      }
+    }
+    let best: { first: Ship; second: Ship; at: number } | null = null;
+    for (const sharing of hops.values()) {
+      if (sharing.length < 2) continue;
+      for (const x of sharing) {
+        for (const y of sharing) {
+          if (!x.up || y.up) continue;
+          // They overlap on the hop only if each leaves before the other arrives.
+          if (x.depart >= y.arrive || y.depart >= x.arrive) continue;
+          const [dx, dy] = [x.arrive - x.depart, y.arrive - y.depart];
+          const at = (x.depart * dy + y.depart * dx + dx * dy) / (dx + dy);
+          if (at > limit || (best && at >= best.at)) continue;
+          if (!this.hostile(x.ship.owner, y.ship.owner, x.a, at) && !this.hostile(x.ship.owner, y.ship.owner, x.b, at)) continue;
+          // The one that set out later is the one that ran into the other.
+          const [first, second] = x.depart <= y.depart ? [x.ship, y.ship] : [y.ship, x.ship];
+          best = { first, second, at };
+        }
+      }
+    }
+    return best;
+  }
+
+  /** Two hostile ships meet in flight. Both are lost. */
+  private cross(first: Ship, second: Ship, t: number): void {
+    const hop = second.journey!.stops;
+    const from = hop[second.journey!.passed ?? 0]!.id;
+    const to = hop[(second.journey!.passed ?? 0) + 1]!.id;
+    this.touched.battles.push({ at: to, attacker: second.owner, defender: first.owner, by: 'ship', passing: true, between: [from, to] });
+    this.destroy(first);
+    this.destroy(second);
+    this.relaunch(t, first.owner, second.owner);
+  }
+
+  /**
+   * Sends ships whose standing order is to relieve sieges. Each siege of a
+   * system gets as many as there are besiegers, less any friendly ships
+   * already on their way, taking the nearest that are free.
+   */
+  private dispatchRelief(t: number): void {
+    const besieged = new Map<string, Ship[]>();
+    for (const ship of this.ships.values()) {
+      if (ship.journey || !ship.claim || !this.holdings.has(ship.at)) continue;
+      const besiegers = besieged.get(ship.at);
+      if (besiegers) besiegers.push(ship);
+      else besieged.set(ship.at, [ship]);
+    }
+    const sieges = [...besieged].sort(([x, xs], [y, ys]) => xs[0]!.claim!.doneAt - ys[0]!.claim!.doneAt || x.localeCompare(y));
+    for (const [system, besiegers] of sieges) {
+      const holder = this.holdings.get(system)!;
+      const enemy = besiegers[0]!.owner;
+      const willFight = (owner: string) => !this.hostile(owner, holder, system, t) && this.hostile(owner, enemy, system, t);
+      let needed = besiegers.length;
+      const free: Ship[] = [];
+      for (const ship of this.ships.values()) {
+        if (!willFight(ship.owner)) continue;
+        const stops = ship.journey?.stops;
+        if (stops) needed -= Number(stops[stops.length - 1]!.id === system);
+        else if (ship.order.kind === 'relieve' && !ship.claim && ship.at !== system) free.push(ship);
+      }
+      if (needed <= 0 || free.length === 0) continue;
+      const target = this.graph.index.get(system)!;
+      const distance = (ship: Ship) => {
+        const from = this.graph.index.get(ship.at)!;
+        return Math.hypot(this.graph.x[from]! - this.graph.x[target]!, this.graph.y[from]! - this.graph.y[target]!);
+      };
+      free.sort((x, y) => distance(x) - distance(y) || x.id.localeCompare(y.id));
+      for (const ship of free.slice(0, needed)) this.depart(ship, system, t);
+    }
+    this.reliefStale = false;
   }
 
   /**
@@ -486,9 +724,9 @@ export class World {
         account.capital !== null && this.holdings.get(account.capital) === owner ? account.capital : null,
         (system) => {
           const holder = this.holdings.get(system);
-          return holder !== undefined && !this.hostile(holder, owner);
+          return holder !== undefined && !this.hostile(holder, owner, system, t);
         },
-        (system) => blockers.get(system)?.some((other) => this.hostile(other, owner)) ?? false,
+        (system) => blockers.get(system)?.some((other) => this.hostile(other, owner, system, t)) ?? false,
       );
       let relit = false;
       for (const system of systems) {
@@ -528,6 +766,8 @@ export class World {
 
   /** Ends a public call: brings supply up to date, then sends out what changed. */
   private finish(now: number): void {
+    this.clock = now;
+    if (this.reliefStale) this.dispatchRelief(now);
     if (this.supplyStale) this.resupply(now);
     this.flush();
   }
@@ -546,6 +786,13 @@ export class World {
     ship.journey = null;
     if (!this.engage(ship, ship.at, t, false)) return;
     this.beginClaim(ship, t);
+    if (ship.order.kind === 'patrol') {
+      // A patrol turns round at each end, unless it has found something to claim.
+      const [a, b] = ship.order.between;
+      if (ship.claim || (ship.at !== a && ship.at !== b)) ship.order = { kind: 'guard' };
+      else ship.journey = planJourney(this.graph, ship.at, ship.at === a ? b : a, t, this.blockadesAgainst(ship.owner), this.pace);
+      if (ship.order.kind === 'patrol' && !ship.journey) ship.order = { kind: 'guard' };
+    }
     this.changed(ship);
   }
 
@@ -558,14 +805,14 @@ export class World {
   private engage(ship: Ship, at: string, t: number, passing: boolean): boolean {
     const holder = this.holdings.get(at);
     const level = this.defences.get(at) ?? 0;
-    if (!passing && holder && level > 0 && !this.dark.has(at) && this.hostile(ship.owner, holder)) {
+    if (!passing && holder && level > 0 && !this.dark.has(at) && this.hostile(ship.owner, holder, at, t)) {
       this.touched.battles.push({ at, attacker: ship.owner, defender: holder, by: 'defences', passing });
       this.setDefence(at, level - 1);
       this.destroy(ship);
       this.relaunch(t, ship.owner);
       return false;
     }
-    const enemy = this.dockedAt(at).find((s) => this.hostile(s.owner, ship.owner));
+    const enemy = this.dockedAt(at).find((s) => this.hostile(s.owner, ship.owner, at, t));
     if (!enemy) return true;
     this.touched.battles.push({ at, attacker: ship.owner, defender: enemy.owner, by: 'ship', passing });
     this.destroy(ship);
@@ -584,11 +831,17 @@ export class World {
   /** Starts a docked ship claiming the system it is at, unless its owner or an ally holds it or a fleetmate is already at it. */
   private beginClaim(ship: Ship, t: number): void {
     const holder = this.holdings.get(ship.at);
-    const friendly = holder !== undefined && !this.hostile(holder, ship.owner);
+    const friendly = holder !== undefined && !this.hostile(holder, ship.owner, ship.at, t);
     const underWay = this.dockedAt(ship.at).some((s) => s !== ship && s.owner === ship.owner && s.claim);
-    // A dark system puts up no more resistance than a free one.
-    const takes = holder && !this.dark.has(ship.at) ? CAPTURE_MS : CLAIM_MS;
-    ship.claim = friendly || underWay ? null : { startedAt: t, doneAt: t + paced(takes, this.pace) };
+    if (friendly || underWay) {
+      ship.claim = null;
+      return;
+    }
+    // Taking a supplied system from its holder is a siege, which lasts until
+    // their next watch is over. A dark system resists no more than a free one.
+    const siege = holder !== undefined && !this.dark.has(ship.at);
+    ship.claim = { startedAt: t, doneAt: siege ? siegeEndsAt(this.accounts.get(holder!)!.watch, t, this.pace) : t + paced(CLAIM_MS, this.pace) };
+    if (siege) this.reliefStale = true;
   }
 
   private completeClaim(ship: Ship, t: number): void {
@@ -596,7 +849,7 @@ export class World {
     this.changed(ship);
     const previous = this.holdings.get(ship.at);
     // An ally may have claimed it first; allies do not take from each other.
-    if (previous && !this.hostile(previous, ship.owner)) return;
+    if (previous && !this.hostile(previous, ship.owner, ship.at, t)) return;
     this.holdings.set(ship.at, ship.owner);
     // Whether it is supplied is worked out afresh for its new holder.
     this.darkAt.delete(ship.at);
@@ -631,16 +884,22 @@ export class World {
     return { system, owner: this.holdings.get(system)!, defence: this.defences.get(system) ?? 0, darkAt: this.darkAt.get(system) ?? null };
   }
 
-  /** Two different players who are not allied. */
-  private hostile(a: string, b: string): boolean {
-    return a !== b && !this.accounts.get(a)?.allies.includes(b);
+  /**
+   * Whether two players are enemies at a system at a given time: they are
+   * different, not allied, and if their alliance is breaking, the break has
+   * reached that system.
+   */
+  private hostile(a: string, b: string, at: string, t = this.clock): boolean {
+    if (a === b || this.accounts.get(a)?.allies.includes(b)) return false;
+    const rift = this.rifts.get(this.riftOf.get(pairKey(a, b)) ?? '');
+    return !rift || t >= riftReachesAt(rift, this.hoursTo(rift.origin)[this.graph.index.get(at)!]!, this.pace);
   }
 
   /** Systems where a ship hostile to this player is docked. Routes go round them. */
   private blockadesAgainst(playerId: string): Set<string> {
     const systems = new Set<string>();
     for (const ship of this.ships.values()) {
-      if (!ship.journey && this.hostile(ship.owner, playerId)) systems.add(ship.at);
+      if (!ship.journey && this.hostile(ship.owner, playerId, ship.at)) systems.add(ship.at);
     }
     return systems;
   }
@@ -669,7 +928,7 @@ export class World {
     }
     if (candidates.length === 0) candidates = [...this.tierOf.keys()].filter(safe);
     if (candidates.length === 0) candidates = [...this.tierOf.keys()];
-    const ship: Ship = { id: newShipId(t), owner, at: pick(candidates), journey: null, claim: null };
+    const ship: Ship = { id: newShipId(t), owner, at: pick(candidates), journey: null, claim: null, order: { kind: 'guard' } };
     this.ships.set(ship.id, ship);
     this.beginClaim(ship, t);
     this.changed(ship);
@@ -688,11 +947,7 @@ export class World {
       else for (const ship of this.fleetOf(account.id)) others.add(ship.journey ? ship.journey.stops[ship.journey.stops.length - 1]!.id : ship.at);
     }
     if (others.size === 0) return systems;
-    const fields = [...others].map((system) => {
-      let hours = this.hoursFrom.get(system);
-      if (!hours) this.hoursFrom.set(system, (hours = travelHoursFrom(this.graph, system)!));
-      return hours;
-    });
+    const fields = [...others].map((system) => this.hoursTo(system));
     let best: string[] = [];
     let bestHours = -1;
     for (const system of systems) {
@@ -708,6 +963,7 @@ export class World {
 
   private destroy(ship: Ship): void {
     this.supplyStale = true;
+    this.reliefStale = true;
     this.ships.delete(ship.id);
     this.store.deleteShip(ship.id);
     this.touched.ships.delete(ship.id);
@@ -717,6 +973,7 @@ export class World {
   /** Records a new or altered ship: keeps it, saves it and queues it for the next delta. */
   private changed(ship: Ship): void {
     this.supplyStale = true;
+    this.reliefStale = true;
     this.ships.set(ship.id, ship);
     this.store.saveShip(ship);
     this.touched.ships.add(ship.id);
@@ -762,18 +1019,19 @@ export class World {
       income: this.income.get(account.id) ?? 0,
       asOf: account.asOf,
       capital: account.capital,
+      watch: account.watch,
       allies: [...account.allies],
       offers: [...account.offers],
     };
   }
 
   private clearTouched(): void {
-    this.touched = { players: new Set(), ships: new Set(), holdings: new Set(), gone: [], battles: [] };
+    this.touched = { players: new Set(), ships: new Set(), holdings: new Set(), gone: [], battles: [], rifts: [], healed: [] };
   }
 
   /** Sends out everything changed since the last call, as one delta. */
   private flush(): void {
-    const { players, ships, holdings, gone, battles } = this.touched;
+    const { players, ships, holdings, gone, battles, rifts, healed } = this.touched;
     this.clearTouched();
     const delta: Delta = {};
     if (players.size) delta.players = [...players].map((id) => this.player(this.accounts.get(id)!));
@@ -781,6 +1039,8 @@ export class World {
     if (holdings.size) delta.holdings = [...holdings].map((system) => this.holding(system));
     if (gone.length) delta.gone = gone;
     if (battles.length) delta.battles = battles;
+    if (rifts.length) delta.rifts = rifts;
+    if (healed.length) delta.healed = healed;
     if (Object.keys(delta).length > 0) this.onDelta(delta);
   }
 }

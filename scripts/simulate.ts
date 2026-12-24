@@ -1,10 +1,11 @@
 // Plays the game with simple bots on a fake clock and prints how it paces, as
 // a basis for tuning the numbers in packages/shared/src/game.ts.
-// Usage: npm run sim -- [bots] [minutes] [seed] [careless] [raiders]
+// Usage: npm run sim -- [bots] [minutes] [seed] [careless] [raiders] [reserve]
 // The last `careless` bots ignore supply and grab whatever is nearest, to show
 // what supply lines do to an empire that sprawls. The first `raiders` bots
 // send a ship to sit on the enemy system that the most others are supplied
-// through, to show what cutting a supply line is worth.
+// through, to show what cutting a supply line is worth. Every bot keeps one
+// ship in `reserve` (default 3) at home with orders to relieve sieges; 0 keeps none.
 import {
   MAX_DEFENCE,
   MAX_FLEET,
@@ -21,7 +22,7 @@ import {
 import { MemoryStore } from '../apps/server/src/store.ts';
 import { World } from '../apps/server/src/world.ts';
 
-const [bots = 4, minutes = 10, seed = 1, careless = 0, raiders = 0] = process.argv.slice(2).map(Number);
+const [bots = 4, minutes = 10, seed = 1, careless = 0, raiders = 0, reserve = 3] = process.argv.slice(2).map(Number);
 const STEP_MS = 500;
 const galaxy = generateGalaxy(20261223);
 const graph = buildRouteGraph(galaxy);
@@ -31,15 +32,20 @@ const rng = createRng(seed);
 const clock = { now: 0 };
 const world = new World(galaxy, new MemoryStore(), () => clock.now, () => rng.next());
 
-const totals = { built: 0, fortified: 0, fights: 0, blockades: 0, shotDown: 0, captures: 0, cutOff: 0, exiles: 0, raids: 0, wentDark: 0, moved: 0 };
+const totals = { built: 0, fortified: 0, fights: 0, blockades: 0, shotDown: 0, captures: 0, cutOff: 0, exiles: 0, raids: 0, wentDark: 0, moved: 0, crossings: 0, sieges: 0, relieved: 0 };
 const holder = new Map<string, string>();
 const cut = new Set<string>();
 /** Cut-off systems already counted as having gone dark. */
 const counted = new Set<string>();
 const capitals = new Map<string, string | null>();
+/** Ships already counted as having started a siege. */
+const besieging = new Set<string>();
 world.onDelta = (delta) => {
   for (const battle of delta.battles ?? []) {
-    if (battle.by === 'defences') totals.shotDown++;
+    // A fight at a system the attacker's side holds is a siege being broken.
+    if (!battle.between && !battle.passing && battle.by === 'ship' && holder.get(battle.at) !== undefined && holder.get(battle.at) !== battle.defender) totals.relieved++;
+    if (battle.between) totals.crossings++;
+    else if (battle.by === 'defences') totals.shotDown++;
     else if (battle.passing) totals.blockades++;
     else totals.fights++;
   }
@@ -110,8 +116,17 @@ function act(me: string): void {
   }
   let raiding = fleet.some((s) => (feeds.get(s.journey ? s.journey.stops.at(-1)!.id : s.at) ?? 0) >= 5);
 
+  // The oldest ships are the reserve: they wait, ready to relieve a siege.
+  const kept = reserve > 0 ? Math.floor(fleet.length / reserve) : 0;
+  const sorted = [...fleet].sort((a, b) => a.id.localeCompare(b.id));
+  sorted.forEach((ship, i) => {
+    const kind = i < kept ? 'relieve' : 'guard';
+    if (ship.order.kind !== kind) world.setOrder(me, ship.id, kind);
+  });
+  const waiting = new Set(sorted.slice(0, kept).map((s) => s.id));
+
   for (const ship of fleet) {
-    if (ship.journey || ship.claim) continue;
+    if (ship.journey || ship.claim || waiting.has(ship.id)) continue;
     const here = place.get(ship.at)!;
     let best: string | null = null;
     let bestCost = Infinity;
@@ -138,8 +153,9 @@ function act(me: string): void {
       const theirs = held.get(system.id);
       if (theirs?.owner === me || taken.has(system.id)) continue;
       // Near, prominent and unheld is best; each defence level costs a ship, so it puts bots off.
-      // A dark system has no working defences and falls as fast as a free one.
-      const resistance = !theirs ? 1 : isDark(theirs, clock.now) ? 1.1 : 1.6 + theirs.defence;
+      // A dark system has no working defences and falls as fast as a free one;
+      // any other held system means a siege, which ties the ship up for a long time.
+      const resistance = !theirs ? 1 : isDark(theirs, clock.now) ? 1.1 : 4 + theirs.defence;
       const reach = ignoresSupply.has(me) || self.capital === null || frontier.has(system.id) ? 1 : 4;
       const cost = (Math.hypot(system.gx - here.gx, system.gy - here.gy) + 0.5) * Math.sqrt(system.tier) * resistance * reach;
       if (cost < bestCost) {
@@ -158,6 +174,12 @@ console.log(
 for (let step = 1; step <= (minutes * 60_000) / STEP_MS; step++) {
   clock.now += STEP_MS;
   world.tick();
+  for (const ship of world.snapshot().ships) {
+    if (ship.claim && holder.has(ship.at) && !besieging.has(ship.id)) {
+      besieging.add(ship.id);
+      totals.sieges++;
+    }
+  }
   for (const h of world.snapshot().holdings) {
     if (isDark(h, clock.now) && !counted.has(h.system)) {
       counted.add(h.system);
@@ -177,5 +199,6 @@ for (let step = 1; step <= (minutes * 60_000) / STEP_MS; step++) {
 console.log(
   `Ships built ${totals.built}, defence levels bought ${totals.fortified}. Ship fights ${totals.fights}, blockade interceptions ${totals.blockades}, ` +
     `ships shot down by defences ${totals.shotDown}, systems captured from another player ${totals.captures}.\n` +
+    `Sieges begun ${totals.sieges}, broken by a relieving ship ${totals.relieved}. Ships lost crossing on a lane ${totals.crossings}.\n` +
     `Times a system was cut off ${totals.cutOff}, of which it went dark ${totals.wentDark}. Raids sent ${totals.raids}, capitals lost ${totals.exiles}, capitals moved ${totals.moved}.`,
 );
