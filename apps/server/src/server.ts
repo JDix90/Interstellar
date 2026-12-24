@@ -76,6 +76,13 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     }
   };
 
+  world.onField = (system, units, watchers) => {
+    const text = JSON.stringify({ type: 'field', system, now: Date.now(), units } satisfies ServerMessage);
+    for (const [socket, session] of sessions) {
+      if (session.playerId && watchers.includes(session.playerId) && socket.readyState === socket.OPEN) socket.send(text);
+    }
+  };
+
   wss.on('connection', (socket) => {
     const session: Session = { playerId: null, alive: true, allowance: RATE_BURST, refilledAt: Date.now() };
     sessions.set(socket, session);
@@ -136,6 +143,10 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
             return world.moveRelic(playerId, message.ship, message.action);
           case 'watch':
             return world.setWatch(playerId, message.at);
+          case 'view':
+            return world.view(playerId, message.system);
+          case 'steer':
+            return world.steer(playerId, message.system, message.x, message.y);
           case 'rename':
             return world.rename(playerId, message.name);
         }
@@ -144,7 +155,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     });
   });
 
-  const tick = setInterval(() => world.tick(), options.tickMs ?? 250);
+  const tick = setInterval(() => world.tick(), options.tickMs ?? (world.natives ? 100 : 250));
   // Drop connections that stopped answering, so their players show as offline.
   const heartbeat = setInterval(() => {
     for (const [socket, session] of sessions) {

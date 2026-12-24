@@ -42,6 +42,8 @@ export interface Saved {
   holdings: Holding[];
   rifts: SavedRift[];
   relics: Relic[];
+  /** Wardens left at systems where that differs from what the map seeds. */
+  wardens: { system: string; left: number }[];
   /** The latest entries of the chronicle, oldest first. */
   chronicle: ChronicleEntry[];
 }
@@ -62,6 +64,7 @@ export interface Store {
   saveRift(rift: SavedRift): void;
   deleteRift(id: string): void;
   saveRelic(relic: Relic): void;
+  saveWardens(system: string, left: number): void;
   saveChronicle(entry: ChronicleEntry): void;
   close(): void;
 }
@@ -76,6 +79,7 @@ export class MemoryStore implements Store {
   readonly holdings = new Map<string, Holding>();
   readonly rifts = new Map<string, SavedRift>();
   readonly relics = new Map<string, Relic>();
+  readonly wardens = new Map<string, number>();
   readonly chronicle: ChronicleEntry[] = [];
   tide: SavedTide | null = null;
 
@@ -86,6 +90,7 @@ export class MemoryStore implements Store {
       holdings: [...this.holdings.values()].map((holding) => ({ ...holding })),
       rifts: [...this.rifts.values()].map((rift) => ({ ...rift })),
       relics: [...this.relics.values()].map((relic) => ({ ...relic })),
+      wardens: [...this.wardens].map(([system, left]) => ({ system, left })),
       chronicle: this.chronicle.slice(-CHRONICLE_KEPT).map((entry) => ({ ...entry })),
       tide: this.tide ? { ...this.tide } : null,
     };
@@ -126,6 +131,10 @@ export class MemoryStore implements Store {
 
   saveRelic({ id, at, carrier }: Relic): void {
     this.relics.set(id, { id, at, carrier });
+  }
+
+  saveWardens(system: string, left: number): void {
+    this.wardens.set(system, left);
   }
 
   saveChronicle(entry: ChronicleEntry): void {
@@ -230,6 +239,7 @@ export class SqliteStore implements Store {
       );
     `);
     this.db.exec('CREATE TABLE IF NOT EXISTS relics (id TEXT PRIMARY KEY, at_system TEXT NOT NULL, carrier TEXT);');
+    this.db.exec('CREATE TABLE IF NOT EXISTS wardens (system TEXT PRIMARY KEY, remaining INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS chronicle (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, system TEXT, who TEXT);');
   }
 
@@ -308,7 +318,11 @@ export class SqliteStore implements Store {
         who: typeof row.who === 'string' ? row.who : null,
       }))
       .reverse();
-    return { accounts, ships, holdings, rifts, tide, relics, chronicle };
+    const wardens = this.db
+      .prepare('SELECT system, remaining FROM wardens')
+      .all()
+      .map((row) => ({ system: String(row.system), left: Number(row.remaining) }));
+    return { accounts, ships, holdings, rifts, tide, relics, chronicle, wardens };
   }
 
   saveAccount(account: Account): void {
@@ -371,6 +385,10 @@ export class SqliteStore implements Store {
 
   deleteRift(id: string): void {
     this.db.prepare('DELETE FROM rifts WHERE id = ?').run(id);
+  }
+
+  saveWardens(system: string, left: number): void {
+    this.db.prepare('INSERT INTO wardens (system, remaining) VALUES (?, ?) ON CONFLICT (system) DO UPDATE SET remaining = excluded.remaining').run(system, left);
   }
 
   saveRelic(relic: Relic): void {

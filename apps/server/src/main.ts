@@ -27,8 +27,9 @@ const galaxy = validateGalaxy(JSON.parse(readFileSync(galaxyFile, 'utf8')));
 const store = new SqliteStore(dbFile);
 const pace = Number(env.GALAXY_PACE ?? 1);
 if (!(pace > 0)) throw new Error('GALAXY_PACE must be a number above zero.');
-// GALAXY_TIDE=off runs a game the Tide never sweeps; GALAXY_RELICS=off one with no relics.
-const world = new World(galaxy, store, Date.now, Math.random, pace, process.env.GALAXY_TIDE !== 'off', process.env.GALAXY_RELICS !== 'off');
+// The Tide is off unless GALAXY_TIDE=on, while it is being redesigned. GALAXY_RELICS=off runs a game with no relics;
+// GALAXY_NATIVES=off one where free systems are unguarded and claimed by waiting, as before.
+const world = new World(galaxy, store, Date.now, Math.random, pace, env.GALAXY_TIDE === 'on', env.GALAXY_RELICS !== 'off', env.GALAXY_NATIVES !== 'off');
 const server = await startServer({ world, port, host, allowedOrigins });
 
 const { players, ships } = world.snapshot();
