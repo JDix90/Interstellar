@@ -315,6 +315,14 @@ function start(data: GalaxyData): void {
    * Works out which systems this player's capital supplies, for the lines the
    * map draws between them, and where enemy ships sit on that supply.
    */
+  function friendly(id: string, system: string): boolean {
+    if (id === store.you || store.relation(id) === 'ally') return true;
+    // Someone whose alliance with this player is breaking is still a friend where the break has not arrived.
+    const rift = store.riftWith(id);
+    const at = rift && riftAt(rift.id);
+    return at ? store.now() < (at[indexById.get(system) ?? -1] ?? 0) : false;
+  }
+
   function updateSupply(): void {
     const me = store.link === 'online' ? store.me : null;
     events.blockades = [];
@@ -322,18 +330,15 @@ function start(data: GalaxyData): void {
       ships.supplyLinks = [];
       return;
     }
-    const now = store.now();
-    // Someone whose alliance with this player is breaking is still a friend where the break has not arrived.
-    const friendly = (id: string, system: string) => {
-      if (id === me.id || me.allies.includes(id)) return true;
-      const rift = store.riftWith(id);
-      const at = rift && riftAt(rift.id);
-      return at ? now < (at[indexById.get(system) ?? -1] ?? 0) : false;
-    };
     const blockaded = new Map<string, string>();
+    const guarded = new Set<string>();
     for (const ship of store.ships.values()) {
-      if (!ship.journey && !friendly(ship.owner, ship.at)) blockaded.set(ship.at, ship.owner);
+      if (ship.journey) continue;
+      if (friendly(ship.owner, ship.at)) guarded.add(ship.at);
+      else blockaded.set(ship.at, ship.owner);
     }
+    // A friendly ship there holds the way open.
+    for (const system of guarded) blockaded.delete(system);
     const held = (system: string) => {
       const holder = store.holdings.get(system);
       return holder !== undefined && friendly(holder, system);
@@ -531,15 +536,19 @@ function start(data: GalaxyData): void {
     const holder = store.players.get(store.holdings.get(system.id) ?? '');
     const ships = `${mine === 1 ? 'your ship' : `your ${mine} ships`}`;
     const tap = matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
+    const enemies = [...store.ships.values()].filter((ship) => !ship.journey && ship.at === system.id && !friendly(ship.owner, system.id));
+    const foes = [...new Set(enemies.map((ship) => store.players.get(ship.owner)?.name ?? 'Another pilot'))].join(' and ');
+    const fighting = mine > 0 && enemies.length > 0;
     let text: string;
-    if (mine > 0 && guards > 0) text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system. ${tap} where ${ships} should fly; firing at whatever comes in range is automatic. Come inside a red ring and its warden wakes. Destroy them all and the system is yours. A ship that is destroyed is gone for good.`;
-    else if (mine > 0) text = `${tap} to fly ${ships} round ${holder?.id === store.you ? 'your system' : 'this system'}.`;
+    if (fighting) text = `${foes} ${enemies.length === 1 ? 'has a ship' : `${new Set(enemies.map((ship) => ship.owner)).size === 1 ? 'has' : 'have'} ${enemies.length} ships`} here. ${tap} where ${ships} should fly; both sides fire by themselves at whatever comes in range. Nobody can take this system while enemies share it. A ship that is destroyed is gone for good.`;
+    else if (mine > 0 && guards > 0) text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system. ${tap} where ${ships} should fly; firing at whatever comes in range is automatic. Come inside a red ring and its warden wakes. Destroy them all and the system is yours. A ship that is destroyed is gone for good.`;
+    else if (mine > 0) text = `${tap} to fly ${ships} round ${holder?.id === store.you ? 'your system' : 'this system'}. They have momentum: they take time to turn, speed up and stop.`;
     else if (holder?.id === store.you) text = 'You hold this system. None of your ships are here.';
     else if (holder) text = `${holder.name} holds this system.`;
     else if (guards > 0) text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system. Send ships here to see them and take it.`;
     else text = 'Nothing guards this system. The first ship to dock here takes it.';
     note.textContent = text;
-    note.classList.toggle('danger', mine > 0 && guards > 0);
+    note.classList.toggle('danger', fighting || (mine > 0 && guards > 0));
     // On a phone the list of worlds gives way to the field while ships are being flown.
     document.body.classList.toggle('commanding', mine > 0);
     note.hidden = false;

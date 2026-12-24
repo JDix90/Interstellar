@@ -24,8 +24,6 @@ export type Project = (x: number, y: number) => Point;
  */
 export class FieldLayer {
   private readonly ctx: CanvasRenderingContext2D;
-  /** Which way each unit was last seen moving, so it keeps its heading when it stops. */
-  private readonly headings = new Map<string, number>();
   /** Where this player last sent their group, and when. */
   goal: (Point & { at: number }) | null = null;
   animate = true;
@@ -61,7 +59,7 @@ export class FieldLayer {
     const k = Math.min(1, Math.max(0, (Date.now() - RENDER_DELAY_MS - field.prevAt) / span));
     const units = [...field.units.values()].map((unit) => {
       const before = field.prev.get(unit.id) ?? unit;
-      return { ...unit, x: before.x + (unit.x - before.x) * k, y: before.y + (unit.y - before.y) * k, moved: Math.hypot(unit.x - before.x, unit.y - before.y) > 0.05 ? Math.atan2(unit.y - before.y, unit.x - before.x) : null };
+      return { ...unit, x: before.x + (unit.x - before.x) * k, y: before.y + (unit.y - before.y) * k, heading: before.heading + Math.atan2(Math.sin(unit.heading - before.heading), Math.cos(unit.heading - before.heading)) * k };
     });
     const placed = new Map(units.map((unit) => [unit.id, { unit, at: project(unit.x, unit.y) }]));
     const wardens = units.filter((unit) => unit.owner === null);
@@ -140,16 +138,16 @@ export class FieldLayer {
 
     const named = new Set<string>();
     for (const { unit, at } of placed.values()) {
-      if (unit.moved !== null) {
-        // Headings are kept in screen space, so a tilted view still points ships the way they go.
-        const ahead = project(unit.x + Math.cos(unit.moved), unit.y + Math.sin(unit.moved));
-        this.headings.set(unit.id, Math.atan2(ahead.y - at.y, ahead.x - at.x));
-      }
-      const heading = this.headings.get(unit.id) ?? -Math.PI / 2;
+      // Turned into screen space, so a tilted view still shows ships pointing the way they do.
+      const ahead = project(unit.x + Math.cos(unit.heading), unit.y + Math.sin(unit.heading));
+      const heading = Math.atan2(ahead.y - at.y, ahead.x - at.x);
       const warden = unit.owner === null;
       const color = warden ? WARDEN_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
       if (warden) this.drawWarden(at.x, at.y, color, unit.aim !== null, time);
-      else drawShip(ctx, at.x, at.y, heading, unit.owner === store.you ? 10 : 9, color, unit.owner === store.you);
+      else {
+        if (unit.burn) this.drawBurn(at.x, at.y, heading, time);
+        drawShip(ctx, at.x, at.y, heading, unit.owner === store.you ? 10 : 9, color, unit.owner === store.you);
+      }
       this.drawHull(at.x, at.y + (warden ? 15 : 14), unit, color);
       if (warden || named.has(unit.owner!)) continue;
       named.add(unit.owner!);
@@ -161,10 +159,24 @@ export class FieldLayer {
       ctx.fillStyle = color;
       ctx.fillText(name, at.x, at.y - 16);
     }
-    for (const id of this.headings.keys()) {
-      if (!placed.has(id)) this.headings.delete(id);
-    }
     ctx.textAlign = 'left';
+  }
+
+  /** The engine burning: a short flame behind the ship. Without it, the ship is coasting. */
+  private drawBurn(x: number, y: number, heading: number, time: number): void {
+    const { ctx } = this;
+    const length = 8 + (this.animate ? ((time * 11) % 1) * 5 : 3);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(heading);
+    ctx.strokeStyle = '#ffd9a0';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-8, -2.5);
+    ctx.lineTo(-8 - length, 0);
+    ctx.lineTo(-8, 2.5);
+    ctx.stroke();
+    ctx.restore();
   }
 
   /** A warden: a barred diamond, turning slowly, brighter while it fires. */

@@ -34,13 +34,13 @@ const byId = <T extends { id: string }>(items: T[]) => [...items].sort((a, b) =>
 /** The server's own bookkeeping on a journey is not sent with every change, so it is left out of comparisons. */
 const sent = (ship: Ship): Ship => (ship.journey ? { ...ship, journey: { stops: ship.journey.stops } } : ship);
 
-function play(seed: number, steps: number) {
+function play(seed: number, steps: number, natives = false) {
   const rng = createRng(seed);
   const clock = { now: 5_000_000 };
   const store = new MemoryStore();
-  const world = new World(galaxy, store, () => clock.now, () => rng.next());
+  const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives);
   const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null };
-  const counts = { battles: 0, blockades: 0, shotDown: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, sieges: 0, patrols: 0, swallowed: 0, tides: 0 };
+  const counts = { shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, sieges: 0, patrols: 0, swallowed: 0, tides: 0 };
   world.onDelta = (delta) => {
     for (const player of delta.players ?? []) {
       if (seen.players.get(player.id)?.capital && !player.capital) counts.exiles++;
@@ -75,6 +75,8 @@ function play(seed: number, steps: number) {
       if (battle.between) counts.crossings++;
       if (battle.passing) counts.blockades++;
       if (battle.by === 'defences') counts.shotDown++;
+      if (battle.by === 'guns') counts.guns++;
+      if (battle.by === 'wardens') counts.wardens++;
     }
   };
   const players = ['Ada', 'Bob', 'Cy', 'Di', 'Ed'].map((name) => world.join(undefined, name).playerId);
@@ -105,12 +107,19 @@ function play(seed: number, steps: number) {
       if (world.setCapital(me, held.length ? rng.pick(held) : anywhere()).ok) counts.moved++;
     }
     else world.tick();
-    check(world, clock.now, seen, counts);
+    if (natives && mine.length) {
+      // Whoever shares a system with someone else flies to the middle of it, where they meet.
+      const at = rng.pick(mine).at;
+      const others = state.ships.filter((s) => !s.journey && s.at === at).map((s) => s.owner);
+      for (const owner of new Set([me, ...others])) world.steer(owner, at, 0, 0);
+      world.tick();
+    }
+    check(world, clock.now, seen, counts, natives);
   }
   return { counts, store, world, clock };
 }
 
-function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; holdings: Map<string, Holding>; rifts: Map<string, Rift>; tide: Tide | null }, counts: { sieges: number }): void {
+function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; holdings: Map<string, Holding>; rifts: Map<string, Rift>; tide: Tide | null }, counts: { sieges: number; shared: number }, natives: boolean): void {
   const { players, ships, holdings, rifts, tide } = world.snapshot();
   const player = new Map(players.map((p) => [p.id, p]));
   /** Enemies at a system: different, not allied, and any break between them has got that far. */
@@ -155,7 +164,10 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
       graph,
       p.capital,
       (system) => holder.has(system) && !hostile(holder.get(system)!, p.id, system),
-      (system) => ships.some((s) => !s.journey && s.at === system && hostile(s.owner, p.id, system)),
+      (system) => {
+        const here = ships.filter((s) => !s.journey && s.at === system);
+        return here.length > 0 && here.every((s) => hostile(s.owner, p.id, system));
+      },
     );
     for (const h of mine) expect([h.system, h.darkAt === null]).toEqual([h.system, tree.has(h.system)]);
     for (const ally of p.allies) expect(player.get(ally)!.allies).toContain(p.id);
@@ -182,7 +194,11 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     }
     dockedBy.set(ship.at, [...(dockedBy.get(ship.at) ?? []), ship.owner]);
     if (!ship.claim) continue;
-    expect(ship.claim.doneAt).toBeGreaterThan(now);
+    // A free system whose wardens are gone is taken the next time the clock moves.
+    if (natives) expect(ship.claim.doneAt).toBeGreaterThanOrEqual(now);
+    else expect(ship.claim.doneAt).toBeGreaterThan(now);
+    // Nobody is taking a system that an enemy's ship is at.
+    expect(ships.some((s) => !s.journey && s.at === ship.at && hostile(s.owner, ship.owner, ship.at))).toBe(false);
     const held = holder.get(ship.at);
     if (held) {
       expect(hostile(held, ship.owner, ship.at)).toBe(true);
@@ -190,9 +206,11 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
       if (holdings.find((h) => h.system === ship.at)!.darkAt === null && ship.claim.doneAt - ship.claim.startedAt > WATCH_CYCLE_MS / 4) counts.sieges++;
     }
   }
-  // Enemies never sit docked side by side.
+  // Enemies sit docked side by side only where they can fight it out by hand.
   for (const [system, owners] of dockedBy) {
-    for (const a of owners) for (const b of owners) expect(hostile(a, b, system)).toBe(false);
+    const shared = owners.some((a) => owners.some((b) => hostile(a, b, system)));
+    if (natives) counts.shared += Number(shared);
+    else expect(shared).toBe(false);
   }
 }
 
@@ -212,6 +230,15 @@ describe('World: random play', () => {
     expect(counts.patrols).toBeGreaterThan(0);
     expect(counts.swallowed).toBeGreaterThan(20);
     expect(counts.tides).toBeGreaterThan(0);
+  });
+
+  it.each([1, 2, 3])('does so with wardens, and enemies sharing systems (seed %i)', (seed) => {
+    const { counts } = play(seed, 2500, true);
+    expect(counts.shared).toBeGreaterThan(20);
+    expect(counts.guns).toBeGreaterThan(5);
+    expect(counts.wardens).toBeGreaterThan(5);
+    expect(counts.captures).toBeGreaterThan(0);
+    expect(counts.sieges).toBeGreaterThan(0);
   });
 
   it('comes back from a restart exactly as it was', () => {
