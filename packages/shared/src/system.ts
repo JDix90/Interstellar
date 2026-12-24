@@ -1,4 +1,4 @@
-import { createRng, type Rng } from './rng.ts';
+import { createRng, hashString, type Rng } from './rng.ts';
 import type { StarSystem, Tier } from './schema.ts';
 
 export type BodyKind =
@@ -87,16 +87,6 @@ const INNER_KINDS: BodyKind[] = ['lava', 'barren', 'barren', 'desert', 'rocky'];
 const MIDDLE_KINDS: BodyKind[] = ['rocky', 'desert', 'ice', 'barren', 'gas'];
 const OUTER_KINDS: BodyKind[] = ['gas', 'gas', 'ice', 'ice', 'barren'];
 const BODY_COUNT: Record<Tier, [number, number]> = { 1: [5, 9], 2: [4, 8], 3: [3, 7], 4: [2, 6] };
-
-/** FNV-1a, so each system id gets its own stable random stream. */
-function hashString(text: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return h >>> 0;
-}
 
 function pickStar(rng: Rng) {
   const total = STAR_KINDS.reduce((sum, s) => sum + s.weight, 0);

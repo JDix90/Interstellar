@@ -486,6 +486,57 @@ body.in-system #hint {
   color: var(--muted);
 }
 
+/* The people of a free system: who they are, how far they trust this player, and what can be done about it. */
+.system-people {
+  margin-top: 12px;
+}
+
+.system-people[hidden],
+.trust[hidden],
+.system-people button[hidden] {
+  display: none;
+}
+
+.system-people p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.trust {
+  height: 4px;
+  margin-top: 8px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.trust i {
+  display: block;
+  height: 100%;
+  background: #7fe0a0;
+}
+
+.system-people-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.system-people-actions button {
+  flex: 1;
+  font-size: 13px;
+}
+
+.system-people-actions button.sure {
+  border-color: #ff5d5d;
+  color: #ff8d8d;
+}
+
+.system-people-actions:not(:has(button:not([hidden]))) {
+  display: none;
+}
+
 /* One button per ship here, its hull shown as a bar along the bottom. */
 .system-ships {
   display: flex;

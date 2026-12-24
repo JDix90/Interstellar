@@ -1,12 +1,13 @@
 import { NAME_MAX_LENGTH, type Battle, type Holding, type Player, type Rift, type Ship } from './game.ts';
 import type { ChronicleEntry } from './chronicle.ts';
 import { FIELD_RADIUS, type FieldView } from './field.ts';
+import type { Trust } from './natives.ts';
 import type { Relic } from './relics.ts';
 import type { Tide } from './tide.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 10;
+export const PROTOCOL_VERSION = 11;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -43,6 +44,9 @@ export type ClientMessage =
    * Repeat it at least every HELM_MS while it is held; send 0, 0 to let go.
    */
   | { type: 'helm'; system: string; x: number; y: number; ships?: string[] }
+  /** Give credits to the people of a free system where I have a ship, or attack them. */
+  | { type: 'gift'; at: string }
+  | { type: 'attack'; at: string }
   | { type: 'rename'; name: string };
 
 /** How many wardens a system has left, where that differs from what the map seeds it with. */
@@ -69,13 +73,15 @@ export type ErrorCode =
   | 'bad-order'
   | 'no-relic'
   | 'no-ships'
+  | 'no-people'
+  | 'not-welcome'
   | 'too-poor'
   | 'bad-name'
   | 'too-fast';
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[] }
+  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; trust: Trust[] }
   /**
    * Only what changed. Each player, ship or holding listed replaces the copy
    * the client holds; `gone` lists ships that no longer exist, `rifts` ones
@@ -86,6 +92,8 @@ export type ServerMessage =
   | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[] }
   /** What this player sees of the space round the system they are watching, ten times a second while they watch. */
   | ({ type: 'field'; system: string; now: number } & FieldView)
+  /** What a system's people think of this player has changed. */
+  | ({ type: 'trust' } & Trust)
   /** Something that has happened to this player alone, in words. */
   | { type: 'news'; text: string }
   | { type: 'error'; code: ErrorCode; message: string };
@@ -119,6 +127,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'build':
     case 'fortify':
     case 'capital':
+    case 'gift':
+    case 'attack':
       return isShortString(message.at, 80) ? { type: message.type, at: message.at } : null;
     case 'ally':
       return isShortString(message.with, 40) ? { type: 'ally', with: message.with } : null;

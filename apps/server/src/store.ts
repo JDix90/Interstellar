@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { RELICS, type ChronicleEntry, type ChronicleKind, type Claim, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide } from '@galaxy/shared';
+import { RELICS, type ChronicleEntry, type ChronicleKind, type Claim, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust } from '@galaxy/shared';
 
 /** A saved player. The token itself is never stored, only its hash. */
 export interface Account {
@@ -52,7 +52,13 @@ export interface Chart {
   found: number[];
 }
 
+/** What one system's people think of one player, where that is not what the map seeds. */
+export interface SavedTrust extends Trust {
+  player: string;
+}
+
 export interface Saved {
+  trust: SavedTrust[];
   outskirts: SavedOutskirts[];
   charts: Chart[];
   tide: SavedTide | null;
@@ -86,6 +92,7 @@ export interface Store {
   saveWardens(system: string, left: number): void;
   saveOutskirts(outskirts: SavedOutskirts): void;
   saveChart(chart: Chart): void;
+  saveTrust(trust: SavedTrust): void;
   saveChronicle(entry: ChronicleEntry): void;
   close(): void;
 }
@@ -103,6 +110,7 @@ export class MemoryStore implements Store {
   readonly wardens = new Map<string, number>();
   readonly outskirts = new Map<string, SavedOutskirts>();
   readonly charts = new Map<string, Chart>();
+  readonly trust = new Map<string, SavedTrust>();
   readonly chronicle: ChronicleEntry[] = [];
   tide: SavedTide | null = null;
 
@@ -116,6 +124,7 @@ export class MemoryStore implements Store {
       wardens: [...this.wardens].map(([system, left]) => ({ system, left })),
       outskirts: [...this.outskirts.values()].map((outskirts) => structuredClone(outskirts)),
       charts: [...this.charts.values()].map((chart) => structuredClone(chart)),
+      trust: [...this.trust.values()].map((trust) => ({ ...trust })),
       chronicle: this.chronicle.slice(-CHRONICLE_KEPT).map((entry) => ({ ...entry })),
       tide: this.tide ? { ...this.tide } : null,
     };
@@ -168,6 +177,10 @@ export class MemoryStore implements Store {
 
   saveChart(chart: Chart): void {
     this.charts.set(`${chart.player}|${chart.system}`, structuredClone(chart));
+  }
+
+  saveTrust(trust: SavedTrust): void {
+    this.trust.set(`${trust.player}|${trust.system}`, { ...trust });
   }
 
   saveChronicle(entry: ChronicleEntry): void {
@@ -284,6 +297,7 @@ export class SqliteStore implements Store {
     this.db.exec('CREATE TABLE IF NOT EXISTS wardens (system TEXT PRIMARY KEY, remaining INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS outskirts (system TEXT PRIMARY KEY, gone TEXT NOT NULL, downed TEXT NOT NULL, downed_at INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS charts (player TEXT NOT NULL, system TEXT NOT NULL, found TEXT NOT NULL, PRIMARY KEY (player, system));');
+    this.db.exec('CREATE TABLE IF NOT EXISTS trust (player TEXT NOT NULL, system TEXT NOT NULL, trust INTEGER NOT NULL, PRIMARY KEY (player, system));');
     this.db.exec('CREATE TABLE IF NOT EXISTS chronicle (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, system TEXT, who TEXT);');
   }
 
@@ -374,7 +388,11 @@ export class SqliteStore implements Store {
       .prepare('SELECT player, system, found FROM charts')
       .all()
       .map((row) => ({ player: String(row.player), system: String(row.system), found: parseNumbers(row.found) }));
-    return { accounts, ships, holdings, rifts, tide, relics, chronicle, wardens, outskirts, charts };
+    const trust = this.db
+      .prepare('SELECT player, system, trust FROM trust')
+      .all()
+      .map((row) => ({ player: String(row.player), system: String(row.system), trust: Number(row.trust) }));
+    return { accounts, ships, holdings, rifts, tide, relics, chronicle, wardens, outskirts, charts, trust };
   }
 
   saveAccount(account: Account): void {
@@ -459,6 +477,12 @@ export class SqliteStore implements Store {
     this.db
       .prepare('INSERT INTO charts (player, system, found) VALUES (?, ?, ?) ON CONFLICT (player, system) DO UPDATE SET found = excluded.found')
       .run(player, system, JSON.stringify(found));
+  }
+
+  saveTrust({ player, system, trust }: SavedTrust): void {
+    this.db
+      .prepare('INSERT INTO trust (player, system, trust) VALUES (?, ?, ?) ON CONFLICT (player, system) DO UPDATE SET trust = excluded.trust')
+      .run(player, system, trust);
   }
 
   saveChronicle(entry: ChronicleEntry): void {

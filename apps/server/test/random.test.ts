@@ -13,6 +13,11 @@ import {
   riftReachesAt,
   travelHoursFrom,
   supplyTree,
+  ALLY_TRUST,
+  TRADE_SHARE,
+  peopleOf,
+  outskirtsOf,
+  wardenCount,
   type Field,
   type Holding,
   type Player,
@@ -41,7 +46,7 @@ function play(seed: number, steps: number, natives = false) {
   const store = new MemoryStore();
   const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives);
   const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null };
-  const counts = { shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, sieges: 0, patrols: 0, swallowed: 0, tides: 0 };
+  const counts = { gifts: 0, befriended: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, sieges: 0, patrols: 0, swallowed: 0, tides: 0 };
   world.onDelta = (delta) => {
     for (const player of delta.players ?? []) {
       if (seen.players.get(player.id)?.capital && !player.capital) counts.exiles++;
@@ -84,6 +89,8 @@ function play(seed: number, steps: number, natives = false) {
   // Fighting over a few systems makes the interesting cases common.
   const arena = galaxy.systems.slice(0, 25).map((s) => s.id);
 
+  /** The step until which each player is left to explore. */
+  const exploring = new Map<string, number>();
   for (let step = 0; step < steps; step++) {
     clock.now += rng.int(4000);
     const me = rng.pick(players);
@@ -109,12 +116,23 @@ function play(seed: number, steps: number, natives = false) {
     }
     else world.tick();
     if (natives && mine.length) {
+      // Dealing with whoever lives there, one way or another.
+      const met = rng.pick(mine).at;
+      if (rng.next() < 0.25) counts.gifts += Number(world.gift(me, met).ok);
+      else if (rng.next() < 0.4) world.attack(me, met);
       // Whoever shares a system with someone else flies to the middle of it, where they meet.
       const at = rng.pick(mine).at;
       const others = state.ships.filter((s) => !s.journey && s.at === at).map((s) => s.owner);
-      for (const owner of new Set([me, ...others])) world.steer(owner, at, 0, 0);
-      // Now and then someone goes off exploring instead.
-      if (rng.next() < 0.3) world.steer(me, at, rng.range(-230, 230), rng.range(-230, 230));
+      for (const owner of new Set([me, ...others])) {
+        if ((exploring.get(owner) ?? 0) < step) world.steer(owner, at, 0, 0);
+      }
+      // Now and then someone goes off to a structure in the outskirts instead, and is given time to get there.
+      if (rng.next() < 0.04) {
+        const site = rng.pick(outskirtsOf(galaxy.seed, at).sites);
+        world.view(me, at);
+        world.steer(me, at, site.x, site.y);
+        exploring.set(me, step + 25);
+      }
       world.tick();
     }
     check(world, clock.now, seen, counts, natives);
@@ -122,7 +140,7 @@ function play(seed: number, steps: number, natives = false) {
   return { counts, store, world, clock };
 }
 
-function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; holdings: Map<string, Holding>; rifts: Map<string, Rift>; tide: Tide | null }, counts: { sieges: number; shared: number }, natives: boolean): void {
+function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; holdings: Map<string, Holding>; rifts: Map<string, Rift>; tide: Tide | null }, counts: { sieges: number; shared: number; befriended: number }, natives: boolean): void {
   const { players, ships, holdings, rifts, tide } = world.snapshot();
   const player = new Map(players.map((p) => [p.id, p]));
   /** Enemies at a system: different, not allied, and any break between them has got that far. */
@@ -132,6 +150,9 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     return !rift || now >= riftReachesAt(rift, hoursFrom.get(rift.origin)![graph.index.get(at)!]!, 1);
   };
   const holder = new Map(holdings.map((h) => [h.system, h.owner]));
+  /** The free systems whose people are a player's allies. */
+  const guarded = new Map(world.snapshot().wardens.map((w) => [w.system, w.left]));
+  const befriended = (id: string) => new Set(world.trustIn(id).filter((t) => t.trust >= ALLY_TRUST && !holder.has(t.system) && (guarded.get(t.system) ?? wardenCount(tierOf.get(t.system)!)) > 0).map((t) => t.system));
 
   // What a client pieced together from deltas is what the server has.
   expect(byId([...seen.players.values()])).toEqual(byId(players));
@@ -156,8 +177,12 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     expect(p.credits).toBeGreaterThanOrEqual(0);
     expect(creditsAt(p, now)).toBeLessThanOrEqual(CREDIT_CAP);
     const mine = holdings.filter((h) => h.owner === p.id);
-    // Only systems that are not dark earn.
-    expect(p.income).toBe(mine.filter((h) => !isDark(h, now)).reduce((sum, h) => sum + INCOME_BY_TIER[tierOf.get(h.system)!]!, 0));
+    const allies = befriended(p.id);
+    counts.befriended = Math.max(counts.befriended, allies.size);
+    if (!natives) expect(allies.size).toBe(0);
+    const trade = [...allies].filter((id) => peopleOf(galaxy.seed, id).craft === 'traders').reduce((sum, id) => sum + INCOME_BY_TIER[tierOf.get(id)!]! * TRADE_SHARE, 0);
+    // Only systems that are not dark earn, and traders who are allies.
+    expect(p.income).toBe(mine.filter((h) => !isDark(h, now)).reduce((sum, h) => sum + INCOME_BY_TIER[tierOf.get(h.system)!]!, 0) + trade);
     // A capital is always a system its player holds, and a player with systems
     // lacks one only after losing it.
     if (p.capital !== null) expect(holder.get(p.capital)).toBe(p.id);
@@ -166,7 +191,7 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     const tree = supplyTree(
       graph,
       p.capital,
-      (system) => holder.has(system) && !hostile(holder.get(system)!, p.id, system),
+      (system) => (holder.has(system) ? !hostile(holder.get(system)!, p.id, system) : allies.has(system)),
       (system) => {
         const here = ships.filter((s) => !s.journey && s.at === system);
         return here.length > 0 && here.every((s) => hostile(s.owner, p.id, system));
@@ -240,6 +265,8 @@ describe('World: random play', () => {
 
   it.each([1, 2, 3])('does so with wardens, and enemies sharing systems (seed %i)', (seed) => {
     const { counts, store } = play(seed, 2500, true);
+    expect(counts.gifts).toBeGreaterThan(5);
+    expect(counts.befriended).toBeGreaterThan(0);
     expect(counts.shared).toBeGreaterThan(20);
     expect(counts.guns).toBeGreaterThan(5);
     expect(counts.wardens).toBeGreaterThan(5);

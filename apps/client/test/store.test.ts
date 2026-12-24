@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Player, ServerMessage, Ship } from '@galaxy/shared';
+import { ALLY_TRUST, peopleOf } from '@galaxy/shared';
 import { GameStore } from '../src/store.ts';
 
 const ada: Player = { id: 'p1', name: 'Ada', color: '#fff', online: true, credits: 10, income: 5, asOf: 0, capital: null, watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] };
 const bob: Player = { id: 'p2', name: 'Bob', color: '#000', online: true, credits: 0, income: 0, asOf: 0, capital: null, watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] };
 const adaShip: Ship = { id: 's1', owner: 'p1', at: 'alpha', journey: null, claim: null, order: { kind: 'guard' } };
 const bobShip: Ship = { id: 's2', owner: 'p2', at: 'beta', journey: null, claim: null, order: { kind: 'guard' } };
-const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, wardens: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, last: null } };
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, wardens: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, last: null } };
 
 describe('GameStore', () => {
   it('takes the whole state from a welcome and tells listeners', () => {
@@ -222,5 +223,25 @@ describe('GameStore', () => {
     // A fresh welcome replaces it.
     store.apply({ ...welcome, chronicle: [entry(200)] }, 0);
     expect(store.chronicle.map((e) => e.id)).toEqual([200]);
+  });
+
+  it('knows what the peoples of free systems make of this player', () => {
+    const store = new GameStore();
+    // A system whose people start out neutral, and one whose are hostile.
+    const like = (sign: number) => Array.from({ length: 200 }, (_, i) => `s${i}`).find((id) => Math.sign(peopleOf(3, id).trust) === sign && peopleOf(3, id).trust !== 7)!;
+    const [wary, hostile] = [like(0), like(-1)];
+    store.seed = 3;
+    store.apply({ ...welcome, natives: true, trust: [{ system: hostile, trust: 2 }] });
+    expect(store.peopleAt(wary, 4)).toMatchObject({ trust: 0, stance: 'neutral' });
+    // What the server says of this player goes before what the map seeds.
+    expect(store.peopleAt(hostile, 4)).toMatchObject({ trust: 2, stance: 'neutral' });
+    expect(store.alliedPeoples).toEqual([]);
+    store.apply({ type: 'trust', system: wary, trust: ALLY_TRUST });
+    expect(store.peopleAt(wary, 4)!.stance).toBe('ally');
+    expect(store.alliedPeoples).toEqual([wary]);
+    // Nobody is left to be an ally once their wardens are gone.
+    store.apply({ type: 'delta', now: 1, wardens: [{ system: wary, left: 0 }] });
+    expect(store.peopleAt(wary, 4)).toBeNull();
+    expect(store.alliedPeoples).toEqual([]);
   });
 });

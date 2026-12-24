@@ -14,3 +14,4 @@ export * from './relics.ts';
 export * from './chronicle.ts';
 export * from './field.ts';
 export * from './outskirts.ts';
+export * from './natives.ts';

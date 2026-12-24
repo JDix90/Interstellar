@@ -1,4 +1,4 @@
-import { CALM_MS, MAX_DEFENCE, RELICS, RELOCATE_COST, WARDENS_BY_TIER, STOCKPILE_MS, TIDE_MS, TREMOR_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
+import { CALM_MS, GIFT_COST, MAX_DEFENCE, RELICS, RELOCATE_COST, WARDENS_BY_TIER, STOCKPILE_MS, TIDE_MS, TREMOR_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
 import { formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -52,13 +52,17 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Take it',
-    body: () => `Every other free system is guarded by wardens: the details panel says how many, from ${WARDENS_BY_TIER[4]} at the least of them to ${WARDENS_BY_TIER[1]} at the most prominent. When your ship has docked, press "View star system". Your ship waits at the edge. Tap or click where it should fly: it has momentum, so it takes time to turn, speed up and stop. It fires by itself at whatever comes in range. A warden wakes when you come inside its red ring, and gives up if you lead it far enough away. One ship beats one warden, not two, and a ship that is destroyed is gone for good: so start with a system guarded by one. Destroy them all and the system is yours at once.`,
+    body: () => `Every other free system has a people, guarded by their own wardens: from ${WARDENS_BY_TIER[4]} at the least of them to ${WARDENS_BY_TIER[1]} at the most prominent. The details panel says how many, and whether they are hostile, neutral or your allies. When your ship has docked, press "View star system" and tap or click where it should fly: it has momentum, so it takes time to turn, speed up and stop. It fires by itself at enemies in range. A hostile warden wakes when you come inside its red ring, and gives up if you lead it far enough away. Neutral peoples leave you alone until you press "Attack them". Destroy every warden and the system is yours at once. One ship beats one warden, not two, and a ship that is destroyed is gone for good: so start with a system that has one.`,
     task: 'Hold a second system.',
     done: (now, atStart) => now.systems >= 2 && (now.systems > atStart.systems || !now.moving),
   },
   {
     title: 'Fly and explore',
     body: () => 'In a system, W, A, S and D fly your ships by hand; let go and they glide to a stop. With several there, click one to choose it alone, or use the numbered buttons, and only those chosen take orders. Inside the dotted ring your ships are safe from raiders. Beyond it lie the outskirts, where you see only what is near your ships: wrecks to strip for credits, beacons that show where everything is, drydocks that mend you, and raider dens worth a bounty. Ripples off a ship point roughly towards something you have not found. A ship out there does not hold or defend the system, and flies back in by itself if you leave it for long.',
+  },
+  {
+    title: 'Win them over',
+    body: () => `You need not fight everyone. Open a neutral system where you have a ship and its panel shows how far its people trust you. Gifts of ${GIFT_COST} credits earn trust, and so does clearing raiders from their outskirts, which can even turn an enemy. At full trust they are your allies: they build ships for you, mend them, carry your supply, and their wardens fight beside you. Traders also pay you, shipwrights build for less, and wayfarers chart what is hidden near them. Their system is still theirs, and anyone else can attack it.`,
   },
   {
     title: 'Supply lines',

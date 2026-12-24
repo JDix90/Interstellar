@@ -17,6 +17,20 @@ import {
   type FieldView,
   type Outskirts,
   type Wardens,
+  ALLY_TRUST,
+  CRAFT_GIFT,
+  DEN_TRUST,
+  GIFT_COST,
+  GIFT_TRUST,
+  GRUDGE_TRUST,
+  RAIDER_TRUST,
+  TRADE_SHARE,
+  peopleOf,
+  shipPrice,
+  stanceAt,
+  type People,
+  type Stance,
+  type Trust,
   CALM_MS,
   CHRONICLE_SENT,
   CLAIM_MS,
@@ -44,7 +58,6 @@ import {
   relicSites,
   relicWielder,
   riftReachesAt,
-  shipCost,
   siegeEndsAt,
   tideSweep,
   supplyTree,
@@ -119,6 +132,8 @@ export class World {
   onField: (system: string, view: FieldView, playerId: string) => void = () => {};
   /** Called with something that has happened to one player alone, in words. */
   onNews: (playerId: string, text: string) => void = () => {};
+  /** Called when what a system's people think of a player has changed. */
+  onTrust: (playerId: string, trust: Trust) => void = () => {};
   /** How much slower than the quick game this one runs; see the shared rules. */
   readonly pace: number;
   /** Whether free systems are guarded by wardens and ships are flown by hand round them. */
@@ -126,6 +141,10 @@ export class World {
   private readonly seed: number;
   /** Wardens left at systems where that is not what the map seeds. */
   private readonly wardensLeft = new Map<string, number>();
+  /** The people of each system asked about so far. */
+  private readonly peoples = new Map<string, People>();
+  /** What peoples think of each player, by player and then system, where that is not what the map seeds. */
+  private readonly trust = new Map<string, Map<string, number>>();
   /** The space round each system where something is going on or someone is watching. */
   private readonly fields = new Map<string, Field>();
   /** What players have changed in each system's outskirts, and what each has found there, by `player|system`. */
@@ -207,6 +226,9 @@ export class World {
       if (this.tierOf.has(outskirts.system)) this.outskirts.set(outskirts.system, outskirts);
     }
     for (const { player, system, found } of saved.charts) this.charts.set(`${player}|${system}`, found);
+    for (const { player, system, trust } of saved.trust) {
+      if (this.tierOf.has(system)) this.trustsOf(player).set(system, trust);
+    }
     for (const account of saved.accounts) {
       this.accounts.set(account.id, account);
       this.idByTokenHash.set(account.tokenHash, account.id);
@@ -450,13 +472,15 @@ export class World {
       const account = this.accounts.get(playerId);
       if (!account) return fail('not-joined', 'Join before building.');
       const holder = this.holdings.get(at);
-      if (holder === undefined || this.hostile(holder, playerId, at, now)) return fail('not-yours', 'You can only build at a system you or an ally holds.');
+      // Peoples who are allies build ships too.
+      const builders = this.stance(playerId, at) === 'ally' ? this.peopleAt(at) : null;
+      if (!builders && (holder === undefined || this.hostile(holder, playerId, at, now))) return fail('not-yours', 'You can only build at a system held by you or an ally, or whose people are your allies.');
       if (this.contested(playerId, at, now)) return fail('contested', 'Enemy ships are docked there.');
       if (this.dark.has(at)) return fail('cut-off', holder === playerId ? 'That system is cut off from your capital and has gone dark.' : 'That system is cut off from its capital and has gone dark.');
       const fleet = this.fleetOf(playerId).length;
       const most = MAX_FLEET + (this.wields(playerId, 'anvil') ? ANVIL_SHIPS : 0);
       if (fleet >= most) return fail('fleet-full', `Your fleet can have at most ${most} ships.`);
-      const cost = shipCost(fleet);
+      const cost = shipPrice(fleet, builders?.craft ?? null);
       if (!this.pay(account, cost, now)) return fail('too-poor', `Your next ship costs ${cost} credits.`);
       this.changed({ id: newShipId(now), owner: playerId, at, journey: null, claim: null, order: { kind: 'guard' } });
       return { ok: true };
@@ -761,6 +785,125 @@ export class World {
     return ok ? { ok: true } : fail('no-ships', 'You have no ships there to command.');
   }
 
+  /** Gives the people of a free system credits, which earns their trust. */
+  gift(playerId: string, at: string): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      const refused = this.cannotMeet(playerId, at);
+      if (refused) return refused;
+      const stance = this.stance(playerId, at);
+      if (stance === 'enemy') return fail('not-welcome', 'They will take nothing from you. Clearing raiders from their outskirts would speak louder.');
+      if (stance === 'ally') return fail('not-welcome', 'They are your allies already.');
+      if (!this.pay(this.accounts.get(playerId)!, GIFT_COST, now)) return fail('too-poor', `A gift costs ${GIFT_COST} credits.`);
+      this.onNews(playerId, `Gift accepted.${this.addTrust(playerId, at, GIFT_TRUST, now)}`);
+      return { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  /** Attacks the people of a free system: from now on they are enemies, and ships there fire on their wardens. */
+  attack(playerId: string, at: string): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      const refused = this.cannotMeet(playerId, at);
+      if (refused) return refused;
+      const before = this.stance(playerId, at);
+      if (before === 'enemy') return { ok: true };
+      this.setTrust(playerId, at, GRUDGE_TRUST, now);
+      if (before === 'ally') this.record('betrayal', `${this.nameOf(playerId)} turned on the ${this.peopleAt(at)!.craft} of ${this.placeName(at)}, their allies.`, at, playerId);
+      this.onNews(playerId, `The ${this.peopleAt(at)!.craft} of ${this.placeName(at)} are now your enemies.`);
+      return { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  /** Why a player can have no dealings with the people of a system, or null if they can. */
+  private cannotMeet(playerId: string, at: string): Outcome | null {
+    if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before dealing with anyone.');
+    if (!this.tierOf.has(at)) return fail('unknown-system', 'That system is not on the map.');
+    if (!this.peopleAt(at)) return fail('no-people', 'Nobody there answers for themselves.');
+    if (!this.dockedAt(at).some((ship) => ship.owner === playerId)) return fail('no-ships', 'Send a ship there first.');
+    return null;
+  }
+
+  /** The people of a free system, or null once someone has taken it or destroyed its wardens. */
+  private peopleAt(system: string): People | null {
+    if (this.holdings.has(system) || this.wardensAt(system) === 0) return null;
+    let people = this.peoples.get(system);
+    if (!people) this.peoples.set(system, (people = peopleOf(this.seed, system)));
+    return people;
+  }
+
+  private trustsOf(playerId: string): Map<string, number> {
+    let trusts = this.trust.get(playerId);
+    if (!trusts) this.trust.set(playerId, (trusts = new Map()));
+    return trusts;
+  }
+
+  /** What a system's people are to a player, or null if it has none. */
+  private stance(playerId: string, system: string): Stance | null {
+    const people = this.peopleAt(system);
+    return people && stanceAt(this.trust.get(playerId)?.get(system) ?? people.trust);
+  }
+
+  /** The systems whose people are a player's allies. Nobody starts out as one, so all of them are on record. */
+  private alliedPeoples(playerId: string): string[] {
+    return [...(this.trust.get(playerId)?.keys() ?? [])].filter((system) => this.stance(playerId, system) === 'ally');
+  }
+
+  /** What every people think of a player, where that is not what the map seeds. */
+  trustIn(playerId: string): Trust[] {
+    return [...(this.trust.get(playerId) ?? [])].map(([system, trust]) => ({ system, trust }));
+  }
+
+  /** Earns a player some trust from a system's people, if it has any. Returns what to tell them about it, or nothing. */
+  private addTrust(playerId: string, system: string, gain: number, t: number): string {
+    const people = this.peopleAt(system);
+    const before = this.stance(playerId, system);
+    if (!people || before === 'ally') return '';
+    const trust = Math.min(ALLY_TRUST, (this.trust.get(playerId)?.get(system) ?? people.trust) + gain);
+    this.setTrust(playerId, system, trust, t);
+    const who = `The ${people.craft} of ${this.placeName(system)}`;
+    const after = stanceAt(trust);
+    if (after === 'ally') {
+      this.record('alliance', `${this.nameOf(playerId)} and the ${people.craft} of ${this.placeName(system)} became allies.`, system, playerId);
+      return ` ${who} are now your allies. ${CRAFT_GIFT[people.craft]}`;
+    }
+    if (after === 'enemy') return ` ${who} noticed, but are still your enemies.`;
+    return before === 'enemy' ? ` ${who} are no longer your enemies.` : ` ${who} trust you more: ${trust} of ${ALLY_TRUST}.`;
+  }
+
+  private setTrust(playerId: string, system: string, trust: number, t: number): void {
+    const before = this.stance(playerId, system);
+    this.trustsOf(playerId).set(system, trust);
+    this.store.saveTrust({ player: playerId, system, trust });
+    this.onTrust(playerId, { system, trust });
+    const after = this.stance(playerId, system);
+    if (before === after || (before !== 'ally' && after !== 'ally')) return;
+    this.supplyStale = true;
+    this.reprice(playerId, t);
+    if (after === 'ally' && this.peopleAt(system)?.craft === 'wayfarers') {
+      const near = this.graph.edges[this.graph.index.get(system)!]!.map((edge) => this.graph.ids[edge.to]!);
+      for (const known of new Set([system, ...near])) this.chart(playerId, known, this.planOf(known).sites.map((site) => site.id));
+    }
+  }
+
+  /** Destroys what is left of a system's wardens, and with them its people. Their allies lose them, and are told if someone else did it. */
+  private scatter(system: string, t: number, by: readonly string[]): void {
+    const people = this.peopleAt(system);
+    const allies = people ? [...this.trust.keys()].filter((id) => this.accounts.has(id) && this.stance(id, system) === 'ally') : [];
+    this.setWardens(system, 0);
+    for (const ally of allies) {
+      this.supplyStale = true;
+      this.reprice(ally, t);
+      if (!by.includes(ally)) this.onNews(ally, `${by.length > 0 ? by.map((id) => this.nameOf(id)).join(' and ') : 'Someone'} destroyed the wardens of ${this.placeName(system)}. Its ${people!.craft} were your allies.`);
+    }
+  }
+
   /** How many wardens still guard a system. */
   private wardensAt(system: string): number {
     if (!this.natives) return 0;
@@ -773,9 +916,9 @@ export class World {
     this.touched.wardens.add(system);
   }
 
-  /** Whether a player may see into a system: they hold it, or have a ship there. */
+  /** Whether a player may see into a system: they hold it, its people are their allies, or they have a ship there. */
   private present(playerId: string, system: string): boolean {
-    return this.holdings.get(system) === playerId || this.dockedAt(system).some((ship) => ship.owner === playerId);
+    return this.holdings.get(system) === playerId || this.stance(playerId, system) === 'ally' || this.dockedAt(system).some((ship) => ship.owner === playerId);
   }
 
   /**
@@ -850,7 +993,7 @@ export class World {
           field.restock();
           this.changeOutskirts(system, { downed: [] });
         }
-        const events = field.step(t, (a, b) => this.hostile(a, b, system, t));
+        const events = field.step(t, (a, b) => this.hostile(a, b, system, t), (player) => this.stance(player, system) ?? 'enemy');
         const { lostShips, lostWardens } = events;
         if (events.crossed) this.claimsStale = true;
         this.explore(system, events, t);
@@ -864,8 +1007,13 @@ export class World {
         }
         this.relaunch(t, ...losers);
         if (lostWardens === 0) continue;
-        this.setWardens(system, field.wardens.length);
-        if (field.wardens.length > 0) continue;
+        // Whoever destroys a warden is not forgiven for it, even if they only fired back.
+        for (const player of events.wardenKillers) this.setTrust(player, system, GRUDGE_TRUST, t);
+        if (field.wardens.length > 0) {
+          this.setWardens(system, field.wardens.length);
+          continue;
+        }
+        this.scatter(system, t, events.wardenKillers);
         for (const ship of this.dockedAt(system)) {
           this.beginClaim(ship, t);
           if (ship.claim) this.changed(ship);
@@ -899,13 +1047,13 @@ export class World {
       this.changeOutskirts(system, { downed: [...(this.outskirts.get(system)?.downed ?? []), n], downedAt: t });
       if (by === null) continue;
       this.earn(by, RAIDER_BOUNTY, t);
-      this.onNews(by, `Raider destroyed: ${RAIDER_BOUNTY} credits.`);
+      this.onNews(by, `Raider destroyed: ${RAIDER_BOUNTY} credits.${this.addTrust(by, system, RAIDER_TRUST, t)}`);
     }
     if (events.lostDen) {
       this.changeOutskirts(system, { gone: events.lostDen.site });
       if (events.lostDen.by !== null) {
         this.earn(events.lostDen.by, DEN_BOUNTY, t);
-        this.onNews(events.lostDen.by, `Raider den destroyed: ${DEN_BOUNTY} credits. No more raiders will come to ${place}.`);
+        this.onNews(events.lostDen.by, `Raider den destroyed: ${DEN_BOUNTY} credits. No more raiders will come to ${place}.${this.addTrust(events.lostDen.by, system, DEN_TRUST, t)}`);
       }
     }
   }
@@ -1287,7 +1435,8 @@ export class World {
       const account = this.accounts.get(owner)!;
       const friendly = (system: string) => {
         const holder = this.holdings.get(system);
-        return holder !== undefined && !this.hostile(holder, owner, system, t);
+        // Peoples who are allies pass supply on too.
+        return holder !== undefined ? !this.hostile(holder, owner, system, t) : this.stance(owner, system) === 'ally';
       };
       // An enemy docked there stops supply, unless a friendly ship is there to hold the way open.
       const blockaded = (system: string) => {
@@ -1329,11 +1478,14 @@ export class World {
     this.touched.players.add(owner);
   }
 
-  /** Credits per second from the systems a player holds that are not dark. */
+  /** Credits per second from the systems a player holds that are not dark, and from traders who are their allies. */
   private earningsOf(owner: string): number {
     let total = 0;
     for (const [system, holder] of this.holdings) {
       if (holder === owner && !this.dark.has(system)) total += this.yieldOf(system);
+    }
+    for (const system of this.alliedPeoples(owner)) {
+      if (this.peopleAt(system)?.craft === 'traders') total += this.yieldOf(system) * TRADE_SHARE;
     }
     return total;
   }
@@ -1454,7 +1606,7 @@ export class World {
     if (previous) this.reprice(previous, t);
     this.reprice(ship.owner, t);
     if (previous) this.relaunch(t, previous);
-    if (this.wardensAt(ship.at) > 0) this.setWardens(ship.at, 0);
+    if (this.wardensAt(ship.at) > 0) this.scatter(ship.at, t, [ship.owner]);
     // Defences do not change sides: a captured system starts with none.
     this.setDefence(ship.at, 0);
     // Allies docked alongside were claiming it too; they stop.
@@ -1514,13 +1666,15 @@ export class World {
     // New players and players with nothing left start at the most prominent
     // kind of free system, at the one furthest from the other players.
     // While a Tide is sweeping they start in its wake, where everything is free again.
+    // They settle on nobody's allies.
+    const befriended = new Set([...this.trust.keys()].flatMap((id) => this.alliedPeoples(id)));
     const wake = new Set(this.tideQueue.slice(0, this.tide.done).map((next) => next.system));
     for (const inWake of wake.size > 0 ? [true, false] : [false]) {
       for (let tier = 1; tier <= 4 && candidates.length === 0; tier++) {
         candidates = this.furthestFromOthers(
           owner,
           [...this.tierOf]
-            .filter(([system, tr]) => tr === tier && !this.holdings.has(system) && !occupied.has(system) && (!inWake || wake.has(system)))
+            .filter(([system, tr]) => tr === tier && !this.holdings.has(system) && !occupied.has(system) && !befriended.has(system) && (!inWake || wake.has(system)))
             .map(([system]) => system),
         );
       }
@@ -1529,7 +1683,7 @@ export class World {
     if (candidates.length === 0) candidates = [...this.tierOf.keys()];
     const ship: Ship = { id: newShipId(t), owner, at: pick(candidates), journey: null, claim: null, order: { kind: 'guard' } };
     // Whoever starts somewhere new finds it unguarded.
-    if (!this.holdings.has(ship.at) && this.wardensAt(ship.at) > 0) this.setWardens(ship.at, 0);
+    if (!this.holdings.has(ship.at) && this.wardensAt(ship.at) > 0) this.scatter(ship.at, t, []);
     this.ships.set(ship.id, ship);
     this.beginClaim(ship, t);
     this.changed(ship);

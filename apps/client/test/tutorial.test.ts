@@ -44,7 +44,9 @@ describe('tutorial steps', () => {
   it('covers everything the game has', () => {
     const titles = STEPS.map((s) => s.title);
     // Taking a system is explained as it now works: by destroying its wardens.
-    expect(step('Take it').body(1)).toContain('guarded by wardens');
+    expect(step('Take it').body(1)).toContain('Destroy every warden and the system is yours');
+    // Or by making friends of the people there.
+    expect(step('Win them over').body(1)).toContain('their wardens fight beside you');
     expect(step('Fights and blockades').body(1)).toContain('Lost ships are not replaced');
     for (const title of ['Supply lines', 'Sieges and your watch', 'Allies, and breaking with them', 'Relics', 'The Tide', 'The chronicle']) expect(titles).toContain(title);
     // Betrayal is explained as it now works: from one system, spreading.

@@ -1,4 +1,5 @@
-import { createRng } from './rng.ts';
+import { ALLY_REPAIR_RATE, type Stance } from './natives.ts';
+import { createRng, hashString } from './rng.ts';
 import {
   BEACON_MS,
   DEN_HULL,
@@ -15,16 +16,18 @@ import {
 } from './outskirts.ts';
 
 // The field: the space round a system's main world, where ships are flown by
-// hand. Every system that nobody has taken is guarded by wardens, seeded from
-// the map, and cannot be claimed until they are destroyed.
+// hand. Every system that nobody has taken is guarded by its people's wardens,
+// seeded from the map, and cannot be claimed until they are destroyed.
 //
 // A player commands any of their ships at a system: they name a point and those
 // ships fly there in formation, or they take the helm and fly them directly.
-// Firing is automatic. Ships and
-// wardens both shoot the nearest enemy in range, and both mend slowly once
-// they have gone a while without being hit. A ship's enemies are the wardens
-// and the ships of any player hostile to its owner. A warden wakes when a ship
-// comes near its post, chases it, and gives up and goes home if led too far.
+// Firing is automatic. Ships and wardens both shoot the nearest enemy in
+// range, and both mend slowly once they have gone a while without being hit. A
+// ship's enemies are raiders, the ships of any player hostile to its owner, and
+// the wardens if they are its owner's enemies: because their people are (see
+// natives.ts), or because an ally of that people is here and at odds with its
+// owner. A warden wakes when an enemy comes near its post, chases it, and gives
+// up and goes home if led too far.
 //
 // Everything that flies has momentum. Its main engine pushes only the way it
 // is pointing, and it takes time to turn; weaker thrusters push any way, to
@@ -95,12 +98,6 @@ export const WARDENS_BY_TIER = [0, 5, 3, 2, 1];
 
 export const wardenCount = (tier: number): number => WARDENS_BY_TIER[tier] ?? 1;
 
-function hashString(text: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
-  return h >>> 0;
-}
-
 export interface Point {
   x: number;
   y: number;
@@ -147,6 +144,8 @@ export interface Loss {
 export interface FieldEvents {
   lostShips: Loss[];
   lostWardens: number;
+  /** Players whose ships destroyed one. */
+  wardenKillers: string[];
   /** Raiders destroyed, by number, and whose ships did it. */
   lostRaiders: { n: number; by: string | null }[];
   /** The den destroyed, and whose ships did it. */
@@ -164,6 +163,8 @@ export interface FieldEvents {
 /** The field as one player sees it. */
 export interface FieldView {
   units: FieldUnit[];
+  /** Whether the wardens here are this player's enemies at the moment. */
+  roused: boolean;
   /** Structures this player has found. */
   sites: Site[];
   /** How many there are that they have not. */
@@ -288,6 +289,8 @@ export class Field {
   private readonly hasRead = new Set<string>();
   /** When each player last looked in. */
   private readonly attended = new Map<string, number>();
+  /** Players the wardens are at odds with, as of the last step. */
+  private foes = new Set<string>();
   /** Set when a ship has gone in or out of the haven since the last step. */
   private crossed = false;
 
@@ -451,15 +454,20 @@ export class Field {
 
   /**
    * Plays out one step ending at time `t`, and returns what happened in it.
-   * `hostile` says whether two players are enemies here.
+   * `hostile` says whether two players are enemies here, and `stance` what
+   * this system's people are to a player.
    */
-  step(t: number, hostile: (a: string, b: string) => boolean = () => false): FieldEvents {
+  step(t: number, hostile: (a: string, b: string) => boolean = () => false, stance: (player: string) => Stance = () => 'enemy'): FieldEvents {
     const dt = FIELD_STEP_MS / 1000;
     const ships = [...this.ships.values()];
-    const natives: Body[] = [...this.wardens, ...this.raiders];
+    const owners = [...new Set(ships.map((ship) => ship.owner!))];
+    const allies = owners.filter((owner) => stance(owner) === 'ally');
+    // Wardens stand by an ally whose ships are in the haven with them, but do not choose between two allies.
+    const defended = allies.filter((owner) => this.shipsOf(owner).some(inHaven));
+    this.foes = new Set(owners.filter((owner) => stance(owner) === 'enemy' || (!allies.includes(owner) && defended.some((ally) => hostile(ally, owner)))));
     const enemies = new Map<string, Body[]>();
     for (const { owner } of ships) {
-      if (!enemies.has(owner!)) enemies.set(owner!, [...natives, ...ships.filter((other) => hostile(owner!, other.owner!)), ...(this.denStands ? [this.den!] : [])]);
+      if (!enemies.has(owner!)) enemies.set(owner!, [...(this.foes.has(owner!) ? this.wardens : []), ...this.raiders, ...ships.filter((other) => hostile(owner!, other.owner!)), ...(this.denStands ? [this.den!] : [])]);
     }
 
     for (const ship of ships) {
@@ -471,7 +479,7 @@ export class Field {
     // Wardens pick their prey, chase it, or go home.
     for (const warden of this.wardens) {
       const within = warden.prey !== null ? WARDEN_LEASH : WARDEN_AGGRO;
-      this.hunt(warden, nearestTo(warden, ships.filter((ship) => distance(ship, warden.post) <= within)), warden.post, WARDEN_RANGE, WARDEN_HANDLING, dt);
+      this.hunt(warden, nearestTo(warden, ships.filter((ship) => this.foes.has(ship.owner!) && distance(ship, warden.post) <= within)), warden.post, WARDEN_RANGE, WARDEN_HANDLING, dt);
     }
     // Raiders do the same, but only in the outskirts, and between times they fly their beats.
     for (const raider of this.raiders) {
@@ -506,13 +514,15 @@ export class Field {
       on.hitAt = t;
       if (!hitBy.get(on.id)?.by) hitBy.set(on.id, { to, by });
     }
-    for (const body of [...ships, ...natives]) {
-      if (body.hull > 0 && body.hull < body.max && t - body.hitAt >= REPAIR_DELAY_MS) body.hull = Math.min(body.max, body.hull + REPAIR_RATE * dt);
+    for (const body of [...ships, ...this.wardens, ...this.raiders]) {
+      const rate = this.wardens.length > 0 && allies.includes(body.owner ?? '') && inHaven(body) ? ALLY_REPAIR_RATE : REPAIR_RATE;
+      if (body.hull > 0 && body.hull < body.max && t - body.hitAt >= REPAIR_DELAY_MS) body.hull = Math.min(body.max, body.hull + rate * dt);
     }
 
     const lostShips = ships.filter((ship) => ship.hull <= 0).map((ship) => ({ id: ship.id, ...(hitBy.get(ship.id) ?? { to: 'wardens' as const, by: null }) }));
     for (const { id } of lostShips) this.remove(id);
-    const lostWardens = cull(this.wardens).length;
+    const fallen = cull(this.wardens);
+    const wardenKillers = [...new Set(fallen.map((warden) => hitBy.get(warden.id)?.by).filter((by) => by != null))];
     const lostRaiders = cull(this.raiders).map((raider) => ({ n: raider.n, by: hitBy.get(raider.id)?.by ?? null }));
     let lostDen: FieldEvents['lostDen'] = null;
     if (this.den && this.den.hull <= 0 && !this.spent.has(this.den.site)) {
@@ -521,7 +531,7 @@ export class Field {
     }
     const { crossed } = this;
     this.crossed = false;
-    return { lostShips, lostWardens, lostRaiders, lostDen, crossed, ...this.useSites(t, dt) };
+    return { lostShips, lostWardens: fallen.length, wardenKillers, lostRaiders, lostDen, crossed, ...this.useSites(t, dt) };
   }
 
   /** Has a warden or raider chase its prey to a little inside its range and hold there, or carry on to `rest`. */
@@ -616,7 +626,7 @@ export class Field {
         echo = { ship: ship.id, bearing: Math.round(Math.atan2(site.y - ship.y, site.x - ship.x) / step) * step, strength: Math.round(strength * 100) / 100 };
       }
     }
-    return { units, sites, hidden: unknown.length, echo };
+    return { units, roused: this.wardens.length > 0 && this.foes.has(owner), sites, hidden: unknown.length, echo };
   }
 
   /** Everything in the field that flies, wherever it is. */

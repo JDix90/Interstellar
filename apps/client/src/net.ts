@@ -17,6 +17,9 @@ export interface GameLink {
   watch(at: number): void;
   /** Has a docked ship take aboard the relic where it is, or set down the one it carries. */
   relic(ship: string, action: 'load' | 'unload'): void;
+  /** Gives credits to the people of a free system where this player has a ship, or attacks them. */
+  gift(at: string): void;
+  attack(at: string): void;
   rename(name: string): void;
   /** Starts watching the space round a system, or stops (null). Asked again by itself after a reconnection. */
   view(system: string | null): void;
@@ -103,6 +106,8 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
     order: (ship, order, to) => send(order === 'patrol' ? { type: 'order', ship, order, to } : { type: 'order', ship, order }),
     watch: (at) => send({ type: 'watch', at }),
     relic: (ship, action) => send({ type: 'relic', ship, action }),
+    gift: (at) => send({ type: 'gift', at }),
+    attack: (at) => send({ type: 'attack', at }),
     rename: (name) => send({ type: 'rename', name }),
     view: (system) => {
       viewing = system;

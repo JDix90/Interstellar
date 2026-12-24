@@ -85,6 +85,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
   };
   world.onField = (system, view, playerId) => tell(playerId, { type: 'field', system, now: Date.now(), ...view });
   world.onNews = (playerId, text) => tell(playerId, { type: 'news', text });
+  world.onTrust = (playerId, trust) => tell(playerId, { type: 'trust', ...trust });
 
   wss.on('connection', (socket) => {
     const session: Session = { playerId: null, alive: true, allowance: RATE_BURST, refilledAt: Date.now() };
@@ -121,7 +122,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         // Joining tells everyone else first; the newcomer then gets the full state.
         const joined = world.join(message.token, message.name);
         session.playerId = joined.playerId;
-        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, now: Date.now(), pace: world.pace, ...world.snapshot() });
+        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, now: Date.now(), pace: world.pace, ...world.snapshot(), trust: world.trustIn(joined.playerId) });
       }
 
       if (!session.playerId) return refuse(socket, 'not-joined', 'Say hello first.');
@@ -152,6 +153,10 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
             return world.steer(playerId, message.system, message.x, message.y, message.ships);
           case 'helm':
             return world.helm(playerId, message.system, message.x, message.y, message.ships);
+          case 'gift':
+            return world.gift(playerId, message.at);
+          case 'attack':
+            return world.attack(playerId, message.at);
           case 'rename':
             return world.rename(playerId, message.name);
         }

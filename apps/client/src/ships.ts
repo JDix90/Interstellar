@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { WATCH_WINDOW_MS, journeyProgress, paced, relicKind, type GalaxyData, type Journey, type Ship } from '@galaxy/shared';
 import type { RouteHop } from './overlays.ts';
 import { formatCountdown } from './format.ts';
-import { RELIC_COLOR, drawRelic, drawShip } from './glyphs.ts';
+import { RELIC_COLOR, drawRelic, drawShip, STANCE_COLOR } from './glyphs.ts';
 import type { GameStore } from './store.ts';
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
@@ -136,6 +136,28 @@ export class ShipLayer {
       }
     }
     ctx.globalAlpha = 1;
+
+    // Peoples who are allies: a dashed green ring, clear of the star's glow, with a warden's diamond above it.
+    ctx.strokeStyle = STANCE_COLOR.ally;
+    ctx.fillStyle = STANCE_COLOR.ally;
+    ctx.lineWidth = 1.75;
+    for (const system of store.alliedPeoples) {
+      const index = this.indexById.get(system);
+      const p = index === undefined ? null : this.project(this.positions[index]!, camera, width, height);
+      if (!p) continue;
+      ctx.setLineDash([3.5, 3]);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 11, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y - 21);
+      ctx.lineTo(p.x + 4, p.y - 17);
+      ctx.lineTo(p.x, p.y - 13);
+      ctx.lineTo(p.x - 4, p.y - 17);
+      ctx.closePath();
+      ctx.fill();
+    }
 
     // Relics at rest: a gold sign up and to the right of their system, named.
     for (const relic of store.relics.values()) {

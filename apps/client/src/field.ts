@@ -10,11 +10,10 @@ import {
   type Point,
   type Site,
 } from '@galaxy/shared';
-import { RAIDER_COLOR, SITE_COLOR, drawRaider, drawShip, drawSite } from './glyphs.ts';
+import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR, drawRaider, drawShip, drawSite } from './glyphs.ts';
 import type { GameStore } from './store.ts';
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
-export const WARDEN_COLOR = '#ff5d5d';
 /** Frames arrive ten times a second; drawing this far behind the newest lets movement be smoothed between two of them. */
 const RENDER_DELAY_MS = 110;
 
@@ -112,8 +111,11 @@ export class FieldLayer {
     this.drawSites(field.sites, project);
     if (field.echo && placed.has(field.echo.ship)) this.drawEcho(field.echo, placed.get(field.echo.ship)!.unit, project, time);
 
-    // The ground each remaining warden guards: come inside and it wakes.
-    if (wardens.length > 0) {
+    // Wardens wear what they are to this player: enemies if roused, whatever their people think.
+    const stance = field.roused ? 'enemy' : store.peopleAt(system, tier)?.stance ?? 'enemy';
+    const wardenColor = STANCE_COLOR[stance];
+    // The ground each remaining warden guards against this player: come inside and it wakes.
+    if (wardens.length > 0 && stance === 'enemy') {
       ctx.strokeStyle = 'rgba(255, 93, 93, 0.5)';
       ctx.setLineDash([5, 5]);
       wardenPosts(seed, system, tier).forEach((post, i) => {
@@ -160,7 +162,7 @@ export class FieldLayer {
       const den = unit.aim?.startsWith('d') ? field.sites.find((site) => `d${site.id}` === unit.aim) : undefined;
       const target = den ? { at: project(den.x, den.y) } : unit.aim ? placed.get(unit.aim) : undefined;
       if (!target) continue;
-      ctx.strokeStyle = unit.id.startsWith('r') ? RAIDER_COLOR : unit.owner === null ? WARDEN_COLOR : store.players.get(unit.owner)?.color ?? '#ffffff';
+      ctx.strokeStyle = unit.id.startsWith('r') ? RAIDER_COLOR : unit.owner === null ? wardenColor : store.players.get(unit.owner)?.color ?? '#ffffff';
       ctx.globalAlpha = 0.85;
       ctx.lineWidth = 1.25;
       ctx.setLineDash([4, 7]);
@@ -186,7 +188,7 @@ export class FieldLayer {
       const heading = Math.atan2(ahead.y - at.y, ahead.x - at.x);
       const warden = unit.id.startsWith('w');
       const raider = unit.id.startsWith('r');
-      const color = warden ? WARDEN_COLOR : raider ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
+      const color = warden ? wardenColor : raider ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
       if (warden) this.drawWarden(at.x, at.y, color, unit.aim !== null, time);
       else {
         if (unit.burn) this.drawBurn(at.x, at.y, heading, time);
