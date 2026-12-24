@@ -295,7 +295,7 @@ button:hover {
   margin-top: 6px;
 }
 
-.fits button {
+.fits > div button {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -320,6 +320,31 @@ button:hover {
 .fits p {
   margin: 8px 0 0;
   line-height: 1.45;
+  color: var(--muted);
+}
+
+.fits > div button.lacking {
+  border-style: dashed;
+}
+
+.fits > div button.lacking canvas {
+  opacity: 0.4;
+}
+
+.fits p.need {
+  color: var(--text);
+}
+
+#pFitSource {
+  width: 100%;
+  margin-top: 8px;
+}
+
+#pFacts small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.4;
   color: var(--muted);
 }
 
@@ -784,6 +809,15 @@ body.in-system #hint {
   margin-top: 4px !important;
   color: var(--text);
   font-variant-numeric: tabular-nums;
+}
+
+.fleet-goods {
+  margin-top: 4px !important;
+  color: var(--muted);
+}
+
+.fleet-goods:empty {
+  display: none;
 }
 
 .fleet-relics {

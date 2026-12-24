@@ -11,12 +11,23 @@ import {
   REPAIR_DELAY_MS,
   REPAIR_RATE,
   FITS,
+  FIT_IDS,
+  FIT_SOURCE,
+  canFit,
+  economyOf,
+  goodsAt,
+  supplyLine,
+  reserveShare,
+  tradeShare,
   TENDER_SALVAGE,
   refitPrice,
   wardenCount,
   wardenPosts,
   type FieldEvents,
+  type Economy,
   type Fit,
+  type Goods,
+  type SupplyLine,
   type FieldView,
   type Outskirts,
   type Wardens,
@@ -168,6 +179,9 @@ export class World {
   private readonly random: () => number;
   private readonly tierOf = new Map<string, number>();
   private readonly systemName = new Map<string, string>();
+  private readonly economy = new Map<string, Economy | null>();
+  /** The systems each player's capital supplies, and what the economies on that supply line give them. */
+  private readonly networks = new Map<string, SupplyLine>();
   /** The latest of the galaxy's history, oldest first. */
   private chronicle: ChronicleEntry[] = [];
   private readonly accounts = new Map<string, Account>();
@@ -218,6 +232,7 @@ export class World {
     for (const system of galaxy.systems) {
       this.tierOf.set(system.id, system.tier);
       this.systemName.set(system.id, system.name);
+      this.economy.set(system.id, economyOf(system));
     }
 
     const saved = store.load();
@@ -260,7 +275,6 @@ export class World {
         account.capital = null;
         this.store.saveAccount(account);
       }
-      this.income.set(account.id, this.earningsOf(account.id));
     }
     for (const ship of saved.ships) {
       // Skip ships the current map cannot place, such as after the map data changed.
@@ -289,6 +303,12 @@ export class World {
     const t = now();
     this.clock = t;
     this.fieldClock = t;
+    // What each player earned while the server was down goes by the supply line they had.
+    const blockers = this.dockedOwners();
+    for (const id of this.accounts.keys()) {
+      this.networks.set(id, this.networkOf(id, this.supplyOf(id, blockers, t)));
+      this.income.set(id, this.earningsOf(id));
+    }
     // Nobody holds a system that is still guarded: saves from before wardens existed.
     for (const system of this.holdings.keys()) {
       if (this.wardensAt(system) > 0) this.setWardens(system, 0);
@@ -468,14 +488,16 @@ export class World {
   }
 
   /** Whether a player can have ships worked on at a system, and if so the allied people who would do it, if any. */
-  private yard(playerId: string, at: string, t: number): { builders: People | null } | { refused: Outcome } {
+  private yard(playerId: string, at: string, fit: Fit, t: number): { builders: People | null; goods: Goods } | { refused: Outcome } {
     const holder = this.holdings.get(at);
     // Peoples who are allies build ships too.
     const builders = this.stance(playerId, at) === 'ally' ? this.peopleAt(at) : null;
     if (!builders && (holder === undefined || this.hostile(holder, playerId, at, t))) return { refused: fail('not-yours', 'You can only build and refit at a system held by you or an ally, or whose people are your allies.') };
     if (this.contested(playerId, at, t)) return { refused: fail('contested', 'Enemy ships are docked there.') };
     if (this.dark.has(at)) return { refused: fail('cut-off', holder === playerId ? 'That system is cut off from your capital and has gone dark.' : 'That system is cut off from its capital and has gone dark.') };
-    return { builders };
+    const goods = this.goodsAt(playerId, at);
+    if (!canFit(goods, fit)) return { refused: fail('no-industry', `A ${FITS[fit].name} needs ${FIT_SOURCE[fit]} on your supply line.`) };
+    return { builders, goods };
   }
 
   /** Changes the fit of a docked ship, anywhere its owner could build one. */
@@ -490,9 +512,9 @@ export class World {
       if (ship.fit === fit) return { ok: true };
       if (ship.journey) return fail('no-presence', 'A ship can only be refitted while it is docked.');
       if (this.roaming(ship)) return fail('no-presence', 'Bring that ship in from the outskirts to refit it.');
-      const yard = this.yard(playerId, ship.at, now);
+      const yard = this.yard(playerId, ship.at, fit, now);
       if ('refused' in yard) return yard.refused;
-      const cost = refitPrice(yard.builders?.craft ?? null);
+      const cost = refitPrice(yard.builders?.craft ?? null, yard.goods);
       if (!this.pay(account, cost, now)) return fail('too-poor', `A refit costs ${cost} credits.`);
       // It is as damaged after as before.
       const kept = this.hulls.get(ship.id);
@@ -513,12 +535,12 @@ export class World {
     const outcome = ((): Outcome => {
       const account = this.accounts.get(playerId);
       if (!account) return fail('not-joined', 'Join before building.');
-      const yard = this.yard(playerId, at, now);
+      const yard = this.yard(playerId, at, fit, now);
       if ('refused' in yard) return yard.refused;
       const fleet = this.fleetOf(playerId).length;
       const most = MAX_FLEET + (this.wields(playerId, 'anvil') ? ANVIL_SHIPS : 0);
       if (fleet >= most) return fail('fleet-full', `Your fleet can have at most ${most} ships.`);
-      const cost = shipPrice(fleet, yard.builders?.craft ?? null);
+      const cost = shipPrice(fleet, yard.builders?.craft ?? null, yard.goods);
       if (!this.pay(account, cost, now)) return fail('too-poor', `Your next ship costs ${cost} credits.`);
       this.changed({ id: newShipId(now), owner: playerId, at, journey: null, claim: null, order: { kind: 'guard' }, fit });
       return { ok: true };
@@ -543,7 +565,7 @@ export class World {
       for (const [system, levels] of this.defences) {
         if (this.holdings.get(system) === playerId) owned += levels;
       }
-      const cost = fortifyCost(owned);
+      const cost = fortifyCost(owned, this.goodsAt(playerId, at));
       if (!this.pay(account, cost, now)) return fail('too-poor', `The next defence level costs ${cost} credits.`);
       this.setDefence(at, level + 1);
       return { ok: true };
@@ -872,7 +894,7 @@ export class World {
   private peopleAt(system: string): People | null {
     if (this.holdings.has(system) || this.wardensAt(system) === 0) return null;
     let people = this.peoples.get(system);
-    if (!people) this.peoples.set(system, (people = peopleOf(this.seed, system)));
+    if (!people) this.peoples.set(system, (people = peopleOf(this.seed, system, this.economy.get(system) ?? null)));
     return people;
   }
 
@@ -1457,54 +1479,92 @@ export class World {
    */
   private resupply(t: number): void {
     this.supplyStale = false;
-    const blockers = new Map<string, string[]>();
-    for (const ship of this.ships.values()) {
-      if (ship.journey) continue;
-      const docked = blockers.get(ship.at);
-      if (docked) docked.push(ship.owner);
-      else blockers.set(ship.at, [ship.owner]);
-    }
+    const blockers = this.dockedOwners();
     const held = new Map<string, string[]>();
     for (const [system, holder] of this.holdings) {
       const systems = held.get(holder);
       if (systems) systems.push(system);
       else held.set(holder, [system]);
     }
-    for (const [owner, systems] of held) {
-      const account = this.accounts.get(owner)!;
-      const friendly = (system: string) => {
-        const holder = this.holdings.get(system);
-        // Peoples who are allies pass supply on too.
-        return holder !== undefined ? !this.hostile(holder, owner, system, t) : this.stance(owner, system) === 'ally';
-      };
-      // An enemy docked there stops supply, unless a friendly ship is there to hold the way open.
-      const blockaded = (system: string) => {
-        const here = blockers.get(system) ?? [];
-        return here.some((other) => this.hostile(other, owner, system, t)) && here.every((other) => this.hostile(other, owner, system, t));
-      };
-      const tree = supplyTree(this.graph, account.capital !== null && this.holdings.get(account.capital) === owner ? account.capital : null, friendly, blockaded);
-      // The Lantern supplies from where it rests, as a second capital would.
-      const lantern = this.relics.get('lantern');
-      if (lantern && lantern.carrier === null && this.holdings.get(lantern.at) === owner) {
-        for (const [system, from] of supplyTree(this.graph, lantern.at, friendly, blockaded)) {
-          if (!tree.has(system)) tree.set(system, from);
-        }
-      }
-      let relit = false;
-      for (const system of systems) {
+    for (const owner of this.accounts.keys()) {
+      const supplied = this.supplyOf(owner, blockers, t);
+      const before = this.networks.get(owner);
+      const after = this.networkOf(owner, supplied);
+      this.networks.set(owner, after);
+      if (before) this.tellOfFits(owner, before.goods, after.goods);
+      // A system just cut off has whatever stores it had laid in while it was linked.
+      const reserves = paced(STOCKPILE_MS, this.pace) * reserveShare(before?.goods ?? {});
+      let relit = tradeShare(before?.goods ?? {}) !== tradeShare(after.goods);
+      for (const system of held.get(owner) ?? []) {
         const cut = this.darkAt.has(system);
-        if (tree.has(system) === !cut) continue;
+        if (supplied.has(system) === !cut) continue;
         if (cut) {
           this.darkAt.delete(system);
           if (this.dark.delete(system)) relit = true;
         } else {
-          this.darkAt.set(system, t + paced(STOCKPILE_MS, this.pace));
+          this.darkAt.set(system, t + reserves);
         }
         this.store.saveHolding(this.holding(system));
         this.touched.holdings.add(system);
       }
       if (relit) this.reprice(owner, t);
     }
+  }
+
+  /** Whose ships are docked at each system. */
+  private dockedOwners(): Map<string, string[]> {
+    const owners = new Map<string, string[]>();
+    for (const ship of this.ships.values()) {
+      if (ship.journey) continue;
+      const docked = owners.get(ship.at);
+      if (docked) docked.push(ship.owner);
+      else owners.set(ship.at, [ship.owner]);
+    }
+    return owners;
+  }
+
+  /** The systems a player's capital supplies, given whose ships are docked where. */
+  private supplyOf(owner: string, blockers: ReadonlyMap<string, string[]>, t: number): Set<string> {
+    const { capital } = this.accounts.get(owner)!;
+    const friendly = (system: string) => {
+      const holder = this.holdings.get(system);
+      // Peoples who are allies pass supply on too.
+      return holder !== undefined ? !this.hostile(holder, owner, system, t) : this.stance(owner, system) === 'ally';
+    };
+    // An enemy docked there stops supply, unless a friendly ship is there to hold the way open.
+    const blockaded = (system: string) => {
+      const here = blockers.get(system) ?? [];
+      return here.some((other) => this.hostile(other, owner, system, t)) && here.every((other) => this.hostile(other, owner, system, t));
+    };
+    const supplied = new Set(supplyTree(this.graph, capital !== null && this.holdings.get(capital) === owner ? capital : null, friendly, blockaded).keys());
+    // The Lantern supplies from where it rests, as a second capital would.
+    const lantern = this.relics.get('lantern');
+    if (lantern && lantern.carrier === null && this.holdings.get(lantern.at) === owner) {
+      for (const system of supplyTree(this.graph, lantern.at, friendly, blockaded).keys()) supplied.add(system);
+    }
+    return supplied;
+  }
+
+  /** Whether a system's economy works for a player when it is on their supply line. */
+  private worksFor(owner: string, system: string): boolean {
+    return this.holdings.get(system) === owner || this.stance(owner, system) === 'ally';
+  }
+
+  private networkOf(owner: string, systems: ReadonlySet<string>): SupplyLine {
+    return supplyLine(systems, (system) => this.economy.get(system) ?? null, (system) => this.worksFor(owner, system));
+  }
+
+  private goodsAt(playerId: string, system: string): Goods {
+    return goodsAt(this.networks.get(playerId), system, this.economy.get(system) ?? null, this.worksFor(playerId, system));
+  }
+
+  /** Tells a player which fits their supply line has just made possible, or no longer does. */
+  private tellOfFits(playerId: string, before: Goods, after: Goods): void {
+    const names = (fits: Fit[]) => fits.map((fit) => `${FITS[fit].name}s`).join(' and ');
+    const gained = FIT_IDS.filter((fit) => !canFit(before, fit) && canFit(after, fit));
+    const lost = FIT_IDS.filter((fit) => canFit(before, fit) && !canFit(after, fit));
+    if (gained.length > 0) this.onNews(playerId, `Your supply line can now build ${names(gained)}.`);
+    if (lost.length > 0) this.onNews(playerId, `Your supply line can no longer build ${names(lost)}: it has lost the system they need.`);
   }
 
   /** Counts a player's credits up to `t`, then works out their income afresh. Call it after what they earn from has changed. */
@@ -1517,7 +1577,7 @@ export class World {
     this.touched.players.add(owner);
   }
 
-  /** Credits per second from the systems a player holds that are not dark, and from traders who are their allies. */
+  /** Credits per second from the systems a player holds that are not dark, and from traders who are their allies, with what the trade on their supply line adds. */
   private earningsOf(owner: string): number {
     let total = 0;
     for (const [system, holder] of this.holdings) {
@@ -1526,7 +1586,7 @@ export class World {
     for (const system of this.alliedPeoples(owner)) {
       if (this.peopleAt(system)?.craft === 'traders') total += this.yieldOf(system) * TRADE_SHARE;
     }
-    return total;
+    return total * tradeShare(this.networks.get(owner)?.goods ?? {});
   }
 
   /** Ends a public call: brings supply up to date, then sends out what changed. */

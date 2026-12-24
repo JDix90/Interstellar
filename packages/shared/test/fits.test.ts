@@ -24,8 +24,8 @@ describe('fits', () => {
   it('knows a fit from anything else', () => {
     expect(FIT_IDS.every(isFit)).toBe(true);
     for (const bad of ['toString', '', 'Cutter', null, 3]) expect(isFit(bad)).toBe(false);
-    expect(refitPrice(null)).toBe(REFIT_COST);
-    expect(refitPrice('shipwrights')).toBeLessThan(REFIT_COST);
+    expect(refitPrice(null, {})).toBe(REFIT_COST);
+    expect(refitPrice('shipwrights', {})).toBeLessThan(REFIT_COST);
   });
 
   it('has no fit that is at least as good as another at everything', () => {

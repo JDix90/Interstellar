@@ -1,3 +1,4 @@
+import { defenceShare, type Goods } from './economy.ts';
 import type { Fit } from './fits.ts';
 import { findRoute, hopHours, type RouteGraph } from './route.ts';
 
@@ -74,7 +75,7 @@ export const shipCost = (fleetSize: number): number => 50 * Math.max(1, fleetSiz
 /** Most defence levels a system can have. Each level destroys one enemy ship that tries to dock, and is used up doing it. */
 export const MAX_DEFENCE = 3;
 /** Price of a player's next defence level, given how many they have across all their systems. Each one costs more. */
-export const fortifyCost = (levelsOwned: number): number => 30 * (levelsOwned + 1);
+export const fortifyCost = (levelsOwned: number, goods: Goods = {}): number => Math.round(30 * (levelsOwned + 1) * defenceShare(goods));
 
 /** How long a cut-off system keeps working on its reserves before it goes dark. */
 export const STOCKPILE_MS = 20_000;

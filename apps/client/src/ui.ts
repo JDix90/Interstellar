@@ -5,6 +5,10 @@ import {
   BODY_LABEL,
   FITS,
   FIT_IDS,
+  FIT_SOURCE,
+  ECONOMY_GIFT,
+  economyOf,
+  goodsText,
   LY_PER_SQUARE,
   NAME_MAX_LENGTH,
   TIDE_MS,
@@ -168,8 +172,12 @@ export interface Panel {
   setSend(state: { label: string; enabled: boolean } | null): void;
   /** Sets the "build a ship" button, or hides it with null where this player cannot build. */
   setBuild(state: { label: string; enabled: boolean } | null): void;
-  /** Shows the choice of fits for building or refitting, with the one chosen, or hides it with null. */
-  setFits(chosen: Fit | null): void;
+  /**
+   * Shows the choice of fits for building or refitting, or hides it with null.
+   * `need` says what the chosen one lacks here, and `source` labels the button
+   * that shows the nearest system with it.
+   */
+  setFits(state: { chosen: Fit; possible(fit: Fit): boolean; need: string | null; source: string | null } | null): void;
   /** The button that changes the selected ship's fit to the one chosen. */
   setRefit(state: { label: string; enabled: boolean } | null): void;
   /** Sets the "add defences" button, or hides it with null where this player cannot fortify. */
@@ -196,6 +204,7 @@ export function setupPanel(
     onBuild(system: StarSystem): void;
     onPickFit(fit: Fit): void;
     onRefit(): void;
+    onSource(): void;
     onFortify(system: StarSystem): void;
     onCapital(system: StarSystem): void;
     onRelicMove(system: StarSystem): void;
@@ -218,6 +227,8 @@ export function setupPanel(
   const refit = el<HTMLButtonElement>('pRefit');
   refit.addEventListener('click', handlers.onRefit);
   const fits = el('pFits');
+  const fitSource = el<HTMLButtonElement>('pFitSource');
+  fitSource.addEventListener('click', handlers.onSource);
   const fitButtons = FIT_IDS.map((fit) => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -268,6 +279,12 @@ export function setupPanel(
         dt.textContent = label;
         const dd = document.createElement('dd');
         dd.textContent = value;
+        const economy = label === 'Economy' ? economyOf(system) : null;
+        if (economy) {
+          const gift = document.createElement('small');
+          gift.textContent = `On your supply line: ${ECONOMY_GIFT[economy].replace(/^[A-Z]/, (first) => first.toLowerCase())}`;
+          dd.append(gift);
+        }
         facts.append(dt, dd);
       }
       panel.hidden = false;
@@ -279,12 +296,22 @@ export function setupPanel(
     setSend: (state) => setButton(send, state),
     setBuild: (state) => setButton(build, state),
     setRefit: (state) => setButton(refit, state),
-    setFits(chosen) {
-      fits.hidden = chosen === null;
-      if (chosen === null) return;
-      fitButtons.forEach((button, i) => button.setAttribute('aria-pressed', String(FIT_IDS[i] === chosen)));
-      const text = `${FITS[chosen].text} ${fitFigures(chosen)}`;
+    setFits(state) {
+      fits.hidden = state === null;
+      if (state === null) return;
+      fitButtons.forEach((button, i) => {
+        const fit = FIT_IDS[i]!;
+        const possible = state.possible(fit);
+        button.setAttribute('aria-pressed', String(fit === state.chosen));
+        button.classList.toggle('lacking', !possible);
+        button.title = possible ? '' : `Needs ${FIT_SOURCE[fit]} on your supply line`;
+      });
+      const text = `${FITS[state.chosen].text} ${fitFigures(state.chosen)}`;
       if (el('pFitText').textContent !== text) el('pFitText').textContent = text;
+      const need = el('pFitNeed');
+      need.hidden = state.need === null;
+      if (state.need !== null && need.textContent !== state.need) need.textContent = state.need;
+      setButton(fitSource, state.source === null ? null : { label: state.source, enabled: true });
     },
     setFortify: (state) => setButton(fortify, state),
     setCapital: (state) => setButton(capital, state),
@@ -688,6 +715,9 @@ export function setupFleet(
     const cutOff = store.cutOffOf(me.id);
     const supply = held > 0 && me.capital === null ? ' · no capital' : cutOff > 0 ? ` · ${cutOff} cut off` : '';
     el('fleetWealth').textContent = `${Math.floor(store.myCredits)} credits · ${formatRate(me.income)} · ${plural(held, 'system')}${supply} · ${me.renown} Renown`;
+    const gives = goodsText(store.line.goods, (fit) => FITS[fit].name);
+    const goodsLine = gives.length === 0 ? '' : `Supply line: ${gives.join(', ')}.`;
+    if (el('fleetGoods').textContent !== goodsLine) el('fleetGoods').textContent = goodsLine;
     const wielded = store.relicsOf(me.id).map((r) => relicKind(r.id).name.replace(/^The/, 'the'));
     const relicText = wielded.length === 0 ? '' : `You wield ${wielded.length === 1 ? wielded[0] : `${wielded.slice(0, -1).join(', ')} and ${wielded.at(-1)}`}.`;
     if (el('fleetRelics').textContent !== relicText) el('fleetRelics').textContent = relicText;

@@ -228,7 +228,7 @@ describe('GameStore', () => {
   it('knows what the peoples of free systems make of this player', () => {
     const store = new GameStore();
     // A system whose people start out neutral, and one whose are hostile.
-    const like = (sign: number) => Array.from({ length: 200 }, (_, i) => `s${i}`).find((id) => Math.sign(peopleOf(3, id).trust) === sign && peopleOf(3, id).trust !== 7)!;
+    const like = (sign: number) => Array.from({ length: 200 }, (_, i) => `s${i}`).find((id) => Math.sign(peopleOf(3, id, null).trust) === sign && peopleOf(3, id, null).trust !== 7)!;
     const [wary, hostile] = [like(0), like(-1)];
     store.seed = 3;
     store.apply({ ...welcome, natives: true, trust: [{ system: hostile, trust: 2 }] });

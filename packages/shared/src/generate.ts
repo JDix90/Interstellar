@@ -1,3 +1,4 @@
+import { ECONOMIES } from './economy.ts';
 import { ARMS, GALAXY_RADIUS, GRID, armAngle } from './grid.ts';
 import { createRng, type Rng } from './rng.ts';
 import { pointInPolygon } from './regions.ts';
@@ -26,7 +27,6 @@ const SUFFIXES = [' Prime', ' Minor', ' Major', ' II', ' III', ' IV', ' V', ' Re
 
 const CLIMATES = ['Temperate', 'Arid', 'Frozen', 'Humid', 'Stormy', 'Scorching', 'Mild', 'Thin and cold', 'Dense and hot'];
 const TERRAINS = ['Open plains', 'Shallow seas', 'Mountain chains', 'Dune fields', 'Rainforest', 'Ice shelves', 'Canyon lands', 'Volcanic ridges', 'Archipelagos', 'City sprawl', 'Salt flats', 'Fungal forest'];
-const ECONOMIES = ['Shipyards', 'Ore mining', 'Agriculture', 'Trade hub', 'Gas refining', 'Research', 'Banking', 'Salvage', 'Manufacturing', 'Fuel depots'];
 const POPULATIONS: Record<Tier, string[]> = {
   1: ['Billions', 'Tens of billions'],
   2: ['Hundreds of millions', 'Billions'],

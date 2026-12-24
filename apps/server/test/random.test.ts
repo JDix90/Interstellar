@@ -17,6 +17,9 @@ import {
   ALLY_TRUST,
   TRADE_SHARE,
   peopleOf,
+  economyOf,
+  supplyLine,
+  tradeShare,
   outskirtsOf,
   wardenCount,
   type Field,
@@ -34,6 +37,7 @@ import { World } from '../src/world.ts';
 // the deltas must hold exactly what the server holds.
 
 const galaxy = generateGalaxy(11, 120);
+const economies = new Map(galaxy.systems.map((s) => [s.id, economyOf(s)]));
 const tierOf = new Map(galaxy.systems.map((s) => [s.id, s.tier]));
 const graph = buildRouteGraph(galaxy);
 const hoursFrom = new Map(galaxy.systems.map((s) => [s.id, travelHoursFrom(graph, s.id)!]));
@@ -47,7 +51,7 @@ function play(seed: number, steps: number, natives = false) {
   const store = new MemoryStore();
   const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives);
   const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null };
-  const counts = { refits: 0, gifts: 0, befriended: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, sieges: 0, patrols: 0, swallowed: 0, tides: 0 };
+  const counts = { refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, sieges: 0, patrols: 0, swallowed: 0, tides: 0 };
   world.onDelta = (delta) => {
     for (const player of delta.players ?? []) {
       if (seen.players.get(player.id)?.capital && !player.capital) counts.exiles++;
@@ -86,6 +90,7 @@ function play(seed: number, steps: number, natives = false) {
       if (battle.by === 'wardens') counts.wardens++;
     }
   };
+  world.onTrust = (_to, { trust }) => (counts.befriended += Number(trust >= ALLY_TRUST));
   const players = ['Ada', 'Bob', 'Cy', 'Di', 'Ed'].map((name) => world.join(undefined, name).playerId);
   // Fighting over a few systems makes the interesting cases common.
   const arena = galaxy.systems.slice(0, 25).map((s) => s.id);
@@ -103,7 +108,15 @@ function play(seed: number, steps: number, natives = false) {
     const roll = mine.length === 0 ? 0.5 : rng.next();
     if (mine.length > 0 && rng.next() < 0.08 && world.refit(me, rng.pick(mine).id, rng.pick(FIT_IDS)).ok) counts.refits++;
     if (roll < 0.45) world.move(me, rng.pick(mine).id, anywhere());
-    else if (roll < 0.6) world.build(me, held.length ? rng.pick(held) : anywhere(), rng.pick(FIT_IDS));
+    else if (roll < 0.6) {
+      // Whoever lacks what a fit needs settles for a cutter.
+      const at = held.length ? rng.pick(held) : anywhere();
+      const outcome = world.build(me, at, rng.pick(FIT_IDS));
+      if (!outcome.ok && outcome.code === 'no-industry') {
+        counts.settled++;
+        world.build(me, at);
+      }
+    }
     else if (roll < 0.72) world.fortify(me, held.length ? rng.pick(held) : anywhere());
     else if (roll < 0.8) world.ally(me, rng.pick(players));
     else if (roll < 0.86) world.unally(me, rng.pick(players), rng.next() < 0.8 && mine.length ? rng.pick([...held, ...mine.map((s) => s.at)]) : anywhere());
@@ -120,8 +133,8 @@ function play(seed: number, steps: number, natives = false) {
     if (natives && mine.length) {
       // Dealing with whoever lives there, one way or another.
       const met = rng.pick(mine).at;
-      if (rng.next() < 0.25) counts.gifts += Number(world.gift(me, met).ok);
-      else if (rng.next() < 0.4) world.attack(me, met);
+      if (rng.next() < 0.4) counts.gifts += Number(world.gift(me, met).ok);
+      else if (rng.next() < 0.25) world.attack(me, met);
       // Whoever shares a system with someone else flies to the middle of it, where they meet.
       const at = rng.pick(mine).at;
       const others = state.ships.filter((s) => !s.journey && s.at === at).map((s) => s.owner);
@@ -142,7 +155,7 @@ function play(seed: number, steps: number, natives = false) {
   return { counts, store, world, clock };
 }
 
-function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; holdings: Map<string, Holding>; rifts: Map<string, Rift>; tide: Tide | null }, counts: { sieges: number; shared: number; befriended: number }, natives: boolean): void {
+function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; holdings: Map<string, Holding>; rifts: Map<string, Rift>; tide: Tide | null }, counts: { sieges: number; shared: number; trade: number; fits: number }, natives: boolean): void {
   const { players, ships, holdings, rifts, tide } = world.snapshot();
   const player = new Map(players.map((p) => [p.id, p]));
   /** Enemies at a system: different, not allied, and any break between them has got that far. */
@@ -171,6 +184,8 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
   expect(byId([...seen.ships.values()])).toEqual(byId(ships.map(sent)));
   expect([...seen.holdings.values()].sort((a, b) => a.system.localeCompare(b.system))).toEqual([...holdings].sort((a, b) => a.system.localeCompare(b.system)));
 
+  /** The most kinds of ship flown at once. */
+  counts.fits = Math.max(counts.fits, new Set(ships.map((s) => s.fit)).size);
   for (const p of players) {
     const fleet = ships.filter((s) => s.owner === p.id);
     // Lost ships stay lost, but nobody is left with no ships and nowhere to build one.
@@ -180,11 +195,8 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     expect(creditsAt(p, now)).toBeLessThanOrEqual(CREDIT_CAP);
     const mine = holdings.filter((h) => h.owner === p.id);
     const allies = befriended(p.id);
-    counts.befriended = Math.max(counts.befriended, allies.size);
     if (!natives) expect(allies.size).toBe(0);
-    const trade = [...allies].filter((id) => peopleOf(galaxy.seed, id).craft === 'traders').reduce((sum, id) => sum + INCOME_BY_TIER[tierOf.get(id)!]! * TRADE_SHARE, 0);
-    // Only systems that are not dark earn, and traders who are allies.
-    expect(p.income).toBe(mine.filter((h) => !isDark(h, now)).reduce((sum, h) => sum + INCOME_BY_TIER[tierOf.get(h.system)!]!, 0) + trade);
+    const trade = [...allies].filter((id) => peopleOf(galaxy.seed, id, economies.get(id)!).craft === 'traders').reduce((sum, id) => sum + INCOME_BY_TIER[tierOf.get(id)!]! * TRADE_SHARE, 0);
     // A capital is always a system its player holds, and a player with systems
     // lacks one only after losing it.
     if (p.capital !== null) expect(holder.get(p.capital)).toBe(p.id);
@@ -200,6 +212,10 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
       },
     );
     for (const h of mine) expect([h.system, h.darkAt === null]).toEqual([h.system, tree.has(h.system)]);
+    // Only systems that are not dark earn, and traders who are allies. Trade on the supply line adds to it all.
+    const { goods } = supplyLine(new Set(tree.keys()), (system) => economies.get(system)!, (system) => holder.get(system) === p.id || allies.has(system));
+    counts.trade = Math.max(counts.trade, tradeShare(goods));
+    expect(p.income).toBeCloseTo((mine.filter((h) => !isDark(h, now)).reduce((sum, h) => sum + INCOME_BY_TIER[tierOf.get(h.system)!]!, 0) + trade) * tradeShare(goods), 9);
     for (const ally of p.allies) expect(player.get(ally)!.allies).toContain(p.id);
     expect(p.allies).not.toContain(p.id);
     expect(p.offers.filter((id) => id === p.id || p.allies.includes(id) || !player.has(id))).toEqual([]);
@@ -266,9 +282,11 @@ describe('World: random play', () => {
   }, 20_000);
 
   it.each([1, 2, 3])('does so with wardens, and enemies sharing systems (seed %i)', (seed) => {
-    const { counts, store, world } = play(seed, 2500, true);
+    const { counts, store } = play(seed, 2500, true);
+    expect(counts.settled).toBeGreaterThan(5);
+    expect(counts.trade).toBeGreaterThan(1);
     expect(counts.refits).toBeGreaterThan(5);
-    expect(new Set(world.snapshot().ships.map((s) => s.fit)).size).toBeGreaterThan(1);
+    expect(counts.fits).toBeGreaterThan(1);
     expect(counts.gifts).toBeGreaterThan(5);
     expect(counts.befriended).toBeGreaterThan(0);
     expect(counts.shared).toBeGreaterThan(20);
