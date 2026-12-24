@@ -8,6 +8,9 @@ import {
   fortifyCost,
   gridLabel,
   FIELD_RADIUS,
+  HAVEN_RADIUS,
+  SHIP_HULL,
+  SITE_INFO,
   regionAt,
   relicKind,
   riftReachesAt,
@@ -478,6 +481,9 @@ function start(data: GalaxyData): void {
       systemOverview();
       store.clearField();
       fieldLayer.goal = null;
+      picked.clear();
+      seeking = true;
+      noticeOnEntry = store.notice;
       game.view(system.id);
       // With ships here, start over the main world, where they are flown.
       if (store.myShips.some((ship) => !ship.journey && ship.at === system.id)) commandView();
@@ -495,6 +501,8 @@ function start(data: GalaxyData): void {
     crossFade(() => {
       closeUp?.view.dispose();
       closeUp = null;
+      flyKeys.clear();
+      helm = { x: 0, y: 0, at: 0, ships: [] };
       game.view(null);
       store.clearField();
       systemRig.enabled = false;
@@ -519,7 +527,138 @@ function start(data: GalaxyData): void {
     const position = closeUp.view.bodyPosition(main);
     systemRig.lookFrom(Math.atan2(-position.x, -position.z) + 0.75, 0.75);
     const narrow = Math.min(1, systemCamera.aspect);
-    systemRig.flyTo(position, (FIELD_RADIUS * FIELD_SCALE * 2.1) / narrow, ...clearOfSystemPanel());
+    systemRig.flyTo(position, (HAVEN_RADIUS * FIELD_SCALE * 2) / narrow, ...clearOfSystemPanel());
+  }
+
+  // --- Flying ships in a system ---------------------------------------------
+
+  /** Ships chosen to take orders, by id. When none are, orders go to all of them here. */
+  const picked = new Set<string>();
+  /** Movement keys held down. */
+  const flyKeys = new Set<string>();
+  /** The direction last sent for ships flown by hand, when, and to which. */
+  let helm = { x: 0, y: 0, at: 0, ships: [] as string[] };
+  /** Set until the camera has the chosen ships in view. */
+  let seeking = false;
+  let noticeOnEntry: string | null = null;
+  /** The server closes a connection that sends too much, so changes of direction are spaced out, and held ones repeated. */
+  const HELM_GAP_MS = 130;
+  const HELM_REPEAT_MS = 500;
+  const FLY_KEYS: Record<string, [right: number, up: number]> = { KeyW: [0, 1], KeyS: [0, -1], KeyA: [-1, 0], KeyD: [1, 0] };
+
+  /** This player's ships at the system in view, oldest first. */
+  const shipsHere = (): string[] => (closeUp ? store.myShips.filter((ship) => !ship.journey && ship.at === data.systems[closeUp!.index]!.id).map((ship) => ship.id) : []);
+
+  /** The ships orders go to: those picked that are still here, or all of them. */
+  function chosenShips(): string[] {
+    const here = shipsHere();
+    const some = here.filter((id) => picked.has(id));
+    return some.length > 0 ? some : here;
+  }
+
+  /** Picks one ship alone, or with `add` puts it in or takes it out of those picked. Picking the only one picked goes back to all. */
+  function pickShip(id: string, add: boolean): void {
+    const alone = picked.size === 1 && picked.has(id);
+    if (add) {
+      // Adding to "all" would change nothing, so it starts a new choice.
+      if (!picked.delete(id)) picked.add(id);
+    } else {
+      picked.clear();
+      if (!alone) picked.add(id);
+    }
+    seeking = true;
+    updateField();
+  }
+
+  /** Sends the direction held on the keyboard to the ships chosen, when it has changed or is due again. */
+  function flyByKeys(now: number): void {
+    if (!closeUp) return;
+    let [right, up] = [0, 0];
+    for (const key of flyKeys) {
+      right += FLY_KEYS[key]![0];
+      up += FLY_KEYS[key]![1];
+    }
+    const length = Math.hypot(right, up) || 1;
+    // From directions on the screen to directions in the field, whichever way the camera faces.
+    const [sin, cos] = [Math.sin(systemRig.azimuth), Math.cos(systemRig.azimuth)];
+    const x = (right * cos - up * sin) / length;
+    const y = (-right * sin - up * cos) / length;
+    const idle = right === 0 && up === 0;
+    const wasIdle = helm.x === 0 && helm.y === 0;
+    if ((idle && wasIdle) || now - helm.at < HELM_GAP_MS) return;
+    const ships = chosenShips();
+    const changed = Math.hypot(x - helm.x, y - helm.y) > 0.03 || ships.join() !== helm.ships.join();
+    if (!changed && now - helm.at < HELM_REPEAT_MS) return;
+    const system = data.systems[closeUp.index]!.id;
+    // Ships no longer chosen are let go of.
+    const dropped = helm.ships.filter((id) => !ships.includes(id));
+    if (!wasIdle && dropped.length > 0) game.helm(system, 0, 0, dropped);
+    if (ships.length > 0) game.helm(system, idle ? 0 : x, idle ? 0 : y, ships);
+    if (!idle) fieldLayer.goal = null;
+    helm = { x: idle ? 0 : x, y: idle ? 0 : y, at: now, ships };
+  }
+
+  /** Moves the camera, when the ships chosen are flying out of the middle of the view, to keep up with them. */
+  function keepInView(dt: number): void {
+    const at = fieldLayer.centre();
+    if (!closeUp || !at || closeUp.focus !== closeUp.view.mainIndex || systemRig.held) return;
+    if (!at.moving && !seeking) return;
+    const wide = innerWidth > 640;
+    const panelSize = el('systemPanel');
+    const [left, bottom] = wide ? [panelSize.offsetWidth + 16, innerHeight] : [0, innerHeight - panelSize.offsetHeight];
+    const margin = 0.36;
+    const x = THREE.MathUtils.clamp(at.x, left + (innerWidth - left) * margin, innerWidth - (innerWidth - left) * margin);
+    const y = THREE.MathUtils.clamp(at.y, bottom * margin, bottom * (1 - margin));
+    if (Math.hypot(x - at.x, y - at.y) < 1) {
+      seeking = false;
+      return;
+    }
+    const [from, to] = [systemRig.groundAt(at.x, at.y), systemRig.groundAt(x, y)];
+    if (!from || !to) return;
+    const k = reducedMotion ? 1 : Math.min(1, dt * 5);
+    systemRig.shift((from.x - to.x) * k, (from.z - to.z) * k);
+  }
+
+  /** The row of buttons, one for each ship here, that chooses which take orders. */
+  function updateShipButtons(): void {
+    const here = shipsHere();
+    const row = el('sysShips');
+    const key = here.join();
+    if (row.dataset.ships !== key) {
+      row.dataset.ships = key;
+      const button = (label: string, title: string, onClick: (e: MouseEvent) => void) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = label;
+        b.title = title;
+        b.setAttribute('aria-label', title);
+        b.addEventListener('click', onClick);
+        return b;
+      };
+      row.replaceChildren(
+        ...(here.length > 1 ? [button('All', 'Give orders to all ships here', () => {
+          picked.clear();
+          updateField();
+        })] : []),
+        ...here.map((id, i) => {
+          const b = button(String(i + 1), `Ship ${i + 1}`, () => pickShip(id, true));
+          b.dataset.ship = id;
+          b.append(document.createElement('i'));
+          return b;
+        }),
+      );
+    }
+    const some = here.some((id) => picked.has(id));
+    for (const b of row.querySelectorAll('button')) {
+      const id = b.dataset.ship;
+      b.setAttribute('aria-pressed', String(id ? !some || picked.has(id) : !some));
+      const bar = b.querySelector('i');
+      const share = (store.field?.units.get(id ?? '')?.hull ?? SHIP_HULL) / SHIP_HULL;
+      if (bar) {
+        bar.style.width = `${Math.round(share * 100)}%`;
+        bar.classList.toggle('low', share < 0.3);
+      }
+    }
   }
 
   /** Says, in the system panel, what guards the system and what this player can do about it. */
@@ -527,6 +666,8 @@ function start(data: GalaxyData): void {
     const note = el('sysField');
     if (!closeUp || store.link !== 'online' || !store.natives || !store.me) {
       note.hidden = true;
+      el('sysFlight').hidden = true;
+      el('sysNews').hidden = true;
       document.body.classList.remove('commanding');
       return;
     }
@@ -542,7 +683,7 @@ function start(data: GalaxyData): void {
     let text: string;
     if (fighting) text = `${foes} ${enemies.length === 1 ? 'has a ship' : `${new Set(enemies.map((ship) => ship.owner)).size === 1 ? 'has' : 'have'} ${enemies.length} ships`} here. ${tap} where ${ships} should fly; both sides fire by themselves at whatever comes in range. Nobody can take this system while enemies share it. A ship that is destroyed is gone for good.`;
     else if (mine > 0 && guards > 0) text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system. ${tap} where ${ships} should fly; firing at whatever comes in range is automatic. Come inside a red ring and its warden wakes. Destroy them all and the system is yours. A ship that is destroyed is gone for good.`;
-    else if (mine > 0) text = `${tap} to fly ${ships} round ${holder?.id === store.you ? 'your system' : 'this system'}. They have momentum: they take time to turn, speed up and stop.`;
+    else if (mine > 0) text = `${tap} to fly ${ships} round ${holder?.id === store.you ? 'your system' : 'this system'}.`;
     else if (holder?.id === store.you) text = 'You hold this system. None of your ships are here.';
     else if (holder) text = `${holder.name} holds this system.`;
     else if (guards > 0) text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system. Send ships here to see them and take it.`;
@@ -552,6 +693,25 @@ function start(data: GalaxyData): void {
     // On a phone the list of worlds gives way to the field while ships are being flown.
     document.body.classList.toggle('commanding', mine > 0);
     note.hidden = false;
+
+    const news = el('sysNews');
+    if (store.notice !== noticeOnEntry) noticeOnEntry = null;
+    news.textContent = noticeOnEntry === null ? store.notice ?? '' : '';
+    news.hidden = news.textContent === '';
+
+    el('sysFlight').hidden = mine === 0;
+    fieldLayer.chosen = new Set(chosenShips());
+    if (mine === 0) return;
+    updateShipButtons();
+    const keys = matchMedia('(pointer: coarse)').matches ? '' : 'Fly by hand with W A S D; let go and they glide to a stop.';
+    const choose = mine === 1 ? '' : keys ? ' Press 1 to 9 or click a ship to choose it, with Shift to add more; 0 chooses all.' : 'Tap a number, or a ship, to choose which ones go.';
+    el('sysHelm').textContent = keys + choose;
+    const field = store.field?.system === system.id ? store.field : null;
+    const found = field?.sites.map((site) => `${SITE_INFO[site.kind].name.toLowerCase()}${site.spent ? ' (spent)' : ''}`) ?? [];
+    const left = field?.hidden ?? 0;
+    el('sysOut').textContent = `Beyond the dotted ring are the outskirts, where raiders rove and you see only what is near your ships. ${
+      left > 0 ? `${left} ${left === 1 ? 'structure' : 'structures'} still to find; ripples off a ship point roughly towards one.` : 'You have found everything here.'
+    }${found.length > 0 ? ` Found: ${found.join(', ')}.` : ''}`;
   }
   store.subscribe(updateField);
 
@@ -656,6 +816,8 @@ function start(data: GalaxyData): void {
       // With ships here, a tap sends them: the point tapped, in the plane of the orbits, measured from the main world.
       const system = data.systems[closeUp.index]!.id;
       const field = store.field?.system === system ? store.field : null;
+      const clicked = field && fieldLayer.pick(e.clientX, e.clientY);
+      if (clicked && shipsHere().length > 1) return pickShip(clicked, e.shiftKey);
       const ground = field && [...field.units.values()].some((unit) => unit.owner === store.you) ? systemRig.groundAt(e.clientX, e.clientY) : null;
       if (ground) {
         const main = closeUp.view.bodyPosition(closeUp.view.mainIndex);
@@ -663,7 +825,7 @@ function start(data: GalaxyData): void {
         const out = Math.hypot(x, y);
         const k = out > FIELD_RADIUS ? FIELD_RADIUS / out : 1;
         fieldLayer.goal = { x: x * k, y: y * k, at: Date.now() };
-        game.steer(system, x * k, y * k);
+        game.steer(system, x * k, y * k, chosenShips());
         return;
       }
       const body = closeUp.view.pick(e.clientX, e.clientY);
@@ -706,6 +868,27 @@ function start(data: GalaxyData): void {
     else if (closeUp.focus >= 0) focusBody(-1);
     else exitSystem();
   });
+
+  window.addEventListener('keydown', (e) => {
+    if (!closeUp || e.ctrlKey || e.metaKey || e.altKey || document.activeElement instanceof HTMLInputElement) return;
+    const here = shipsHere();
+    if (here.length === 0) return;
+    if (e.code in FLY_KEYS) {
+      e.preventDefault();
+      flyKeys.add(e.code);
+      if (closeUp.focus !== closeUp.view.mainIndex) commandView();
+    } else if (!e.repeat && /^Digit\d$/.test(e.code)) {
+      const n = Number(e.code.slice(5));
+      if (n === 0) {
+        picked.clear();
+        updateField();
+      } else if (here[n - 1]) pickShip(here[n - 1]!, e.shiftKey);
+    }
+  });
+  window.addEventListener('keyup', (e) => flyKeys.delete(e.code));
+  // A key let go of while another window has the keyboard is never heard of.
+  window.addEventListener('blur', () => flyKeys.clear());
+  document.addEventListener('visibilitychange', () => flyKeys.clear());
 
   const hint = el('hint');
   if (matchMedia('(pointer: coarse)').matches) hint.textContent = 'Drag to move. Pinch to zoom. Twist to turn. Two fingers up or down to tilt.';
@@ -768,6 +951,9 @@ function start(data: GalaxyData): void {
         fieldPoint.set(main.x + x * FIELD_SCALE, 0, main.z + y * FIELD_SCALE).project(systemCamera);
         return { x: (fieldPoint.x * 0.5 + 0.5) * innerWidth, y: (-fieldPoint.y * 0.5 + 0.5) * innerHeight };
       }, time, dpr);
+      flyByKeys(Date.now());
+      keepInView(dt);
+      if (!el('sysFlight').hidden) updateShipButtons();
       return;
     }
 

@@ -76,12 +76,15 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     }
   };
 
-  world.onField = (system, units, watchers) => {
-    const text = JSON.stringify({ type: 'field', system, now: Date.now(), units } satisfies ServerMessage);
+  /** Sends a message to every connection one player has open. */
+  const tell = (playerId: string, message: ServerMessage) => {
+    const text = JSON.stringify(message);
     for (const [socket, session] of sessions) {
-      if (session.playerId && watchers.includes(session.playerId) && socket.readyState === socket.OPEN) socket.send(text);
+      if (session.playerId === playerId && socket.readyState === socket.OPEN) socket.send(text);
     }
   };
+  world.onField = (system, view, playerId) => tell(playerId, { type: 'field', system, now: Date.now(), ...view });
+  world.onNews = (playerId, text) => tell(playerId, { type: 'news', text });
 
   wss.on('connection', (socket) => {
     const session: Session = { playerId: null, alive: true, allowance: RATE_BURST, refilledAt: Date.now() };
@@ -146,7 +149,9 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
           case 'view':
             return world.view(playerId, message.system);
           case 'steer':
-            return world.steer(playerId, message.system, message.x, message.y);
+            return world.steer(playerId, message.system, message.x, message.y, message.ships);
+          case 'helm':
+            return world.helm(playerId, message.system, message.x, message.y, message.ships);
           case 'rename':
             return world.rename(playerId, message.name);
         }

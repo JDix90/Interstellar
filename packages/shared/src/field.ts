@@ -1,11 +1,26 @@
 import { createRng } from './rng.ts';
+import {
+  BEACON_MS,
+  DEN_HULL,
+  DOCK_DELAY_MS,
+  DOCK_RATE,
+  ECHO_RANGE,
+  HAVEN_RADIUS,
+  SALVAGE_MS,
+  SENSOR_RANGE,
+  SITE_REACH,
+  type Outskirts,
+  type Site,
+  type SitePlan,
+} from './outskirts.ts';
 
 // The field: the space round a system's main world, where ships are flown by
 // hand. Every system that nobody has taken is guarded by wardens, seeded from
 // the map, and cannot be claimed until they are destroyed.
 //
-// A player commands all their ships at a system as one group: they name a
-// point and the group flies there in formation. Firing is automatic. Ships and
+// A player commands any of their ships at a system: they name a point and those
+// ships fly there in formation, or they take the helm and fly them directly.
+// Firing is automatic. Ships and
 // wardens both shoot the nearest enemy in range, and both mend slowly once
 // they have gone a while without being hit. A ship's enemies are the wardens
 // and the ships of any player hostile to its owner. A warden wakes when a ship
@@ -15,14 +30,18 @@ import { createRng } from './rng.ts';
 // is pointing, and it takes time to turn; weaker thrusters push any way, to
 // brake and to correct its course. With neither, it coasts.
 //
+// Beyond the haven lie the outskirts, where raiders rove and there are
+// structures to find: see outskirts.ts. There, players see only what is near
+// their ships.
+//
 // The server runs this; clients draw the frames it sends. Unlike everything
 // else in the game it happens in real time, whatever the server's pace.
 // Distances are in field units; the main world is at the centre.
 
 /** Ships cannot leave this distance from the main world. */
-export const FIELD_RADIUS = 70;
-/** Ships arriving at a system appear this far out. */
-export const ENTRY_RADIUS = 56;
+export const FIELD_RADIUS = 240;
+/** Ships arriving at a system appear this far out: inside the haven, and beyond where any warden wakes. */
+export const ENTRY_RADIUS = 66;
 /** Ships arrive at least this far from any enemy ship, where the edge has room for it. */
 export const CLEAR_ENTRY = 40;
 /** How long one step of the simulation covers, in milliseconds. */
@@ -51,6 +70,21 @@ export const WARDEN_DAMAGE = 7;
 export const WARDEN_AGGRO = 30;
 /** A woken warden gives up on a ship further than this from its post. */
 export const WARDEN_LEASH = 48;
+
+export const RAIDER_HULL = 45;
+export const RAIDER_HANDLING: Handling = { speed: 11, engine: 6, thrusters: 4, turn: 2.2 };
+export const RAIDER_RANGE = 13;
+export const RAIDER_DAMAGE = 6;
+/** A raider goes for a ship in the outskirts this close to it, and gives up on one further than RAIDER_CHASE. */
+export const RAIDER_SIGHT = 36;
+export const RAIDER_CHASE = 52;
+
+/** A ship flown by hand carries on this long without hearing from its pilot, then lets go of the controls. */
+export const HELM_MS = 1500;
+/** How hard a ship slows down once its pilot lets go: gently, so that it glides. */
+const GLIDE = 2.5;
+/** Ships left in the outskirts by a pilot who has not looked in for this long fly back to the haven. */
+export const UNATTENDED_MS = 30_000;
 
 /** Hull mended each second, once nothing has hit it for REPAIR_DELAY_MS. */
 export const REPAIR_RATE = 4;
@@ -86,15 +120,15 @@ export function wardenPosts(seed: number, systemId: string, tier: number): Point
 
 /** One thing in a field, as sent to clients. */
 export interface FieldUnit {
-  /** A ship's id, or `w` and a number for a warden. */
+  /** A ship's id, or `w` and a number for a warden, `r` and a number for a raider. */
   id: string;
-  /** The player whose ship it is; null for a warden. */
+  /** The player whose ship it is; null for a warden or raider. */
   owner: string | null;
   x: number;
   y: number;
   hull: number;
   max: number;
-  /** The id of what it is firing at, if anything. */
+  /** The id of what it is firing at, if anything: a unit, or `d` and a number for the den of that number. */
   aim: string | null;
   /** Which way it points, in radians. While it slides or brakes, that is not the way it is moving. */
   heading: number;
@@ -102,10 +136,40 @@ export interface FieldUnit {
   burn: boolean;
 }
 
-/** A ship destroyed in a field, and the player whose ships did it; null if it was wardens. */
+/** A ship destroyed in a field: by another player's ships (`by` says whose), by wardens or by raiders. */
 export interface Loss {
   id: string;
+  to: 'guns' | 'wardens' | 'raiders';
   by: string | null;
+}
+
+/** What happened in one step of a field. */
+export interface FieldEvents {
+  lostShips: Loss[];
+  lostWardens: number;
+  /** Raiders destroyed, by number, and whose ships did it. */
+  lostRaiders: { n: number; by: string | null }[];
+  /** The den destroyed, and whose ships did it. */
+  lostDen: { site: number; by: string | null } | null;
+  /** Derelicts stripped. */
+  stripped: { site: number; by: string }[];
+  /** Players who have read the beacon. */
+  read: string[];
+  /** Structures within sight of each player's ships. */
+  sighted: { site: number; by: string }[];
+  /** Whether any ship has crossed between the haven and the outskirts. */
+  crossed: boolean;
+}
+
+/** The field as one player sees it. */
+export interface FieldView {
+  units: FieldUnit[];
+  /** Structures this player has found. */
+  sites: Site[];
+  /** How many there are that they have not. */
+  hidden: number;
+  /** The nearest of those within hearing: which ship hears it, roughly which way it lies, and how strongly, from 0 to 1. */
+  echo: { ship: string; bearing: number; strength: number } | null;
 }
 
 interface Body extends FieldUnit {
@@ -120,45 +184,47 @@ interface Warden extends Body {
   prey: string | null;
 }
 
+interface Raider extends Body {
+  n: number;
+  beat: Point[];
+  /** Which point of its beat it is making for. */
+  leg: number;
+  prey: string | null;
+}
+
+interface Den extends Body {
+  site: number;
+}
+
+/** What a ship has been told to do: go somewhere (in its own place in a formation), fly a heading while the pilot holds it, or glide to a stop. */
+type Command = { kind: 'go'; x: number; y: number; dx: number; dy: number } | { kind: 'helm'; x: number; y: number; until: number } | { kind: 'glide' };
+
 const distance = (a: Point, b: Point): number => Math.hypot(a.x - b.x, a.y - b.y);
 
-/**
- * Flies a body towards a point for `dt` seconds, slowing in time to stop
- * there. It cannot change course at once: it turns to point the way it is
- * going, its engine pushes along its heading, and only its thrusters push
- * against its momentum. Sent back the way it came, it slides on while it
- * comes round.
- */
-function fly(body: Body, to: Point, { speed, engine, thrusters, turn }: Handling, dt: number): void {
-  const [dx, dy] = [to.x - body.x, to.y - body.y];
-  const d = Math.hypot(dx, dy);
-  if (d < 0.2 && Math.hypot(body.vx, body.vy) < 0.4) {
-    body.x = to.x;
-    body.y = to.y;
-    body.vx = body.vy = 0;
-    body.burn = false;
-    return;
-  }
-  // The speed it can still stop from in the distance left, on thrusters alone, with something in hand.
-  const pace = Math.min(speed, d, Math.sqrt(2 * thrusters * 0.8 * d));
-  const [ux, uy] = d > 0 ? [dx / d, dy / d] : [0, 0];
-  // What its velocity would have to change by to be right.
-  let [ax, ay] = [(ux * pace - body.vx) / dt, (uy * pace - body.vy) / dt];
+const speedOf = (body: Body): number => Math.hypot(body.vx, body.vy);
 
-  if (d > 1) {
-    const off = Math.atan2(Math.sin(Math.atan2(dy, dx) - body.heading), Math.cos(Math.atan2(dy, dx) - body.heading));
+/**
+ * Pushes a body towards the velocity wanted for `dt` seconds, turning it to
+ * face `face` if that is given. It cannot change course at once: its engine
+ * pushes only along its heading, and only its thrusters push against its
+ * momentum. Sent back the way it came, it slides on while it comes round.
+ */
+function push(body: Body, vx: number, vy: number, face: number | null, { engine, thrusters, turn }: Handling, dt: number): void {
+  let [ax, ay] = [(vx - body.vx) / dt, (vy - body.vy) / dt];
+  if (face !== null) {
+    const off = Math.atan2(Math.sin(face - body.heading), Math.cos(face - body.heading));
     body.heading += Math.max(-turn * dt, Math.min(turn * dt, off));
   }
   const [hx, hy] = [Math.cos(body.heading), Math.sin(body.heading)];
   // The engine does what it can, which is only push forwards; the thrusters do what they can of the rest.
-  const push = Math.max(0, Math.min(engine, ax * hx + ay * hy));
-  ax -= hx * push;
-  ay -= hy * push;
+  const ahead = Math.max(0, Math.min(engine, ax * hx + ay * hy));
+  ax -= hx * ahead;
+  ay -= hy * ahead;
   const rest = Math.hypot(ax, ay);
   const k = rest > thrusters ? thrusters / rest : 1;
-  body.vx += (hx * push + ax * k) * dt;
-  body.vy += (hy * push + ay * k) * dt;
-  body.burn = push > engine * 0.25;
+  body.vx += (hx * ahead + ax * k) * dt;
+  body.vy += (hy * ahead + ay * k) * dt;
+  body.burn = engine > 0 && ahead > engine * 0.25;
   body.x += body.vx * dt;
   body.y += body.vy * dt;
 
@@ -174,6 +240,22 @@ function fly(body: Body, to: Point, { speed, engine, thrusters, turn }: Handling
   }
 }
 
+/** Flies a body towards a point for `dt` seconds, slowing in time to stop there. */
+function fly(body: Body, to: Point, handling: Handling, dt: number): void {
+  const [dx, dy] = [to.x - body.x, to.y - body.y];
+  const d = Math.hypot(dx, dy);
+  if (d < 0.2 && speedOf(body) < 0.4) {
+    body.x = to.x;
+    body.y = to.y;
+    body.vx = body.vy = 0;
+    body.burn = false;
+    return;
+  }
+  // The speed it can still stop from in the distance left, on thrusters alone, with something in hand.
+  const pace = Math.min(handling.speed, d, Math.sqrt(2 * handling.thrusters * 0.8 * d));
+  push(body, d > 0 ? (dx / d) * pace : 0, d > 0 ? (dy / d) * pace : 0, d > 1 ? Math.atan2(dy, dx) : null, handling, dt);
+}
+
 /** Where the nth ship of a group sits relative to the point the group was sent to. */
 function slot(n: number): Point {
   const radius = 2.8 * Math.sqrt(n);
@@ -181,19 +263,83 @@ function slot(n: number): Point {
   return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
 }
 
+const inHaven = (at: Point): boolean => Math.hypot(at.x, at.y) <= HAVEN_RADIUS;
+const nearestTo = <T extends Point>(at: Point, items: readonly T[]): T | null =>
+  items.reduce<T | null>((best, item) => (best && distance(at, best) <= distance(at, item) ? best : item), null);
+
+/** Takes out of a list whatever in it has been destroyed, and returns what that was. */
+function cull<T extends Body>(bodies: T[]): T[] {
+  const lost = bodies.filter((body) => body.hull <= 0);
+  for (const body of lost) bodies.splice(bodies.indexOf(body), 1);
+  return lost;
+}
+
 export class Field {
   readonly wardens: Warden[];
+  private readonly raiders: Raider[];
+  private readonly den: Den | null;
+  private readonly plan: Outskirts;
+  /** Structures with nothing more to be had from them. */
+  private readonly spent = new Set<number>();
   private readonly ships = new Map<string, Body>();
-  /** The point each player's group was last sent to. */
-  private readonly goals = new Map<string, Point>();
+  private readonly commands = new Map<string, Command>();
+  /** How long each player has been at each structure they are using, as `player|site`. */
+  private readonly work = new Map<string, number>();
+  private readonly hasRead = new Set<string>();
+  /** When each player last looked in. */
+  private readonly attended = new Map<string, number>();
+  /** Set when a ship has gone in or out of the haven since the last step. */
+  private crossed = false;
 
-  /** `posts` are the system's warden posts; the first `left` of them still have their warden. */
-  constructor(posts: Point[], left: number) {
-    this.wardens = posts.slice(0, left).map((post, i) => ({ id: `w${i}`, owner: null, x: post.x, y: post.y, hull: WARDEN_HULL, max: WARDEN_HULL, aim: null, heading: Math.atan2(post.y, post.x), burn: false, vx: 0, vy: 0, hitAt: -Infinity, post, prey: null }));
+  /**
+   * `posts` are the system's warden posts; the first `left` of them still have
+   * their warden. `gone` lists the structures of the outskirts already spent,
+   * and `downed` the raiders already destroyed, by number. `random` decides
+   * how far round its beat each raider is.
+   */
+  constructor(posts: Point[], left: number, plan: Outskirts = { sites: [], raiders: [] }, gone: readonly number[] = [], downed: readonly number[] = [], random: () => number = () => 0) {
+    this.wardens = posts.slice(0, left).map((post, i) => ({ ...this.body(`w${i}`, post, WARDEN_HULL), post, prey: null }));
+    this.plan = plan;
+    for (const site of gone) this.spent.add(site);
+    this.raiders = plan.raiders.flatMap((beat, n) => (downed.includes(n) ? [] : [this.raider(n, beat, Math.floor(random() * beat.length) % beat.length)]));
+    const den = plan.sites.find((site) => site.kind === 'den' && !this.spent.has(site.id));
+    this.den = den ? { ...this.body(`d${den.id}`, den, DEN_HULL), site: den.id } : null;
+  }
+
+  private body(id: string, at: Point, hull: number): Body {
+    return { id, owner: null, x: at.x, y: at.y, hull, max: hull, aim: null, heading: Math.atan2(at.y, at.x), burn: false, vx: 0, vy: 0, hitAt: -Infinity };
+  }
+
+  private raider(n: number, beat: Point[], leg: number): Raider {
+    return { ...this.body(`r${n}`, beat[leg]!, RAIDER_HULL), n, beat, leg: (leg + 1) % beat.length, prey: null };
+  }
+
+  /** Sends out raiders to replace those lost, from the den, if it stands. */
+  restock(): void {
+    if (!this.denStands) return;
+    this.plan.raiders.forEach((beat, n) => {
+      if (this.raiders.some((raider) => raider.n === n)) return;
+      this.raiders.push({ ...this.raider(n, beat, 0), x: this.den!.x, y: this.den!.y });
+    });
+  }
+
+  get denStands(): boolean {
+    return this.den !== null && this.den.hull > 0;
   }
 
   get shipCount(): number {
     return this.ships.size;
+  }
+
+  /** Whether any ship is out in the outskirts. */
+  get away(): boolean {
+    return [...this.ships.values()].some((ship) => !inHaven(ship));
+  }
+
+  /** Whether a ship is out in the outskirts. */
+  outside(shipId: string): boolean {
+    const ship = this.ships.get(shipId);
+    return ship !== undefined && !inHaven(ship);
   }
 
   has(shipId: string): boolean {
@@ -208,16 +354,20 @@ export class Field {
     return this.ships.get(shipId)?.hull;
   }
 
+  private shipsOf(owner: string, ids?: readonly string[]): Body[] {
+    return [...this.ships.values()].filter((ship) => ship.owner === owner && (!ids || ids.includes(ship.id)));
+  }
+
   /**
-   * Puts an arriving ship in the field. It joins its owner's group if they
-   * have one here; otherwise it appears at the edge, at the bearing given
-   * (a number from 0 to 1), and waits there. If a ship of someone `hostile` is
-   * near that place, it appears further round the edge instead.
+   * Puts an arriving ship in the field. It joins its owner's ships in the haven
+   * if they have any there; otherwise it appears at the edge of it, at the
+   * bearing given (a number from 0 to 1), and waits. If a ship of someone
+   * `hostile` is near that place, it appears further round instead.
    */
   add(shipId: string, owner: string, hull: number, bearing: number, hostile: (a: string, b: string) => boolean = () => false): void {
-    const ships = [...this.ships.values()];
-    const mate = ships.find((ship) => ship.owner === owner);
-    const enemies = ships.filter((ship) => hostile(owner, ship.owner!));
+    const mates = this.shipsOf(owner).filter(inHaven);
+    const mate = mates[0];
+    const enemies = [...this.ships.values()].filter((ship) => hostile(owner, ship.owner!));
     let at = { x: 0, y: 0 };
     let room = -1;
     for (let i = 0; i < 8 && room < CLEAR_ENTRY; i++) {
@@ -229,109 +379,248 @@ export class Field {
       room = nearest;
     }
     if (mate) at = { x: mate.x + 2, y: mate.y + 2 };
-    this.ships.set(shipId, { id: shipId, owner, x: at.x, y: at.y, hull: Math.min(SHIP_HULL, Math.max(1, hull)), max: SHIP_HULL, aim: null, heading: mate?.heading ?? Math.atan2(-at.y, -at.x), burn: false, vx: 0, vy: 0, hitAt: -Infinity });
-    if (!this.goals.has(owner)) this.goals.set(owner, { ...at });
+    this.ships.set(shipId, { ...this.body(shipId, at, SHIP_HULL), owner, hull: Math.min(SHIP_HULL, Math.max(1, hull)), heading: mate?.heading ?? Math.atan2(-at.y, -at.x) });
+    // It takes its place in the formation it joins, if that is going or standing somewhere.
+    const lead = mate && this.commands.get(mate.id);
+    const offset = slot(mates.length);
+    this.commands.set(shipId, lead?.kind === 'go' ? { ...lead, dx: offset.x, dy: offset.y } : { kind: 'go', ...at, dx: 0, dy: 0 });
   }
 
   remove(shipId: string): void {
-    const ship = this.ships.get(shipId);
-    if (!ship) return;
     this.ships.delete(shipId);
-    if (![...this.ships.values()].some((other) => other.owner === ship.owner)) this.goals.delete(ship.owner!);
+    this.commands.delete(shipId);
   }
 
-  /** Sends a player's group to a point. Returns false if they have no ships here. */
-  steer(owner: string, x: number, y: number): boolean {
-    if (!this.goals.has(owner)) return false;
+  /** Sends a player's ships, or those of them named, to a point, in formation. Returns false if there are none. */
+  steer(owner: string, x: number, y: number, ids?: readonly string[]): boolean {
     const d = Math.hypot(x, y);
     const k = d > FIELD_RADIUS ? FIELD_RADIUS / d : 1;
-    this.goals.set(owner, { x: x * k, y: y * k });
-    return true;
+    const ships = this.shipsOf(owner, ids);
+    ships.forEach((ship, n) => {
+      const offset = slot(n);
+      this.commands.set(ship.id, { kind: 'go', x: x * k, y: y * k, dx: offset.x, dy: offset.y });
+    });
+    return ships.length > 0;
   }
 
   /**
-   * Plays out one step ending at time `t`. `hostile` says whether two players
-   * are enemies here. Returns the ships destroyed in it, and how many wardens were.
+   * Flies a player's ships, or those of them named, by hand: they make for the
+   * direction given, at top speed for one of length 1. It must be repeated
+   * within HELM_MS. A direction of nothing lets go, and they glide to a stop.
    */
-  step(t: number, hostile: (a: string, b: string) => boolean = () => false): { lostShips: Loss[]; lostWardens: number } {
+  helm(owner: string, x: number, y: number, t: number, ids?: readonly string[]): boolean {
+    const length = Math.hypot(x, y);
+    const k = length > 1 ? 1 / length : 1;
+    const ships = this.shipsOf(owner, ids);
+    for (const ship of ships) {
+      if (length > 0.01) this.commands.set(ship.id, { kind: 'helm', x: x * k, y: y * k, until: t + HELM_MS });
+      else if (this.commands.get(ship.id)?.kind === 'helm') this.commands.set(ship.id, { kind: 'glide' });
+    }
+    return ships.length > 0;
+  }
+
+  /** Notes that a player is watching. Ships in the outskirts come home if nobody has been for a while. */
+  attend(owner: string, t: number): void {
+    this.attended.set(owner, t);
+  }
+
+  private moveShip(ship: Body, foes: readonly Body[], t: number, dt: number): void {
+    let command = this.commands.get(ship.id)!;
+    if (command.kind === 'helm' && t > command.until) command = { kind: 'glide' };
+    if (!this.attended.has(ship.owner!)) this.attended.set(ship.owner!, t);
+    if (t - this.attended.get(ship.owner!)! > UNATTENDED_MS && !inHaven(ship) && !(command.kind === 'go' && inHaven(command))) {
+      const k = ENTRY_RADIUS / Math.hypot(ship.x, ship.y);
+      command = { kind: 'go', x: ship.x * k, y: ship.y * k, dx: 0, dy: 0 };
+    }
+    if (command.kind === 'glide' && speedOf(ship) < 0.3) command = { kind: 'go', x: ship.x, y: ship.y, dx: 0, dy: 0 };
+    this.commands.set(ship.id, command);
+
+    if (command.kind === 'helm') return push(ship, command.x * SHIP_HANDLING.speed, command.y * SHIP_HANDLING.speed, Math.atan2(command.y, command.x), SHIP_HANDLING, dt);
+    if (command.kind === 'glide') return push(ship, 0, 0, null, { ...SHIP_HANDLING, engine: 0, thrusters: GLIDE }, dt);
+    let to = { x: command.x + command.dx, y: command.y + command.dy };
+    // Sent at an enemy, it holds off at a distance while the enemy lives, and a group spreads out round it.
+    const foe = ship.aim !== null ? foes.find((enemy) => enemy.id === ship.aim) : undefined;
+    if (foe && distance(command, foe) < SHIP_STANDOFF) {
+      const near = distance(ship, foe) || 1;
+      const [x, y] = [((ship.x - foe.x) / near) * SHIP_STANDOFF + command.dx, ((ship.y - foe.y) / near) * SHIP_STANDOFF + command.dy];
+      const k = SHIP_STANDOFF / (Math.hypot(x, y) || 1);
+      to = { x: foe.x + x * k, y: foe.y + y * k };
+    }
+    fly(ship, to, SHIP_HANDLING, dt);
+  }
+
+  /**
+   * Plays out one step ending at time `t`, and returns what happened in it.
+   * `hostile` says whether two players are enemies here.
+   */
+  step(t: number, hostile: (a: string, b: string) => boolean = () => false): FieldEvents {
     const dt = FIELD_STEP_MS / 1000;
     const ships = [...this.ships.values()];
+    const natives: Body[] = [...this.wardens, ...this.raiders];
     const enemies = new Map<string, Body[]>();
     for (const { owner } of ships) {
-      if (!enemies.has(owner!)) enemies.set(owner!, [...this.wardens, ...ships.filter((other) => hostile(owner!, other.owner!))]);
+      if (!enemies.has(owner!)) enemies.set(owner!, [...natives, ...ships.filter((other) => hostile(owner!, other.owner!)), ...(this.denStands ? [this.den!] : [])]);
     }
 
-    // Ships fly to their place in their group.
-    const place = new Map<string, number>();
     for (const ship of ships) {
-      const n = place.get(ship.owner!) ?? 0;
-      place.set(ship.owner!, n + 1);
-      const goal = this.goals.get(ship.owner!)!;
-      const offset = slot(n);
-      let to = { x: goal.x + offset.x, y: goal.y + offset.y };
-      // Sent at an enemy, it holds off at a distance while the enemy lives, and a group spreads out round it.
-      const foe = ship.aim !== null ? enemies.get(ship.owner!)!.find((enemy) => enemy.id === ship.aim) : undefined;
-      if (foe && distance(goal, foe) < SHIP_STANDOFF) {
-        const near = distance(ship, foe) || 1;
-        const [x, y] = [((ship.x - foe.x) / near) * SHIP_STANDOFF + offset.x, ((ship.y - foe.y) / near) * SHIP_STANDOFF + offset.y];
-        const k = SHIP_STANDOFF / (Math.hypot(x, y) || 1);
-        to = { x: foe.x + x * k, y: foe.y + y * k };
-      }
-      fly(ship, to, SHIP_HANDLING, dt);
+      const before = inHaven(ship);
+      this.moveShip(ship, enemies.get(ship.owner!)!, t, dt);
+      if (inHaven(ship) !== before) this.crossed = true;
     }
 
     // Wardens pick their prey, chase it, or go home.
     for (const warden of this.wardens) {
       const within = warden.prey !== null ? WARDEN_LEASH : WARDEN_AGGRO;
-      let prey: Body | null = null;
-      for (const ship of ships) {
-        if (distance(ship, warden.post) > within) continue;
-        if (!prey || distance(ship, warden) < distance(prey, warden)) prey = ship;
-      }
-      warden.prey = prey?.id ?? null;
-      // It closes to a little inside its range, and holds there.
-      const hold = prey && distance(prey, warden) <= WARDEN_RANGE * 0.8;
-      fly(warden, !prey ? warden.post : hold ? { x: warden.x, y: warden.y } : prey, WARDEN_HANDLING, dt);
+      this.hunt(warden, nearestTo(warden, ships.filter((ship) => distance(ship, warden.post) <= within)), warden.post, WARDEN_RANGE, WARDEN_HANDLING, dt);
+    }
+    // Raiders do the same, but only in the outskirts, and between times they fly their beats.
+    for (const raider of this.raiders) {
+      if (distance(raider, raider.beat[raider.leg]!) < 6) raider.leg = (raider.leg + 1) % raider.beat.length;
+      const within = raider.prey !== null ? RAIDER_CHASE : RAIDER_SIGHT;
+      this.hunt(raider, nearestTo(raider, ships.filter((ship) => !inHaven(ship) && distance(ship, raider) <= within)), raider.beat[raider.leg]!, RAIDER_RANGE, RAIDER_HANDLING, dt);
     }
 
     // Everyone fires at the nearest enemy in range. Damage lands together, so neither side shoots first.
-    const hits: { on: Body; damage: number; by: string | null }[] = [];
+    const hits: { on: Body; damage: number; to: Loss['to']; by: string | null }[] = [];
     for (const ship of ships) {
       const inRange = enemies.get(ship.owner!)!.filter((enemy) => distance(ship, enemy) <= SHIP_RANGE);
+      // A den is left until nothing that shoots back is in range.
+      const armed = inRange.filter((enemy) => enemy !== this.den);
       // A ship keeps firing at what it was firing at while that stays in range.
-      const target = inRange.find((enemy) => enemy.id === ship.aim) ?? inRange.reduce<Body | null>((best, enemy) => (best && distance(ship, best) <= distance(ship, enemy) ? best : enemy), null);
+      const target = armed.find((enemy) => enemy.id === ship.aim) ?? nearestTo(ship, armed.length > 0 ? armed : inRange);
       ship.aim = target?.id ?? null;
-      if (target) hits.push({ on: target, damage: SHIP_DAMAGE * dt, by: ship.owner });
+      if (target) hits.push({ on: target, damage: SHIP_DAMAGE * dt, to: 'guns', by: ship.owner });
     }
-    for (const warden of this.wardens) {
-      const prey = warden.prey !== null ? this.ships.get(warden.prey) : undefined;
-      const firing = prey !== undefined && distance(prey, warden) <= WARDEN_RANGE;
-      warden.aim = firing ? prey.id : null;
-      if (firing) hits.push({ on: prey, damage: WARDEN_DAMAGE * dt, by: null });
+    for (const [hunters, range, damage, to] of [[this.wardens, WARDEN_RANGE, WARDEN_DAMAGE, 'wardens'], [this.raiders, RAIDER_RANGE, RAIDER_DAMAGE, 'raiders']] as const) {
+      for (const hunter of hunters) {
+        const prey = hunter.prey !== null ? this.ships.get(hunter.prey) : undefined;
+        const firing = prey !== undefined && distance(prey, hunter) <= range;
+        hunter.aim = firing ? prey.id : null;
+        if (firing) hits.push({ on: prey, damage: damage * dt, to, by: null });
+      }
     }
-    // A ship is lost to whichever player is hitting it at the end, or to the wardens if none is.
-    const hitBy = new Map<string, string | null>();
-    for (const { on, damage, by } of hits) {
+    // A loss goes to whichever player is hitting it at the end, or to the wardens or raiders if none is.
+    const hitBy = new Map<string, { to: Loss['to']; by: string | null }>();
+    for (const { on, damage, to, by } of hits) {
       on.hull -= damage;
       on.hitAt = t;
-      if (!hitBy.get(on.id)) hitBy.set(on.id, by);
+      if (!hitBy.get(on.id)?.by) hitBy.set(on.id, { to, by });
     }
-    for (const body of [...ships, ...this.wardens]) {
+    for (const body of [...ships, ...natives]) {
       if (body.hull > 0 && body.hull < body.max && t - body.hitAt >= REPAIR_DELAY_MS) body.hull = Math.min(body.max, body.hull + REPAIR_RATE * dt);
     }
 
-    const lostShips = ships.filter((ship) => ship.hull <= 0).map((ship) => ({ id: ship.id, by: hitBy.get(ship.id) ?? null }));
+    const lostShips = ships.filter((ship) => ship.hull <= 0).map((ship) => ({ id: ship.id, ...(hitBy.get(ship.id) ?? { to: 'wardens' as const, by: null }) }));
     for (const { id } of lostShips) this.remove(id);
-    const before = this.wardens.length;
-    for (let i = this.wardens.length - 1; i >= 0; i--) {
-      if (this.wardens[i]!.hull <= 0) this.wardens.splice(i, 1);
+    const lostWardens = cull(this.wardens).length;
+    const lostRaiders = cull(this.raiders).map((raider) => ({ n: raider.n, by: hitBy.get(raider.id)?.by ?? null }));
+    let lostDen: FieldEvents['lostDen'] = null;
+    if (this.den && this.den.hull <= 0 && !this.spent.has(this.den.site)) {
+      this.spent.add(this.den.site);
+      lostDen = { site: this.den.site, by: hitBy.get(this.den.id)?.by ?? null };
     }
-    return { lostShips, lostWardens: before - this.wardens.length };
+    const { crossed } = this;
+    this.crossed = false;
+    return { lostShips, lostWardens, lostRaiders, lostDen, crossed, ...this.useSites(t, dt) };
   }
 
-  /** Everything in the field, for sending to clients. */
-  frame(): FieldUnit[] {
+  /** Has a warden or raider chase its prey to a little inside its range and hold there, or carry on to `rest`. */
+  private hunt(hunter: Warden | Raider, prey: Body | null, rest: Point, range: number, handling: Handling, dt: number): void {
+    hunter.prey = prey?.id ?? null;
+    const hold = prey && distance(prey, hunter) <= range * 0.8;
+    fly(hunter, !prey ? rest : hold ? { x: hunter.x, y: hunter.y } : prey, handling, dt);
+  }
+
+  /** Ships beside structures use them, and ships near ones see them. */
+  private useSites(t: number, dt: number): Pick<FieldEvents, 'stripped' | 'read' | 'sighted'> {
+    const events: Pick<FieldEvents, 'stripped' | 'read' | 'sighted'> = { stripped: [], read: [], sighted: [] };
+    const owners = new Set([...this.ships.values()].map((ship) => ship.owner!));
+    for (const site of this.plan.sites) {
+      for (const owner of owners) {
+        const ships = this.shipsOf(owner);
+        const nearest = Math.min(...ships.map((ship) => distance(ship, site)));
+        if (nearest <= SENSOR_RANGE) events.sighted.push({ site: site.id, by: owner });
+        if (site.kind === 'drydock') {
+          for (const ship of ships) {
+            if (distance(ship, site) <= SITE_REACH && t - ship.hitAt >= DOCK_DELAY_MS) ship.hull = Math.min(ship.max, ship.hull + DOCK_RATE * dt);
+          }
+        }
+        const needed = this.workOn(site, owner);
+        const key = `${owner}|${site.id}`;
+        if (needed === null || nearest > SITE_REACH) {
+          this.work.delete(key);
+          continue;
+        }
+        const done = (this.work.get(key) ?? 0) + FIELD_STEP_MS;
+        this.work.set(key, done);
+        if (done < needed) continue;
+        this.work.delete(key);
+        if (site.kind === 'derelict') {
+          this.spent.add(site.id);
+          events.stripped.push({ site: site.id, by: owner });
+        } else {
+          this.hasRead.add(owner);
+          events.read.push(owner);
+        }
+      }
+    }
+    return events;
+  }
+
+  /** How long a structure takes a player to use, or null if there is nothing there for them to do. */
+  private workOn(site: SitePlan, owner: string): number | null {
+    if (site.kind === 'derelict') return this.spent.has(site.id) ? null : SALVAGE_MS;
+    return site.kind === 'beacon' && !this.hasRead.has(owner) ? BEACON_MS : null;
+  }
+
+  /**
+   * The field as a player sees it, given which structures they have found.
+   * Everything in the haven is in plain sight; beyond it, only what is near
+   * their own ships.
+   */
+  view(owner: string, found: readonly number[]): FieldView {
     const round = (n: number) => Math.round(n * 10) / 10;
-    return [...this.wardens, ...this.ships.values()].map(({ id, owner, x, y, hull, max, aim, heading, burn }) => ({ id, owner, x: round(x), y: round(y), hull: Math.ceil(hull), max, aim, heading: Math.round(Math.atan2(Math.sin(heading), Math.cos(heading)) * 100) / 100, burn }));
+    const mine = this.shipsOf(owner);
+    const seen = (at: Point) => inHaven(at) || mine.some((ship) => distance(ship, at) <= SENSOR_RANGE);
+    const units = [...this.wardens, ...this.raiders, ...this.ships.values()]
+      .filter((unit) => unit.owner === owner || seen(unit))
+      .map(({ id, owner: whose, x, y, hull, max, aim, heading, burn }) => ({
+        id,
+        owner: whose,
+        x: round(x),
+        y: round(y),
+        hull: Math.ceil(hull),
+        max,
+        aim,
+        heading: Math.round(Math.atan2(Math.sin(heading), Math.cos(heading)) * 100) / 100,
+        burn,
+      }));
+    const known = this.plan.sites.filter((site) => found.includes(site.id));
+    const unknown = this.plan.sites.filter((site) => !found.includes(site.id));
+    const sites = known.map((site) => ({
+      id: site.id,
+      kind: site.kind,
+      x: round(site.x),
+      y: round(site.y),
+      spent: this.spent.has(site.id),
+      hull: site.kind === 'den' ? Math.max(0, Math.ceil(this.den?.site === site.id ? this.den.hull : 0)) : null,
+      progress: Math.min(1, (this.work.get(`${owner}|${site.id}`) ?? 0) / (this.workOn(site, owner) ?? Infinity)),
+    }));
+    let echo: FieldView['echo'] = null;
+    for (const ship of mine) {
+      for (const site of unknown) {
+        const strength = 1 - distance(ship, site) / ECHO_RANGE;
+        if (strength <= (echo?.strength ?? 0)) continue;
+        // Only to the nearest sixteenth of a turn: enough to search by, not to fly straight there.
+        const step = Math.PI / 8;
+        echo = { ship: ship.id, bearing: Math.round(Math.atan2(site.y - ship.y, site.x - ship.x) / step) * step, strength: Math.round(strength * 100) / 100 };
+      }
+    }
+    return { units, sites, hidden: unknown.length, echo };
+  }
+
+  /** Everything in the field that flies, wherever it is. */
+  frame(): FieldUnit[] {
+    return [...this.wardens, ...this.raiders, ...this.ships.values()].map(({ id, owner, x, y, hull, max, aim, heading, burn }) => ({ id, owner, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, hull: Math.ceil(hull), max, aim, heading, burn }));
   }
 }

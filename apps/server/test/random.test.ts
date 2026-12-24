@@ -13,6 +13,7 @@ import {
   riftReachesAt,
   travelHoursFrom,
   supplyTree,
+  type Field,
   type Holding,
   type Player,
   type Rift,
@@ -112,6 +113,8 @@ function play(seed: number, steps: number, natives = false) {
       const at = rng.pick(mine).at;
       const others = state.ships.filter((s) => !s.journey && s.at === at).map((s) => s.owner);
       for (const owner of new Set([me, ...others])) world.steer(owner, at, 0, 0);
+      // Now and then someone goes off exploring instead.
+      if (rng.next() < 0.3) world.steer(me, at, rng.range(-230, 230), rng.range(-230, 230));
       world.tick();
     }
     check(world, clock.now, seen, counts, natives);
@@ -197,8 +200,11 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     // A free system whose wardens are gone is taken the next time the clock moves.
     if (natives) expect(ship.claim.doneAt).toBeGreaterThanOrEqual(now);
     else expect(ship.claim.doneAt).toBeGreaterThan(now);
-    // Nobody is taking a system that an enemy's ship is at.
-    expect(ships.some((s) => !s.journey && s.at === ship.at && hostile(s.owner, ship.owner, ship.at))).toBe(false);
+    // Nobody is taking a system that an enemy's ship is at, unless one of them is off in its outskirts.
+    const fields = (world as unknown as { fields: Map<string, Field> }).fields;
+    const home = (s: Ship) => !s.journey && s.at === ship.at && !fields.get(s.at)?.outside(s.id);
+    expect(home(ship)).toBe(true);
+    expect(ships.some((s) => home(s) && hostile(s.owner, ship.owner, ship.at))).toBe(false);
     const held = holder.get(ship.at);
     if (held) {
       expect(hostile(held, ship.owner, ship.at)).toBe(true);
@@ -230,16 +236,18 @@ describe('World: random play', () => {
     expect(counts.patrols).toBeGreaterThan(0);
     expect(counts.swallowed).toBeGreaterThan(20);
     expect(counts.tides).toBeGreaterThan(0);
-  });
+  }, 20_000);
 
   it.each([1, 2, 3])('does so with wardens, and enemies sharing systems (seed %i)', (seed) => {
-    const { counts } = play(seed, 2500, true);
+    const { counts, store } = play(seed, 2500, true);
     expect(counts.shared).toBeGreaterThan(20);
     expect(counts.guns).toBeGreaterThan(5);
     expect(counts.wardens).toBeGreaterThan(5);
+    expect(store.charts.size).toBeGreaterThan(5);
+    expect(store.outskirts.size).toBeGreaterThan(0);
     expect(counts.captures).toBeGreaterThan(0);
     expect(counts.sieges).toBeGreaterThan(0);
-  });
+  }, 20_000);
 
   it('comes back from a restart exactly as it was', () => {
     const { store, world, clock } = play(4, 800);

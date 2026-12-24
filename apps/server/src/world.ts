@@ -1,14 +1,21 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
   ANVIL_SHIPS,
+  DEN_BOUNTY,
   FIELD_STEP_MS,
   Field,
+  RAIDER_BOUNTY,
+  RAIDER_RETURN_MS,
+  SITE_INFO,
+  outskirtsOf,
   REPAIR_DELAY_MS,
   REPAIR_RATE,
   SHIP_HULL,
   wardenCount,
   wardenPosts,
-  type FieldUnit,
+  type FieldEvents,
+  type FieldView,
+  type Outskirts,
   type Wardens,
   CALM_MS,
   CHRONICLE_SENT,
@@ -57,7 +64,7 @@ import {
   type RouteGraph,
   type Ship,
 } from '@galaxy/shared';
-import { CHRONICLE_KEPT, type Account, type SavedRift, type SavedTide, type Store } from './store.ts';
+import { CHRONICLE_KEPT, type Account, type SavedOutskirts, type SavedRift, type SavedTide, type Store } from './store.ts';
 
 export type Outcome = { ok: true } | { ok: false; code: ErrorCode; message: string };
 
@@ -108,8 +115,10 @@ const fail = (code: ErrorCode, message: string): Outcome => ({ ok: false, code, 
 export class World {
   /** Called with each batch of changes, for sending on to connected players. */
   onDelta: (delta: Delta) => void = () => {};
-  /** Called with what is in a system's field, and the players watching it, each time it moves on. */
-  onField: (system: string, units: FieldUnit[], watchers: string[]) => void = () => {};
+  /** Called for each player watching a system, with what they see of its field, each time it moves on. */
+  onField: (system: string, view: FieldView, playerId: string) => void = () => {};
+  /** Called with something that has happened to one player alone, in words. */
+  onNews: (playerId: string, text: string) => void = () => {};
   /** How much slower than the quick game this one runs; see the shared rules. */
   readonly pace: number;
   /** Whether free systems are guarded by wardens and ships are flown by hand round them. */
@@ -119,6 +128,11 @@ export class World {
   private readonly wardensLeft = new Map<string, number>();
   /** The space round each system where something is going on or someone is watching. */
   private readonly fields = new Map<string, Field>();
+  /** What players have changed in each system's outskirts, and what each has found there, by `player|system`. */
+  private readonly outskirts = new Map<string, SavedOutskirts>();
+  private readonly charts = new Map<string, number[]>();
+  /** What the map seeds in the outskirts of each system asked about so far. */
+  private readonly plans = new Map<string, Outskirts>();
   /** The system each player is watching. */
   private readonly viewing = new Map<string, string>();
   /** Damaged ships outside any field: their hull, and when it was last hit. */
@@ -189,6 +203,10 @@ export class World {
     for (const { system, left } of saved.wardens) {
       if (this.tierOf.has(system)) this.wardensLeft.set(system, Math.max(0, Math.floor(left)));
     }
+    for (const outskirts of saved.outskirts) {
+      if (this.tierOf.has(outskirts.system)) this.outskirts.set(outskirts.system, outskirts);
+    }
+    for (const { player, system, found } of saved.charts) this.charts.set(`${player}|${system}`, found);
     for (const account of saved.accounts) {
       this.accounts.set(account.id, account);
       this.idByTokenHash.set(account.tokenHash, account.id);
@@ -433,7 +451,7 @@ export class World {
       if (!account) return fail('not-joined', 'Join before building.');
       const holder = this.holdings.get(at);
       if (holder === undefined || this.hostile(holder, playerId, at, now)) return fail('not-yours', 'You can only build at a system you or an ally holds.');
-      if (this.dockedAt(at).some((s) => this.hostile(s.owner, playerId, at))) return fail('contested', 'Enemy ships are docked there.');
+      if (this.contested(playerId, at, now)) return fail('contested', 'Enemy ships are docked there.');
       if (this.dark.has(at)) return fail('cut-off', holder === playerId ? 'That system is cut off from your capital and has gone dark.' : 'That system is cut off from its capital and has gone dark.');
       const fleet = this.fleetOf(playerId).length;
       const most = MAX_FLEET + (this.wields(playerId, 'anvil') ? ANVIL_SHIPS : 0);
@@ -455,7 +473,7 @@ export class World {
       const account = this.accounts.get(playerId);
       if (!account) return fail('not-joined', 'Join before fortifying.');
       if (this.holdings.get(at) !== playerId) return fail('not-yours', 'You can only fortify a system you hold.');
-      if (this.dockedAt(at).some((s) => this.hostile(s.owner, playerId, at))) return fail('contested', 'Enemy ships are docked there.');
+      if (this.contested(playerId, at, now)) return fail('contested', 'Enemy ships are docked there.');
       if (this.dark.has(at)) return fail('cut-off', 'That system is cut off from your capital and has gone dark.');
       const level = this.defences.get(at) ?? 0;
       if (level >= MAX_DEFENCE) return fail('max-defence', 'Its defences are already at full strength.');
@@ -486,7 +504,7 @@ export class World {
       if (!account) return fail('not-joined', 'Join before choosing a capital.');
       if (this.holdings.get(at) !== playerId) return fail('not-yours', 'Your capital must be a system you hold.');
       if (account.capital === at) return { ok: true };
-      if (this.dockedAt(at).some((s) => this.hostile(s.owner, playerId, at))) return fail('contested', 'Enemy ships are docked there.');
+      if (this.contested(playerId, at, now)) return fail('contested', 'Enemy ships are docked there.');
       if (account.capital !== null) {
         if (this.dark.has(at)) return fail('cut-off', 'That system has gone dark. Link it to your capital first.');
         if (!this.pay(account, RELOCATE_COST, now)) return fail('too-poor', `Moving your capital costs ${RELOCATE_COST} credits.`);
@@ -722,13 +740,23 @@ export class World {
     return { ok: true };
   }
 
-  /** Sends all a player's ships at a system to a point in the space round it. */
-  steer(playerId: string, system: string, x: number, y: number): Outcome {
+  /** Sends a player's ships at a system, or those of them listed, to a point in the space round it. */
+  steer(playerId: string, system: string, x: number, y: number, ships?: readonly string[]): Outcome {
+    return this.command(playerId, system, (field) => field.steer(playerId, x, y, ships));
+  }
+
+  /** Flies a player's ships at a system, or those of them listed, by hand, in a direction; see Field.helm(). */
+  helm(playerId: string, system: string, x: number, y: number, ships?: readonly string[]): Outcome {
+    return this.command(playerId, system, (field) => field.helm(playerId, x, y, this.fieldClock, ships));
+  }
+
+  private command(playerId: string, system: string, give: (field: Field) => boolean): Outcome {
     if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before giving orders.');
     const now = this.now();
     this.advance(now);
     this.syncFields(now);
-    const ok = this.fields.get(system)?.steer(playerId, x, y) ?? false;
+    const field = this.fields.get(system);
+    const ok = field !== undefined && give(field);
     this.finish(now);
     return ok ? { ok: true } : fail('no-ships', 'You have no ships there to command.');
   }
@@ -752,8 +780,8 @@ export class World {
 
   /**
    * Makes the set of fields match the game: one for each system where ships
-   * face wardens or each other, or someone entitled is watching, holding
-   * exactly the ships docked there.
+   * face wardens or each other or are out in the outskirts, or someone
+   * entitled is watching, holding exactly the ships docked there.
    */
   private syncFields(t: number): void {
     const docked = new Map<string, Ship[]>();
@@ -778,6 +806,7 @@ export class World {
         if (this.ships.has(id)) this.keepHull(id, field.hullOf(id)!, t);
         field.remove(id);
       }
+      if (field.away) wanted.add(system);
       if (!wanted.has(system)) {
         for (const id of field.shipIds()) this.keepHull(id, field.hullOf(id)!, t);
         this.fields.delete(system);
@@ -786,7 +815,8 @@ export class World {
     for (const system of wanted) {
       let field = this.fields.get(system);
       if (!field) {
-        field = new Field(wardenPosts(this.seed, system, this.tierOf.get(system) ?? 4), this.wardensAt(system));
+        const changed = this.outskirts.get(system);
+        field = new Field(wardenPosts(this.seed, system, this.tierOf.get(system) ?? 4), this.wardensAt(system), this.planOf(system), changed?.gone, changed?.downed, this.random);
         this.fields.set(system, field);
       }
       for (const ship of docked.get(system) ?? []) {
@@ -812,14 +842,23 @@ export class World {
       this.fieldClock += FIELD_STEP_MS;
       const t = this.fieldClock;
       this.syncFields(t);
+      for (const [playerId, system] of this.viewing) this.fields.get(system)?.attend(playerId, t);
       for (const [system, field] of this.fields) {
         if (field.shipCount === 0) continue;
-        const { lostShips, lostWardens } = field.step(t, (a, b) => this.hostile(a, b, system, t));
+        const changed = this.outskirts.get(system);
+        if (changed && changed.downed.length > 0 && field.denStands && t - changed.downedAt > RAIDER_RETURN_MS) {
+          field.restock();
+          this.changeOutskirts(system, { downed: [] });
+        }
+        const events = field.step(t, (a, b) => this.hostile(a, b, system, t));
+        const { lostShips, lostWardens } = events;
+        if (events.crossed) this.claimsStale = true;
+        this.explore(system, events, t);
         const losers = new Set<string>();
-        for (const { id, by } of lostShips) {
+        for (const { id, to, by } of lostShips) {
           const ship = this.ships.get(id);
           if (!ship) continue;
-          this.touched.battles.push({ at: system, attacker: ship.owner, defender: by ?? '', by: by === null ? 'wardens' : 'guns', passing: false });
+          this.touched.battles.push({ at: system, attacker: ship.owner, defender: by ?? '', by: to, passing: false });
           this.destroy(ship, system);
           losers.add(ship.owner);
         }
@@ -836,16 +875,88 @@ export class World {
     this.syncFields(now);
   }
 
-  /** Sends each watched field to the players watching it. */
-  private sendFields(): void {
-    const watchers = new Map<string, string[]>();
-    for (const [playerId, system] of this.viewing) {
-      if (!this.connections.has(playerId) || !this.fields.has(system) || !this.present(playerId, system)) continue;
-      const list = watchers.get(system);
-      if (list) list.push(playerId);
-      else watchers.set(system, [playerId]);
+  /** What came of ships being in the outskirts: things found, stripped, read and destroyed. */
+  private explore(system: string, events: FieldEvents, t: number): void {
+    const place = this.placeName(system);
+    const { sites } = this.planOf(system);
+    for (const { site, by } of events.sighted) {
+      if (!this.chart(by, system, [site])) continue;
+      const { name, use } = SITE_INFO[sites[site]!.kind];
+      const gone = this.outskirts.get(system)?.gone.includes(site);
+      this.onNews(by, `Found in the outskirts of ${place}: ${name.toLowerCase()}. ${gone ? 'Someone has been here first.' : use}`);
     }
-    for (const [system, list] of watchers) this.onField(system, this.fields.get(system)!.frame(), list);
+    for (const player of events.read) {
+      const more = this.chart(player, system, sites.map((site) => site.id));
+      this.onNews(player, more ? `The beacon still answers. Everything in the outskirts of ${place} is on your chart.` : 'The beacon has nothing to tell you that you had not found.');
+    }
+    for (const { site, by } of events.stripped) {
+      const { worth } = sites[site]!;
+      this.changeOutskirts(system, { gone: site });
+      this.earn(by, worth, t);
+      this.onNews(by, `Derelict stripped: ${worth} credits.`);
+    }
+    for (const { n, by } of events.lostRaiders) {
+      this.changeOutskirts(system, { downed: [...(this.outskirts.get(system)?.downed ?? []), n], downedAt: t });
+      if (by === null) continue;
+      this.earn(by, RAIDER_BOUNTY, t);
+      this.onNews(by, `Raider destroyed: ${RAIDER_BOUNTY} credits.`);
+    }
+    if (events.lostDen) {
+      this.changeOutskirts(system, { gone: events.lostDen.site });
+      if (events.lostDen.by !== null) {
+        this.earn(events.lostDen.by, DEN_BOUNTY, t);
+        this.onNews(events.lostDen.by, `Raider den destroyed: ${DEN_BOUNTY} credits. No more raiders will come to ${place}.`);
+      }
+    }
+  }
+
+  private planOf(system: string): Outskirts {
+    let plan = this.plans.get(system);
+    if (!plan) this.plans.set(system, (plan = outskirtsOf(this.seed, system)));
+    return plan;
+  }
+
+  /** Adds structures to a player's chart of a system. Returns whether any were new to them. */
+  private chart(player: string, system: string, sites: readonly number[]): boolean {
+    const key = `${player}|${system}`;
+    const before = this.charts.get(key) ?? [];
+    const found = [...new Set([...before, ...sites])].sort((x, y) => x - y);
+    if (found.length === before.length) return false;
+    this.charts.set(key, found);
+    this.store.saveChart({ player, system, found });
+    return true;
+  }
+
+  /** Records a change to a system's outskirts: a structure gone, or which raiders are down. */
+  private changeOutskirts(system: string, change: { gone?: number; downed?: number[]; downedAt?: number }): void {
+    const before = this.outskirts.get(system) ?? { system, gone: [], downed: [], downedAt: 0 };
+    const after: SavedOutskirts = {
+      system,
+      gone: change.gone === undefined ? before.gone : [...before.gone, change.gone],
+      downed: change.downed ?? before.downed,
+      downedAt: change.downedAt ?? before.downedAt,
+    };
+    this.outskirts.set(system, after);
+    this.store.saveOutskirts(after);
+  }
+
+  /** Gives a player credits. */
+  private earn(playerId: string, credits: number, t: number): void {
+    const account = this.accounts.get(playerId);
+    if (!account) return;
+    this.settleCredits(account, t);
+    account.credits = Math.min(CREDIT_CAP, account.credits + credits);
+    this.store.saveAccount(account);
+    this.touched.players.add(playerId);
+  }
+
+  /** Sends each player watching a system what they see of its field. */
+  private sendFields(): void {
+    for (const [playerId, system] of this.viewing) {
+      const field = this.fields.get(system);
+      if (!field || !this.connections.has(playerId) || !this.present(playerId, system)) continue;
+      this.onField(system, field.view(playerId, this.charts.get(`${playerId}|${system}`) ?? []), playerId);
+    }
   }
 
   /** The whole game state, for a player who has just joined. */
@@ -927,20 +1038,30 @@ export class World {
   private settleClaims(t: number): void {
     this.claimsStale = false;
     if (!this.natives) return;
-    for (const ship of [...this.ships.values()]) {
-      if (ship.journey) continue;
-      const before = ship.claim;
-      if (before && this.contested(ship.owner, ship.at, t)) ship.claim = null;
-      else if (!before) this.beginClaim(ship, t);
-      if (ship.claim !== before) this.changed(ship);
+    const docked = [...this.ships.values()].filter((ship) => !ship.journey);
+    // All that must stop do so first, so that a fleetmate can take over from one that has.
+    for (const ship of docked) {
+      if (!ship.claim || !(this.roaming(ship) || this.contested(ship.owner, ship.at, t))) continue;
+      ship.claim = null;
+      this.changed(ship);
+    }
+    for (const ship of docked) {
+      if (ship.claim) continue;
+      this.beginClaim(ship, t);
+      if (ship.claim) this.changed(ship);
     }
     // Those changes are to claims alone, which this has just settled.
     this.claimsStale = false;
   }
 
-  /** Whether a ship hostile to a player is docked at a system. */
+  /** Whether a docked ship is out in its system's outskirts, where it neither holds the system nor takes it. */
+  private roaming(ship: Ship): boolean {
+    return this.fields.get(ship.at)?.outside(ship.id) ?? false;
+  }
+
+  /** Whether a ship hostile to a player is docked at a system, and not off in its outskirts. */
   private contested(playerId: string, system: string, t = this.clock): boolean {
-    return this.dockedAt(system).some((ship) => this.hostile(ship.owner, playerId, system, t));
+    return this.dockedAt(system).some((ship) => this.hostile(ship.owner, playerId, system, t) && !this.roaming(ship));
   }
 
   /** The Tide that follows one ending at `t`. */
@@ -1293,7 +1414,7 @@ export class World {
     const holder = this.holdings.get(ship.at);
     const friendly = holder !== undefined && !this.hostile(holder, ship.owner, ship.at, t);
     const underWay = this.dockedAt(ship.at).some((s) => s !== ship && s.owner === ship.owner && s.claim);
-    if (friendly || underWay || (this.natives && this.contested(ship.owner, ship.at, t))) {
+    if (friendly || underWay || (this.natives && (this.roaming(ship) || this.contested(ship.owner, ship.at, t)))) {
       ship.claim = null;
       return;
     }

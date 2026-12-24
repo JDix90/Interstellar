@@ -35,7 +35,26 @@ export interface SavedTide extends Tide {
   done: number;
 }
 
+/** What players have changed in a system's outskirts. */
+export interface SavedOutskirts {
+  system: string;
+  /** Structures stripped or destroyed, by number. */
+  gone: number[];
+  /** Raiders destroyed and not yet replaced, by number, and when the last of them was. */
+  downed: number[];
+  downedAt: number;
+}
+
+/** The structures one player has found in one system's outskirts, by number. */
+export interface Chart {
+  player: string;
+  system: string;
+  found: number[];
+}
+
 export interface Saved {
+  outskirts: SavedOutskirts[];
+  charts: Chart[];
   tide: SavedTide | null;
   accounts: Account[];
   ships: Ship[];
@@ -65,6 +84,8 @@ export interface Store {
   deleteRift(id: string): void;
   saveRelic(relic: Relic): void;
   saveWardens(system: string, left: number): void;
+  saveOutskirts(outskirts: SavedOutskirts): void;
+  saveChart(chart: Chart): void;
   saveChronicle(entry: ChronicleEntry): void;
   close(): void;
 }
@@ -80,6 +101,8 @@ export class MemoryStore implements Store {
   readonly rifts = new Map<string, SavedRift>();
   readonly relics = new Map<string, Relic>();
   readonly wardens = new Map<string, number>();
+  readonly outskirts = new Map<string, SavedOutskirts>();
+  readonly charts = new Map<string, Chart>();
   readonly chronicle: ChronicleEntry[] = [];
   tide: SavedTide | null = null;
 
@@ -91,6 +114,8 @@ export class MemoryStore implements Store {
       rifts: [...this.rifts.values()].map((rift) => ({ ...rift })),
       relics: [...this.relics.values()].map((relic) => ({ ...relic })),
       wardens: [...this.wardens].map(([system, left]) => ({ system, left })),
+      outskirts: [...this.outskirts.values()].map((outskirts) => structuredClone(outskirts)),
+      charts: [...this.charts.values()].map((chart) => structuredClone(chart)),
       chronicle: this.chronicle.slice(-CHRONICLE_KEPT).map((entry) => ({ ...entry })),
       tide: this.tide ? { ...this.tide } : null,
     };
@@ -137,6 +162,14 @@ export class MemoryStore implements Store {
     this.wardens.set(system, left);
   }
 
+  saveOutskirts(outskirts: SavedOutskirts): void {
+    this.outskirts.set(outskirts.system, structuredClone(outskirts));
+  }
+
+  saveChart(chart: Chart): void {
+    this.charts.set(`${chart.player}|${chart.system}`, structuredClone(chart));
+  }
+
   saveChronicle(entry: ChronicleEntry): void {
     this.chronicle.push({ ...entry });
   }
@@ -172,6 +205,15 @@ function parseIds(text: unknown): string[] {
   try {
     const ids: unknown = JSON.parse(text);
     return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseNumbers(text: unknown): number[] {
+  try {
+    const numbers: unknown = JSON.parse(String(text));
+    return Array.isArray(numbers) ? numbers.filter((n): n is number => Number.isInteger(n)) : [];
   } catch {
     return [];
   }
@@ -240,6 +282,8 @@ export class SqliteStore implements Store {
     `);
     this.db.exec('CREATE TABLE IF NOT EXISTS relics (id TEXT PRIMARY KEY, at_system TEXT NOT NULL, carrier TEXT);');
     this.db.exec('CREATE TABLE IF NOT EXISTS wardens (system TEXT PRIMARY KEY, remaining INTEGER NOT NULL);');
+    this.db.exec('CREATE TABLE IF NOT EXISTS outskirts (system TEXT PRIMARY KEY, gone TEXT NOT NULL, downed TEXT NOT NULL, downed_at INTEGER NOT NULL);');
+    this.db.exec('CREATE TABLE IF NOT EXISTS charts (player TEXT NOT NULL, system TEXT NOT NULL, found TEXT NOT NULL, PRIMARY KEY (player, system));');
     this.db.exec('CREATE TABLE IF NOT EXISTS chronicle (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, system TEXT, who TEXT);');
   }
 
@@ -322,7 +366,15 @@ export class SqliteStore implements Store {
       .prepare('SELECT system, remaining FROM wardens')
       .all()
       .map((row) => ({ system: String(row.system), left: Number(row.remaining) }));
-    return { accounts, ships, holdings, rifts, tide, relics, chronicle, wardens };
+    const outskirts = this.db
+      .prepare('SELECT system, gone, downed, downed_at FROM outskirts')
+      .all()
+      .map((row) => ({ system: String(row.system), gone: parseNumbers(row.gone), downed: parseNumbers(row.downed), downedAt: Number(row.downed_at) }));
+    const charts = this.db
+      .prepare('SELECT player, system, found FROM charts')
+      .all()
+      .map((row) => ({ player: String(row.player), system: String(row.system), found: parseNumbers(row.found) }));
+    return { accounts, ships, holdings, rifts, tide, relics, chronicle, wardens, outskirts, charts };
   }
 
   saveAccount(account: Account): void {
@@ -395,6 +447,18 @@ export class SqliteStore implements Store {
     this.db
       .prepare('INSERT INTO relics (id, at_system, carrier) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET at_system = excluded.at_system, carrier = excluded.carrier')
       .run(relic.id, relic.at, relic.carrier);
+  }
+
+  saveOutskirts({ system, gone, downed, downedAt }: SavedOutskirts): void {
+    this.db
+      .prepare('INSERT INTO outskirts (system, gone, downed, downed_at) VALUES (?, ?, ?, ?) ON CONFLICT (system) DO UPDATE SET gone = excluded.gone, downed = excluded.downed, downed_at = excluded.downed_at')
+      .run(system, JSON.stringify(gone), JSON.stringify(downed), Math.round(downedAt));
+  }
+
+  saveChart({ player, system, found }: Chart): void {
+    this.db
+      .prepare('INSERT INTO charts (player, system, found) VALUES (?, ?, ?) ON CONFLICT (player, system) DO UPDATE SET found = excluded.found')
+      .run(player, system, JSON.stringify(found));
   }
 
   saveChronicle(entry: ChronicleEntry): void {
