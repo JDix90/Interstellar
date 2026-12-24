@@ -8,7 +8,7 @@ import {
   GIFT_TRUST,
   REPAIR_DELAY_MS,
   SHIP_HULL,
-  WARDEN_HULL,
+  WARDENS,
   generateGalaxy,
   peopleOf,
   economyOf,
@@ -73,7 +73,7 @@ describe('Field: wardens and what their people think', () => {
     field.steer('ada', 10, 0);
     play(field, 0, 20_000, { ada: 'neutral' });
     expect(unit(field, 's1')).toMatchObject({ x: 10, y: 0, hull: SHIP_HULL, aim: null });
-    expect(unit(field, 'w0')).toMatchObject({ hull: WARDEN_HULL, aim: null });
+    expect(unit(field, 'w0')).toMatchObject({ hull: WARDENS.sentry.hull, aim: null });
     expect(field.view('ada', []).roused).toBe(false);
     // Once she attacks them, both sides fire at once.
     const events = play(field, 20_000, 20_000, { ada: 'enemy' });
@@ -113,7 +113,7 @@ describe('Field: wardens and what their people think', () => {
       aimed ||= unit(both, 'w0').aim !== null;
     }
     expect(aimed).toBe(false);
-    expect(unit(both, 'w0').hull).toBe(WARDEN_HULL);
+    expect(unit(both, 'w0').hull).toBe(WARDENS.sentry.hull);
   });
 
   it('mends ships docked with allies faster', () => {

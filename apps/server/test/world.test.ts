@@ -8,6 +8,7 @@ import {
   SHIP_HULL,
   wardenCount,
   wardenPosts,
+  WARDENS,
   type FieldUnit,
   type FieldView,
   ALLY_TRUST,
@@ -52,10 +53,10 @@ import {
 import { MemoryStore, SqliteStore, type Store } from '../src/store.ts';
 import { World, type Delta } from '../src/world.ts';
 
-/** The map most of these tests are played on. No system has an economy, so that prices and pay are the plain ones; those that need one put it there. */
+/** The map most of these tests are played on. No system has an economy or a terrain, so that prices, pay and wardens are the plain ones; those that need one put it there. */
 const galaxy: GalaxyData = (() => {
   const map = generateGalaxy(7, 200);
-  return { ...map, systems: map.systems.map((s) => ({ ...s, facts: { ...s.facts!, economy: '' } })) };
+  return { ...map, systems: map.systems.map((s) => ({ ...s, facts: { ...s.facts!, economy: '', terrain: '' } })) };
 })();
 const tierOf = (id: string) => galaxy.systems.find((s) => s.id === id)!.tier;
 /** The time a world's clock shows. */
@@ -934,6 +935,24 @@ describe('World: wardens and flying a system by hand', () => {
     expect(Math.hypot(ship.x, ship.y)).toBeCloseTo(ENTRY_RADIUS, 0);
     expect(ship.hull).toBe(SHIP_HULL);
     expect(last.units.filter((u) => u.owner === null)).toHaveLength(1);
+  });
+
+  it('guards a system with what its world suggests, and shows hidden wardens only to those who find them', () => {
+    const target = guarded().free(4);
+    const map = { ...galaxy, systems: galaxy.systems.map((s) => (s.id === target ? { ...s, facts: { ...s.facts!, terrain: 'Rainforest' } } : s)) };
+    const { world, frames, run, ships, fly, ada, holder } = guarded(new MemoryStore(), map);
+    fly(ada, ships(ada)[0]!.id, target);
+    world.view(ada, target);
+    run(2000);
+    // Somebody is known to be there, but not where.
+    const wardens = () => frames.at(-1)!.units.filter((u) => u.owner === null);
+    expect(wardens()).toEqual([]);
+    const [post] = wardenPosts(galaxy.seed, target, 4);
+    world.steer(ada, target, post!.x, post!.y);
+    for (let i = 0; i < 100 && wardens().length === 0; i++) run(100);
+    expect(wardens()).toMatchObject([{ max: WARDENS.lurker.hull }]);
+    run(20_000);
+    expect(holder(target)).toBe(ada);
   });
 
   it('takes a system at once when its wardens are destroyed', () => {

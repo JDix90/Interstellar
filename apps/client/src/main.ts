@@ -26,6 +26,9 @@ import {
   riftReachesAt,
   supplyTree,
   systemDetail,
+  WARDENS,
+  wardenKindOf,
+  wardenNames,
   tidePhase,
   tideSweep,
   travelHoursFrom,
@@ -247,7 +250,7 @@ function start(data: GalaxyData): void {
     const guards = store.wardensAt(selected, data.systems[state.selected]!.tier);
     const people = store.peopleAt(selected, data.systems[state.selected]!.tier);
     if (people) notes.push(`home to ${people.craft}, ${people.stance === 'ally' ? 'your allies' : people.stance === 'enemy' ? 'hostile to you' : 'neutral to you'}`);
-    if (guards > 0) notes.push(`${guards} ${guards === 1 ? 'warden' : 'wardens'}`);
+    if (guards > 0) notes.push(`${guards} ${guards === 1 ? 'warden' : 'wardens'}, ${guards === 1 ? 'a ' : ''}${wardenNames(wardenKindOf(data.systems[state.selected]!), guards)}`);
     if (holder?.capital === selected) notes.push(holder.id === me.id ? 'your capital' : 'their capital');
     if (level > 0) notes.push(supply === 'dark' ? `defences ${level} of ${MAX_DEFENCE}, down` : `defences ${level} of ${MAX_DEFENCE}`);
     if (supply === 'cut') notes.push(`cut off, reserves last ${formatCountdown(store.darkAt.get(selected)! - store.now())}`);
@@ -801,16 +804,21 @@ function start(data: GalaxyData): void {
     const fighting = mine > 0 && enemies.length > 0;
     const people = store.peopleAt(system.id, system.tier);
     const siding = people !== null && people.stance !== 'enemy' && store.field?.system === system.id && store.field.roused;
+    // What the wardens fly, and how many of them have not been seen.
+    const kind = wardenKindOf(system);
+    const seen = [...(store.field?.system === system.id ? store.field.units.values() : [])].filter((unit) => unit.id.startsWith('w')).length;
+    const unseen = store.field?.system === system.id && WARDENS[kind].hides !== null ? guards - seen : 0;
+    const known = `${guards === 1 ? `It is a ${wardenNames(kind, 1)}` : `They are ${wardenNames(kind, guards)}`}: ${WARDENS[kind].text}${mine > 0 && unseen > 0 ? ` ${guards === 1 ? 'It has not been spotted yet.' : seen === 0 ? 'None has been spotted yet.' : `${unseen} not spotted yet.`}` : ''}`;
     let text: string;
     if (fighting && siding) text = `${foes} ${foes.includes(' and ') ? 'are' : 'is'} here, and the wardens have taken their side as allies: come inside a red ring and its warden wakes. ${tap} where ${ships} should fly. A ship that is destroyed is gone for good.`;
     else if (fighting) text = `${foes} ${enemies.length === 1 ? 'has a ship' : `${new Set(enemies.map((ship) => ship.owner)).size === 1 ? 'has' : 'have'} ${enemies.length} ships`} here. ${tap} where ${ships} should fly; both sides fire by themselves at whatever comes in range. Nobody can take this system while enemies share it. A ship that is destroyed is gone for good.`;
     else if (mine > 0 && siding) text = `The wardens here have taken the side of an enemy of yours who is their ally. ${tap} where ${ships} should fly. Come inside a red ring and its warden wakes. Destroying one makes an enemy of its people.`;
-    else if (mine > 0 && people?.stance === 'enemy') text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system against you. ${tap} where ${ships} should fly; firing at whatever comes in range is automatic. Come inside a red ring and its warden wakes. Destroy them all and the system is yours. A ship that is destroyed is gone for good.`;
+    else if (mine > 0 && people?.stance === 'enemy') text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system against you. ${known} ${tap} where ${ships} should fly; firing is automatic. ${unseen > 0 ? 'Come close and they wake' : 'Come inside a red ring and its warden wakes'}. Destroy them all to take the system. Lost ships are gone for good.`;
     else if (mine > 0) text = `${tap} to fly ${ships} round ${holder?.id === store.you ? 'your system' : 'this system'}.`;
     else if (holder?.id === store.you) text = 'You hold this system. None of your ships are here.';
     else if (holder) text = `${holder.name} holds this system.`;
-    else if (people?.stance === 'ally') text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} your allies here. None of your ships are here.`;
-    else if (guards > 0) text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system. Send ships here to deal with its people, or to take it.`;
+    else if (people?.stance === 'ally') text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} your allies here. ${known} None of your ships are here.`;
+    else if (guards > 0) text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system. ${known} Send ships here to deal with its people, or to take it.`;
     else text = 'Nothing guards this system. The first ship to dock here takes it.';
     note.textContent = text;
     note.classList.toggle('danger', fighting || siding || (mine > 0 && people?.stance === 'enemy'));
@@ -1072,7 +1080,7 @@ function start(data: GalaxyData): void {
       const here = data.systems[closeUp.index]!;
       if (world) ships.drawCloseUp(store, here.id, world, time, dpr);
       const main = view.bodyPosition(view.mainIndex);
-      fieldLayer.draw(store, data.seed, here.id, here.tier, (x, y) => {
+      fieldLayer.draw(store, data.seed, here.id, here.tier, wardenKindOf(here), (x, y) => {
         fieldPoint.set(main.x + x * FIELD_SCALE, 0, main.z + y * FIELD_SCALE).project(systemCamera);
         return { x: (fieldPoint.x * 0.5 + 0.5) * innerWidth, y: (-fieldPoint.y * 0.5 + 0.5) * innerHeight };
       }, time, dpr);

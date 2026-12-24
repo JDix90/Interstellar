@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLEAR_ENTRY, ENTRY_RADIUS, FIELD_RADIUS, FIELD_STEP_MS, Field, REPAIR_DELAY_MS, SHIP_HANDLING, SHIP_HULL, WARDENS_BY_TIER, WARDEN_HULL, WARDEN_LEASH, wardenPosts } from '../src/index.ts';
+import { CLEAR_ENTRY, ENTRY_RADIUS, FIELD_RADIUS, FIELD_STEP_MS, Field, REPAIR_DELAY_MS, SHIP_HANDLING, SHIP_HULL, WARDENS_BY_TIER, WARDENS, wardenPosts } from '../src/index.ts';
 
 /** Plays a field for a while. Returns everything lost in that time. */
 function play(field: Field, from: number, ms: number) {
@@ -35,7 +35,7 @@ describe('Field', () => {
     expect(play(field, 0, 20_000)).toEqual({ ships: [], wardens: 0 });
     expect(Math.hypot(unit(field, 's1').x, unit(field, 's1').y)).toBeCloseTo(ENTRY_RADIUS);
     expect(unit(field, 's1').hull).toBe(SHIP_HULL);
-    expect(unit(field, 'w0')).toMatchObject({ x: 10, y: 0, hull: WARDEN_HULL, aim: null });
+    expect(unit(field, 'w0')).toMatchObject({ x: 10, y: 0, hull: WARDENS.sentry.hull, aim: null });
   });
 
   it('lets one ship beat one warden, at a cost', () => {
@@ -89,15 +89,15 @@ describe('Field', () => {
     field.add('s1', 'ada', SHIP_HULL, 0);
     field.steer('ada', 22, 0);
     play(field, 0, 5000);
-    expect(unit(field, 'w0').hull).toBeLessThan(WARDEN_HULL);
+    expect(unit(field, 'w0').hull).toBeLessThan(WARDENS.sentry.hull);
     // The ship runs. It is faster, and the warden will not follow past its leash.
     field.steer('ada', FIELD_RADIUS, 0);
     play(field, 5000, 8000);
     const warden = unit(field, 'w0');
-    expect(Math.hypot(warden.x - post.x, warden.y - post.y)).toBeLessThan(WARDEN_LEASH);
+    expect(Math.hypot(warden.x - post.x, warden.y - post.y)).toBeLessThan(WARDENS.sentry.leash);
     expect(warden.aim).toBeNull();
     play(field, 13_000, REPAIR_DELAY_MS + 30_000);
-    expect(unit(field, 'w0')).toMatchObject({ x: 10, y: 0, hull: WARDEN_HULL });
+    expect(unit(field, 'w0')).toMatchObject({ x: 10, y: 0, hull: WARDENS.sentry.hull });
     expect(unit(field, 's1').hull).toBe(SHIP_HULL);
   });
 

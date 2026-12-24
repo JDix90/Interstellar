@@ -8,6 +8,9 @@ import {
   FIT_SOURCE,
   ECONOMY_GIFT,
   economyOf,
+  WARDENS,
+  wardenKindOf,
+  wardenNames,
   goodsText,
   LY_PER_SQUARE,
   NAME_MAX_LENGTH,
@@ -280,10 +283,17 @@ export function setupPanel(
         const dd = document.createElement('dd');
         dd.textContent = value;
         const economy = label === 'Economy' ? economyOf(system) : null;
-        if (economy) {
-          const gift = document.createElement('small');
-          gift.textContent = `On your supply line: ${ECONOMY_GIFT[economy].replace(/^[A-Z]/, (first) => first.toLowerCase())}`;
-          dd.append(gift);
+        const kind = wardenKindOf(system);
+        // What the fact means in the game.
+        const meaning = economy
+          ? `On your supply line: ${ECONOMY_GIFT[economy].replace(/^[A-Z]/, (first) => first.toLowerCase())}`
+          : label === 'Terrain'
+            ? `Wardens here are ${wardenNames(kind, 2)}: ${WARDENS[kind].text}`
+            : null;
+        if (meaning) {
+          const small = document.createElement('small');
+          small.textContent = meaning;
+          dd.append(small);
         }
         facts.append(dt, dd);
       }

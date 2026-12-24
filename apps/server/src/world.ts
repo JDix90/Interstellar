@@ -22,6 +22,7 @@ import {
   TENDER_SALVAGE,
   refitPrice,
   wardenCount,
+  wardenKindOf,
   wardenPosts,
   type FieldEvents,
   type Economy,
@@ -29,6 +30,7 @@ import {
   type Goods,
   type SupplyLine,
   type FieldView,
+  type WardenKind,
   type Outskirts,
   type Wardens,
   ALLY_TRUST,
@@ -180,6 +182,7 @@ export class World {
   private readonly tierOf = new Map<string, number>();
   private readonly systemName = new Map<string, string>();
   private readonly economy = new Map<string, Economy | null>();
+  private readonly wardenKind = new Map<string, WardenKind>();
   /** The systems each player's capital supplies, and what the economies on that supply line give them. */
   private readonly networks = new Map<string, SupplyLine>();
   /** The latest of the galaxy's history, oldest first. */
@@ -233,6 +236,7 @@ export class World {
       this.tierOf.set(system.id, system.tier);
       this.systemName.set(system.id, system.name);
       this.economy.set(system.id, economyOf(system));
+      this.wardenKind.set(system.id, wardenKindOf(system));
     }
 
     const saved = store.load();
@@ -1019,7 +1023,7 @@ export class World {
       let field = this.fields.get(system);
       if (!field) {
         const changed = this.outskirts.get(system);
-        field = new Field(wardenPosts(this.seed, system, this.tierOf.get(system) ?? 4), this.wardensAt(system), this.planOf(system), changed?.gone, changed?.downed, this.random);
+        field = new Field(wardenPosts(this.seed, system, this.tierOf.get(system) ?? 4), this.wardensAt(system), this.planOf(system), changed?.gone, changed?.downed, this.random, this.wardenKind.get(system));
         this.fields.set(system, field);
       }
       for (const ship of docked.get(system) ?? []) {
@@ -1164,7 +1168,7 @@ export class World {
     for (const [playerId, system] of this.viewing) {
       const field = this.fields.get(system);
       if (!field || !this.connections.has(playerId) || !this.present(playerId, system)) continue;
-      this.onField(system, field.view(playerId, this.charts.get(`${playerId}|${system}`) ?? []), playerId);
+      this.onField(system, field.view(playerId, this.charts.get(`${playerId}|${system}`) ?? [], this.stance(playerId, system) === 'ally'), playerId);
     }
   }
 

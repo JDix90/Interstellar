@@ -12,7 +12,8 @@ import {
   SHIP_HANDLING,
   SHIP_HULL,
   UNATTENDED_MS,
-  WARDEN_AGGRO,
+  WARDENS,
+  WARDEN_KINDS,
   generateGalaxy,
   outskirtsOf,
   wardenPosts,
@@ -68,7 +69,7 @@ describe('outskirtsOf', () => {
 
   it('has ships arrive where no warden on the map would wake', () => {
     for (const { id, tier } of galaxy.systems) {
-      for (const post of wardenPosts(galaxy.seed, id, tier)) expect(ENTRY_RADIUS - Math.hypot(post.x, post.y)).toBeGreaterThan(WARDEN_AGGRO + 5);
+      for (const post of wardenPosts(galaxy.seed, id, tier)) expect(ENTRY_RADIUS - Math.hypot(post.x, post.y)).toBeGreaterThan(Math.max(...WARDEN_KINDS.map((kind) => WARDENS[kind].aggro)) + 5);
     }
   });
 });

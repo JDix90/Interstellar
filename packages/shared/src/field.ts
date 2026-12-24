@@ -1,6 +1,7 @@
 import { FITS, TENDER_RANGE, TENDER_RATE, type Fit, type Handling } from './fits.ts';
 import { ALLY_REPAIR_RATE, type Stance } from './natives.ts';
 import { createRng, hashString } from './rng.ts';
+import { WARDENS, type WardenInfo, type WardenKind } from './wardens.ts';
 import {
   BEACON_MS,
   DEN_HULL,
@@ -27,7 +28,9 @@ import {
 // the wardens if they are its owner's enemies: because their people are (see
 // natives.ts), or because an ally of that people is here and at odds with its
 // owner. A warden wakes when an enemy comes near its post, chases it, and gives
-// up and goes home if led too far.
+// up and goes home if led too far. What wardens fly depends on their world (see
+// wardens.ts); some hide, and cannot be seen or fired on until they wake or a
+// ship comes close.
 //
 // Everything that flies has momentum. Its main engine pushes only the way it
 // is pointing, and it takes time to turn; weaker thrusters push any way, to
@@ -53,15 +56,6 @@ export const FIELD_STEP_MS = 100;
 /** What a cutter, the plainest of ships, can take and how it flies. For the others see fits.ts. */
 export const SHIP_HULL = FITS.cutter.hull;
 export const SHIP_HANDLING: Handling = FITS.cutter.handling;
-
-export const WARDEN_HULL = 70;
-export const WARDEN_HANDLING: Handling = { speed: 8, engine: 5, thrusters: 3.5, turn: 1.8 };
-export const WARDEN_RANGE = 14;
-export const WARDEN_DAMAGE = 7;
-/** A warden wakes when a ship comes this close to its post. */
-export const WARDEN_AGGRO = 30;
-/** A woken warden gives up on a ship further than this from its post. */
-export const WARDEN_LEASH = 48;
 
 export const RAIDER_HULL = 45;
 export const RAIDER_HANDLING: Handling = { speed: 11, engine: 6, thrusters: 4, turn: 2.2 };
@@ -281,6 +275,8 @@ function cull<T extends Body>(bodies: T[]): T[] {
 }
 
 export class Field {
+  /** What the wardens here fly. */
+  private readonly warden: WardenInfo;
   readonly wardens: Warden[];
   private readonly raiders: Raider[];
   private readonly den: Den | null;
@@ -303,10 +299,11 @@ export class Field {
    * `posts` are the system's warden posts; the first `left` of them still have
    * their warden. `gone` lists the structures of the outskirts already spent,
    * and `downed` the raiders already destroyed, by number. `random` decides
-   * how far round its beat each raider is.
+   * how far round its beat each raider is, and `kind` is what the wardens fly.
    */
-  constructor(posts: Point[], left: number, plan: Outskirts = { sites: [], raiders: [] }, gone: readonly number[] = [], downed: readonly number[] = [], random: () => number = () => 0) {
-    this.wardens = posts.slice(0, left).map((post, i) => ({ ...this.body(`w${i}`, post, WARDEN_HULL), post, prey: null }));
+  constructor(posts: Point[], left: number, plan: Outskirts = { sites: [], raiders: [] }, gone: readonly number[] = [], downed: readonly number[] = [], random: () => number = () => 0, kind: WardenKind = 'sentry') {
+    this.warden = WARDENS[kind];
+    this.wardens = posts.slice(0, left).map((post, i) => ({ ...this.body(`w${i}`, post, this.warden.hull), post, prey: null }));
     this.plan = plan;
     for (const site of gone) this.spent.add(site);
     this.raiders = plan.raiders.flatMap((beat, n) => (downed.includes(n) ? [] : [this.raider(n, beat, Math.floor(random() * beat.length) % beat.length)]));
@@ -485,7 +482,7 @@ export class Field {
     this.foes = new Set(owners.filter((owner) => stance(owner) === 'enemy' || (!allies.includes(owner) && defended.some((ally) => hostile(ally, owner)))));
     const enemies = new Map<string, Body[]>();
     for (const { owner } of ships) {
-      if (!enemies.has(owner!)) enemies.set(owner!, [...(this.foes.has(owner!) ? this.wardens : []), ...this.raiders, ...ships.filter((other) => hostile(owner!, other.owner!)), ...(this.denStands ? [this.den!] : [])]);
+      if (!enemies.has(owner!)) enemies.set(owner!, [...(this.foes.has(owner!) ? this.wardens.filter((warden) => this.spots(owner!, warden)) : []), ...this.raiders, ...ships.filter((other) => hostile(owner!, other.owner!)), ...(this.denStands ? [this.den!] : [])]);
     }
 
     for (const ship of ships) {
@@ -496,8 +493,9 @@ export class Field {
 
     // Wardens pick their prey, chase it, or go home.
     for (const warden of this.wardens) {
-      const within = warden.prey !== null ? WARDEN_LEASH : WARDEN_AGGRO;
-      this.hunt(warden, targetOf(warden, ships.filter((ship) => this.foes.has(ship.owner!) && distance(ship, warden.post) <= within), WARDEN_RANGE), warden.post, WARDEN_RANGE, WARDEN_HANDLING, dt);
+      const { aggro, leash, range, handling } = this.warden;
+      const within = warden.prey !== null ? leash : aggro;
+      this.hunt(warden, targetOf(warden, ships.filter((ship) => this.foes.has(ship.owner!) && distance(ship, warden.post) <= within), range), warden.post, range, handling, dt);
     }
     // Raiders do the same, but only in the outskirts, and between times they fly their beats.
     for (const raider of this.raiders) {
@@ -518,7 +516,7 @@ export class Field {
       ship.aim = target?.id ?? null;
       if (target) hits.push({ on: target, damage: FITS[ship.fit].damage * dt, to: 'guns', by: ship.owner });
     }
-    for (const [hunters, range, damage, to] of [[this.wardens, WARDEN_RANGE, WARDEN_DAMAGE, 'wardens'], [this.raiders, RAIDER_RANGE, RAIDER_DAMAGE, 'raiders']] as const) {
+    for (const [hunters, range, damage, to] of [[this.wardens, this.warden.range, this.warden.damage, 'wardens'], [this.raiders, RAIDER_RANGE, RAIDER_DAMAGE, 'raiders']] as const) {
       for (const hunter of hunters) {
         const prey = hunter.prey !== null ? this.ships.get(hunter.prey) : undefined;
         const firing = prey !== undefined && distance(prey, hunter) <= range;
@@ -563,6 +561,12 @@ export class Field {
     const { crossed } = this;
     this.crossed = false;
     return { lostShips, lostWardens: fallen.length, wardenKillers, lostRaiders, lostDen, crossed, ...this.useSites(t, dt) };
+  }
+
+  /** Whether a player's ships can see a warden: always, unless it is one that hides, asleep, and none of them is close. */
+  private spots(owner: string, warden: Warden): boolean {
+    const { hides } = this.warden;
+    return hides === null || warden.prey !== null || this.shipsOf(owner).some((ship) => distance(ship, warden) <= FITS[ship.fit].sensors * hides);
   }
 
   /** Has a warden or raider chase its prey to a little inside its range and hold there, or carry on to `rest`. */
@@ -617,13 +621,14 @@ export class Field {
   /**
    * The field as a player sees it, given which structures they have found.
    * Everything in the haven is in plain sight; beyond it, only what is near
-   * their own ships.
+   * their own ships. Wardens that hide are kept from everyone but an `ally` of
+   * theirs until they are spotted.
    */
-  view(owner: string, found: readonly number[]): FieldView {
+  view(owner: string, found: readonly number[], ally = false): FieldView {
     const round = (n: number) => Math.round(n * 10) / 10;
     const mine = this.shipsOf(owner);
     const seen = (at: Point) => inHaven(at) || mine.some((ship) => distance(ship, at) <= FITS[ship.fit].sensors);
-    const units = [...this.wardens, ...this.raiders, ...this.ships.values()]
+    const units = [...this.wardens.filter((warden) => ally || this.spots(owner, warden)), ...this.raiders, ...this.ships.values()]
       .filter((unit) => unit.owner === owner || seen(unit))
       .map(({ id, owner: whose, x, y, hull, max, aim, heading, burn, mends }) => ({
         id,
