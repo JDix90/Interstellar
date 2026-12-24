@@ -236,7 +236,7 @@ export class ShipLayer {
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
         ctx.stroke();
       }
-      drawShip(ctx, x, y, angle, size, owner.color, own);
+      drawShip(ctx, x, y, angle, size, owner.color, own, ship.fit);
       // A relic aboard rides just above the ship.
       const cargo = store.cargoOf(ship.id);
       if (cargo) drawRelic(ctx, cargo.id, x + size + 3, y - size - 3, 6);
@@ -330,7 +330,7 @@ export class ShipLayer {
       if (inField) return;
       const own = ship.owner === store.you;
       // Heading along the orbit.
-      drawShip(ctx, sx, sy, Math.atan2(Math.cos(angle) * 0.5, -Math.sin(angle)), own ? 10 : 9, owner.color, own);
+      drawShip(ctx, sx, sy, Math.atan2(Math.cos(angle) * 0.5, -Math.sin(angle)), own ? 10 : 9, owner.color, own, ship.fit);
       const cargo = store.cargoOf(ship.id);
       if (cargo) drawRelic(ctx, cargo.id, sx + 14, sy - 12, 7);
       if (named.has(ship.owner)) return;

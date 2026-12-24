@@ -97,7 +97,7 @@ describe('game server', () => {
     const welcome = await eve.next('welcome');
     eve.send({ type: 'move', ship: welcome.ships[0]!.id, to: 'no-such-system' });
     expect((await eve.next('error')).code).toBe('unknown-system');
-    eve.send({ type: 'build', at: galaxy.systems[0]!.id });
+    eve.send({ type: 'build', at: galaxy.systems[0]!.id, fit: 'cutter' });
     expect((await eve.next('error')).code).toBe('not-yours');
   });
 

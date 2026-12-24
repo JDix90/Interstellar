@@ -12,6 +12,8 @@ export * from './supply.ts';
 export * from './tide.ts';
 export * from './relics.ts';
 export * from './chronicle.ts';
+export * from './economy.ts';
+export * from './fits.ts';
 export * from './field.ts';
 export * from './outskirts.ts';
 export * from './natives.ts';

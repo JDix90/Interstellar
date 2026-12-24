@@ -1,4 +1,4 @@
-import { CALM_MS, GIFT_COST, MAX_DEFENCE, RELICS, RELOCATE_COST, WARDENS_BY_TIER, STOCKPILE_MS, TIDE_MS, TREMOR_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
+import { CALM_MS, GIFT_COST, MAX_DEFENCE, REFIT_COST, RELICS, RELOCATE_COST, WARDENS_BY_TIER, STOCKPILE_MS, TIDE_MS, TREMOR_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
 import { formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -66,12 +66,12 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Supply lines',
-    body: (pace) => `A system pays only while a chain of your systems links it to your capital, each one a lane or a short jump from the next. The dashes flowing out from your capital show the chain. A system off it has a broken ring: it runs on reserves for ${formatSpan(STOCKPILE_MS * pace)}, then goes dark. A dark system earns nothing, cannot build, loses its defences and is taken as fast as a free one. So grow outwards from what you hold. You can move your capital for ${RELOCATE_COST} credits.`,
+    body: (pace) => `A system pays only while a chain of your systems links it to your capital, each one a lane or a short jump from the next. The dashes flowing out from your capital show the chain. A system off it has a broken ring: it runs on reserves for ${formatSpan(STOCKPILE_MS * pace)}, then goes dark. A dark system earns nothing, cannot build, loses its defences and is taken as fast as a free one. So grow outwards from what you hold. What each system lives by also works for the whole chain: shipyards make ships cheaper, trade hubs and banks raise what you earn, farms make reserves last longer. You can move your capital for ${RELOCATE_COST} credits.`,
   },
   {
     title: 'Build a second ship',
-    body: () => `Credits buy ships, at a system you or an ally holds. The first extra one costs ${shipCost(1)} and each one after costs more. Select a system you hold to see the button; it lights up when you can afford it. Ships you send to the same system fly and fight there as one group, so two ships can take what one cannot. Pick which ship takes orders in the Ships list, or by selecting it on the map.`,
-    task: 'Select a system you hold and press "Build a ship here".',
+    body: () => `Credits buy ships, at a system you or an ally holds. The first extra one costs ${shipCost(1)} and each one after costs more. Select a system you hold to see the button; it lights up when you can afford it. Ships you send to the same system fly and fight there as one group, so two ships can take what one cannot. Choose what it is fitted for: a Runner to explore, a Lance to hit hard, a Bulwark to draw fire away from the others, a Tender to mend them, or a Cutter for a bit of everything. A Cutter can be built anywhere, but the others each need the right system on your supply line, taken or befriended: gas or fuel for Runners, research for Lances, ore for Bulwarks, salvage for Tenders. The panel names the nearest one. All fits cost the same, and a docked ship can be refitted later for ${REFIT_COST} credits. Pick which ship takes orders in the Ships list, or by selecting it on the map.`,
+    task: 'Select a system you hold, choose a fit and press "Build".',
     done: (now, atStart) => now.ships > atStart.ships,
     spot: '#pBuild',
   },

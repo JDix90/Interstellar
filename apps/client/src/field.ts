@@ -2,11 +2,12 @@ import {
   DEN_HULL,
   FIELD_RADIUS,
   HAVEN_RADIUS,
-  SENSOR_RANGE,
+  FITS,
   SITE_INFO,
   WARDEN_AGGRO,
   wardenPosts,
   type FieldUnit,
+  type Fit,
   type Point,
   type Site,
 } from '@galaxy/shared';
@@ -86,6 +87,7 @@ export class FieldLayer {
       return { ...unit, x: before.x + (unit.x - before.x) * k, y: before.y + (unit.y - before.y) * k, heading: before.heading + Math.atan2(Math.sin(unit.heading - before.heading), Math.cos(unit.heading - before.heading)) * k };
     });
     const placed = new Map(units.map((unit) => [unit.id, { unit, at: project(unit.x, unit.y) }]));
+    const fitOf = (unit: FieldUnit): Fit => store.ships.get(unit.id)?.fit ?? 'cutter';
     const wardens = units.filter((unit) => unit.id.startsWith('w'));
     const mine = units.filter((unit) => unit.owner === store.you);
     this.placed = mine.map((unit) => ({ id: unit.id, ...placed.get(unit.id)!.at }));
@@ -106,7 +108,7 @@ export class FieldLayer {
     // How far this player's ships see, out there.
     ctx.strokeStyle = 'rgba(127, 240, 220, 0.2)';
     for (const ship of mine) {
-      if (Math.hypot(ship.x, ship.y) > HAVEN_RADIUS) this.ring(project, ship.x, ship.y, SENSOR_RANGE);
+      if (Math.hypot(ship.x, ship.y) > HAVEN_RADIUS) this.ring(project, ship.x, ship.y, FITS[fitOf(ship)].sensors);
     }
     this.drawSites(field.sites, project);
     if (field.echo && placed.has(field.echo.ship)) this.drawEcho(field.echo, placed.get(field.echo.ship)!.unit, project, time);
@@ -157,6 +159,23 @@ export class FieldLayer {
       }
     }
 
+    // Mending: a steady green line from a tender to the ship it is working on.
+    for (const { unit, at } of placed.values()) {
+      const patient = unit.mends ? placed.get(unit.mends) : undefined;
+      if (!patient) continue;
+      ctx.strokeStyle = SITE_COLOR.drydock;
+      ctx.globalAlpha = 0.8;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(at.x, at.y);
+      ctx.lineTo(patient.at.x, patient.at.y);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(patient.at.x, patient.at.y, this.animate ? 13 + Math.sin(time * 4) * 1.5 : 13, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
     // Fire: a dashed tracer from each unit to what it is shooting.
     for (const { unit, at } of placed.values()) {
       const den = unit.aim?.startsWith('d') ? field.sites.find((site) => `d${site.id}` === unit.aim) : undefined;
@@ -193,7 +212,7 @@ export class FieldLayer {
       else {
         if (unit.burn) this.drawBurn(at.x, at.y, heading, time);
         if (raider) drawRaider(ctx, at.x, at.y, heading, 9);
-        else drawShip(ctx, at.x, at.y, heading, unit.owner === store.you ? 10 : 9, color, unit.owner === store.you);
+        else drawShip(ctx, at.x, at.y, heading, unit.owner === store.you ? 10 : 9, color, unit.owner === store.you, fitOf(unit));
         if (this.chosen.has(unit.id) && this.chosen.size < mine.length) this.drawChosen(at.x, at.y);
       }
       this.drawHull(at.x, at.y + (warden ? 15 : 14), unit, color);

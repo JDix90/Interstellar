@@ -1,3 +1,5 @@
+import { shipShare, type Economy, type Goods } from './economy.ts';
+import { REFIT_COST } from './fits.ts';
 import { shipCost } from './game.ts';
 import { createRng, hashString } from './rng.ts';
 
@@ -46,10 +48,25 @@ export interface People {
   trust: number;
 }
 
-/** The people of a system: the same every time, for a given map. */
-export function peopleOf(seed: number, systemId: string): People {
+/** What a people are goes by what their system lives by. */
+const CRAFT_OF: Record<Economy, Craft> = {
+  Shipyards: 'shipwrights',
+  Manufacturing: 'shipwrights',
+  'Ore mining': 'shipwrights',
+  'Trade hub': 'traders',
+  Banking: 'traders',
+  Agriculture: 'traders',
+  Research: 'wayfarers',
+  Salvage: 'wayfarers',
+  'Gas refining': 'wayfarers',
+  'Fuel depots': 'wayfarers',
+};
+
+/** The people of a system: the same every time, for a given map. Without an economy to go by, their craft is seeded too. */
+export function peopleOf(seed: number, systemId: string, economy: Economy | null): People {
   const rng = createRng((hashString(`people|${systemId}`) ^ seed) >>> 0);
-  const craft = (['traders', 'shipwrights', 'wayfarers'] as const)[rng.int(3)]!;
+  const seeded = (['traders', 'shipwrights', 'wayfarers'] as const)[rng.int(3)]!;
+  const craft = economy ? CRAFT_OF[economy] : seeded;
   const temper = rng.next();
   // A quarter are warm to strangers, two fifths wary, and the rest hostile.
   return { craft, trust: temper < 0.25 ? 7 : temper < 0.65 ? 0 : -6 };
@@ -57,8 +74,11 @@ export function peopleOf(seed: number, systemId: string): People {
 
 export const stanceAt = (trust: number): Stance => (trust < 0 ? 'enemy' : trust >= ALLY_TRUST ? 'ally' : 'neutral');
 
-/** Price of a player's next ship, built by the people named, or in a held system (null). */
-export const shipPrice = (fleetSize: number, builders: Craft | null): number => Math.round(shipCost(fleetSize) * (builders === 'shipwrights' ? SHIPWRIGHT_SHARE : 1));
+/** Price of a player's next ship, built by the people named, or in a held system (null), with the goods to be had there. */
+export const shipPrice = (fleetSize: number, builders: Craft | null, goods: Goods): number => Math.round(shipCost(fleetSize) * (builders === 'shipwrights' ? SHIPWRIGHT_SHARE : 1) * shipShare(goods));
+
+/** Price of changing a ship's fit, in the same places. */
+export const refitPrice = (builders: Craft | null, goods: Goods): number => Math.round(REFIT_COST * (builders === 'shipwrights' ? SHIPWRIGHT_SHARE : 1) * shipShare(goods));
 
 /** What a people think of a player, where that is not what the map seeds. */
 export interface Trust {

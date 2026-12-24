@@ -9,7 +9,13 @@ import {
   gridLabel,
   FIELD_RADIUS,
   HAVEN_RADIUS,
-  SHIP_HULL,
+  FITS,
+  FIT_NEEDS,
+  FIT_SOURCE,
+  canFit,
+  economyOf,
+  supplyLine,
+  refitPrice,
   SITE_INFO,
   ALLY_TRUST,
   CRAFT_GIFT,
@@ -18,7 +24,6 @@ import {
   regionAt,
   relicKind,
   riftReachesAt,
-  shipCost,
   supplyTree,
   systemDetail,
   tidePhase,
@@ -26,6 +31,7 @@ import {
   travelHoursFrom,
   validateGalaxy,
   worldToGrid,
+  type Fit,
   type GalaxyData,
   type Route,
   type StarSystem,
@@ -120,7 +126,13 @@ function start(data: GalaxyData): void {
     onCentre: () => state.selected >= 0 && focus(state.selected),
     onViewSystem: (system) => enterSystem(indexOf(system)),
     onSend: (system) => selectedShip && game.move(selectedShip, system.id),
-    onBuild: (system) => game.build(system.id),
+    onBuild: (system) => game.build(system.id, chosenFit),
+    onPickFit(fit) {
+      chosenFit = fit;
+      updateOrders();
+    },
+    onRefit: () => selectedShip && game.refit(selectedShip, chosenFit),
+    onSource: () => fitSource && select(indexById.get(fitSource)!, true),
     onFortify: (system) => game.fortify(system.id),
     onCapital: (system) => game.capital(system.id),
     onRelicMove(system) {
@@ -159,6 +171,8 @@ function start(data: GalaxyData): void {
   // without a server; the multiplayer card just says it is offline.
   const store = new GameStore((id) => data.systems[indexById.get(id) ?? -1]?.name ?? id);
   store.seed = data.seed;
+  const economies = new Map(data.systems.map((system) => [system.id, economyOf(system)]));
+  store.economyAt = (system) => economies.get(system) ?? null;
   const ships = new ShipLayer(labelCanvas, data, galaxy.positions, galaxy.overlays.hopPoints);
   const events = new EventLayer(labelCanvas, routeGraph, galaxy.positions, galaxy.overlays.hopPoints);
   const fieldLayer = new FieldLayer(labelCanvas);
@@ -171,6 +185,29 @@ function start(data: GalaxyData): void {
     import.meta.env.VITE_SERVER_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`,
     profile ? `atlas.token.${profile}` : 'atlas.token',
   );
+
+  /** The fit that the next ship built, or refitted, will have. */
+  let chosenFit: Fit = 'cutter';
+  /** The nearest system that would make the chosen fit possible, while it is not. */
+  let fitSource: string | null = null;
+
+  /** The system nearest to a player's supply line, or to `from` if they have none, that has what a fit needs. Steps are lanes and short jumps. */
+  function nearestSource(fit: Fit, from: string): { system: string; steps: number } | null {
+    const steps = new Map([...(store.line.systems.size > 0 ? store.line.systems : [from])].map((id) => [id, 0]));
+    const queue = [...steps.keys()];
+    for (let head = 0; head < queue.length; head++) {
+      const at = queue[head]!;
+      const economy = store.economyAt(at);
+      if (economy && FIT_NEEDS[fit].includes(economy) && !(store.line.systems.has(at) && store.worksForMe(at))) return { system: at, steps: steps.get(at)! };
+      for (const edge of routeGraph.edges[routeGraph.index.get(at)!]!) {
+        const to = routeGraph.ids[edge.to]!;
+        if (steps.has(to)) continue;
+        steps.set(to, steps.get(at)! + 1);
+        queue.push(to);
+      }
+    }
+    return null;
+  }
 
   /** The ship that "Send ship here" commands. Chosen in the ship list or by clicking a ship on the map. */
   let selectedShip: string | null = null;
@@ -193,6 +230,8 @@ function start(data: GalaxyData): void {
       panel.setOwner(null);
       panel.setSend(null);
       panel.setBuild(null);
+      panel.setFits(null);
+      panel.setRefit(null);
       panel.setFortify(null);
       panel.setCapital(null);
       panel.setRelic(null);
@@ -248,14 +287,40 @@ function start(data: GalaxyData): void {
     else panel.setSend({ label, enabled: true });
 
     const credits = store.myCredits;
+    // Ships can be built and refitted at an ally's system as well as your own, and by peoples who are allies.
+    const builders = people?.stance === 'ally' ? people : null;
+    const yard = builders !== null || (holder !== undefined && friendly(holder.id, selected) && supply !== 'dark');
+    const full = fleet.length >= store.fleetCapOf(me.id);
+    const refittable = yard && dockedHere;
+    const name = FITS[chosenFit].name;
+    const goods = store.goodsAt(selected);
+    const possible = canFit(goods, chosenFit);
+    if (!yard || (full && !refittable)) panel.setFits(null);
+    else {
+      const source = possible ? null : nearestSource(chosenFit, selected);
+      fitSource = source?.system ?? null;
+      const away = source && (source.steps === 0 ? 'on your supply line but held by an ally' : `${source.steps} ${source.steps === 1 ? 'step' : 'steps'} beyond it`);
+      panel.setFits({
+        chosen: chosenFit,
+        possible: (fit) => canFit(goods, fit),
+        need: possible ? null : `Needs ${FIT_SOURCE[chosenFit]} on your supply line, held by you or home to allies.${source ? ` The nearest is ${store.nameOfSystem(source.system)}, ${away}.` : ''}`,
+        source: source ? `Show ${store.nameOfSystem(source.system)}` : null,
+      });
+    }
+    if (!yard) panel.setBuild(null);
+    else if (full) panel.setBuild({ label: 'Fleet is full', enabled: false });
+    else {
+      const cost = shipPrice(fleet.length, builders?.craft ?? null, goods);
+      panel.setBuild({ label: `Build a ${name} here · ${cost} credits`, enabled: possible && credits >= cost });
+    }
+    if (!refittable) panel.setRefit(null);
+    else {
+      const which = fleet.length > 1 ? `Ship ${fleet.indexOf(ship) + 1}` : 'your ship';
+      const cost = refitPrice(builders?.craft ?? null, goods);
+      if (ship.fit === chosenFit) panel.setRefit({ label: `${which[0]!.toUpperCase()}${which.slice(1)} is a ${name}`, enabled: false });
+      else panel.setRefit({ label: `Refit ${which} as a ${name} · ${cost} credits`, enabled: possible && credits >= cost });
+    }
     if (holder?.id !== me.id) {
-      // Ships can be built at an ally's system as well as your own, and by peoples who are allies.
-      const builders = people?.stance === 'ally' ? people : null;
-      const allied = builders !== null || (holder !== undefined && store.relation(holder.id) === 'ally' && supply !== 'dark');
-      const cost = shipPrice(fleet.length, builders?.craft ?? null);
-      if (!allied) panel.setBuild(null);
-      else if (fleet.length >= store.fleetCapOf(me.id)) panel.setBuild({ label: 'Fleet is full', enabled: false });
-      else panel.setBuild({ label: `Build a ship here · ${cost} credits`, enabled: credits >= cost });
       panel.setFortify(null);
       panel.setCapital(null);
       return;
@@ -265,18 +330,12 @@ function start(data: GalaxyData): void {
     else if (supply === 'dark') panel.setCapital({ label: 'Gone dark: link it up to use it', enabled: false });
     else panel.setCapital({ label: `Move capital here · ${RELOCATE_COST} credits`, enabled: credits >= RELOCATE_COST });
     if (supply === 'dark') {
-      panel.setBuild(null);
       panel.setFortify(null);
       return;
     }
-    if (fleet.length >= store.fleetCapOf(me.id)) panel.setBuild({ label: 'Fleet is full', enabled: false });
-    else {
-      const cost = shipCost(fleet.length);
-      panel.setBuild({ label: `Build a ship here · ${cost} credits`, enabled: credits >= cost });
-    }
     if (level >= MAX_DEFENCE) panel.setFortify({ label: 'Defences at full strength', enabled: false });
     else {
-      const cost = fortifyCost(store.defenceLevelsOf(me.id));
+      const cost = fortifyCost(store.defenceLevelsOf(me.id), goods);
       panel.setFortify({ label: `Add defences · ${cost} credits`, enabled: credits >= cost });
     }
   }
@@ -339,6 +398,7 @@ function start(data: GalaxyData): void {
     events.blockades = [];
     if (!me || me.capital === null || store.holdings.get(me.capital) !== me.id) {
       ships.supplyLinks = [];
+      store.line = { systems: new Set(), goods: {} };
       return;
     }
     const blockaded = new Map<string, string>();
@@ -364,6 +424,7 @@ function start(data: GalaxyData): void {
         if (!tree.has(system)) tree.set(system, from);
       }
     }
+    store.line = supplyLine(new Set(tree.keys()), store.economyAt, (system) => store.holdings.get(system) === me.id || allies.has(system));
     ships.supplyLinks = [...tree].filter(([, from]) => from !== null).map(([to, from]) => [indexById.get(to)!, indexById.get(from!)!] as const);
     for (const [system, owner] of blockaded) {
       const index = indexById.get(system);
@@ -375,16 +436,17 @@ function start(data: GalaxyData): void {
     // Keep a ship selected: the first one, if the old choice is gone.
     const fleet = store.myShips;
     if (!fleet.some((s) => s.id === selectedShip)) selectedShip = fleet[0]?.id ?? null;
+    // Supply first: what can be built, and for how much, follows from it.
+    updateSupply();
     updateOrders();
     updateFronts();
-    updateSupply();
   });
   // Credits grow between messages, so what is affordable changes on its own;
   // so do the Tide's countdown and how far a break has spread.
   setInterval(() => {
+    updateSupply();
     updateOrders();
     updateFronts();
-    updateSupply();
   }, 500);
 
   const flyToShip = (shipId: string | undefined) => {
@@ -634,7 +696,7 @@ function start(data: GalaxyData): void {
   function updateShipButtons(): void {
     const here = shipsHere();
     const row = el('sysShips');
-    const key = here.join();
+    const key = here.map((id) => `${id}:${store.ships.get(id)?.fit}`).join();
     if (row.dataset.ships !== key) {
       row.dataset.ships = key;
       const button = (label: string, title: string, onClick: (e: MouseEvent) => void) => {
@@ -652,7 +714,8 @@ function start(data: GalaxyData): void {
           updateField();
         })] : []),
         ...here.map((id, i) => {
-          const b = button(String(i + 1), `Ship ${i + 1}`, () => pickShip(id, true));
+          const fit = FITS[store.ships.get(id)?.fit ?? 'cutter'].name;
+          const b = button(`${i + 1} ${fit}`, `Ship ${i + 1}, a ${fit}`, () => pickShip(id, true));
           b.dataset.ship = id;
           b.append(document.createElement('i'));
           return b;
@@ -664,7 +727,8 @@ function start(data: GalaxyData): void {
       const id = b.dataset.ship;
       b.setAttribute('aria-pressed', String(id ? !some || picked.has(id) : !some));
       const bar = b.querySelector('i');
-      const share = (store.field?.units.get(id ?? '')?.hull ?? SHIP_HULL) / SHIP_HULL;
+      const unit = store.field?.units.get(id ?? '');
+      const share = unit ? unit.hull / unit.max : 1;
       if (bar) {
         bar.style.width = `${Math.round(share * 100)}%`;
         bar.classList.toggle('low', share < 0.3);

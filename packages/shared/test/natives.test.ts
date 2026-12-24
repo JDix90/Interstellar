@@ -11,6 +11,7 @@ import {
   WARDEN_HULL,
   generateGalaxy,
   peopleOf,
+  economyOf,
   shipPrice,
   stanceAt,
   type FieldEvents,
@@ -35,9 +36,10 @@ describe('peopleOf', () => {
     const galaxy = generateGalaxy(5, 800);
     const crafts = new Map<string, number>();
     const stances = new Map<string, number>();
-    for (const { id } of galaxy.systems) {
-      const people = peopleOf(galaxy.seed, id);
-      expect(people).toEqual(peopleOf(galaxy.seed, id));
+    for (const system of galaxy.systems) {
+      const { id } = system;
+      const people = peopleOf(galaxy.seed, id, economyOf(system));
+      expect(people).toEqual(peopleOf(galaxy.seed, id, economyOf(system)));
       crafts.set(people.craft, (crafts.get(people.craft) ?? 0) + 1);
       const temper = people.trust > 0 ? 'warm' : people.trust === 0 ? 'wary' : 'hostile';
       stances.set(temper, (stances.get(temper) ?? 0) + 1);
@@ -58,9 +60,9 @@ describe('peopleOf', () => {
   });
 
   it('has shipwrights build for less', () => {
-    expect(shipPrice(2, null)).toBe(100);
-    expect(shipPrice(2, 'traders')).toBe(100);
-    expect(shipPrice(2, 'shipwrights')).toBe(75);
+    expect(shipPrice(2, null, {})).toBe(100);
+    expect(shipPrice(2, 'traders', {})).toBe(100);
+    expect(shipPrice(2, 'shipwrights', {})).toBe(75);
   });
 });
 

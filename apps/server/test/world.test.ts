@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  FITS,
+  REFIT_COST,
   ANVIL_SHIPS,
   ENTRY_RADIUS,
   FIELD_STEP_MS,
@@ -12,6 +14,7 @@ import {
   GIFT_COST,
   TRADE_SHARE,
   peopleOf,
+  economyOf,
   shipPrice,
   type Craft,
   type Trust,
@@ -41,6 +44,7 @@ import {
   shipCost,
   buildRouteGraph,
   travelHoursFrom,
+  type Economy,
   type GalaxyData,
   type RelicPower,
   type Ship,
@@ -48,7 +52,11 @@ import {
 import { MemoryStore, SqliteStore, type Store } from '../src/store.ts';
 import { World, type Delta } from '../src/world.ts';
 
-const galaxy = generateGalaxy(7, 200);
+/** The map most of these tests are played on. No system has an economy, so that prices and pay are the plain ones; those that need one put it there. */
+const galaxy: GalaxyData = (() => {
+  const map = generateGalaxy(7, 200);
+  return { ...map, systems: map.systems.map((s) => ({ ...s, facts: { ...s.facts!, economy: '' } })) };
+})();
 const tierOf = (id: string) => galaxy.systems.find((s) => s.id === id)!.tier;
 /** The time a world's clock shows. */
 const clock0 = (world: World) => (world as unknown as { now: () => number }).now();
@@ -773,9 +781,9 @@ describe('World: supply', () => {
 
 describe('World: wardens and flying a system by hand', () => {
   /** A world where free systems are guarded. Time moves in the steps the field is played in. */
-  function guarded(store: Store = new MemoryStore()) {
+  function guarded(store: Store = new MemoryStore(), map: GalaxyData = galaxy) {
     const clock = { now: 1_000_000 };
-    const world = new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true);
+    const world = new World(map, store, () => clock.now, () => 0, 1, false, false, true);
     const deltas: Delta[] = [];
     world.onDelta = (delta) => deltas.push(structuredClone(delta));
     const frames: { system: string; units: FieldUnit[]; watcher: string; view: FieldView }[] = [];
@@ -799,11 +807,108 @@ describe('World: wardens and flying a system by hand', () => {
     world.tick();
     const home = ships(ada)[0]!.at;
     /** A free system of a tier whose people are of the temper asked for: by default, hostile. */
-    const free = (tier: number, trust = -6, craft?: Craft) => galaxy.systems.find((s) => s.tier === tier && s.id !== home && peopleOf(galaxy.seed, s.id).trust === trust && (!craft || peopleOf(galaxy.seed, s.id).craft === craft))!.id;
+    const free = (tier: number, trust = -6, craft?: Craft) => galaxy.systems.find((s) => s.tier === tier && s.id !== home && peopleOf(galaxy.seed, s.id, economyOf(s)).trust === trust && (!craft || peopleOf(galaxy.seed, s.id, economyOf(s)).craft === craft))!.id;
     const trusts: Trust[] = [];
     world.onTrust = (_to, trust) => trusts.push(trust);
     return { world, store, clock, deltas, frames, news, trusts, run, ships, holder, left, fly, ada, home, free };
   }
+
+  /** Where a first player always starts, and the systems one step from it. */
+  const HOME = (() => {
+    const { home } = guarded();
+    const graph = buildRouteGraph(galaxy);
+    return { id: home, near: [...new Set(graph.edges[graph.index.get(home)!]!.map((edge) => graph.ids[edge.to]!))] };
+  })();
+  /** The same map with economies given to some systems. */
+  const withEconomies = (given: Record<string, Economy>): GalaxyData => ({ ...galaxy, systems: galaxy.systems.map((s) => (given[s.id] ? { ...s, facts: { ...s.facts!, economy: given[s.id]! } } : s)) });
+  /** A guarded world whose first player also holds a system next to home for each economy named. */
+  function industrial(...economies: Economy[]) {
+    const near = HOME.near.slice(0, economies.length);
+    expect(near).toHaveLength(economies.length);
+    const game = guarded(new MemoryStore(), withEconomies(Object.fromEntries(near.map((id, i) => [id, economies[i]!]))));
+    const inside = game.world as unknown as { holdings: Map<string, string>; supplyStale: boolean; reprice(owner: string, t: number): void };
+    /** Hands a system to someone, or to nobody, as conquest would. */
+    const hand = (system: string, owner: string | null) => {
+      if (owner) inside.holdings.set(system, owner);
+      else inside.holdings.delete(system);
+      inside.supplyStale = true;
+      inside.reprice(game.ada, game.clock.now);
+      game.run(FIELD_STEP_MS);
+    };
+    for (const id of near) hand(id, game.ada);
+    return { ...game, near, hand };
+  }
+
+  it('builds special fits only with the right economy on the supply line, and cutters anywhere', () => {
+    const { world, news, run, ships, ada, home, near, hand } = industrial('Ore mining');
+    expect(news).toContainEqual({ to: ada, text: 'Your supply line can now build Bulwarks.' });
+    run(120_000);
+    expect(world.build(ada, home, 'bulwark')).toEqual({ ok: true });
+    expect(world.build(ada, home, 'lance')).toEqual({ ok: false, code: 'no-industry', message: 'A Lance needs a research system on your supply line.' });
+    expect(world.refit(ada, ships(ada).find((s) => s.fit === 'cutter')!.id, 'lance')).toMatchObject({ ok: false, code: 'no-industry' });
+    hand(near[0]!, null);
+    expect(news.at(-1)!.text).toBe('Your supply line can no longer build Bulwarks: it has lost the system they need.');
+    expect(world.build(ada, home, 'bulwark')).toMatchObject({ ok: false, code: 'no-industry' });
+    expect(world.build(ada, home)).toEqual({ ok: true });
+    // What was built keeps its fit.
+    expect(ships(ada).map((s) => s.fit).sort()).toEqual(['bulwark', 'cutter', 'cutter']);
+  });
+
+  it('loses an economy while an enemy cuts it off, but can still use it at the system itself', () => {
+    const { world, clock, run, ships, fly, ada, home, near } = industrial('Research');
+    run(120_000);
+    // An enemy docked at the capital stops supply at its source once the ship guarding it has gone.
+    const bob = world.join(undefined, 'Bob').playerId;
+    fly(bob, ships(bob)[0]!.id, home);
+    const [ship] = ships(ada);
+    fly(ada, ship!.id, near[0]!);
+    expect(world.snapshot().holdings.find((h) => h.system === near[0])!.darkAt).toBeGreaterThan(clock.now);
+    expect(world.refit(ada, ship!.id, 'lance')).toEqual({ ok: true });
+  });
+
+  it('counts allied peoples as a source, and stops when they are betrayed', () => {
+    const source = HOME.near.find((id) => peopleOf(galaxy.seed, id, 'Salvage').trust === 7)!;
+    const { world, run, ships, fly, ada, home } = guarded(new MemoryStore(), withEconomies({ [source]: 'Salvage' }));
+    fly(ada, ships(ada)[0]!.id, source);
+    run(120_000);
+    expect(world.build(ada, home, 'tender')).toMatchObject({ ok: false, code: 'no-industry' });
+    expect(world.gift(ada, source)).toEqual({ ok: true });
+    expect(world.build(ada, home, 'tender')).toEqual({ ok: true });
+    world.attack(ada, source);
+    expect(world.build(ada, home, 'tender')).toMatchObject({ ok: false, code: 'no-industry' });
+  });
+
+  it('makes ships, refits and defences cheaper, earnings higher and reserves longer', () => {
+    const { world, clock, run, ships, ada, home, near, hand } = industrial('Shipyards', 'Manufacturing', 'Banking', 'Agriculture', 'Ore mining');
+    const me = () => world.snapshot().players.find((p) => p.id === ada)!;
+    const plain = [home, ...near].reduce((sum, id) => sum + INCOME_BY_TIER[tierOf(id)]!, 0);
+    expect(me().income).toBeCloseTo(plain * 1.05);
+    run(120_000);
+    const spent = (act: () => unknown) => {
+      const had = creditsAt(me(), clock.now);
+      expect(act()).toEqual({ ok: true });
+      return had - creditsAt(me(), clock.now);
+    };
+    expect(spent(() => world.build(ada, home))).toBeCloseTo(45);
+    expect(spent(() => world.fortify(ada, home))).toBeCloseTo(27);
+    expect(spent(() => world.refit(ada, ships(ada)[0]!.id, 'bulwark'))).toBeCloseTo(Math.round(REFIT_COST * 0.9));
+    // Losing the capital cuts everything off, with the stores laid in while it was linked.
+    hand(home, null);
+    const cut = world.snapshot().holdings.find((h) => h.system === near[0])!.darkAt!;
+    expect(cut - clock.now).toBe(STOCKPILE_MS * 1.5);
+    expect(me().income).toBeLessThan(plain);
+  });
+
+  it('works out the same supply line after a restart', () => {
+    const store = new MemoryStore();
+    const map = generateGalaxy(7, 200);
+    const { world, clock, run, ada } = guarded(store, map);
+    run(5000);
+    const before = world.snapshot().players.find((p) => p.id === ada)!;
+    const again = new World(map, store, () => clock.now, () => 0, 1, false, false, true).snapshot().players.find((p) => p.id === ada)!;
+    expect(again.income).toBe(before.income);
+    expect(creditsAt(again, clock.now)).toBeCloseTo(creditsAt(before, clock.now));
+  });
 
   it('starts a new player at a system with no wardens, theirs at once', () => {
     const { world, holder, left, ada, home } = guarded();
@@ -1116,11 +1221,69 @@ describe('World: wardens and flying a system by hand', () => {
     const shipwrights = befriend('shipwrights');
     run(60_000);
     const credits = () => creditsAt(world.snapshot().players.find((p) => p.id === ada)!, clock.now);
-    const price = shipPrice(ships(ada).length, 'shipwrights');
-    expect(price).toBeLessThan(shipPrice(ships(ada).length, null));
+    const price = shipPrice(ships(ada).length, 'shipwrights', {});
+    expect(price).toBeLessThan(shipPrice(ships(ada).length, null, {}));
     const had = credits();
     expect(world.build(ada, shipwrights)).toEqual({ ok: true });
     expect(credits()).toBeCloseTo(had - price);
+  });
+
+  it('builds ships with the fit asked for, and refits docked ones for a fee where it could build', () => {
+    const { world, store, clock, run, ships, fly, ada, home, free } = industrial('Fuel depots', 'Ore mining', 'Research');
+    run(60_000);
+    expect(ships(ada)[0]!.fit).toBe('cutter');
+    expect(world.build(ada, home, 'runner')).toEqual({ ok: true });
+    const runner = ships(ada).find((s) => s.fit === 'runner')!;
+    const cutter = ships(ada).find((s) => s.fit === 'cutter')!;
+    const credits = () => creditsAt(world.snapshot().players.find((p) => p.id === ada)!, clock.now);
+
+    const had = credits();
+    expect(world.refit(ada, cutter.id, 'cutter')).toEqual({ ok: true });
+    expect(credits()).toBe(had);
+    expect(world.refit(ada, cutter.id, 'bulwark')).toEqual({ ok: true });
+    expect(credits()).toBeCloseTo(had - REFIT_COST);
+    expect(store.load().ships.find((s) => s.id === cutter.id)!.fit).toBe('bulwark');
+    expect(world.refit('nobody', cutter.id, 'lance')).toMatchObject({ ok: false, code: 'not-joined' });
+    expect(world.refit(ada, 'nothing', 'lance')).toMatchObject({ ok: false, code: 'unknown-ship' });
+
+    // The same trip, three ways.
+    const target = free(4);
+    const length = (id: string) => {
+      const { stops } = ships(ada).find((s) => s.id === id)!.journey!;
+      return stops.at(-1)!.at - stops[0]!.at;
+    };
+    world.move(ada, runner.id, target);
+    world.move(ada, cutter.id, target);
+    expect(length(runner.id) / length(cutter.id)).toBeCloseTo(FITS.runner.travel / FITS.bulwark.travel, 2);
+    expect(world.refit(ada, runner.id, 'lance')).toMatchObject({ ok: false, code: 'no-presence' });
+    run(length(cutter.id) + 1000);
+    // Docked, but at a system that is not theirs.
+    expect(world.refit(ada, runner.id, 'lance')).toMatchObject({ ok: false, code: 'not-yours' });
+    fly(ada, runner.id, home);
+    expect(world.refit(ada, runner.id, 'lance')).toEqual({ ok: true });
+  });
+
+  it('carries damage through a refit, in view or not, and will not refit a ship in the outskirts', () => {
+    const { world, clock, frames, run, ships, ada, home } = industrial('Ore mining', 'Research');
+    run(60_000);
+    const id = ships(ada)[0]!.id;
+    const hull = () => frames.at(-1)!.units.find((u) => u.id === id)!;
+    const { hulls } = world as unknown as { hulls: Map<string, { hull: number; at: number }> };
+    hulls.set(id, { hull: 50, at: clock.now });
+    expect(world.refit(ada, id, 'bulwark')).toEqual({ ok: true });
+    world.view(ada, home);
+    run(200);
+    // Half of what it can take, and a moment's mending.
+    expect(hull().max).toBe(200);
+    expect(hull().hull).toBeGreaterThanOrEqual(100);
+    expect(hull().hull).toBeLessThanOrEqual(102);
+    expect(world.refit(ada, id, 'lance')).toEqual({ ok: true });
+    run(100);
+    expect(hull().max).toBe(60);
+    expect(hull().hull).toBeLessThanOrEqual(32);
+    world.steer(ada, home, 150, 0);
+    run(15_000);
+    expect(world.refit(ada, id, 'cutter')).toMatchObject({ ok: false, code: 'no-presence' });
   });
 
   it('takes no gifts from an enemy, but a hostile people can be won over by destroying raiders', () => {
@@ -1814,7 +1977,11 @@ describe('World: saving', () => {
 describe('parseClientMessage', () => {
   it('accepts well-formed messages and drops unknown fields', () => {
     expect(parseClientMessage('{"type":"move","ship":"s_1","to":"abc","extra":1}')).toEqual({ type: 'move', ship: 's_1', to: 'abc' });
-    expect(parseClientMessage('{"type":"build","at":"abc"}')).toEqual({ type: 'build', at: 'abc' });
+    expect(parseClientMessage('{"type":"build","at":"abc","fit":"lance"}')).toEqual({ type: 'build', at: 'abc', fit: 'lance' });
+    expect(parseClientMessage('{"type":"build","at":"abc"}')).toBeNull();
+    expect(parseClientMessage('{"type":"build","at":"abc","fit":"toString"}')).toBeNull();
+    expect(parseClientMessage('{"type":"refit","ship":"s1","fit":"tender"}')).toEqual({ type: 'refit', ship: 's1', fit: 'tender' });
+    expect(parseClientMessage('{"type":"refit","ship":"s1","fit":"yacht"}')).toBeNull();
     expect(parseClientMessage('{"type":"fortify","at":"abc","level":3}')).toEqual({ type: 'fortify', at: 'abc' });
     expect(parseClientMessage('{"type":"capital","at":"abc"}')).toEqual({ type: 'capital', at: 'abc' });
     expect(parseClientMessage('{"type":"ally","with":"p_1"}')).toEqual({ type: 'ally', with: 'p_1' });

@@ -1,4 +1,4 @@
-import { ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, wardenCount, creditsAt, relicKind, relicWielder, type Battle, type ChronicleEntry, type FieldUnit, type FieldView, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide } from '@galaxy/shared';
+import { goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, wardenCount, creditsAt, relicKind, relicWielder, type Battle, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 
 export type Link = 'connecting' | 'online' | 'offline';
@@ -36,6 +36,10 @@ export class GameStore {
   readonly trust = new Map<string, number>();
   /** The map's seed, which says who lives where. Set once, by whoever loads the map. */
   seed = 0;
+  /** What a system lives by. Set once, by whoever loads the map. */
+  economyAt: (system: string) => Economy | null = () => null;
+  /** The systems this player's capital supplies and what they give, worked out by the map from everything else here. */
+  line: SupplyLine = { systems: new Set(), goods: {} };
   /**
    * The space round the system this player is watching, as last sent, with
    * the frame before it so that movement can be smoothed. Times are this
@@ -57,6 +61,10 @@ export class GameStore {
   /** `systemName` turns a system id into the name shown in notices. */
   constructor(systemName: (id: string) => string = (id) => id) {
     this.systemName = systemName;
+  }
+
+  nameOfSystem(system: string): string {
+    return this.systemName(system);
   }
 
   /** Calls `listener` after every change. Returns a function that stops it. */
@@ -405,9 +413,19 @@ export class GameStore {
   /** The people of a free system of the given tier, with their trust in this player, or null if it has none. */
   peopleAt(system: string, tier: number): (People & { stance: Stance }) | null {
     if (this.wardensAt(system, tier) === 0) return null;
-    const people = peopleOf(this.seed, system);
+    const people = peopleOf(this.seed, system, this.economyAt(system));
     const trust = this.trust.get(system) ?? people.trust;
     return { craft: people.craft, trust, stance: stanceAt(trust) };
+  }
+
+  /** Whether a system's economy works for this player when it is on their supply line. */
+  worksForMe(system: string): boolean {
+    return this.holdings.get(system) === this.you || this.alliedPeoples.includes(system);
+  }
+
+  /** What this player has to work with at a system: see goodsAt() in the shared rules. */
+  goodsAt(system: string): Goods {
+    return goodsAt(this.line, system, this.economyAt(system), this.worksForMe(system));
   }
 
   /** The systems whose people are this player's allies. */
