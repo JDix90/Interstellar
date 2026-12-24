@@ -7,6 +7,7 @@
   --accent: #7fd8c8;
   --warm: #ffcf70;
   --route: #7ff0dc;
+  --relic: #ffd27a;
   --radius: 10px;
   color-scheme: dark;
 }
@@ -186,7 +187,8 @@ button:hover {
   top: 16px;
   right: 16px;
   width: min(340px, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
+  /* Stops short of the map controls in the corner below it. */
+  max-height: calc(100vh - 264px);
   overflow-y: auto;
   padding: 18px;
   background: var(--surface);
@@ -611,6 +613,34 @@ body.in-system #hint {
   margin-top: 4px !important;
   color: var(--text);
   font-variant-numeric: tabular-nums;
+}
+
+.fleet-relics {
+  margin-top: 4px !important;
+  color: var(--relic);
+}
+
+.fleet-relics:empty {
+  display: none;
+}
+
+.panel .relic {
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  font-size: 13px;
+  border: 1px solid var(--relic);
+  border-radius: 8px;
+  background: rgba(255, 210, 122, 0.07);
+}
+
+.panel .relic[hidden] {
+  display: none;
+}
+
+.panel .relic b {
+  display: block;
+  color: var(--relic);
+  letter-spacing: 0.04em;
 }
 
 .fleet-tide {

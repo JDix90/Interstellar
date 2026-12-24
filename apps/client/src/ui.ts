@@ -2,7 +2,6 @@ import { formatCountdown, formatRate } from './format.ts';
 import {
   BODY_LABEL,
   LY_PER_SQUARE,
-  MAX_FLEET,
   NAME_MAX_LENGTH,
   TIDE_MS,
   WATCH_CYCLE_MS,
@@ -10,6 +9,7 @@ import {
   gridLabel,
   nextWatch,
   paced,
+  relicKind,
   searchSystems,
   tidePhase,
   type GalaxyData,
@@ -148,6 +148,10 @@ export interface Panel {
   setCapital(state: { label: string; enabled: boolean } | null): void;
   /** Says who holds the system, or hides the line with null when not in a game. */
   setOwner(owner: { text: string; color: string | null } | null): void;
+  /** Describes the relic resting at the system, or hides the box with null. */
+  setRelic(relic: { name: string; text: string } | null): void;
+  /** The button that takes a relic aboard the selected ship or sets it down. */
+  setRelicMove(state: { label: string; enabled: boolean } | null): void;
 }
 
 /** Details panel for the selected system. */
@@ -162,6 +166,7 @@ export function setupPanel(
     onBuild(system: StarSystem): void;
     onFortify(system: StarSystem): void;
     onCapital(system: StarSystem): void;
+    onRelicMove(system: StarSystem): void;
     linkFor(system: StarSystem): string;
   },
 ): Panel {
@@ -182,6 +187,9 @@ export function setupPanel(
   fortify.addEventListener('click', () => current && handlers.onFortify(current));
   const capital = el<HTMLButtonElement>('pCapital');
   capital.addEventListener('click', () => current && handlers.onCapital(current));
+  const relicMove = el<HTMLButtonElement>('pRelicMove');
+  relicMove.addEventListener('click', () => current && handlers.onRelicMove(current));
+  const relic = el('pRelic');
   const owner = el('pOwner');
   const setButton = (button: HTMLButtonElement, state: { label: string; enabled: boolean } | null) => {
     button.hidden = state === null;
@@ -229,6 +237,14 @@ export function setupPanel(
     setBuild: (state) => setButton(build, state),
     setFortify: (state) => setButton(fortify, state),
     setCapital: (state) => setButton(capital, state),
+    setRelicMove: (state) => setButton(relicMove, state),
+    setRelic(state) {
+      relic.hidden = state === null;
+      if (!state) return;
+      const [name, text] = [relic.querySelector('b')!, relic.querySelector('span')!];
+      if (name.textContent !== state.name) name.textContent = state.name;
+      if (text.textContent !== state.text) text.textContent = state.text;
+    },
     setOwner(state) {
       owner.hidden = state === null;
       if (!state) return;
@@ -621,6 +637,9 @@ export function setupFleet(
     const cutOff = store.cutOffOf(me.id);
     const supply = held > 0 && me.capital === null ? ' · no capital' : cutOff > 0 ? ` · ${cutOff} cut off` : '';
     el('fleetWealth').textContent = `${Math.floor(store.myCredits)} credits · ${formatRate(me.income)} · ${plural(held, 'system')}${supply} · ${me.renown} Renown`;
+    const wielded = store.relicsOf(me.id).map((r) => relicKind(r.id).name.replace(/^The/, 'the'));
+    const relicText = wielded.length === 0 ? '' : `You wield ${wielded.length === 1 ? wielded[0] : `${wielded.slice(0, -1).join(', ')} and ${wielded.at(-1)}`}.`;
+    if (el('fleetRelics').textContent !== relicText) el('fleetRelics').textContent = relicText;
     const tideLine = el('fleetTide');
     const tide = store.tide;
     let tideText = '';
@@ -663,7 +682,7 @@ export function setupFleet(
     el('fleetWatch').textContent = open > 0 ? `On watch · ${formatCountdown(open)} left` : `Next watch in ${formatCountdown(next - now)}`;
 
     const ships = store.myShips;
-    el('fleetShipsTitle').textContent = `Ships · ${ships.length} of ${MAX_FLEET}`;
+    el('fleetShipsTitle').textContent = `Ships · ${ships.length} of ${store.fleetCapOf(me.id)}`;
     const selected = handlers.selectedShip();
     shipList(
       ships.map((ship, i) => {
@@ -677,6 +696,8 @@ export function setupFleet(
         }
         if (ship.order.kind === 'relieve') detail += ' · relieves sieges';
         else if (ship.order.kind === 'patrol') detail += ' · on patrol';
+        const cargo = store.cargoOf(ship.id);
+        if (cargo) detail += ` · carrying ${relicKind(cargo.id).name.replace(/^The/, 'the')}`;
         return { id: ship.id, color: me.color, title: `Ship ${i + 1}`, detail, pressed: ship.id === selected };
       }),
     );
@@ -713,7 +734,7 @@ export function setupFleet(
           id: p.id,
           color: p.color,
           title: p.id === me.id ? `${p.name} (you)` : p.name,
-          detail: `${breaking ? 'Alliance breaking · ' : pactNote[relation]}${p.renown} Renown · ${plural(systems, 'system')} · ${plural(store.shipsOf(p.id).length, 'ship')}${p.online ? '' : ' · away'}`,
+          detail: `${breaking ? 'Alliance breaking · ' : pactNote[relation]}${p.renown} Renown · ${plural(systems, 'system')} · ${plural(store.shipsOf(p.id).length, 'ship')}${store.relicsOf(p.id).length ? ` · ${plural(store.relicsOf(p.id).length, 'relic')}` : ''}${p.online ? '' : ' · away'}`,
           dim: !p.online,
           // No new alliance can be made with someone while a break with them is still spreading.
           action: p.id === me.id || breaking ? null : pactButton[relation],

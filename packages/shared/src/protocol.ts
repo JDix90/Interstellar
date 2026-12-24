@@ -1,9 +1,10 @@
 import { NAME_MAX_LENGTH, type Battle, type Holding, type Player, type Rift, type Ship } from './game.ts';
+import type { Relic } from './relics.ts';
 import type { Tide } from './tide.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 7;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -29,6 +30,8 @@ export type ClientMessage =
   | { type: 'watch'; at: number }
   /** Make a system I hold my capital. */
   | { type: 'capital'; at: string }
+  /** Have one of my docked ships take aboard the relic resting where it is, or set down the one it carries. */
+  | { type: 'relic'; ship: string; action: 'load' | 'unload' }
   | { type: 'rename'; name: string };
 
 export type ErrorCode =
@@ -47,20 +50,22 @@ export type ErrorCode =
   | 'no-presence'
   | 'rift'
   | 'bad-order'
+  | 'no-relic'
   | 'too-poor'
   | 'bad-name'
   | 'too-fast';
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; holdings: Holding[]; rifts: Rift[]; tide: Tide }
+  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[] }
   /**
    * Only what changed. Each player, ship or holding listed replaces the copy
    * the client holds; `gone` lists ships that no longer exist, `rifts` ones
    * that have just opened and `healed` the ids of ones that have finished spreading.
    * `freed` lists systems that no longer have a holder; `tide` replaces the Tide.
+   * Each relic listed replaces the client's copy of it.
    */
-  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide }
+  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[] }
   | { type: 'error'; code: ErrorCode; message: string };
 
 const isShortString = (value: unknown, max: number): value is string =>
@@ -103,6 +108,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       if (message.order === 'guard' || message.order === 'relieve') return { type: 'order', ship: message.ship, order: message.order };
       return message.order === 'patrol' && isShortString(message.to, 80) ? { type: 'order', ship: message.ship, order: 'patrol', to: message.to } : null;
     }
+    case 'relic':
+      return isShortString(message.ship, 40) && (message.action === 'load' || message.action === 'unload') ? { type: 'relic', ship: message.ship, action: message.action } : null;
     case 'watch':
       return typeof message.at === 'number' && Number.isFinite(message.at) && message.at >= 0 ? { type: 'watch', at: message.at } : null;
     case 'rename':

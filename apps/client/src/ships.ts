@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { WATCH_WINDOW_MS, journeyProgress, paced, type GalaxyData, type Journey, type Ship } from '@galaxy/shared';
+import { WATCH_WINDOW_MS, journeyProgress, paced, relicKind, type GalaxyData, type Journey, type Ship } from '@galaxy/shared';
 import type { RouteHop } from './overlays.ts';
 import { formatCountdown } from './format.ts';
+import { RELIC_COLOR, drawRelic, drawShip } from './glyphs.ts';
 import type { GameStore } from './store.ts';
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
@@ -136,6 +137,29 @@ export class ShipLayer {
     }
     ctx.globalAlpha = 1;
 
+    // Relics at rest: a gold sign up and to the right of their system, named.
+    for (const relic of store.relics.values()) {
+      const index = relic.carrier === null ? this.indexById.get(relic.at) : undefined;
+      const p = index === undefined ? null : this.project(this.positions[index]!, camera, width, height);
+      if (!p) continue;
+      ctx.beginPath();
+      ctx.moveTo(p.x + 5, p.y - 5);
+      ctx.lineTo(p.x + 11, p.y - 11);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = RELIC_COLOR;
+      ctx.stroke();
+      drawRelic(ctx, relic.id, p.x + 17, p.y - 17, 8.5);
+      ctx.textAlign = 'left';
+      ctx.font = `600 11px ${FONT_FAMILY}`;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
+      const name = relicKind(relic.id).name;
+      ctx.strokeText(name, p.x + 30, p.y - 18);
+      ctx.fillStyle = RELIC_COLOR;
+      ctx.fillText(name, p.x + 30, p.y - 18);
+      ctx.textAlign = 'center';
+    }
+
     // The courses of this player's ships, the selected one brightest.
     const myColor = store.me?.color ?? '#ffffff';
     for (const ship of store.myShips) {
@@ -190,21 +214,11 @@ export class ShipLayer {
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
         ctx.stroke();
       }
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(angle);
-      ctx.beginPath();
-      ctx.moveTo(size, 0);
-      ctx.lineTo(-size * 0.75, size * 0.65);
-      ctx.lineTo(-size * 0.4, 0);
-      ctx.lineTo(-size * 0.75, -size * 0.65);
-      ctx.closePath();
-      ctx.fillStyle = owner.color;
-      ctx.fill();
-      ctx.lineWidth = own ? 1.5 : 1;
-      ctx.strokeStyle = own ? '#ffffff' : 'rgba(4, 6, 12, 0.9)';
-      ctx.stroke();
-      ctx.restore();
+      drawShip(ctx, x, y, angle, size, owner.color, own);
+      // A relic aboard rides just above the ship.
+      const cargo = store.cargoOf(ship.id);
+      if (cargo) drawRelic(ctx, cargo.id, x + size + 3, y - size - 3, 6);
+      ctx.globalAlpha = owner.online ? 1 : 0.4;
       if (own) this.drawn.push({ id: ship.id, x, y });
 
       const nameKey = ship.journey ? ship.id : `${ship.owner}|${ship.at}`;
@@ -223,15 +237,112 @@ export class ShipLayer {
   }
 
   /**
+   * Draws what the game has put at one system over its close-up: who holds it
+   * as a ring round the main world, the ships docked there circling that
+   * world, a claim or siege in progress, and a relic resting there. `world` is
+   * where the main world is on the canvas and how big it looks; `time` is in seconds.
+   */
+  drawCloseUp(store: GameStore, system: string, world: { x: number; y: number; r: number }, time: number, dpr: number): void {
+    if (store.link !== 'online') return;
+    const { ctx } = this;
+    const now = store.now();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.lineJoin = 'round';
+    const { x, y } = world;
+    const reach = Math.max(world.r + 12, 22);
+
+    const holder = store.players.get(store.holdings.get(system) ?? '');
+    if (holder) {
+      const supply = store.supplyOf(system);
+      ctx.globalAlpha = supply === 'dark' ? 0.45 : 1;
+      ctx.setLineDash(supply === 'supplied' ? [] : [4, 4]);
+      ctx.strokeStyle = holder.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y, reach, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (holder.capital === system) {
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.arc(x, y, reach + 4.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      const levels = store.defences.get(system) ?? 0;
+      ctx.fillStyle = holder.color;
+      for (let i = 0; i < levels; i++) {
+        const angle = Math.PI / 2 + (i - (levels - 1) / 2) * 0.3;
+        ctx.beginPath();
+        ctx.arc(x + Math.cos(angle) * (reach + 11), y + Math.sin(angle) * (reach + 11), 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    const docked = [...store.ships.values()].filter((ship) => !ship.journey && ship.at === system).sort((a, b) => a.id.localeCompare(b.id));
+    const turn = this.animate ? time * 0.35 : 0;
+    const orbit = reach + 20;
+    const named = new Set<string>();
+    docked.forEach((ship, i) => {
+      const owner = store.players.get(ship.owner);
+      if (!owner) return;
+      const angle = turn + (i / Math.max(docked.length, 1)) * Math.PI * 2;
+      // A flattened circle, to sit with the tilted orbits behind it.
+      const sx = x + Math.cos(angle) * orbit;
+      const sy = y + Math.sin(angle) * orbit * 0.5;
+      if (ship.claim) {
+        const done = THREE.MathUtils.clamp((now - ship.claim.startedAt) / (ship.claim.doneAt - ship.claim.startedAt), 0, 1);
+        if (holder && store.supplyOf(system) !== 'dark') this.drawSiege(x, y + reach * 0.1, ship, holder.id, done, owner.color, store, now, reach + 46);
+        else {
+          ctx.beginPath();
+          ctx.arc(x, y, reach + 7, -Math.PI / 2, -Math.PI / 2 + done * Math.PI * 2);
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = owner.color;
+          ctx.stroke();
+        }
+      }
+      const own = ship.owner === store.you;
+      // Heading along the orbit.
+      drawShip(ctx, sx, sy, Math.atan2(Math.cos(angle) * 0.5, -Math.sin(angle)), own ? 10 : 9, owner.color, own);
+      const cargo = store.cargoOf(ship.id);
+      if (cargo) drawRelic(ctx, cargo.id, sx + 14, sy - 12, 7);
+      if (named.has(ship.owner)) return;
+      named.add(ship.owner);
+      ctx.font = `500 11px ${FONT_FAMILY}`;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
+      const name = own ? 'You' : owner.name;
+      ctx.strokeText(name, sx, sy + 17);
+      ctx.fillStyle = owner.color;
+      ctx.fillText(name, sx, sy + 17);
+    });
+
+    const relic = store.relicAt(system);
+    if (relic) {
+      drawRelic(ctx, relic.id, x, y - reach - 26, 12);
+      ctx.font = `600 12px ${FONT_FAMILY}`;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
+      const name = relicKind(relic.id).name;
+      ctx.strokeText(name, x, y - reach - 48);
+      ctx.fillStyle = RELIC_COLOR;
+      ctx.fillText(name, x, y - reach - 48);
+    }
+    ctx.textAlign = 'left';
+  }
+
+  /**
    * A siege: a ring in the besieger's colour that tightens on the system as
    * its time runs out. It is dashed and turning until the holder's watch
    * opens, then solid: the last chance to break it. Those it concerns see the
    * time left.
    */
-  private drawSiege(x: number, y: number, ship: Ship, holder: string, done: number, color: string, store: GameStore, now: number): void {
+  private drawSiege(x: number, y: number, ship: Ship, holder: string, done: number, color: string, store: GameStore, now: number, widest = 30): void {
     const { ctx } = this;
     const watchOpen = ship.claim!.doneAt - now <= paced(WATCH_WINDOW_MS, store.pace);
-    const radius = 30 - done * 11;
+    const radius = widest - done * 11;
     const turn = this.animate ? performance.now() / 1400 : 0;
     ctx.strokeStyle = color;
     ctx.lineWidth = watchOpen ? 2.5 : 2;

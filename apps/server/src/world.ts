@@ -1,12 +1,16 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
+  ANVIL_SHIPS,
   CALM_MS,
   CLAIM_MS,
+  COMPASS_TIME,
   CREDIT_CAP,
+  CROWN_RENOWN,
   INCOME_BY_TIER,
   MAX_DEFENCE,
   MAX_FLEET,
   PLAYER_COLORS,
+  RELICS,
   RELOCATE_COST,
   RENOWN_BY_TIER,
   STOCKPILE_MS,
@@ -19,6 +23,9 @@ import {
   paced,
   planJourney,
   redirectJourney,
+  relicKind,
+  relicSites,
+  relicWielder,
   riftReachesAt,
   shipCost,
   siegeEndsAt,
@@ -31,6 +38,8 @@ import {
   type Holding,
   type Order,
   type Player,
+  type Relic,
+  type RelicPower,
   type Rift,
   type Tide,
   type RouteGraph,
@@ -56,6 +65,8 @@ export interface Delta {
   freed?: string[];
   /** The Tide, when anything about it but its progress has changed. */
   tide?: Tide;
+  /** Relics that have moved, been taken aboard or been set down. */
+  relics?: Relic[];
 }
 
 /** A rift with the order in which it reaches each system. */
@@ -107,6 +118,8 @@ export class World {
   /** Alliances that are breaking, by id, and the id of the one between each pair of players. */
   private readonly rifts = new Map<string, OpenRift>();
   private readonly riftOf = new Map<string, string>();
+  /** Every relic on this map, by its power. Tiny maps have none. */
+  private readonly relics = new Map<RelicPower, Relic>();
   /** The Tide rising or under way, and once its origin is known, the order it swallows systems in. */
   private tide!: SavedTide;
   private tideQueue: { system: string; at: number }[] = [];
@@ -120,9 +133,9 @@ export class World {
   /** Open connections per player; someone with two tabs open counts twice. */
   private readonly connections = new Map<string, number>();
   /** What has changed since the last delta went out. */
-  private touched = { players: new Set<string>(), ships: new Set<string>(), holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[] };
+  private touched = { players: new Set<string>(), ships: new Set<string>(), holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[], relics: new Set<RelicPower>() };
 
-  constructor(galaxy: GalaxyData, store: Store, now: () => number = Date.now, random: () => number = Math.random, pace = 1, tides = true) {
+  constructor(galaxy: GalaxyData, store: Store, now: () => number = Date.now, random: () => number = Math.random, pace = 1, tides = true, relics = true) {
     this.pace = pace > 0 ? pace : 1;
     this.graph = buildRouteGraph(galaxy);
     this.store = store;
@@ -174,6 +187,18 @@ export class World {
     for (const rift of saved.rifts) {
       if (this.accounts.has(rift.by) && this.accounts.has(rift.with) && this.tierOf.has(rift.origin)) this.openRift(rift);
       else this.store.deleteRift(rift.id);
+    }
+
+    // Relics rest where they were saved, or at their first places on a map new to them.
+    if (relics) {
+      const savedRelics = new Map(saved.relics.map((relic) => [relic.id, relic]));
+      relicSites(this.graph, (system) => this.tierOf.get(system) ?? 4, galaxy.seed).forEach((site, i) => {
+        const { power } = RELICS[i]!;
+        const kept = savedRelics.get(power);
+        const relic: Relic = kept && this.tierOf.has(kept.at) ? { id: power, at: kept.at, carrier: kept.carrier !== null && this.ships.has(kept.carrier) ? kept.carrier : null } : { id: power, at: site, carrier: null };
+        this.relics.set(power, relic);
+        if (!kept || kept.at !== relic.at || kept.carrier !== relic.carrier) this.store.saveRelic(relic);
+      });
     }
 
     const t = now();
@@ -282,7 +307,7 @@ export class World {
       } else {
         const stops = ship.journey.stops;
         if (stops[stops.length - 1]!.id !== to) {
-          const redirected = redirectJourney(this.graph, ship.journey, to, now, this.blockadesAgainst(playerId), this.pace);
+          const redirected = redirectJourney(this.graph, ship.journey, to, now, this.blockadesAgainst(playerId), this.speedOf(playerId));
           if (!redirected) return fail('unknown-system', 'No route leads there.');
           ship.journey = redirected;
         }
@@ -298,7 +323,7 @@ export class World {
 
   /** Sends a docked ship on its way. Leaving abandons a claim in progress; a fleetmate still docked there starts it afresh. */
   private depart(ship: Ship, to: string, t: number): void {
-    ship.journey = planJourney(this.graph, ship.at, to, t, this.blockadesAgainst(ship.owner), this.pace);
+    ship.journey = planJourney(this.graph, ship.at, to, t, this.blockadesAgainst(ship.owner), this.speedOf(ship.owner));
     if (ship.claim) {
       ship.claim = null;
       const heir = this.dockedAt(ship.at).find((s) => s.owner === ship.owner);
@@ -363,7 +388,8 @@ export class World {
       if (this.dockedAt(at).some((s) => this.hostile(s.owner, playerId, at))) return fail('contested', 'Enemy ships are docked there.');
       if (this.dark.has(at)) return fail('cut-off', 'That system is cut off from your capital and has gone dark.');
       const fleet = this.fleetOf(playerId).length;
-      if (fleet >= MAX_FLEET) return fail('fleet-full', `A fleet can have at most ${MAX_FLEET} ships.`);
+      const most = MAX_FLEET + (this.wields(playerId, 'anvil') ? ANVIL_SHIPS : 0);
+      if (fleet >= most) return fail('fleet-full', `Your fleet can have at most ${most} ships.`);
       const cost = shipCost(fleet);
       if (!this.pay(account, cost, now)) return fail('too-poor', `Your next ship costs ${cost} credits.`);
       this.changed({ id: newShipId(now), owner: playerId, at, journey: null, claim: null, order: { kind: 'guard' } });
@@ -425,6 +451,65 @@ export class World {
     })();
     this.finish(now);
     return outcome;
+  }
+
+  /**
+   * Has a docked ship take aboard the relic resting where it is, which its
+   * owner must hold, or set down the one it carries, wherever it is docked.
+   * A relic does nothing while it is carried.
+   */
+  moveRelic(playerId: string, shipId: string, action: 'load' | 'unload'): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before moving relics.');
+      const ship = this.ships.get(shipId);
+      if (!ship || ship.owner !== playerId) return fail('unknown-ship', 'That ship is not yours to command.');
+      if (ship.journey) return fail('no-relic', 'A ship must be docked to take a relic aboard or set one down.');
+      const carried = this.cargoOf(ship.id);
+      if (action === 'unload') {
+        if (!carried) return fail('no-relic', 'That ship is not carrying a relic.');
+        this.setRelic(carried, ship.at, null);
+        return { ok: true };
+      }
+      if (carried) return fail('no-relic', `That ship already carries ${relicKind(carried.id).name}.`);
+      const relic = [...this.relics.values()].find((r) => r.carrier === null && r.at === ship.at);
+      if (!relic) return fail('no-relic', 'No relic rests there.');
+      if (this.holdings.get(ship.at) !== playerId) return fail('not-yours', 'You must hold the system a relic rests at to take it aboard.');
+      this.setRelic(relic, ship.at, ship.id);
+      return { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  /** The relic a ship is carrying, if any. */
+  private cargoOf(shipId: string): Relic | undefined {
+    for (const relic of this.relics.values()) {
+      if (relic.carrier === shipId) return relic;
+    }
+    return undefined;
+  }
+
+  /** Puts a relic somewhere: at rest at a system, or aboard a ship there. */
+  private setRelic(relic: Relic, at: string, carrier: string | null): void {
+    relic.at = at;
+    relic.carrier = carrier;
+    this.store.saveRelic(relic);
+    this.touched.relics.add(relic.id);
+    // The Lantern feeds supply from wherever it rests.
+    this.supplyStale = true;
+  }
+
+  /** Whether a player wields a relic: holds the system it rests at, supplied. */
+  private wields(playerId: string, power: RelicPower): boolean {
+    const relic = this.relics.get(power);
+    return relic !== undefined && relicWielder(relic, (system) => this.holdings.get(system), (system) => this.dark.has(system)) === playerId;
+  }
+
+  /** The pace a player's ships fly at: the game's, or quicker for whoever wields the Compass. */
+  private speedOf(playerId: string): number {
+    return this.wields(playerId, 'compass') ? this.pace * COMPASS_TIME : this.pace;
   }
 
   /** Offers another player an alliance, or accepts the one they offered. */
@@ -569,8 +654,9 @@ export class World {
   }
 
   /** The whole game state, for a player who has just joined. */
-  snapshot(): { players: Player[]; ships: Ship[]; holdings: Holding[]; rifts: Rift[]; tide: Tide } {
+  snapshot(): { players: Player[]; ships: Ship[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[] } {
     return {
+      relics: [...this.relics.values()].map((relic) => ({ ...relic })),
       tide: publicTide(this.tide),
       rifts: [...this.rifts.values()].map(publicRift),
       players: [...this.accounts.values()].map((account) => this.player(account)),
@@ -661,10 +747,14 @@ export class World {
    */
   private swallow(system: string, t: number): void {
     this.tide.done++;
-    const holder = this.accounts.get(this.holdings.get(system) ?? '');
-    const docked = this.dockedAt(system);
+    const anchor = this.relics.get('anchor');
+    // The Anchor holds the system it rests at against the Tide, while that system is supplied.
+    const held = anchor?.at === system && relicWielder(anchor, (id) => this.holdings.get(id), (id) => this.dark.has(id)) !== null;
+    const holder = held ? undefined : this.accounts.get(this.holdings.get(system) ?? '');
+    const docked = held ? [] : this.dockedAt(system);
     if (holder) {
-      const gain = this.dark.has(system) ? 0 : RENOWN_BY_TIER[this.tierOf.get(system) ?? 0] ?? 0;
+      const worth = this.dark.has(system) ? 0 : RENOWN_BY_TIER[this.tierOf.get(system) ?? 0] ?? 0;
+      const gain = this.wields(holder.id, 'crown') ? Math.ceil(worth * CROWN_RENOWN) : worth;
       holder.renown += gain;
       holder.tideRenown += gain;
       if (holder.capital === system) holder.capital = null;
@@ -763,8 +853,8 @@ export class World {
     const from = hop[second.journey!.passed ?? 0]!.id;
     const to = hop[(second.journey!.passed ?? 0) + 1]!.id;
     this.touched.battles.push({ at: to, attacker: second.owner, defender: first.owner, by: 'ship', passing: true, between: [from, to] });
-    this.destroy(first);
-    this.destroy(second);
+    this.destroy(first, to);
+    this.destroy(second, to);
     this.relaunch(t, first.owner, second.owner);
   }
 
@@ -828,15 +918,19 @@ export class World {
     }
     for (const [owner, systems] of held) {
       const account = this.accounts.get(owner)!;
-      const tree = supplyTree(
-        this.graph,
-        account.capital !== null && this.holdings.get(account.capital) === owner ? account.capital : null,
-        (system) => {
-          const holder = this.holdings.get(system);
-          return holder !== undefined && !this.hostile(holder, owner, system, t);
-        },
-        (system) => blockers.get(system)?.some((other) => this.hostile(other, owner, system, t)) ?? false,
-      );
+      const friendly = (system: string) => {
+        const holder = this.holdings.get(system);
+        return holder !== undefined && !this.hostile(holder, owner, system, t);
+      };
+      const blockaded = (system: string) => blockers.get(system)?.some((other) => this.hostile(other, owner, system, t)) ?? false;
+      const tree = supplyTree(this.graph, account.capital !== null && this.holdings.get(account.capital) === owner ? account.capital : null, friendly, blockaded);
+      // The Lantern supplies from where it rests, as a second capital would.
+      const lantern = this.relics.get('lantern');
+      if (lantern && lantern.carrier === null && this.holdings.get(lantern.at) === owner) {
+        for (const [system, from] of supplyTree(this.graph, lantern.at, friendly, blockaded)) {
+          if (!tree.has(system)) tree.set(system, from);
+        }
+      }
       let relit = false;
       for (const system of systems) {
         const cut = this.darkAt.has(system);
@@ -899,7 +993,7 @@ export class World {
       // A patrol turns round at each end, unless it has found something to claim.
       const [a, b] = ship.order.between;
       if (ship.claim || (ship.at !== a && ship.at !== b)) ship.order = { kind: 'guard' };
-      else ship.journey = planJourney(this.graph, ship.at, ship.at === a ? b : a, t, this.blockadesAgainst(ship.owner), this.pace);
+      else ship.journey = planJourney(this.graph, ship.at, ship.at === a ? b : a, t, this.blockadesAgainst(ship.owner), this.speedOf(ship.owner));
       if (ship.order.kind === 'patrol' && !ship.journey) ship.order = { kind: 'guard' };
     }
     this.changed(ship);
@@ -917,15 +1011,15 @@ export class World {
     if (!passing && holder && level > 0 && !this.dark.has(at) && this.hostile(ship.owner, holder, at, t)) {
       this.touched.battles.push({ at, attacker: ship.owner, defender: holder, by: 'defences', passing });
       this.setDefence(at, level - 1);
-      this.destroy(ship);
+      this.destroy(ship, at);
       this.relaunch(t, ship.owner);
       return false;
     }
     const enemy = this.dockedAt(at).find((s) => this.hostile(s.owner, ship.owner, at, t));
     if (!enemy) return true;
     this.touched.battles.push({ at, attacker: ship.owner, defender: enemy.owner, by: 'ship', passing });
-    this.destroy(ship);
-    this.destroy(enemy);
+    this.destroy(ship, at);
+    this.destroy(enemy, at);
     this.relaunch(t, ship.owner, enemy.owner);
     return false;
   }
@@ -1076,7 +1170,10 @@ export class World {
     return best;
   }
 
-  private destroy(ship: Ship): void {
+  /** Removes a ship. A relic it was carrying falls to `at`, the system where it was lost. */
+  private destroy(ship: Ship, at: string = ship.at): void {
+    const cargo = this.cargoOf(ship.id);
+    if (cargo) this.setRelic(cargo, at, null);
     this.supplyStale = true;
     this.reliefStale = true;
     this.ships.delete(ship.id);
@@ -1143,12 +1240,12 @@ export class World {
   }
 
   private clearTouched(): void {
-    this.touched = { players: new Set(), ships: new Set(), holdings: new Set(), gone: [], battles: [], rifts: [], healed: [] };
+    this.touched = { players: new Set(), ships: new Set(), holdings: new Set(), gone: [], battles: [], rifts: [], healed: [], relics: new Set() };
   }
 
   /** Sends out everything changed since the last call, as one delta. */
   private flush(): void {
-    const { players, ships, holdings, gone, battles, rifts, healed } = this.touched;
+    const { players, ships, holdings, gone, battles, rifts, healed, relics } = this.touched;
     this.clearTouched();
     const delta: Delta = {};
     if (players.size) delta.players = [...players].map((id) => this.player(this.accounts.get(id)!));
@@ -1163,6 +1260,7 @@ export class World {
     if (battles.length) delta.battles = battles;
     if (rifts.length) delta.rifts = rifts;
     if (healed.length) delta.healed = healed;
+    if (relics.size) delta.relics = [...relics].map((power) => ({ ...this.relics.get(power)! }));
     if (Object.keys(delta).length > 0) this.onDelta(delta);
   }
 }

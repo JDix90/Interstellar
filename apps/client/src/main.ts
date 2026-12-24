@@ -2,13 +2,13 @@ import * as THREE from 'three';
 import {
   GRID,
   MAX_DEFENCE,
-  MAX_FLEET,
   RELOCATE_COST,
   buildRouteGraph,
   findRoute,
   fortifyCost,
   gridLabel,
   regionAt,
+  relicKind,
   riftReachesAt,
   shipCost,
   supplyTree,
@@ -114,6 +114,10 @@ function start(data: GalaxyData): void {
     onBuild: (system) => game.build(system.id),
     onFortify: (system) => game.fortify(system.id),
     onCapital: (system) => game.capital(system.id),
+    onRelicMove(system) {
+      const ship = store.myShips.find((s) => s.id === selectedShip);
+      if (ship && !ship.journey && ship.at === system.id) game.relic(ship.id, store.cargoOf(ship.id) ? 'unload' : 'load');
+    },
     onRouteTo: (system) => {
       planner.open();
       planner.set(currentRoute.from === system ? null : currentRoute.from, system);
@@ -179,6 +183,8 @@ function start(data: GalaxyData): void {
       panel.setBuild(null);
       panel.setFortify(null);
       panel.setCapital(null);
+      panel.setRelic(null);
+      panel.setRelicMove(null);
       return;
     }
 
@@ -201,6 +207,23 @@ function start(data: GalaxyData): void {
 
     const fleet = store.myShips;
     const ship = fleet.find((s) => s.id === selectedShip);
+
+    // The relic resting here, and what the selected ship, if it is docked here, can do about one.
+    const resting = store.relicAt(selected);
+    if (!resting) panel.setRelic(null);
+    else {
+      const kind = relicKind(resting.id);
+      const wielder = store.wielderOf(resting);
+      const status = wielder === me.id ? 'You wield it.' : wielder ? `${store.players.get(wielder)?.name ?? 'Another pilot'} wields it.` : holder ? 'This system has gone dark, so nobody wields it.' : 'Nobody holds this system, so nobody wields it.';
+      panel.setRelic({ name: `${kind.name} rests here`, text: `${kind.effect} ${status}` });
+    }
+    const cargo = ship ? store.cargoOf(ship.id) : null;
+    const dockedHere = ship !== undefined && !ship.journey && ship.at === selected;
+    const the = (name: string) => name.replace(/^The/, 'the');
+    if (dockedHere && cargo) panel.setRelicMove({ label: `Set ${the(relicKind(cargo.id).name)} down here`, enabled: true });
+    else if (dockedHere && resting) panel.setRelicMove(holder?.id === me.id ? { label: `Take ${the(relicKind(resting.id).name)} aboard`, enabled: true } : { label: `Hold this system to take ${the(relicKind(resting.id).name)}`, enabled: false });
+    else panel.setRelicMove(null);
+
     const label = fleet.length > 1 && ship ? `Send ship ${fleet.indexOf(ship) + 1} here` : 'Send ship here';
     const destination = ship?.journey?.stops[ship.journey.stops.length - 1]!.id;
     if (!ship) panel.setSend(null);
@@ -224,7 +247,7 @@ function start(data: GalaxyData): void {
       panel.setFortify(null);
       return;
     }
-    if (fleet.length >= MAX_FLEET) panel.setBuild({ label: 'Fleet is full', enabled: false });
+    if (fleet.length >= store.fleetCapOf(me.id)) panel.setBuild({ label: 'Fleet is full', enabled: false });
     else {
       const cost = shipCost(fleet.length);
       panel.setBuild({ label: `Build a ship here · ${cost} credits`, enabled: credits >= cost });
@@ -305,6 +328,13 @@ function start(data: GalaxyData): void {
       return holder !== undefined && friendly(holder, system);
     };
     const tree = supplyTree(routeGraph, me.capital, held, (system) => blockaded.has(system));
+    // The Lantern supplies from where it rests, as a second capital would.
+    const lantern = store.relics.get('lantern');
+    if (lantern && lantern.carrier === null && store.holdings.get(lantern.at) === me.id) {
+      for (const [system, from] of supplyTree(routeGraph, lantern.at, held, (system) => blockaded.has(system))) {
+        if (!tree.has(system)) tree.set(system, from);
+      }
+    }
     ships.supplyLinks = [...tree].filter(([, from]) => from !== null).map(([to, from]) => [indexById.get(to)!, indexById.get(from!)!] as const);
     for (const [system, owner] of blockaded) {
       const index = indexById.get(system);
@@ -630,6 +660,9 @@ function start(data: GalaxyData): void {
       systemRig.update(dt);
       renderer.render(view.scene, systemCamera);
       view.drawLabels(labelCanvas, systemCamera, dpr, closeUp);
+      // The game's ships and holder are shown round the system's main world.
+      const world = view.mainWorld();
+      if (world) ships.drawCloseUp(store, data.systems[closeUp.index]!.id, world, time, dpr);
       return;
     }
 
