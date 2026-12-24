@@ -410,7 +410,7 @@ describe('World: conflict', () => {
     fly(bob, adaHome);
 
     const battle = deltas.find((d) => d.battles)!;
-    expect(battle.battles).toEqual([{ at: adaHome, attacker: bob, defender: ada, by: 'ship', passing: false }]);
+    expect(battle.battles).toEqual([{ at: adaHome, attacker: bob, defender: ada, by: 'ship', passing: false, forces: { attacker: { ships: ['cutter'], lost: ['cutter'], guns: 10, hull: 100, hullLeft: 0, fled: false }, defender: { ships: ['cutter'], lost: ['cutter'], guns: 10, hull: 100, hullLeft: 0, fled: false } } }]);
     expect(battle.gone?.sort()).toEqual([adaShip, bobShip].sort());
     // The system did not change hands. Lost ships stay lost: each must build another.
     expect(holder(adaHome)).toBe(ada);
@@ -512,7 +512,7 @@ describe('World: blockades', () => {
     expect(ship(ada)).toMatchObject({ at: 'm', journey: null });
     wait(1);
     const battle = deltas.find((d) => d.battles)!;
-    expect(battle.battles).toEqual([{ at: 'm', attacker: bob, defender: ada, by: 'ship', passing: true }]);
+    expect(battle.battles).toEqual([{ at: 'm', attacker: bob, defender: ada, by: 'ship', passing: true, forces: expect.anything() }]);
     expect(battle.gone?.sort()).toEqual([adaShip, bobShip].sort());
     expect(ships(ada)).toHaveLength(0);
     expect(ships(bob)).toHaveLength(0);
@@ -1570,7 +1570,7 @@ describe('World: standing orders', () => {
     expect(fleet().get(first)!.journey!.stops.at(-1)!.id).toBe('d');
     expect(fleet().get(second)).toMatchObject({ at: 'a', journey: null });
     wait(10_000);
-    expect(deltas.flatMap((d) => d.battles ?? [])).toEqual([{ at: 'd', attacker: ada, defender: bob, by: 'ship', passing: false }]);
+    expect(deltas.flatMap((d) => d.battles ?? [])).toEqual([{ at: 'd', attacker: ada, defender: bob, by: 'ship', passing: false, forces: expect.anything() }]);
     expect(holder('d')).toBe(ada);
     wait(WATCH_CYCLE_MS * 2);
     expect(holder('d')).toBe(ada);
@@ -1644,7 +1644,7 @@ describe('World: ships crossing', () => {
     expect(deltas.some((d) => d.battles)).toBe(false);
     wait(1);
     const met = deltas.find((d) => d.battles)!;
-    expect(met.battles).toEqual([{ at: 'd', attacker: bob, defender: ada, by: 'ship', passing: true, between: ['e', 'd'] }]);
+    expect(met.battles).toEqual([{ at: 'd', attacker: bob, defender: ada, by: 'ship', passing: true, between: ['e', 'd'], forces: expect.anything() }]);
     expect(met.gone?.sort()).toEqual([adaShip, bobShip].sort());
     // Neither is given another: each still holds a system to build at.
     expect([ships(ada), ships(bob)]).toEqual([[], []]);
@@ -1668,6 +1668,186 @@ describe('World: ships crossing', () => {
     wait(30_000);
     expect([ships(ada).length, ships(bob).length]).toEqual([1, 1]);
     expect([ship(ada).at, ship(bob).at]).toEqual(['d', 'f']);
+  });
+});
+
+describe('World: convoys', () => {
+  /** Ada at A and Bob at B, with the ships given and no others, all docked at home. */
+  function fleets(adas: Fit[], bobs: Fit[], store?: Store) {
+    const game = onTheLine(store);
+    const inside = game.world as unknown as { ships: Map<string, Ship>; destroy(ship: Ship): void; hullAt(ship: Ship, t: number): number; setHull(ship: Ship, hull: number, t: number): void };
+    const muster = (owner: string, at: string, fits: Fit[]) => {
+      for (const ship of game.ships(owner)) inside.destroy(inside.ships.get(ship.id)!);
+      return fits.map((fit, i) => {
+        const id = `${owner === game.ada ? 'ada' : 'bob'}${i}`;
+        inside.ships.set(id, { id, owner, at, journey: null, claim: null, order: { kind: 'guard' }, fit });
+        return id;
+      });
+    };
+    const [mine, theirs] = [muster(game.ada, 'a', adas), muster(game.bob, 'b', bobs)];
+    const get = (id: string) => inside.ships.get(id);
+    const lastStop = (id: string) => get(id)!.journey!.stops.at(-1)!;
+    const hull = (id: string) => inside.hullAt(get(id)!, game.clock.now);
+    const battles = () => game.deltas.flatMap((d) => d.battles ?? []);
+    game.deltas.length = 0;
+    return { ...game, inside, mine, theirs, get, lastStop, hull, battles };
+  }
+
+  it('flies ships sent together at the pace of the slowest, and docks them together', () => {
+    const { world, mine, get, lastStop, wait, clock, ada } = fleets(['runner', 'bulwark', 'cutter'], ['cutter']);
+    expect(world.move(ada, mine, 'd')).toEqual({ ok: true });
+    const convoy = get(mine[0]!)!.journey!.convoy;
+    expect(convoy).toBeDefined();
+    for (const id of mine) expect(get(id)!.journey).toEqual(get(mine[1]!)!.journey);
+    const together = lastStop(mine[0]!).at - clock.now;
+    wait(together - 1);
+    expect(mine.map((id) => get(id)!.journey === null)).toEqual([false, false, false]);
+    wait(1);
+    expect(mine.map((id) => get(id)!.at)).toEqual(['d', 'd', 'd']);
+    // Alone, the runner is quicker.
+    world.move(ada, mine[0]!, 'a');
+    expect(lastStop(mine[0]!).at - clock.now).toBeLessThan(together);
+    expect(get(mine[0]!)!.journey!.convoy).toBeUndefined();
+    expect(world.move(ada, [mine[1]!, mine[2]!], 'd')).toMatchObject({ ok: false, code: 'already-there' });
+    expect(world.move(ada, [mine[1]!, 'bob0'], 'a')).toMatchObject({ ok: false, code: 'unknown-ship' });
+  });
+
+  it('keeps a convoy together when it is redirected, and lets part of it leave', () => {
+    const { world, mine, get, wait, clock, ada } = fleets(['runner', 'bulwark', 'cutter'], ['cutter']);
+    world.move(ada, mine, 'd');
+    wait(1000);
+    world.move(ada, mine, 'e');
+    expect(new Set(mine.map((id) => JSON.stringify(get(id)!.journey))).size).toBe(1);
+    // The runner is sent home: it finishes the hop with the others, then turns back at its own speed.
+    world.move(ada, mine[0]!, 'a');
+    expect(get(mine[0]!)!.journey!.stops[1]).toEqual(get(mine[1]!)!.journey!.stops[1]);
+    expect(get(mine[1]!)!.journey!.convoy).toBe(get(mine[2]!)!.journey!.convoy);
+    wait(get(mine[1]!)!.journey!.stops.at(-1)!.at - clock.now);
+    expect(mine.map((id) => get(id)!.at)).toEqual(['a', 'e', 'e']);
+  });
+
+  it('turns the losers of a fight in flight back to where they came from, and lets the winners fly on, damaged', () => {
+    const { world, mine, theirs, get, lastStop, hull, battles, wait, clock, ada, bob } = fleets(['cutter', 'cutter', 'cutter', 'cutter', 'cutter'], ['cutter', 'cutter', 'cutter', 'cutter']);
+    world.move(ada, mine, 'b');
+    world.move(bob, theirs, 'a');
+    const half = (lastStop(mine[0]!).at - clock.now) / 2;
+    const due = lastStop(mine[0]!).at;
+    wait(half - 1);
+    expect(battles()).toEqual([]);
+    wait(1);
+    expect(battles()).toEqual([expect.objectContaining({ attacker: bob, defender: ada, by: 'ship', between: ['e', 'd'] })]);
+    const { attacker, defender } = battles()[0]!.forces!;
+    expect([attacker.lost.length, attacker.fled, defender.lost.length, defender.fled]).toEqual([2, true, 1, false]);
+    const [won, lost] = [mine.filter((id) => get(id)), theirs.filter((id) => get(id))];
+    expect([won.length, lost.length]).toEqual([4, 2]);
+    // Bob's go back to E, together, in the time they took to get this far. Ada's are not held up.
+    for (const id of lost) expect(get(id)!.journey).toMatchObject({ stops: [{ id: 'd' }, { id: 'e' }], turnedAt: clock.now });
+    expect(new Set(lost.map((id) => get(id)!.journey!.convoy)).size).toBe(1);
+    expect(lastStop(won[0]!)).toMatchObject({ id: 'b', at: due });
+    // Damage does not mend on the way.
+    const worn = won.map(hull);
+    expect(Math.min(...worn)).toBeLessThan(100);
+    // Ada passes through E, where the losers dock, without another fight, and mends once she has docked.
+    wait(due - clock.now - 1);
+    expect(battles()).toHaveLength(1);
+    expect(lost.map((id) => get(id)!.at)).toEqual(['e', 'e']);
+    expect(won.map(hull)).toEqual(worn);
+    expect(world.snapshot().chronicle.at(-1)).toMatchObject({ kind: 'battle', who: ada, text: "Bob's 4 Cutters met Ada's 5 Cutters between E and D. Bob lost 2 Cutters and broke off; Ada lost 1 Cutter." });
+  });
+
+  it('fights on with the damage from the last battle', () => {
+    const { world, inside, mine, theirs, get, battles, wait, clock, ada, bob } = fleets(['cutter', 'cutter'], ['cutter', 'cutter']);
+    for (const id of mine) inside.setHull(get(id)!, 45, clock.now);
+    world.move(ada, mine, 'b');
+    world.move(bob, theirs, 'a');
+    wait(9000);
+    const { attacker, defender } = battles()[0]!.forces!;
+    expect([attacker.hull, defender.hull]).toEqual([200, 90]);
+    expect([attacker.lost.length, defender.lost.length]).toEqual([0, 1]);
+  });
+
+  it('breaks through a blockade weaker than it, and is turned back by a stronger one', () => {
+    const strong = fleets(['tender'], ['cutter', 'cutter', 'cutter']);
+    strong.send(strong.ada, strong.mine[0]!, 'c');
+    // Bob set out before he knew of it, so his route runs through C.
+    const past = (game: ReturnType<typeof fleets>, to: string) => {
+      const world = game.world as unknown as { blockadesAgainst(id: string): Set<string> };
+      const real = world.blockadesAgainst;
+      world.blockadesAgainst = () => new Set();
+      game.world.move(game.bob, game.theirs, to);
+      world.blockadesAgainst = real;
+    };
+    past(strong, 'a');
+    strong.wait(strong.lastStop(strong.theirs[0]!).at - strong.clock.now - 1);
+    expect(strong.battles()).toEqual([expect.objectContaining({ at: 'c', attacker: strong.bob, passing: true })]);
+    expect(strong.battles()[0]!.forces).toMatchObject({ attacker: { lost: [] }, defender: { lost: ['tender'] } });
+    expect(strong.lastStop(strong.theirs[0]!).id).toBe('a');
+
+    const weak = fleets(['cutter', 'cutter', 'cutter'], ['tender', 'tender']);
+    weak.world.move(weak.ada, weak.mine, 'c');
+    weak.wait(weak.lastStop(weak.mine[0]!).at - weak.clock.now);
+    past(weak, 'a');
+    weak.wait(weak.get(weak.theirs[0]!)!.journey!.stops.find((s) => s.id === 'c')!.at - weak.clock.now);
+    expect(weak.battles().at(-1)!.forces).toMatchObject({ attacker: { lost: ['tender'], fled: true }, defender: { lost: [], fled: false } });
+    const survivor = weak.theirs.find((id) => weak.get(id))!;
+    expect(weak.get(survivor)!.journey!.stops.map((s) => s.id)).toEqual(['c', 'd']);
+    expect(weak.mine.map((id) => weak.get(id)!.at)).toEqual(['c', 'c', 'c']);
+  });
+
+  it('lets a blockade that breaks off stay where it is, and the convoy through', () => {
+    const { world, mine, theirs, get, lastStop, battles, wait, clock, ada, bob } = fleets(['tender', 'tender'], ['cutter', 'cutter', 'cutter']);
+    world.move(bob, theirs, 'a');
+    // Ada's pair gets to C first.
+    world.move(ada, mine, 'c');
+    wait(lastStop(theirs[0]!).at - clock.now - 1);
+    expect(battles()).toHaveLength(1);
+    expect(battles()[0]!.forces).toMatchObject({ attacker: { fled: false }, defender: { lost: ['tender'], fled: true } });
+    expect(mine.filter((id) => get(id)).map((id) => get(id)!.at)).toEqual(['c']);
+    expect(lastStop(theirs[0]!).id).toBe('a');
+  });
+
+  it('lets runners slip past a convoy with none, but not past one that has some', () => {
+    for (const [escort, fights] of [['cutter', 0], ['runner', 1]] as const) {
+      const { world, mine, theirs, battles, get, wait, ada, bob } = fleets(['runner', 'runner'], ['cutter', escort]);
+      world.move(ada, mine, 'b');
+      world.move(bob, theirs, 'a');
+      wait(9500);
+      expect(battles()).toHaveLength(fights);
+      if (!fights) expect([...mine, ...theirs].filter((id) => get(id))).toHaveLength(4);
+      wait(20_000);
+    }
+  });
+
+  it('sends relief from one place as a convoy', () => {
+    const { world, chain, ships, clock, ada, bob } = onTheLine();
+    const mine = chain();
+    const get = (id: string) => ships(ada).find((s) => s.id === id)!;
+    for (const id of mine) world.setOrder(ada, id, 'relieve');
+    const inside = world as unknown as { changed(ship: Ship): void; beginClaim(ship: Ship, t: number): void };
+    const besiegers = ['x1', 'x2'].map((id): Ship => ({ id, owner: bob, at: 'd', journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' }));
+    for (const ship of besiegers) inside.changed(ship);
+    inside.beginClaim(besiegers[0]!, clock.now);
+    besiegers[1]!.claim = { ...besiegers[0]!.claim! };
+    world.tick();
+    const journeys = mine.map((id) => get(id).journey!);
+    expect(journeys[0]!.stops.at(-1)!.id).toBe('d');
+    expect(journeys[0]!.convoy).toBeDefined();
+    expect(journeys[1]).toEqual(journeys[0]);
+  });
+
+  it('keeps a convoy, and one on its way back, across a restart', () => {
+    const store = new SqliteStore(':memory:');
+    const { world, mine, theirs, get, wait, clock, ada, bob } = fleets(['cutter', 'cutter', 'cutter'], ['cutter', 'cutter'], store);
+    world.move(ada, mine, 'b');
+    world.move(bob, theirs, 'a');
+    wait(9000);
+    const flying = [...mine, ...theirs].filter((id) => get(id));
+    expect(flying.some((id) => get(id)!.journey!.turnedAt)).toBe(true);
+    const later = new World(line, store, () => clock.now, () => 0, 1, false);
+    later.tick();
+    const byId = new Map(later.snapshot().ships.map((s) => [s.id, s]));
+    for (const id of flying) expect(byId.get(id)!.journey).toEqual(get(id)!.journey);
+    store.close();
   });
 });
 
@@ -1708,7 +1888,7 @@ describe('World: breaking an alliance', () => {
 
     wait(1);
     const arrived = deltas.find((d) => d.battles)!;
-    expect(arrived.battles).toEqual([{ at: 'a', attacker: bob, defender: ada, by: 'ship', passing: false }]);
+    expect(arrived.battles).toEqual([{ at: 'a', attacker: bob, defender: ada, by: 'ship', passing: false, forces: expect.anything() }]);
     // A was the last system it had to reach, so the rift is over.
     expect(arrived.healed).toHaveLength(1);
     expect(world.snapshot().rifts).toEqual([]);
@@ -2143,7 +2323,7 @@ describe('World: saving', () => {
 
 describe('parseClientMessage', () => {
   it('accepts well-formed messages and drops unknown fields', () => {
-    expect(parseClientMessage('{"type":"move","ship":"s_1","to":"abc","extra":1}')).toEqual({ type: 'move', ship: 's_1', to: 'abc' });
+    expect(parseClientMessage('{"type":"move","ships":["s_1","s_2"],"to":"abc","extra":1}')).toEqual({ type: 'move', ships: ['s_1', 's_2'], to: 'abc' });
     expect(parseClientMessage('{"type":"build","at":"abc","fit":"lance"}')).toEqual({ type: 'build', at: 'abc', fit: 'lance' });
     expect(parseClientMessage('{"type":"build","at":"abc"}')).toBeNull();
     expect(parseClientMessage('{"type":"build","at":"abc","fit":"toString"}')).toBeNull();
@@ -2168,7 +2348,7 @@ describe('parseClientMessage', () => {
   });
 
   it('rejects anything malformed', () => {
-    for (const raw of ['', 'nope', '[]', 'null', '{"type":"move"}', '{"type":"move","to":"abc"}', '{"type":"move","ship":"s","to":5}', '{"type":"build"}', '{"type":"fortify","at":7}', '{"type":"ally"}', '{"type":"unally","with":""}', '{"type":"unally","with":"p","at":5}', '{"type":"order","ship":"s","order":"patrol"}', '{"type":"order","ship":"s","order":"flee"}', '{"type":"watch","at":"noon"}', '{"type":"watch","at":-1}', '{"type":"hello"}', '{"type":"teleport","to":"abc"}', `{"type":"move","ship":"s","to":"${'x'.repeat(2000)}"}`]) {
+    for (const raw of ['', 'nope', '[]', 'null', '{"type":"move"}', '{"type":"move","to":"abc"}', '{"type":"move","ships":["s"],"to":5}', '{"type":"move","ship":"s","to":"abc"}', '{"type":"move","ships":[],"to":"abc"}', '{"type":"move","ships":[7],"to":"abc"}', '{"type":"build"}', '{"type":"fortify","at":7}', '{"type":"ally"}', '{"type":"unally","with":""}', '{"type":"unally","with":"p","at":5}', '{"type":"order","ship":"s","order":"patrol"}', '{"type":"order","ship":"s","order":"flee"}', '{"type":"watch","at":"noon"}', '{"type":"watch","at":-1}', '{"type":"hello"}', '{"type":"teleport","to":"abc"}', `{"type":"move","ship":"s","to":"${'x'.repeat(2000)}"}`]) {
       expect(parseClientMessage(raw)).toBeNull();
     }
   });

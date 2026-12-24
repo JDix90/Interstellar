@@ -39,6 +39,7 @@ import {
   type GalaxyData,
   type Route,
   type StarSystem,
+  type Ship,
 } from '@galaxy/shared';
 import { OrbitRig } from './camera.ts';
 import { EventLayer, RIFT_COLOR, TIDE_COLOR, tideLabel, type Front } from './events.ts';
@@ -129,7 +130,10 @@ function start(data: GalaxyData): void {
     onClose: () => select(-1),
     onCentre: () => state.selected >= 0 && focus(state.selected),
     onViewSystem: (system) => enterSystem(indexOf(system)),
-    onSend: (system) => selectedShip && game.move(selectedShip, system.id),
+    onSend: (system) => {
+      const ships = [...convoy()];
+      if (ships.length > 0) game.move(ships, system.id);
+    },
     onBuild: (system) => game.build(system.id, chosenFit),
     onPickFit(fit) {
       chosenFit = fit;
@@ -218,6 +222,16 @@ function start(data: GalaxyData): void {
 
   /** The ship that "Send ship here" commands. Chosen in the ship list or by clicking a ship on the map. */
   let selectedShip: string | null = null;
+  /** Ships to send along with the selected one, if they are still docked beside it. */
+  const joined = new Set<string>();
+  /** Every ship the next order goes to: the selected one and those beside it that were added, or the convoy it is flying with. */
+  const convoy = (): Set<string> => {
+    const fleet = store.myShips;
+    const lead = fleet.find((s) => s.id === selectedShip);
+    if (!lead) return new Set();
+    const along = (ship: Ship) => (lead.journey ? lead.journey.convoy !== undefined && ship.journey?.convoy === lead.journey.convoy : joined.has(ship.id) && !ship.journey && ship.at === lead.at);
+    return new Set([lead, ...fleet.filter(along)].map((ship) => ship.id));
+  };
 
   /** Brings the details panel's game lines up to date: who holds the system, and what this player can do there. */
   /** When the Tide reaches each system, worked out once per Tide. */
@@ -289,7 +303,8 @@ function start(data: GalaxyData): void {
     else if (dockedHere && resting) panel.setRelicMove(holder?.id === me.id ? { label: `Take ${the(relicKind(resting.id).name)} aboard`, enabled: true } : { label: `Hold this system to take ${the(relicKind(resting.id).name)}`, enabled: false });
     else panel.setRelicMove(null);
 
-    const label = fleet.length > 1 && ship ? `Send ship ${fleet.indexOf(ship) + 1} here` : 'Send ship here';
+    const together = convoy().size;
+    const label = together > 1 ? `Send convoy of ${together} here` : fleet.length > 1 && ship ? `Send ship ${fleet.indexOf(ship) + 1} here` : 'Send ship here';
     const destination = ship?.journey?.stops[ship.journey.stops.length - 1]!.id;
     if (!ship) panel.setSend(null);
     else if (!ship.journey && ship.at === selected) panel.setSend({ label: fleet.length > 1 ? 'The selected ship is docked here' : 'Your ship is docked here', enabled: false });
@@ -477,6 +492,22 @@ function start(data: GalaxyData): void {
   setupFleet(data, store, {
     onRename: (name) => game.rename(name),
     selectedShip: () => selectedShip,
+    convoy,
+    onJoinConvoy(shipId) {
+      if (!joined.delete(shipId)) joined.add(shipId);
+      updateOrders();
+    },
+    onWholeConvoy() {
+      const lead = store.myShips.find((s) => s.id === selectedShip);
+      if (!lead || lead.journey) return;
+      const beside = store.myShips.filter((s) => !s.journey && s.at === lead.at);
+      const all = beside.length === convoy().size;
+      for (const ship of beside) {
+        if (all) joined.delete(ship.id);
+        else joined.add(ship.id);
+      }
+      updateOrders();
+    },
     onPickShip(shipId) {
       // One still being built takes no orders, but can be looked for.
       const build = store.builds.get(shipId);
@@ -1112,7 +1143,7 @@ function start(data: GalaxyData): void {
     renderer.render(galaxy.scene, camera);
     labels.draw(camera, rig.distance, state);
     events.draw(camera, store, innerWidth, innerHeight, dpr);
-    ships.draw(camera, store, selectedShip, innerWidth, innerHeight, dpr);
+    ships.draw(camera, store, selectedShip, convoy(), innerWidth, innerHeight, dpr);
   });
 
   const loader = el('loader');

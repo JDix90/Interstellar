@@ -43,15 +43,16 @@ const graph = buildRouteGraph(galaxy);
 const hoursFrom = new Map(galaxy.systems.map((s) => [s.id, travelHoursFrom(graph, s.id)!]));
 const byId = <T extends { id: string }>(items: T[]) => [...items].sort((a, b) => a.id.localeCompare(b.id));
 /** The server's own bookkeeping on a journey is not sent with every change, so it is left out of comparisons. */
-const sent = (ship: Ship): Ship => (ship.journey ? { ...ship, journey: { stops: ship.journey.stops } } : ship);
+const sent = (ship: Ship): Ship => (ship.journey ? { ...ship, journey: { ...ship.journey, passed: undefined } } : ship);
 
-function play(seed: number, steps: number, natives = false) {
+/** With `fleets`, everyone starts with nine more ships of all kinds. */
+function play(seed: number, steps: number, natives = false, fleets = false) {
   const rng = createRng(seed);
   const clock = { now: 5_000_000 };
   const store = new MemoryStore();
   const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives);
   const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), builds: new Map<string, Build>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null };
-  const counts = { built: 0, unfinished: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, sieges: 0, patrols: 0, swallowed: 0, tides: 0 };
+  const counts = { built: 0, unfinished: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, swallowed: 0, tides: 0 };
   world.onDelta = (delta) => {
     for (const player of delta.players ?? []) {
       if (seen.players.get(player.id)?.capital && !player.capital) counts.exiles++;
@@ -92,6 +93,11 @@ function play(seed: number, steps: number, natives = false) {
       counts.battles++;
       if (battle.between) counts.crossings++;
       if (battle.passing) counts.blockades++;
+      if (battle.forces) {
+        const { attacker, defender } = battle.forces;
+        counts.convoys += Number(attacker.ships.length + defender.ships.length > 2);
+        counts.retreats += Number(attacker.fled) + Number(defender.fled);
+      }
       if (battle.by === 'defences') counts.shotDown++;
       if (battle.by === 'guns') counts.guns++;
       if (battle.by === 'wardens') counts.wardens++;
@@ -99,6 +105,14 @@ function play(seed: number, steps: number, natives = false) {
   };
   world.onTrust = (_to, { trust }) => (counts.befriended += Number(trust >= ALLY_TRUST));
   const players = ['Ada', 'Bob', 'Cy', 'Di', 'Ed'].map((name) => world.join(undefined, name).playerId);
+  if (fleets) {
+    const inside = world as unknown as { changed(ship: Ship): void };
+    for (const owner of players) {
+      const { at } = world.snapshot().ships.find((s) => s.owner === owner)!;
+      for (let i = 0; i < MAX_FLEET - 1; i++) inside.changed({ id: `${owner}-${i}`, owner, at, journey: null, claim: null, order: { kind: 'guard' }, fit: rng.pick(FIT_IDS) });
+    }
+    world.tick();
+  }
   // Fighting over a few systems makes the interesting cases common.
   const arena = galaxy.systems.slice(0, 25).map((s) => s.id);
 
@@ -114,7 +128,13 @@ function play(seed: number, steps: number, natives = false) {
     // A player with no ships can only build one.
     const roll = mine.length === 0 ? 0.5 : rng.next();
     if (mine.length > 0 && rng.next() < 0.08 && world.refit(me, rng.pick(mine).id, rng.pick(FIT_IDS)).ok) counts.refits++;
-    if (roll < 0.45) world.move(me, rng.pick(mine).id, anywhere());
+    if (roll < 0.45) {
+      // Often everything beside a ship goes with it, or everything in its convoy, or just part of either.
+      const lead = rng.pick(mine);
+      const beside = mine.filter((s) => (lead.journey ? s.journey?.convoy === lead.journey.convoy : !s.journey && s.at === lead.at));
+      const going = rng.next() < 0.5 ? [lead.id] : [lead.id, ...beside.filter(() => rng.next() < 0.8).map((s) => s.id)];
+      world.move(me, going, anywhere());
+    }
     else if (roll < 0.6) {
       // Whoever lacks what a fit needs settles for a cutter.
       const at = held.length ? rng.pick(held) : anywhere();
@@ -249,6 +269,14 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     expect(player.has(h.owner)).toBe(true);
     expect(Number.isInteger(h.defence) && h.defence >= 0 && h.defence <= MAX_DEFENCE).toBe(true);
   }
+  // The ships of a convoy are one player's, and always at the same point of the same journey.
+  const convoys = new Map<string, Ship>();
+  for (const ship of ships) {
+    if (ship.journey?.convoy === undefined) continue;
+    const other = convoys.get(ship.journey.convoy);
+    if (other) expect([ship.owner, ship.journey]).toEqual([other.owner, other.journey]);
+    else convoys.set(ship.journey.convoy, ship);
+  }
   const dockedBy = new Map<string, string[]>();
   for (const ship of ships) {
     expect(player.has(ship.owner)).toBe(true);
@@ -291,6 +319,7 @@ describe('World: random play', () => {
     expect(counts.battles).toBeGreaterThan(20);
     expect(counts.blockades).toBeGreaterThan(0);
     expect(counts.shotDown).toBeGreaterThan(0);
+    expect(counts.convoys).toBeGreaterThan(5);
     expect(counts.captures).toBeGreaterThan(0);
     expect(counts.cutOff).toBeGreaterThan(5);
     expect(counts.moved).toBeGreaterThan(0);
@@ -314,11 +343,18 @@ describe('World: random play', () => {
     expect(counts.befriended).toBeGreaterThan(0);
     expect(counts.shared).toBeGreaterThan(20);
     expect(counts.guns).toBeGreaterThan(5);
+    expect(counts.convoys).toBeGreaterThan(2);
     expect(counts.wardens).toBeGreaterThan(5);
     expect(store.charts.size).toBeGreaterThan(5);
     expect(store.outskirts.size).toBeGreaterThan(0);
     expect(counts.captures).toBeGreaterThan(0);
     expect(counts.sieges).toBeGreaterThan(0);
+  }, 20_000);
+
+  it.each([[1, false], [2, true]])('does so when everyone starts with a big fleet (seed %i, natives %s)', (seed, natives) => {
+    const { counts } = play(seed, 1200, natives, true);
+    expect(counts.convoys).toBeGreaterThan(10);
+    expect(counts.retreats).toBeGreaterThan(1);
   }, 20_000);
 
   it('comes back from a restart exactly as it was', () => {

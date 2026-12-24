@@ -117,13 +117,16 @@ export class EventLayer {
       if (!p) continue;
       const attacker = store.players.get(battle.attacker)?.color ?? '#ffffff';
       const defender = store.players.get(battle.defender)?.color ?? '#ffffff';
-      this.drawFlash(p.x, p.y, this.animate ? age : 0.35, attacker, defender, battle.by === 'defences');
+      // One ring for each ship lost, up to a few a side; without a full account, one for whoever is known to have lost one.
+      const { forces } = battle;
+      const rings = forces ? [...forces.attacker.lost.slice(0, 4).map(() => attacker), ...forces.defender.lost.slice(0, 4).map(() => defender)] : [attacker];
+      this.drawFlash(p.x, p.y, this.animate ? age : 0.35, attacker, defender, battle.by === 'defences', rings);
     }
     ctx.globalAlpha = 1;
   }
 
   /** A battle: tracer lines thrown outwards in both sides' colours, and a ring for each ship lost. */
-  private drawFlash(x: number, y: number, age: number, attacker: string, defender: string, defences: boolean): void {
+  private drawFlash(x: number, y: number, age: number, attacker: string, defender: string, defences: boolean, rings: string[]): void {
     const { ctx } = this;
     const fade = 1 - age;
     const ease = 1 - (1 - age) ** 3;
@@ -144,14 +147,12 @@ export class EventLayer {
       ctx.stroke();
     }
     ctx.setLineDash([]);
-    // One expanding ring per ship lost: the attacker always, the defender too unless defences did it.
-    const rings = defences ? [attacker] : [attacker, defender];
     rings.forEach((color, i) => {
       ctx.globalAlpha = fade * 0.9;
       ctx.strokeStyle = color;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(x, y, 4 + ease * (20 + i * 9), 0, Math.PI * 2);
+      ctx.arc(x, y, 4 + ease * (20 + i * 6), 0, Math.PI * 2);
       ctx.stroke();
     });
     ctx.globalAlpha = fade;
