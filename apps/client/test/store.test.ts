@@ -186,8 +186,15 @@ describe('GameStore', () => {
 
     const here = now + 91_000;
     store.apply({ type: 'delta', now: here, tide: { ...tide, strikes: [{ ...strike, breakers: 6 }] } }, now);
-    expect(store.notice).toMatch(/^6 Breakers are gathering at ALPHA, and will come in in 0:39\.$/);
-    expect(tideStatus(store, friendly)).toMatchObject({ text: expect.stringMatching(/6 Breakers gathering, coming in in 0:39, would not hold\.$/), near: true });
+    expect(store.notice).toMatch(/^6 Breakers are gathering at ALPHA, and will attack in 0:39\.$/);
+    expect(tideStatus(store, friendly)).toMatchObject({ text: expect.stringMatching(/6 Breakers gathering, to attack in 0:39, would not hold\.$/), near: true });
+
+    // One of two strikes is settled, and soon after it the Tide is over: both are worth knowing.
+    const two = new GameStore((id) => id.toUpperCase());
+    two.apply({ ...welcome, now, natives: true, tide: { ...tide, strikes: [{ ...strike, breakers: 6 }, { ...strike, system: 'beta' }] } }, now);
+    two.apply({ type: 'delta', now, players: [{ ...ada, renown: 8 }], tide: { ...tide, strikes: [{ ...strike, breakers: 0, outcome: 'held' }, { ...strike, system: 'beta' }] } }, now);
+    two.apply({ type: 'delta', now, tide: { n: 2, origin: null, tremorAt: now + 400_000, startAt: now + 500_000, strikes: [], last: { n: 1, winner: 'p1', renown: 8, held: 1, fell: 1 } } }, now);
+    expect(two.notice).toBe('ALPHA held against the Tide, and earned you 8 Renown. Tide 1 is over. You earned the most in it: 8 Renown.');
 
     // The last strike is settled and the Tide is over in the same message.
     const next = { n: 2, origin: null, tremorAt: now + 400_000, startAt: now + 500_000, strikes: [], last: { n: 1, winner: 'p1', renown: 8, held: 1, fell: 0 } };

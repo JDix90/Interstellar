@@ -294,7 +294,13 @@ export class GameStore {
           if (both) this.notice = `Your ship and ${this.nameOf(battle.defender)}'s destroyed each other at ${this.systemName(battle.at)}. It is gone for good: build another at a system you or an ally holds.`;
         }
         // What the Tide has done is bigger news than the cuts and losses that came of it.
-        if (fromTide) this.notice = fromTide;
+        if (fromTide) {
+          // The end of a Tide does not hide what it did here just before.
+          const { outcome } = this;
+          const ended = (message.tide?.n ?? 0) > (tideBefore?.n ?? Infinity);
+          this.notice = ended && outcome && outcome.text === this.notice && this.now() - outcome.at < 30_000 ? `${outcome.text} ${fromTide}` : fromTide;
+          if (/ held against the Tide|The Tide took /.test(fromTide)) this.outcome = { text: this.notice, at: this.now() };
+        }
         this.battleLog.splice(0, Math.max(0, this.battleLog.length - 24));
         if (message.chronicle?.length) this.chronicle = [...this.chronicle, ...message.chronicle].slice(-CHRONICLE_SENT);
         for (const { system, left } of message.wardens ?? []) this.wardens.set(system, left);
@@ -347,6 +353,9 @@ export class GameStore {
     }
     return null;
   }
+
+  /** The last news of a system of this player's holding or falling, and when it came. */
+  private outcome: { text: string; at: number } | null = null;
 
   /** Tells this player when a relic they had a hand in is taken aboard, set down or lost. Call before lost ships are forgotten. */
   private reportRelic(before: Relic | undefined, after: Relic): void {

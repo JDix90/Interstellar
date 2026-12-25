@@ -85,6 +85,7 @@ export class EventLayer {
       this.drawOrigin(camera, front, width, height);
     }
     this.drawTide(camera, store, now, beat, width, height);
+    this.labels.length = 0;
     ctx.lineCap = 'butt';
 
     // An enemy ship sitting on this player's supply: a barred ring.
@@ -265,9 +266,21 @@ export class EventLayer {
     if (from && !tide.strikes.some((strike) => strike.system === tide.origin && strike.outcome === null)) this.label(`Tide ${tide.n} comes from here`, from.x + 20, from.y + 16, TIDE_COLOR);
   }
 
+  /** Where labels have been put in this frame, so that those of systems close together do not cover each other. */
+  private readonly labels: { x: number; y: number; width: number }[] = [];
+
+  /** A few words on the map, moved down as far as it takes to be clear of the others. */
   private label(text: string, x: number, y: number, color: string): void {
     const { ctx } = this;
     ctx.font = `600 11px ${FONT_FAMILY}`;
+    const width = ctx.measureText(text).width;
+    for (let i = 0; i < this.labels.length; i++) {
+      const other = this.labels[i]!;
+      if (Math.abs(other.y - y) >= 14 || x > other.x + other.width + 6 || other.x > x + width + 6) continue;
+      y = other.y + 14;
+      i = -1;
+    }
+    this.labels.push({ x, y, width });
     ctx.lineWidth = 3;
     ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
     ctx.strokeText(text, x, y);

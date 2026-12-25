@@ -116,7 +116,7 @@ A tutorial opens on a player's first visit and from the "?" button afterwards. I
 
 **Pace.** All the times above are for the quick game. Set `GALAXY_PACE` on the server to stretch them: at pace N every duration is N times longer and income N times slower, while prices stay the same. At 600 a claim takes 80 minutes, reserves last 3.3 hours and crossing the galaxy takes hours. The map words times and rates to suit.
 
-`npm run sim -- [bots] [minutes] [seed] [careless] [raiders] [reserve]` plays the game with simple bots on a fake clock and prints how fast they expand, earn and fight. The current numbers came from two rounds of it. Bots give orders every half second without fail, so they expand much faster than people will: four of them hold all 800 systems after about ten minutes. They do not plan round the Tide, so nearly everything it strikes falls (65 of 68 systems over twenty minutes at the quick pace), but that leaves the rest of the map as it was. Past about 50 systems income still outruns anything there is to buy.
+`npm run sim -- [bots] [minutes] [seed] [careless] [raiders] [reserve]` plays the game with simple bots on a fake clock and prints how fast they expand, earn and fight. The current numbers came from two rounds of it. Bots give orders every half second without fail, so they expand much faster than people will: four of them hold all 800 systems after about twelve minutes. They do not plan round the Tide, so nearly everything it strikes falls (65 of 68 systems over twenty minutes at the quick pace), but that leaves the rest of the map as it was. Past about 50 systems income still outruns anything there is to buy.
 
 How it fits together:
 

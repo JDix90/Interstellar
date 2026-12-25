@@ -669,8 +669,8 @@ function start(data: GalaxyData): void {
       const name = data.systems[indexById.get(system)!]!.name;
       const there = defendersText(threat);
       el('standoffTitle').textContent = `The Tide is at ${name}`;
-      const when = threat.stage === 'in' ? 'They are coming in now.' : `They come in in ${formatCountdown(threat.left)}.`;
-      const what = `${breakersText(threat.breakers)} ${threat.breakers === 1 ? 'has' : 'have'} gathered in its outskirts. ${when}`.replace('They come', threat.breakers === 1 ? 'It comes' : 'They come').replace('They are', threat.breakers === 1 ? 'It is' : 'They are');
+      const when = threat.stage === 'in' ? 'They are attacking now.' : `They attack in ${formatCountdown(threat.left)}.`;
+      const what = `${breakersText(threat.breakers)} ${threat.breakers === 1 ? 'has' : 'have'} gathered in its outskirts. ${when}`.replace('They attack', threat.breakers === 1 ? 'It attacks' : 'They attack').replace('They are', threat.breakers === 1 ? 'It is' : 'They are');
       el('standoffText').textContent =
         there === null
           ? `${what} Nothing defends the system, so it falls unless you get ships there or build defences first.`
@@ -950,7 +950,7 @@ function start(data: GalaxyData): void {
     const there = defendersText(threat);
     const help = batteries > 0 ? ' Near your batteries they are under fire from those too.' : '';
     if (stage === 'in') return `${breakersText(breakers)} ${one ? 'has' : 'have'} come in, for every ship and battery here. ${mine > 0 ? `${orders}${help}` : ''} Destroy ${one ? 'it' : 'them all'} and the system is held, with its batteries put back as they were. If you look away, or it takes longer than a minute, it is settled without you.`;
-    const come = `${breakersText(breakers)} ${one ? 'gathers' : 'gather'} inside the blue ring, and ${one ? 'comes' : 'come'} in in ${formatCountdown(left)}.`;
+    const come = `${breakersText(breakers)} ${one ? 'gathers' : 'gather'} inside the blue ring, and ${one ? 'attacks' : 'attack'} in ${formatCountdown(left)}.`;
     if (there === null) return `${come} Nothing defends this system: get ships here or build defences, or it falls.`;
     return `${come} ${mine > 0 ? `${orders} Go out to meet them now, or wait for them here.${help}` : ''} Without you, ${there} ${wouldHold ? 'would hold.' : 'would not hold.'}`;
   }
