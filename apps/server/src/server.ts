@@ -8,12 +8,16 @@ import {
   type ErrorCode,
   type ServerMessage,
 } from '@galaxy/shared';
+import { ADMIN_PATH, type Admin } from './admin.ts';
+import { Gate } from './gate.ts';
 import { servePage, type Page } from './page.ts';
 import type { Outcome, World } from './world.ts';
 
 const HELLO_TIMEOUT_MS = 5000;
 const HEARTBEAT_MS = 30_000;
 const MAX_CONNECTIONS = 500;
+/** A connection with more than this waiting to be sent has stopped listening. In bytes. */
+const MAX_WAITING = 4_000_000;
 /** A gap this long between ticks means the machine was asleep. */
 const ASLEEP_MS = 30_000;
 /** Each connection may send this many messages a second, with a short burst allowed. */
@@ -28,6 +32,10 @@ export interface ServerOptions {
   allowedOrigins: string[];
   /** The built page, if this server is to deliver that too. */
   page?: Page;
+  /** Who may come in. Without one, anyone may, within the limits for each address. */
+  gate?: Gate;
+  /** What whoever runs the game can do, if anything. */
+  admin?: Admin;
   /** How often arrivals are settled, in milliseconds. */
   tickMs?: number;
 }
@@ -56,12 +64,13 @@ function sameHost(origin: string, host: string | undefined): boolean {
 
 /** Puts a world on the network: one WebSocket per player, JSON messages, changes sent to everyone. */
 export function startServer(options: ServerOptions): Promise<RunningServer> {
-  const { world } = options;
+  const { world, admin, gate = new Gate() } = options;
   const sessions = new Map<WebSocket, Session>();
 
   const http = createServer((request, response) => {
     // For a host to ask whether the server is well.
     const health = request.url === '/health';
+    if (admin && request.url === ADMIN_PATH) return admin.handle(request, response);
     if (options.page && !health) return servePage(options.page, request, response);
     // Anyone who opens the address in a browser gets a plain answer rather than an error.
     response.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
@@ -75,11 +84,16 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     // Browsers always say which page is connecting; only ours may. Other
     // programs send no origin and are let in.
     verifyClient: ({ origin, req }: { origin?: string; req: IncomingMessage }) =>
-      sessions.size < MAX_CONNECTIONS && (!origin || options.allowedOrigins.includes(origin) || sameHost(origin, req.headers.host)),
+      sessions.size < MAX_CONNECTIONS && gate.allows(gate.addressOf(req)) && (!origin || options.allowedOrigins.includes(origin) || sameHost(origin, req.headers.host)),
   });
 
+  const pass = (socket: WebSocket, text: string) => {
+    if (socket.readyState !== socket.OPEN) return;
+    if (socket.bufferedAmount > MAX_WAITING) socket.terminate();
+    else socket.send(text);
+  };
   const send = (socket: WebSocket, message: ServerMessage) => {
-    if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
+    pass(socket, JSON.stringify(message));
   };
   const refuse = (socket: WebSocket, code: ErrorCode, message: string, close = false) => {
     send(socket, { type: 'error', code, message });
@@ -89,7 +103,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
   world.onDelta = (delta) => {
     const text = JSON.stringify({ type: 'delta', now: Date.now(), ...delta } satisfies ServerMessage);
     for (const [socket, session] of sessions) {
-      if (session.playerId && socket.readyState === socket.OPEN) socket.send(text);
+      if (session.playerId) pass(socket, text);
     }
   };
 
@@ -97,14 +111,23 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
   const tell = (playerId: string, message: ServerMessage) => {
     const text = JSON.stringify(message);
     for (const [socket, session] of sessions) {
-      if (session.playerId === playerId && socket.readyState === socket.OPEN) socket.send(text);
+      if (session.playerId === playerId) pass(socket, text);
     }
   };
   world.onField = (system, view, playerId) => tell(playerId, { type: 'field', system, now: Date.now(), ...view });
+  world.onRemoved = (playerId) => {
+    for (const [socket, session] of sessions) {
+      if (session.playerId !== playerId) continue;
+      session.playerId = null;
+      refuse(socket, 'removed', 'Your pilot has been removed from this galaxy.', true);
+    }
+  };
   world.onNews = (playerId, text) => tell(playerId, { type: 'news', text });
   world.onTrust = (playerId, trust) => tell(playerId, { type: 'trust', ...trust });
 
-  wss.on('connection', (socket) => {
+  wss.on('connection', (socket, request) => {
+    const address = gate.addressOf(request);
+    gate.enter(address);
     const session: Session = { playerId: null, alive: true, allowance: RATE_BURST, refilledAt: Date.now() };
     sessions.set(socket, session);
     const helloTimer = setTimeout(() => {
@@ -117,6 +140,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     socket.on('error', () => socket.terminate());
     socket.on('close', () => {
       clearTimeout(helloTimer);
+      gate.exit(address);
       sessions.delete(socket);
       if (session.playerId) world.leave(session.playerId);
     });
@@ -135,6 +159,11 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         if (session.playerId) return refuse(socket, 'bad-message', 'Already joined.');
         if (message.version !== PROTOCOL_VERSION) {
           return refuse(socket, 'bad-version', 'This page is out of date. Reload it.', true);
+        }
+        if (!world.knows(message.token)) {
+          const refusal = gate.admit(address, message.invite);
+          // Whoever had a pilot here is told why they are being asked again.
+          if (refusal) return refuse(socket, refusal.code, refusal.message || (message.token ? 'Your pilot is no longer in this galaxy. You can start a new one with an invitation.' : ''), true);
         }
         // Joining tells everyone else first; the newcomer then gets the full state.
         const joined = world.join(message.token, message.name);
@@ -185,6 +214,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         }
       })();
       if (!outcome.ok) refuse(socket, outcome.code, outcome.message);
+      else if (message.type !== 'view') world.acted(playerId);
     });
   });
 

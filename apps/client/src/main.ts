@@ -58,7 +58,7 @@ import { GameStore } from './store.ts';
 import { buildSystemView, type SystemView } from './systemView.ts';
 import { FieldLayer } from './field.ts';
 import { setupTutorial } from './tutorial.ts';
-import { setupChronicle, setupFleet, setupLayers, setupPanel, setupRoutePlanner, setupSearch, setupSystemPanel } from './ui.ts';
+import { setupChronicle, setupFleet, setupGate, setupLayers, setupPanel, setupRoutePlanner, setupSearch, setupSystemPanel } from './ui.ts';
 
 const FOV = 45;
 /** Camera distance when flying to a system, by tier. */
@@ -202,6 +202,8 @@ function start(data: GalaxyData): void {
     import.meta.env.VITE_SERVER_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`,
     profile ? `atlas.token.${profile}` : 'atlas.token',
   );
+
+  setupGate(store, game.enter);
 
   /** The fit that the next ship built, or refitted, will have. */
   let chosenFit: Fit = 'cutter';

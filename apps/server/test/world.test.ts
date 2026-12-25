@@ -65,7 +65,7 @@ import {
   type StarSystem,
 } from '@galaxy/shared';
 import { MemoryStore, SqliteStore, type Store } from '../src/store.ts';
-import { World, type Delta } from '../src/world.ts';
+import { IDLER_MS, World, type Delta } from '../src/world.ts';
 
 /** The map most of these tests are played on. No system has an economy, a terrain or a population, so that prices, pay and wardens are the plain ones for its tier; those that need one put it there. */
 const galaxy: GalaxyData = (() => {
@@ -2757,6 +2757,103 @@ describe('parseClientMessage', () => {
   it('rejects anything malformed', () => {
     for (const raw of ['', 'nope', '[]', 'null', '{"type":"move"}', '{"type":"move","to":"abc"}', '{"type":"move","ships":["s"],"to":5}', '{"type":"move","ship":"s","to":"abc"}', '{"type":"move","ships":[],"to":"abc"}', '{"type":"move","ships":[7],"to":"abc"}', '{"type":"build"}', '{"type":"fortify","at":7}', '{"type":"ally"}', '{"type":"unally","with":""}', '{"type":"unally","with":"p","at":5}', '{"type":"order","ship":"s","order":"patrol"}', '{"type":"order","ship":"s","order":"flee"}', '{"type":"watch","at":"noon"}', '{"type":"watch","at":-1}', '{"type":"hello"}', '{"type":"teleport","to":"abc"}', `{"type":"move","ship":"s","to":"${'x'.repeat(2000)}"}`]) {
       expect(parseClientMessage(raw)).toBeNull();
+    }
+  });
+});
+
+describe('World: pilots who leave', () => {
+  const DAY = 86_400_000;
+
+  it('frees all a removed pilot held, ends their alliances, and tells everyone', () => {
+    const store = new SqliteStore(':memory:');
+    const { world, clock, deltas, wait, holder } = setup(store);
+    const ada = world.join(undefined, 'Ada');
+    const bob = world.join(undefined, 'Bob');
+    wait(CLAIM_MS);
+    world.ally(ada.playerId, bob.playerId);
+    world.ally(bob.playerId, ada.playerId);
+    world.acted(ada.playerId);
+    const [home] = world.snapshot().holdings.filter((h) => h.owner === ada.playerId).map((h) => h.system);
+    const removed: string[] = [];
+    world.onRemoved = (id) => removed.push(id);
+    deltas.length = 0;
+    expect(world.remove(ada.playerId)).toEqual({ ok: true });
+    expect(holder(home!)).toBeUndefined();
+    expect(removed).toEqual([ada.playerId]);
+    expect(deltas).toHaveLength(1);
+    expect(deltas[0]).toMatchObject({ left: [ada.playerId], freed: [home] });
+    expect(world.snapshot().players).toMatchObject([{ id: bob.playerId, allies: [] }]);
+    expect(world.snapshot().ships.every((ship) => ship.owner === bob.playerId)).toBe(true);
+    expect(world.snapshot().chronicle.at(-1)).toMatchObject({ kind: 'departure', text: 'Ada was removed from the galaxy. The system they held is free.', system: home });
+    // What their connection still sends is refused, and their token is worth nothing.
+    expect(world.build(ada.playerId, home!)).toMatchObject({ ok: false });
+    world.leave(ada.playerId);
+    expect(world.knows(ada.token)).toBe(false);
+    expect(world.knows(bob.token)).toBe(true);
+    expect(world.remove(ada.playerId)).toMatchObject({ ok: false, code: 'unknown-player' });
+    // It is as true after a restart.
+    const again = new World(galaxy, store, () => clock.now, () => 0, 1, false);
+    expect(again.snapshot().players.map((player) => player.name)).toEqual(['Bob']);
+    expect(again.knows(ada.token)).toBe(false);
+    store.close();
+  });
+
+  it('clears out pilots who have been away too long, sooner if they never did anything', () => {
+    const { world, clock, wait } = setup();
+    world.keepFor = 14 * DAY;
+    const [ada, bob, cy] = ['Ada', 'Bob', 'Cy'].map((name) => world.join(undefined, name).playerId) as [string, string, string];
+    world.acted(ada);
+    world.acted(cy);
+    wait(CLAIM_MS);
+    world.leave(ada);
+    world.leave(bob);
+    const names = () => world.snapshot().players.map((player) => player.name);
+    wait(IDLER_MS - 60_000);
+    expect(names()).toEqual(['Ada', 'Bob', 'Cy']);
+    wait(120_000);
+    expect(names()).toEqual(['Ada', 'Cy']);
+    // Someone who only looked in leaves no mark on the galaxy's history.
+    expect(world.snapshot().chronicle.some((entry) => entry.kind === 'departure')).toBe(false);
+    wait(12 * DAY);
+    // Whoever has the page open is not away, however long that is.
+    expect(names()).toEqual(['Cy']);
+    expect(world.snapshot().chronicle.at(-1)!.text).toMatch(/^Ada has not been seen for a long time, and has left the galaxy\./);
+    expect(clock.now).toBeGreaterThan(14 * DAY);
+  });
+
+  it('keeps everyone unless told how long to', () => {
+    const { world, wait } = setup();
+    world.leave(world.join(undefined, 'Ada').playerId);
+    wait(1000 * DAY);
+    expect(world.snapshot().players).toHaveLength(1);
+  });
+
+  it('does not count the time the server was down', () => {
+    for (const properly of [true, false]) {
+      const store = new SqliteStore(':memory:');
+      const { world, clock, wait } = setup(store);
+      const ada = world.join(undefined, 'Ada').playerId;
+      world.acted(ada);
+      world.leave(ada);
+      wait(5 * DAY);
+      if (properly) world.rest();
+      // Three weeks on holiday, with the computer off.
+      clock.now += 21 * DAY;
+      // Started twice, as the first start must not forget how long it was.
+      const first = new World(galaxy, store, () => clock.now, () => 0, 1, false);
+      first.keepFor = 14 * DAY;
+      first.tick();
+      const again = new World(galaxy, store, () => clock.now, () => 0, 1, false);
+      again.keepFor = 14 * DAY;
+      again.tick();
+      expect(again.snapshot().players).toHaveLength(1);
+      clock.now += 8 * DAY;
+      again.tick();
+      expect(again.snapshot().players).toHaveLength(1);
+      clock.now += 2 * DAY;
+      again.tick();
+      expect(again.snapshot().players).toHaveLength(0);
+      store.close();
     }
   });
 });

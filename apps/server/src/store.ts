@@ -10,6 +10,10 @@ export interface Account {
   color: string;
   tokenHash: string;
   createdAt: number;
+  /** When this player was last connected, not counting time the server was down since. */
+  seenAt: number;
+  /** Whether they have ever given an order. */
+  acted: boolean;
   /** Credits held at the moment `asOf`; see creditsAt() in the shared rules. */
   credits: number;
   asOf: number;
@@ -78,6 +82,8 @@ export interface SavedTide extends Tide {
 
 export interface Saved {
   damage: Damage[];
+  /** When a server last had this save open, or null if that is not known. */
+  aliveAt: number | null;
   trust: SavedTrust[];
   outskirts: SavedOutskirts[];
   charts: Chart[];
@@ -104,6 +110,9 @@ export interface Saved {
 export interface Store {
   load(): Saved;
   saveAccount(account: Account): void;
+  /** Forgets a player, and what peoples think of them and what they have found. Their ships and systems must have gone first. */
+  deleteAccount(id: string): void;
+  saveAlive(at: number): void;
   saveShip(ship: Ship): void;
   deleteShip(id: string): void;
   saveBuild(build: Build): void;
@@ -146,6 +155,7 @@ export class MemoryStore implements Store {
   readonly trust = new Map<string, SavedTrust>();
   readonly chronicle: ChronicleEntry[] = [];
   readonly damage = new Map<string, Damage>();
+  aliveAt: number | null = null;
   tide: SavedTide | null = null;
 
   load(): Saved {
@@ -162,6 +172,7 @@ export class MemoryStore implements Store {
       charts: [...this.charts.values()].map((chart) => structuredClone(chart)),
       trust: [...this.trust.values()].map((trust) => ({ ...trust })),
       chronicle: this.chronicle.slice(-CHRONICLE_KEPT).map((entry) => ({ ...entry })),
+      aliveAt: this.aliveAt,
       damage: [...this.damage.values()].map((damage) => ({ ...damage })),
       tide: this.tide && structuredClone(this.tide),
     };
@@ -169,6 +180,15 @@ export class MemoryStore implements Store {
 
   saveAccount(account: Account): void {
     this.accounts.set(account.id, structuredClone(account));
+  }
+
+  deleteAccount(id: string): void {
+    this.accounts.delete(id);
+    for (const map of [this.trust, this.charts]) for (const [key, { player }] of map) if (player === id) map.delete(key);
+  }
+
+  saveAlive(at: number): void {
+    this.aliveAt = at;
   }
 
   saveShip(ship: Ship): void {
@@ -373,6 +393,10 @@ export class SqliteStore implements Store {
     this.addColumn('ships', 'fit', "TEXT NOT NULL DEFAULT 'cutter'");
     this.addColumn('accounts', 'renown', 'REAL NOT NULL DEFAULT 0');
     this.addColumn('accounts', 'tide_renown', 'REAL NOT NULL DEFAULT 0');
+    this.addColumn('accounts', 'seen_at', 'INTEGER');
+    // Nothing says whether pilots from before this was kept ever did anything, so they are taken to have.
+    this.addColumn('accounts', 'acted', 'INTEGER NOT NULL DEFAULT 1');
+    this.db.exec('CREATE TABLE IF NOT EXISTS alive (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS tide (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL);');
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS rifts (
@@ -423,7 +447,7 @@ export class SqliteStore implements Store {
 
   load(): Saved {
     const accounts = this.db
-      .prepare('SELECT id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown FROM accounts ORDER BY created_at')
+      .prepare('SELECT id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted FROM accounts ORDER BY created_at')
       .all()
       .map((row) => ({
         id: String(row.id),
@@ -431,6 +455,9 @@ export class SqliteStore implements Store {
         color: String(row.color),
         tokenHash: String(row.token_hash),
         createdAt: Number(row.created_at),
+        // Those from before this was kept have their time away counted from now.
+        seenAt: row.seen_at === null ? Date.now() : Number(row.seen_at),
+        acted: Number(row.acted) !== 0,
         credits: Number(row.credits),
         // Accounts from before credits existed start earning from when they were made.
         asOf: Number(row.as_of) || Number(row.created_at),
@@ -528,18 +555,30 @@ export class SqliteStore implements Store {
       .prepare('SELECT ship, hull, at, shaken FROM damage')
       .all()
       .map((row) => ({ ship: String(row.ship), hull: row.hull === null ? null : Number(row.hull), at: Number(row.at), shaken: Number(row.shaken) }));
-    return { damage, accounts, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, outskirts, charts, trust };
+    const alive = this.db.prepare('SELECT at FROM alive WHERE id = 1').get();
+    return { aliveAt: alive ? Number(alive.at) : null, damage, accounts, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, outskirts, charts, trust };
   }
 
   saveAccount(account: Account): void {
     this.write(
-      `INSERT INTO accounts (id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO accounts (id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET name = excluded.name, color = excluded.color, credits = excluded.credits,
          as_of = excluded.as_of, allies = excluded.allies, offers = excluded.offers, capital = excluded.capital, watch = excluded.watch,
-         renown = excluded.renown, tide_renown = excluded.tide_renown`,
+         renown = excluded.renown, tide_renown = excluded.tide_renown, seen_at = excluded.seen_at, acted = excluded.acted`,
       account.id, account.name, account.color, account.tokenHash, account.createdAt, account.credits, account.asOf,
       JSON.stringify(account.allies), JSON.stringify(account.offers), account.capital, account.watch, account.renown, account.tideRenown,
+      account.seenAt, Number(account.acted),
     );
+  }
+
+  deleteAccount(id: string): void {
+    this.write('DELETE FROM trust WHERE player = ?', id);
+    this.write('DELETE FROM charts WHERE player = ?', id);
+    this.write('DELETE FROM accounts WHERE id = ?', id);
+  }
+
+  saveAlive(at: number): void {
+    this.write('INSERT OR REPLACE INTO alive (id, at) VALUES (1, ?)', Math.round(at));
   }
 
   saveShip(ship: Ship): void {

@@ -48,14 +48,14 @@ const byId = <T extends { id: string }>(items: T[]) => [...items].sort((a, b) =>
 /** The server's own bookkeeping on a journey is not sent with every change, so it is left out of comparisons. */
 const sent = (ship: Ship): Ship => (ship.journey ? { ...ship, journey: { ...ship.journey, passed: undefined } } : ship);
 
-/** With `fleets`, everyone starts with nine more ships of all kinds. */
-function play(seed: number, steps: number, natives = false, fleets = false) {
+/** With `fleets`, everyone starts with nine more ships of all kinds. With `leaving`, someone is removed now and then, and someone new comes. */
+function play(seed: number, steps: number, natives = false, fleets = false, leaving = false) {
   const rng = createRng(seed);
   const clock = { now: 5_000_000 };
   const store = new MemoryStore();
   const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives);
   const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), builds: new Map<string, Build>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null, wild: new Map<string, Wild>() };
-  const counts = { built: 0, unfinished: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, wild: 0, tamed: 0, tides: 0 };
+  const counts = { built: 0, unfinished: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0 };
   world.onDelta = (delta) => {
     for (const player of delta.players ?? []) {
       if (seen.players.get(player.id)?.capital && !player.capital) counts.exiles++;
@@ -63,6 +63,10 @@ function play(seed: number, steps: number, natives = false, fleets = false) {
     }
     for (const ship of delta.ships ?? []) seen.ships.set(ship.id, structuredClone(sent(ship)));
     for (const id of delta.gone ?? []) seen.ships.delete(id);
+    for (const id of delta.left ?? []) {
+      counts.left_++;
+      seen.players.delete(id);
+    }
     for (const build of delta.builds ?? []) seen.builds.set(build.id, { ...build });
     for (const id of delta.unbuilt ?? []) {
       // Finished if it is now a ship, and otherwise lost.
@@ -136,6 +140,14 @@ function play(seed: number, steps: number, natives = false, fleets = false) {
   const exploring = new Map<string, number>();
   for (let step = 0; step < steps; step++) {
     clock.now += rng.int(4000);
+    if (leaving && rng.next() < 0.02) {
+      const i = rng.int(players.length);
+      // Often in the middle of something, such as a fight with the Tide.
+      if (natives) world.view(players[i]!, world.snapshot().ships.find((s) => s.owner === players[i])?.at ?? null);
+      expect(world.remove(players[i]!)).toEqual({ ok: true });
+      check(world, clock.now, seen, counts, natives);
+      players[i] = world.join(undefined, `New${step}`).playerId;
+    }
     const me = rng.pick(players);
     const state = world.snapshot();
     const mine = state.ships.filter((s) => s.owner === me);
@@ -406,6 +418,17 @@ describe('World: random play', () => {
     const { counts } = play(seed, 1200, natives, true);
     expect(counts.convoys).toBeGreaterThan(10);
     expect(counts.retreats).toBeGreaterThan(1);
+  }, 20_000);
+
+  it.each([[4, false], [2, true], [3, true]])('does so when players leave for good (seed %i, natives %s)', (seed, natives) => {
+    const { counts, store, world } = play(seed, 1200, natives, natives, true);
+    expect(counts.left_).toBeGreaterThan(10);
+    expect(counts.rifts).toBeGreaterThan(0);
+    // Nothing of theirs is left behind in the save.
+    const here = new Set(world.snapshot().players.map((p) => p.id));
+    const saved = store.load();
+    const owners = [...saved.accounts.map((a) => a.id), ...saved.accounts.flatMap((a) => [...a.allies, ...a.offers]), ...saved.ships.map((s) => s.owner), ...saved.builds.map((b) => b.owner), ...saved.holdings.map((h) => h.owner), ...saved.trust.map((t) => t.player), ...saved.charts.map((c) => c.player), ...saved.rifts.flatMap((r) => [r.by, r.with])];
+    expect(owners.filter((id) => !here.has(id))).toEqual([]);
   }, 20_000);
 
   it('comes back from a restart exactly as it was', () => {

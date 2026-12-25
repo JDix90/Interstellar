@@ -1137,6 +1137,74 @@ body.in-system #helpBtn {
   backdrop-filter: blur(8px);
 }
 
+.gate {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  width: min(420px, calc(100vw - 32px));
+  transform: translateX(-50%);
+  padding: 16px 18px;
+  font-size: 14px;
+  background: var(--surface);
+  border: 1px solid var(--route);
+  border-radius: var(--radius);
+  backdrop-filter: blur(8px);
+}
+
+/* Until they are let in there is nothing to teach and no fleet to show. */
+.gate[hidden],
+body.in-system .gate,
+body.barred .tutorial,
+body.barred .fleet,
+body.barred .standoff {
+  display: none !important;
+}
+
+body.barred .tutorial-spot {
+  outline: none;
+}
+
+.gate h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+
+.gate p {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.gate form {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.gate input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.gate .primary {
+  padding: 8px 18px;
+  border-color: var(--route);
+  color: var(--route);
+}
+
+.gate .gate-why {
+  margin-top: 10px;
+  color: var(--warm);
+}
+
+.gate .gate-why[hidden] {
+  display: none;
+}
+
 .standoff[hidden],
 body.in-system .standoff {
   display: none;
@@ -1955,6 +2023,21 @@ body.in-system #chronicleBtn {
 
   body.planning .standoff,
   body.fleet-open .standoff {
+    display: none;
+  }
+
+  .gate {
+    left: 8px;
+    right: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    width: auto;
+    transform: none;
+  }
+
+  /* Whatever is open covers the same part of the screen. */
+  body:has(#panel:not([hidden])) .gate,
+  body.planning .gate,
+  body.chronicling .gate {
     display: none;
   }
 

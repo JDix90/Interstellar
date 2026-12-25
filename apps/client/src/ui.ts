@@ -670,6 +670,32 @@ function keyedList(list: HTMLElement, onPick: (id: string) => void, onAction?: (
  * ships, and the standings. It only reads the store; orders go out through
  * `handlers`.
  */
+/** The card that asks for an invitation when the server will not let this player in without one. */
+export function setupGate(store: GameStore, onEnter: (invite: string) => void): void {
+  const card = el('gate');
+  const code = el<HTMLInputElement>('gateCode');
+  const why = el('gateWhy');
+  el<HTMLFormElement>('gateForm').addEventListener('submit', (event) => {
+    event.preventDefault();
+    onEnter(code.value);
+  });
+  store.subscribe(() => {
+    // It stays while a code is being tried, so that it does not flicker.
+    if (store.link === 'connecting') return;
+    const barred = store.link === 'barred';
+    if (!barred && card.hidden) return;
+    document.body.classList.toggle('barred', barred);
+    card.hidden = !barred;
+    if (!barred) return;
+    el('gateTitle').textContent = store.uninvited ? 'This galaxy is by invitation' : 'You are not in the game';
+    el('gateText').textContent = store.uninvited
+      ? 'Enter the code you were given to start playing. You can look round the map without one.'
+      : 'To start a new pilot, press Join. If this galaxy is by invitation, enter your code first.';
+    why.textContent = store.barred;
+    why.hidden = store.barred === '';
+  });
+}
+
 export function setupFleet(
   data: GalaxyData,
   store: GameStore,
@@ -753,7 +779,9 @@ export function setupFleet(
       link.textContent =
         store.link === 'connecting'
           ? 'Connecting…'
-          : 'Game server not reachable. Your ships and systems are safe and will reappear when it is back. Retrying…';
+          : store.link === 'barred'
+            ? 'Not in the game yet.'
+            : 'Game server not reachable. Your ships and systems are safe and will reappear when it is back. Retrying…';
       summary.textContent = store.link === 'connecting' ? 'Connecting…' : 'Game server not reachable';
       return;
     }
@@ -922,6 +950,7 @@ const CHRONICLE_LABEL: Record<ChronicleKind, string> = {
   betrayal: 'Betrayal',
   battle: 'Battle',
   relic: 'Relic',
+  departure: 'Departure',
 };
 
 /**

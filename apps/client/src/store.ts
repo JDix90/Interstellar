@@ -2,7 +2,8 @@ import { battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_S
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
-export type Link = 'connecting' | 'online' | 'offline';
+/** `barred` is when the server will not let this player in as things are: see GameStore.barred. */
+export type Link = 'connecting' | 'online' | 'offline' | 'barred';
 
 /** A battle as told to one of the two who fought it. */
 export interface BattleReport {
@@ -23,6 +24,10 @@ const REPORTS_KEPT = 5;
  */
 export class GameStore {
   link: Link = 'connecting';
+  /** Why the server will not let this player in, in its words; empty if it only needs an invitation. */
+  barred = '';
+  /** Whether an invitation is what is missing. */
+  uninvited = false;
   /** This player's id, once the server has said hello back. */
   you: string | null = null;
   readonly players = new Map<string, Player>();
@@ -200,6 +205,13 @@ export class GameStore {
     this.changed();
   }
 
+  bar(why: string, uninvited: boolean): void {
+    this.barred = why;
+    this.uninvited = uninvited;
+    this.link = 'barred';
+    this.changed();
+  }
+
   setNotice(notice: string | null): void {
     this.notice = notice;
     this.changed();
@@ -313,6 +325,8 @@ export class GameStore {
         for (const { system, left } of message.wardens ?? []) this.wardens.set(system, left);
         for (const wild of message.wild ?? []) this.wild.set(wild.system, wild);
         for (const system of message.tamed ?? []) this.wild.delete(system);
+        // Last, as the news above may still name them.
+        for (const id of message.left ?? []) this.players.delete(id);
         break;
       case 'field': {
         const same = this.field?.system === message.system;

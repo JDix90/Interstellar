@@ -21,6 +21,7 @@ Other commands:
 | `npm run build` | Production build of the client |
 | `npm start` | The whole game, page and server, at http://localhost:8787. Run `npm run build` first |
 | `npm run restore` | Lists the backups of the game, or goes back to one |
+| `npm run pilots` | Lists the pilots of a running game, or renames or removes one |
 | `npm run gen -- 1234` | Regenerates `apps/client/public/galaxy.json` from a seed |
 
 ## Layout
@@ -139,6 +140,10 @@ How it fits together:
 - **State is saved** to a SQLite file, `apps/server/data/atlas.db`, on every change, so pilots, ships, holdings, defences, alliances, credits, the Tide, relics and the chronicle survive a restart. What one moment changes is saved together, so a crash cannot leave half of it. The damage ships have is saved every two seconds and when the server is stopped; where they were flying in a system is not, nor is damage to wardens. Only one server can use a file at a time. Delete the file to start afresh. Saving goes through the small `Store` interface in `apps/server/src/store.ts`; a Postgres version is one more class.
 
 - **Backups** are made in `apps/server/data/backups` each time the server starts, before anything can change the save, and every hour. One is kept for each hour of the last day and each day of the last two weeks, besides the latest three. `npm run restore` lists them, and `npm run restore -- latest` (or a name from the list) goes back to one the next time the server starts; the game it replaces is kept beside it. They are on the same disk as the game, so they do not help if that is lost.
+- **Invitations.** With `INVITE_CODE` set, a new pilot needs that code (or one of several, comma-separated, each at least 6 characters). It can be typed in or be part of a link, `/?invite=CODE`. Pilots who are already in never need it, so changing the code only affects who can join from then on. Without it, anyone who can reach the server can start a pilot.
+- **Limits.** One address can have 20 connections open, make 60 a minute, start 5 pilots a day, and give 10 wrong codes an hour (`apps/server/src/gate.ts`). Addresses are kept in memory only. This machine itself is not limited. Behind a host's proxy every visitor seems to have the proxy's address, so set `ADDRESS_HEADER` to the header in which the host puts the visitor's own. Only set it if the host always overwrites or adds to that header, as otherwise visitors could make their address up.
+- **Abandoned pilots** are removed after 14 days away, or 2 if they never gave an order: their ships are gone and their systems are free. Time the server is down does not count. `KEEP_DAYS` changes the 14, and `KEEP_DAYS=off` keeps everyone.
+- **Looking after pilots.** Start the server with `ADMIN_KEY` set to a long secret of at least 16 characters, and give `npm run pilots` the same one. It lists everyone; `npm run pilots -- rename <pilot> <new name>` and `npm run pilots -- remove <pilot> --yes` do what they say. Set `GAME_URL` for a game that is not on this machine. Someone who was removed and still knows the invitation can start again, so change the code too.
 
 **One server for everything.** After `npm run build`, `npm start` delivers the page and the game from one address, which is how it is meant to be hosted. A host should run `node apps/server/src/main.ts --page` itself rather than through npm, which does not pass on the signal to stop, and set `HOST=0.0.0.0`. `/health` answers `ok` while it is up. When a new version of the server starts, pages still open reconnect, and reload themselves if they are out of date.
 
@@ -152,4 +157,4 @@ With supply lines, bots that expand outwards from what they hold pace much as be
 
 ## Not built yet
 
-Matchmaking or separate game rooms (there is one shared galaxy), and upkeep or anything else that keeps credits scarce late on. Sign-in with real accounts, Postgres, and anything needed to run the server on the public internet (TLS, invitations, per-address connection limits, backups kept elsewhere, running more than one server process). The simulation's bots do not plan round the Tide, use relics or read the chronicle. Systems' holder rings are a fixed size on screen, so zoomed right in they sit inside the system's own glow.
+Matchmaking or separate game rooms (there is one shared galaxy), and upkeep or anything else that keeps credits scarce late on. Sign-in with real accounts, Postgres, and anything needed to run the server on the public internet (TLS, which a host usually provides, backups kept elsewhere, running more than one server process). The simulation's bots do not plan round the Tide, use relics or read the chronicle. Systems' holder rings are a fixed size on screen, so zoomed right in they sit inside the system's own glow.
