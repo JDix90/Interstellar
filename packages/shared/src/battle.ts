@@ -1,13 +1,16 @@
-import { FITS, FIT_IDS, TENDER_RATE, type Fit } from './fits.ts';
+import { BATTERY } from './defences.ts';
+import { FITS, FIT_IDS, TENDER_RATE, isFit, type Fit } from './fits.ts';
+import { WARDENS, WARDEN_KINDS, wardenNames, type WardenKind } from './wardens.ts';
 
-// How convoys that meet on the way settle it. Nobody is there to fly the
-// ships, so the server works out the whole battle at once, from what each
-// ship is and the damage it already has. There is no chance in it: the same
+// How a battle is settled when nobody flies it: convoys that meet on the way,
+// and ships whose pilot, having reached an enemy's system, would rather leave
+// them to it than take command. The server works out the whole battle at
+// once, from what each ship, battery or warden is and the damage it already has. There is no chance in it: the same
 // two convoys always end the same way.
 //
 // The two sides close from a distance, so the longest guns fire first. Each
 // side fires together at one enemy at a time, bulwarks first and then the
-// ship nearest to breaking, and a tender mends its worst-hurt fellow. A
+// ship nearest to breaking, and a tender mends its worst-hurt fellow ship. A
 // convoy that is down to half its ships breaks off with what is left. A ship
 // on its own has nothing left to save, and fights on until one side is gone.
 
@@ -17,17 +20,22 @@ const CLOSING = 2;
 /** A battle nobody has won after this many seconds is broken off by both sides. */
 const LONGEST = 300;
 
+/** What can fight a battle: ships by their fit, wardens by their kind, and batteries. */
+export type Combatant = Fit | WardenKind | 'battery';
+
+const statsOf = (kind: Combatant): { hull: number; damage: number; range: number } => (kind === 'battery' ? BATTERY : isFit(kind) ? FITS[kind] : WARDENS[kind]);
+
 export interface Fighter {
   id: string;
-  fit: Fit;
+  fit: Combatant;
   hull: number;
 }
 
 /** One side of a battle, for telling its owner what happened. */
 export interface Force {
   /** What it consisted of, and what of that it lost. */
-  ships: Fit[];
-  lost: Fit[];
+  ships: Combatant[];
+  lost: Combatant[];
   /** Damage it could deal each second, and the hull it had, at the start. */
   guns: number;
   hull: number;
@@ -47,8 +55,12 @@ export interface BattleResult {
 /** Whether a convoy gets past another without a fight: runners do, unless there are runners among those they meet. */
 export const slipsPast = (convoy: readonly Fit[], other: readonly Fit[]): boolean => convoy.every((fit) => fit === 'runner') && !other.includes('runner');
 
-/** Settles a battle. With `toTheEnd` neither side breaks off, for when there is nowhere to go. */
-export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], toTheEnd = false): BattleResult {
+/**
+ * Settles a battle. With `stand` 'both' neither side breaks off, for when
+ * there is nowhere to go; with 'b' only the second fights to the end, for
+ * defenders in their own system.
+ */
+export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand: 'both' | 'b' | null = null): BattleResult {
   const sides = [a, b].map((side) => side.map((ship) => ({ ...ship })));
   const [first, second] = sides as [Fighter[], Fighter[]];
   const alive = (side: Fighter[]) => side.filter((ship) => ship.hull > 0);
@@ -57,7 +69,7 @@ export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], toThe
 
   /** What one side's fire does to the other, by ship. Worked out for both before either is applied, so that they fire at once. */
   const volley = (from: Fighter[], to: Fighter[], gap: number): [Fighter, number][] => {
-    let left = alive(from).reduce((sum, { fit }) => sum + (FITS[fit].range >= gap ? FITS[fit].damage : 0), 0);
+    let left = alive(from).reduce((sum, { fit }) => sum + (statsOf(fit).range >= gap ? statsOf(fit).damage : 0), 0);
     const hits: [Fighter, number][] = [];
     const targets = alive(to).sort((x, y) => Number(y.fit === 'bulwark') - Number(x.fit === 'bulwark') || x.hull - y.hull || x.id.localeCompare(y.id));
     for (const ship of targets) {
@@ -69,11 +81,11 @@ export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], toThe
   };
   const mend = (side: Fighter[]) => {
     for (const tender of alive(side).filter((ship) => ship.fit === 'tender')) {
-      const share = (ship: Fighter) => ship.hull / FITS[ship.fit].hull;
+      const share = (ship: Fighter) => ship.hull / statsOf(ship.fit).hull;
       const patient = alive(side)
-        .filter((ship) => ship !== tender && share(ship) < 1)
+        .filter((ship) => ship !== tender && isFit(ship.fit) && share(ship) < 1)
         .sort((x, y) => share(x) - share(y))[0];
-      if (patient) patient.hull = Math.min(FITS[patient.fit].hull, patient.hull + TENDER_RATE);
+      if (patient) patient.hull = Math.min(statsOf(patient.fit).hull, patient.hull + TENDER_RATE);
     }
   };
 
@@ -81,9 +93,9 @@ export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], toThe
     const gap = Math.max(0, SIGHT - round * CLOSING);
     for (const [ship, hit] of [...volley(first, second, gap), ...volley(second, first, gap)]) ship.hull -= hit;
     if (alive(first).length === 0 || alive(second).length === 0) break;
-    if (toTheEnd) continue;
-    fled = [beaten(first), beaten(second)];
-    if (round >= LONGEST) fled = [true, true];
+    if (stand === 'both') continue;
+    fled = [beaten(first), stand === null && beaten(second)];
+    if (round >= LONGEST) fled = [true, stand === null];
     if (fled[0] || fled[1]) break;
     mend(first);
     mend(second);
@@ -92,7 +104,7 @@ export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], toThe
   const force = (before: readonly Fighter[], after: Fighter[], fled: boolean): Force => ({
     ships: before.map((ship) => ship.fit),
     lost: after.filter((ship) => ship.hull <= 0).map((ship) => ship.fit),
-    guns: before.reduce((sum, { fit }) => sum + FITS[fit].damage, 0),
+    guns: before.reduce((sum, { fit }) => sum + statsOf(fit).damage, 0),
     hull: Math.round(before.reduce((sum, { hull }) => sum + hull, 0)),
     hullLeft: Math.round(after.reduce((sum, { hull }) => sum + Math.max(0, hull), 0)),
     fled,
@@ -115,8 +127,8 @@ export function battleWinner(a: Force, b: Force): 'a' | 'b' | null {
 
 /** What a winning side had over the other, as phrases to follow "had". Empty if nothing stands out. */
 export function battleReasons(winner: Force, loser: Force): string[] {
-  const reach = (force: Force) => Math.max(...force.ships.map((fit) => FITS[fit].range));
-  const has = (fit: Fit) => winner.ships.includes(fit);
+  const reach = (force: Force) => Math.max(...force.ships.map((fit) => statsOf(fit).range));
+  const has = (fit: Combatant) => winner.ships.includes(fit);
   return [
     winner.ships.length > loser.ships.length && 'more ships',
     winner.guns > loser.guns && `heavier guns (${winner.guns} damage a second to ${loser.guns})`,
@@ -130,10 +142,14 @@ export function battleReasons(winner: Force, loser: Force): string[] {
 /** Phrases as a list in words. */
 export const inWords = (parts: readonly string[]): string => (parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
 
-/** Ships in words, such as "2 Lances and 1 Bulwark". */
-export function fleetText(fits: readonly Fit[]): string {
-  const parts = FIT_IDS.map((fit) => ({ fit, n: fits.filter((other) => other === fit).length }))
+const nameOf = (kind: Combatant, n: number): string => (kind === 'battery' ? (n === 1 ? 'Battery' : 'Batteries') : isFit(kind) ? `${FITS[kind].name}${n === 1 ? '' : 's'}` : wardenNames(kind, n));
+
+/** Ships and whatever else fights in words, such as "2 Lances and 1 Bulwark". */
+export function fleetText(fits: readonly Combatant[]): string {
+  const kinds: Combatant[] = [...FIT_IDS, 'battery', ...WARDEN_KINDS];
+  const parts = kinds
+    .map((fit) => ({ fit, n: fits.filter((other) => other === fit).length }))
     .filter(({ n }) => n > 0)
-    .map(({ fit, n }) => `${n} ${FITS[fit].name}${n === 1 ? '' : 's'}`);
+    .map(({ fit, n }) => `${n} ${nameOf(fit, n)}`);
   return inWords(parts) || 'nothing';
 }

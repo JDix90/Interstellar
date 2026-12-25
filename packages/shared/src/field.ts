@@ -1,3 +1,4 @@
+import { BATTERY } from './defences.ts';
 import { FITS, TENDER_RANGE, TENDER_RATE, type Fit, type Handling } from './fits.ts';
 import { ALLY_REPAIR_RATE, type Stance } from './natives.ts';
 import { createRng, hashString } from './rng.ts';
@@ -35,6 +36,9 @@ import {
 // Everything that flies has momentum. Its main engine pushes only the way it
 // is pointing, and it takes time to turn; weaker thrusters push any way, to
 // brake and to correct its course. With neither, it coasts.
+//
+// A held system may have batteries (see defences.ts), which stand still and
+// fire on their holder's enemies.
 //
 // Beyond the haven lie the outskirts, where raiders rove and there are
 // structures to find: see outskirts.ts. There, players see only what is near
@@ -94,9 +98,9 @@ export function wardenPosts(seed: number, systemId: string, count: number): Poin
 
 /** One thing in a field, as sent to clients. */
 export interface FieldUnit {
-  /** A ship's id, or `w` and a number for a warden, `r` and a number for a raider. */
+  /** A ship's id, or `w` and a number for a warden, `r` and a number for a raider, `b` and a number for a battery. */
   id: string;
-  /** The player whose ship it is; null for a warden or raider. */
+  /** The player whose ship or battery it is; null for a warden or raider. */
   owner: string | null;
   x: number;
   y: number;
@@ -112,10 +116,10 @@ export interface FieldUnit {
   mends: string | null;
 }
 
-/** A ship destroyed in a field: by another player's ships (`by` says whose), by wardens or by raiders. */
+/** A ship destroyed in a field: by another player's ships or batteries (`by` says whose), by wardens or by raiders. */
 export interface Loss {
   id: string;
-  to: 'guns' | 'wardens' | 'raiders';
+  to: 'guns' | 'defences' | 'wardens' | 'raiders';
   by: string | null;
 }
 
@@ -125,6 +129,9 @@ export interface FieldEvents {
   lostWardens: number;
   /** Players whose ships destroyed one. */
   wardenKillers: string[];
+  /** Whether any battery was hit, and whose ships destroyed each one lost. */
+  struck: boolean;
+  lostBatteries: (string | null)[];
   /** Raiders destroyed, by number, and whose ships did it. */
   lostRaiders: { n: number; by: string | null }[];
   /** The den destroyed, and whose ships did it. */
@@ -272,6 +279,9 @@ export class Field {
   /** What the wardens here fly. */
   private readonly warden: WardenInfo;
   readonly wardens: Warden[];
+  private readonly batteries: Body[] = [];
+  /** When a battery was last hit. */
+  private struckAt = -Infinity;
   private readonly raiders: Raider[];
   private readonly den: Den | null;
   private readonly plan: Outskirts;
@@ -357,6 +367,52 @@ export class Field {
   setHull(shipId: string, hull: number): void {
     const ship = this.ships.get(shipId);
     if (ship) ship.hull = Math.min(ship.max, hull);
+  }
+
+  /**
+   * Has as many batteries stand here as are listed, for `owner`, at the places
+   * given. Those here already keep the hull they have; new ones get theirs from the list.
+   */
+  arm(owner: string | null, hulls: readonly number[], posts: readonly Point[]): void {
+    if (this.batteries.some((battery) => battery.owner !== owner)) this.batteries.length = 0;
+    this.batteries.length = Math.min(this.batteries.length, hulls.length);
+    for (let i = this.batteries.length; i < hulls.length; i++) {
+      const n = posts.findIndex((_, slot) => !this.batteries.some((battery) => battery.id === `b${slot}`));
+      this.batteries.push({ ...this.body(`b${n}`, posts[n]!, BATTERY.hull), owner, hull: hulls[i]! });
+    }
+  }
+
+  /** The batteries and wardens here with the hull each has, by id. */
+  get guns(): { id: string; hull: number }[] {
+    return this.batteries.map(({ id, hull }) => ({ id, hull }));
+  }
+  get guards(): { id: string; hull: number }[] {
+    return this.wardens.map(({ id, hull }) => ({ id, hull }));
+  }
+
+  /** Whether a battery has been hit in the last `ms`. */
+  underFire(t: number, ms: number): boolean {
+    return t - this.struckAt < ms;
+  }
+
+  /** Mends every battery. */
+  repair(): void {
+    for (const battery of this.batteries) battery.hull = battery.max;
+  }
+
+  /** Leaves the batteries, or the wardens, with what a battle settled elsewhere has left them. Those not listed are gone. */
+  settle(which: 'batteries' | 'wardens', left: ReadonlyMap<string, number>): void {
+    for (const body of this[which]) body.hull = left.get(body.id) ?? 0;
+    cull<Body>(this[which]);
+  }
+
+  /** Puts a player's ships back at the edge of the haven, out of reach, after they have broken off a battle settled elsewhere. */
+  withdraw(owner: string): void {
+    this.shipsOf(owner).filter(inHaven).forEach((ship, n) => {
+      const angle = Math.atan2(ship.y, ship.x) + n * 0.06;
+      Object.assign(ship, { x: Math.cos(angle) * ENTRY_RADIUS, y: Math.sin(angle) * ENTRY_RADIUS, vx: 0, vy: 0, aim: null, burn: false });
+      this.commands.set(ship.id, { kind: 'go', x: ship.x, y: ship.y, dx: 0, dy: 0, pace: Infinity });
+    });
   }
 
   private shipsOf(owner: string, ids?: readonly string[]): ShipBody[] {
@@ -482,7 +538,7 @@ export class Field {
     this.foes = new Set(owners.filter((owner) => stance(owner) === 'enemy' || (!allies.includes(owner) && defended.some((ally) => hostile(ally, owner)))));
     const enemies = new Map<string, Body[]>();
     for (const { owner } of ships) {
-      if (!enemies.has(owner!)) enemies.set(owner!, [...(this.foes.has(owner!) ? this.wardens.filter((warden) => this.spots(owner!, warden)) : []), ...this.raiders, ...ships.filter((other) => hostile(owner!, other.owner!)), ...(this.denStands ? [this.den!] : [])]);
+      if (!enemies.has(owner!)) enemies.set(owner!, [...(this.foes.has(owner!) ? this.wardens.filter((warden) => this.spots(owner!, warden)) : []), ...this.raiders, ...this.batteries.filter((battery) => hostile(owner!, battery.owner!)), ...ships.filter((other) => hostile(owner!, other.owner!)), ...(this.denStands ? [this.den!] : [])]);
     }
 
     for (const ship of ships) {
@@ -524,6 +580,13 @@ export class Field {
         if (firing) hits.push({ on: prey, damage: damage * dt, to, by: null });
       }
     }
+    for (const battery of this.batteries) {
+      const target = targetOf(battery, ships.filter((ship) => hostile(battery.owner!, ship.owner!) && distance(ship, battery) <= BATTERY.range), BATTERY.range);
+      battery.aim = target?.id ?? null;
+      if (!target) continue;
+      battery.heading = Math.atan2(target.y - battery.y, target.x - battery.x);
+      hits.push({ on: target, damage: BATTERY.damage * dt, to: 'defences', by: battery.owner });
+    }
     // A loss goes to whichever player is hitting it at the end, or to the wardens or raiders if none is.
     const hitBy = new Map<string, { to: Loss['to']; by: string | null }>();
     for (const { on, damage, to, by } of hits) {
@@ -551,6 +614,9 @@ export class Field {
     const lostShips = ships.filter((ship) => ship.hull <= 0).map((ship) => ({ id: ship.id, ...(hitBy.get(ship.id) ?? { to: 'wardens' as const, by: null }) }));
     for (const { id } of lostShips) this.remove(id);
     const fallen = cull(this.wardens);
+    const struck = this.batteries.some((battery) => battery.hitAt === t);
+    if (struck) this.struckAt = t;
+    const lostBatteries = cull(this.batteries).map((battery) => hitBy.get(battery.id)?.by ?? null);
     const wardenKillers = [...new Set(fallen.map((warden) => hitBy.get(warden.id)?.by).filter((by) => by != null))];
     const lostRaiders = cull(this.raiders).map((raider) => ({ n: raider.n, by: hitBy.get(raider.id)?.by ?? null }));
     let lostDen: FieldEvents['lostDen'] = null;
@@ -560,7 +626,7 @@ export class Field {
     }
     const { crossed } = this;
     this.crossed = false;
-    return { lostShips, lostWardens: fallen.length, wardenKillers, lostRaiders, lostDen, crossed, ...this.useSites(t, dt) };
+    return { lostShips, lostWardens: fallen.length, wardenKillers, struck, lostBatteries, lostRaiders, lostDen, crossed, ...this.useSites(t, dt) };
   }
 
   /** Whether a player's ships can see a warden: always, unless it is one that hides, asleep, and none of them is close. */
@@ -628,7 +694,7 @@ export class Field {
     const round = (n: number) => Math.round(n * 10) / 10;
     const mine = this.shipsOf(owner);
     const seen = (at: Point) => inHaven(at) || mine.some((ship) => distance(ship, at) <= FITS[ship.fit].sensors);
-    const units = [...this.wardens.filter((warden) => ally || this.spots(owner, warden)), ...this.raiders, ...this.ships.values()]
+    const units = [...this.wardens.filter((warden) => ally || this.spots(owner, warden)), ...this.batteries, ...this.raiders, ...this.ships.values()]
       .filter((unit) => unit.owner === owner || seen(unit))
       .map(({ id, owner: whose, x, y, hull, max, aim, heading, burn, mends }) => ({
         id,
@@ -666,8 +732,8 @@ export class Field {
     return { units, roused: this.wardens.length > 0 && this.foes.has(owner), sites, hidden: unknown.length, echo };
   }
 
-  /** Everything in the field that flies, wherever it is. */
+  /** Everything in the field that flies or fires, wherever it is. */
   frame(): FieldUnit[] {
-    return [...this.wardens, ...this.raiders, ...this.ships.values()].map(({ id, owner, x, y, hull, max, aim, heading, burn, mends }) => ({ id, owner, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, hull: Math.ceil(hull), max, aim, heading, burn, mends }));
+    return [...this.wardens, ...this.batteries, ...this.raiders, ...this.ships.values()].map(({ id, owner, x, y, hull, max, aim, heading, burn, mends }) => ({ id, owner, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, hull: Math.ceil(hull), max, aim, heading, burn, mends }));
   }
 }

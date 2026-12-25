@@ -8,7 +8,7 @@ import type { Tide } from './tide.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 16;
+export const PROTOCOL_VERSION = 17;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -23,6 +23,13 @@ export type ClientMessage =
   | { type: 'refit'; ship: string; fit: Fit }
   /** Buy one defence level for a system I hold. */
   | { type: 'fortify'; at: string }
+  /** Pay to mend the batteries of a system I hold. */
+  | { type: 'repair'; at: string }
+  /**
+   * Leave my ships at a system to fight whatever is hostile to me there by
+   * themselves, instead of flying them. The server settles it at once.
+   */
+  | { type: 'autofight'; at: string }
   /** Offer an alliance to another player, or accept the one they offered. */
   | { type: 'ally'; with: string }
   /**
@@ -72,6 +79,8 @@ export type ErrorCode =
   | 'fleet-full'
   | 'busy'
   | 'max-defence'
+  | 'no-damage'
+  | 'no-enemy'
   | 'unknown-player'
   | 'no-presence'
   | 'rift'
@@ -135,6 +144,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'refit':
       return isShortString(message.ship, 40) && isFit(message.fit) ? { type: 'refit', ship: message.ship, fit: message.fit } : null;
     case 'fortify':
+    case 'repair':
+    case 'autofight':
     case 'capital':
     case 'gift':
     case 'attack':

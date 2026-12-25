@@ -45,6 +45,38 @@ describe('GameStore', () => {
     expect(store.ships.size).toBe(1);
   });
 
+  it('knows which ships batteries hold off, and how damaged the batteries are', () => {
+    const store = new GameStore((id) => id.toUpperCase());
+    store.apply({ ...welcome, natives: true }, 0);
+    expect(store.heldOff('p2', 'alpha')).toBe(true);
+    expect(store.heldOff('p1', 'alpha')).toBe(false);
+    store.apply({ type: 'delta', now: 0, ships: [{ ...bobShip, at: 'alpha' }] }, 0);
+    expect(store.notice).toContain("Bob's ship has reached ALPHA");
+    store.apply({ type: 'delta', now: 0, holdings: [{ system: 'alpha', owner: 'p1', defence: 2, hulls: [50, 120], darkAt: null }] }, 0);
+    expect(store.batteryHulls.get('alpha')).toEqual([50, 120]);
+    store.apply({ type: 'delta', now: 0, holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }] }, 0);
+    expect(store.batteryHulls.size).toBe(0);
+    // Not an ally's ships, nor anyone's once the batteries are down or gone.
+    store.apply({ type: 'delta', now: 0, players: [{ ...ada, allies: ['p2'] }] }, 0);
+    expect(store.heldOff('p2', 'alpha')).toBe(false);
+    store.apply({ type: 'delta', now: 0, players: [ada], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: 1 }] }, 0);
+    expect(store.heldOff('p2', 'alpha')).toBe(false);
+    store.apply({ type: 'delta', now: 0, holdings: [{ system: 'alpha', owner: 'p1', defence: 0, darkAt: null }] }, 0);
+    expect(store.heldOff('p2', 'alpha')).toBe(false);
+  });
+
+  it('reports a fight ships were left to, against batteries or wardens', () => {
+    const store = new GameStore((id) => id.toUpperCase());
+    store.apply({ ...welcome, natives: true }, 0);
+    const force = { guns: 20, hull: 200, hullLeft: 90, fled: false };
+    const attacker = { ...force, ships: ['cutter' as const, 'cutter' as const], lost: ['cutter' as const], fled: true };
+    store.apply({ type: 'delta', now: 0, battles: [{ at: 'beta', attacker: 'p1', defender: 'p2', by: 'ship', passing: false, forces: { attacker, defender: { ...force, ships: ['battery'], lost: [] } } }] }, 0);
+    expect(store.reports.at(-1)).toMatchObject({ title: 'Bob drove you off', where: 'At BETA, with nobody flying.' });
+    expect(store.notice).toMatch(/^Bob drove you off at BETA\. .*fallen back to the edge of the system, out of reach\.$/);
+    store.apply({ type: 'delta', now: 0, battles: [{ at: 'gamma', attacker: 'p1', defender: '', by: 'wardens', passing: false, forces: { attacker: { ...attacker, lost: [], fled: false }, defender: { ...force, ships: ['hulk'], lost: ['hulk'] } } }] }, 0);
+    expect(store.reports.at(-1)!.title).toBe('You beat the wardens');
+  });
+
   it('tells this player about their own battles by name, and not about others', () => {
     const store = new GameStore((id) => id.toUpperCase());
     store.apply(welcome, 0);

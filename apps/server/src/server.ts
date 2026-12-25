@@ -155,6 +155,10 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
             return world.steer(playerId, message.system, message.x, message.y, message.ships);
           case 'helm':
             return world.helm(playerId, message.system, message.x, message.y, message.ships);
+          case 'repair':
+            return world.repair(playerId, message.at);
+          case 'autofight':
+            return world.autofight(playerId, message.at);
           case 'gift':
             return world.gift(playerId, message.at);
           case 'attack':
