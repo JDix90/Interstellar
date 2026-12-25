@@ -1,4 +1,4 @@
-import { CALM_MS, GIFT_COST, MAX_DEFENCE, REFIT_COST, RELICS, RELOCATE_COST, POPULATIONS, STOCKPILE_MS, TIDE_MS, TREMOR_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
+import { GIFT_COST, MAX_DEFENCE, REFIT_COST, RELICS, RELOCATE_COST, POPULATIONS, STOCKPILE_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
 import { formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -110,12 +110,12 @@ export const STEPS: Step[] = [
   },
   {
     title: 'The Tide',
-    body: (pace) => `Nothing here lasts. Every so often a Tide rises at a system nobody can predict and sweeps the whole galaxy in ${formatSpan(TIDE_MS * pace)}, as blue points spreading along the routes ships fly. A tremor names its origin ${formatSpan(TREMOR_MS * pace)} before, and rings pulse there. Each system it reaches is swallowed: its holder banks Renown for it, which is never lost, and the system is free again for anyone, defences gone. A system that has gone dark banks nothing. Ships are not harmed, and one docked there starts claiming at once. So hold as much as you can, well supplied, in the Tide's path, then settle again behind it. After ${formatSpan(CALM_MS * pace)} of calm the next one comes. Standings rank pilots by Renown.`,
+    body: () => 'Every so often a Tide comes for what pilots have built. A tremor gives it away well ahead: the map shows where it comes from and every system it will strike, which is never more than a third of what you hold. As it reaches each one its Breakers gather in the outskirts, more of them the more you hold, and after a while they come in. Move ships, build defences, call your allies, or decide what to give up. Fly out and fight them, or leave it to your ships and batteries: the pilot card says whether they would hold. A system that holds is kept just as it was and earns you Renown, which is never lost and is what the standings rank by. One that falls is free again, with its wardens back.',
     spot: '#fleetTide',
   },
   {
     title: 'The chronicle',
-    body: () => 'Everything that matters is written down: each Tide and who banked the most in it, capitals taken, alliances made and broken, and what becomes of the relics. The chronicle button among the map controls opens it, and shows a dot when there is something new, so you can see what happened while you were away. That is everything: go and take the galaxy.',
+    body: () => 'Everything that matters is written down: each Tide and who earned the most in it, capitals taken, alliances made and broken, and what becomes of the relics. The chronicle button among the map controls opens it, and shows a dot when there is something new, so you can see what happened while you were away. That is everything: go and take the galaxy.',
     spot: '#chronicleBtn',
   },
 ];

@@ -30,11 +30,6 @@ export interface SavedRift extends Rift {
   done: number;
 }
 
-/** The Tide as the server keeps it: with how many systems it has swallowed so far. */
-export interface SavedTide extends Tide {
-  done: number;
-}
-
 /** What players have changed in a system's outskirts. */
 export interface SavedOutskirts {
   system: string;
@@ -61,7 +56,7 @@ export interface Saved {
   trust: SavedTrust[];
   outskirts: SavedOutskirts[];
   charts: Chart[];
-  tide: SavedTide | null;
+  tide: Tide | null;
   accounts: Account[];
   ships: Ship[];
   builds: Build[];
@@ -88,7 +83,7 @@ export interface Store {
   deleteBuild(id: string): void;
   saveHolding(holding: Holding): void;
   deleteHolding(system: string): void;
-  saveTide(tide: SavedTide): void;
+  saveTide(tide: Tide): void;
   saveRift(rift: SavedRift): void;
   deleteRift(id: string): void;
   saveRelic(relic: Relic): void;
@@ -116,7 +111,7 @@ export class MemoryStore implements Store {
   readonly charts = new Map<string, Chart>();
   readonly trust = new Map<string, SavedTrust>();
   readonly chronicle: ChronicleEntry[] = [];
-  tide: SavedTide | null = null;
+  tide: Tide | null = null;
 
   load(): Saved {
     return {
@@ -131,7 +126,7 @@ export class MemoryStore implements Store {
       charts: [...this.charts.values()].map((chart) => structuredClone(chart)),
       trust: [...this.trust.values()].map((trust) => ({ ...trust })),
       chronicle: this.chronicle.slice(-CHRONICLE_KEPT).map((entry) => ({ ...entry })),
-      tide: this.tide ? { ...this.tide } : null,
+      tide: this.tide && structuredClone(this.tide),
     };
   }
 
@@ -163,8 +158,8 @@ export class MemoryStore implements Store {
     this.holdings.delete(system);
   }
 
-  saveTide({ n, origin, tremorAt, startAt, last, done }: SavedTide): void {
-    this.tide = { n, origin, tremorAt, startAt, last: last && { ...last }, done };
+  saveTide(tide: Tide): void {
+    this.tide = structuredClone(tide);
   }
 
   saveRift(rift: SavedRift): void {
@@ -381,10 +376,10 @@ export class SqliteStore implements Store {
       .prepare('SELECT id, by_player, with_player, origin, at, done FROM rifts')
       .all()
       .map((row) => ({ id: String(row.id), by: String(row.by_player), with: String(row.with_player), origin: String(row.origin), at: Number(row.at), done: Number(row.done) }));
-    let tide: SavedTide | null = null;
+    let tide: Tide | null = null;
     try {
       const row = this.db.prepare('SELECT state FROM tide WHERE id = 1').get();
-      if (row) tide = JSON.parse(String(row.state)) as SavedTide;
+      if (row) tide = JSON.parse(String(row.state)) as Tide;
     } catch {
       // An unreadable Tide is started afresh.
     }
@@ -478,10 +473,10 @@ export class SqliteStore implements Store {
     this.db.prepare('DELETE FROM holdings WHERE system = ?').run(system);
   }
 
-  saveTide({ n, origin, tremorAt, startAt, last, done }: SavedTide): void {
+  saveTide(tide: Tide): void {
     this.db
       .prepare('INSERT INTO tide (id, state) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET state = excluded.state')
-      .run(JSON.stringify({ n, origin, tremorAt, startAt, last, done }));
+      .run(JSON.stringify(tide));
   }
 
   saveRift(rift: SavedRift): void {

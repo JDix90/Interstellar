@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { tidePhase, type RouteGraph } from '@galaxy/shared';
+import type { RouteGraph } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 import type { RouteHop } from './overlays.ts';
 import type { GameStore } from './store.ts';
+import { breakersText } from './tide.ts';
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 /** The Tide's colour on the map, and the colour of an alliance breaking. */
@@ -12,11 +13,9 @@ export const RIFT_COLOR = '#ff6b81';
 export const BATTLE_FLASH_MS = 2600;
 
 /**
- * Something spreading across the map at ship speed: the Tide, or an alliance
- * breaking. `at` is the server time it reaches each system, in map order.
+ * An alliance breaking, which spreads across the map at ship speed. `at` is the server time it reaches each system, in map order.
  */
 export interface Front {
-  kind: 'tide' | 'rift';
   at: Float64Array;
   /** Index of the system it starts from. */
   origin: number;
@@ -34,7 +33,7 @@ function along(points: readonly THREE.Vector3[], t: number, out: THREE.Vector3):
 
 /**
  * Draws what is happening to the galaxy as a whole on the 2D canvas, under
- * the ships: the Tide's front and wake, alliances breaking, blockades on this
+ * the ships: the Tide and what it will strike, alliances breaking, blockades on this
  * player's supply, and the flash of each battle. Like the ships, none of it is
  * sent frame by frame: every front is worked out from when it reaches each
  * system and the shared clock.
@@ -82,11 +81,11 @@ export class EventLayer {
     ctx.lineCap = 'round';
 
     for (const front of this.fronts) {
-      const sweeping = now >= front.at[front.origin]!;
-      if (front.kind === 'tide' && sweeping) this.drawWake(camera, front, now, width, height);
-      if (sweeping) this.drawFront(camera, front, now, width, height);
-      this.drawOrigin(camera, front, sweeping, beat, width, height);
+      this.drawFront(camera, front, now, width, height);
+      this.drawOrigin(camera, front, width, height);
     }
+    this.drawTide(camera, store, now, beat, width, height);
+    this.labels.length = 0;
     ctx.lineCap = 'butt';
 
     // An enemy ship sitting on this player's supply: a barred ring.
@@ -115,7 +114,7 @@ export class EventLayer {
       const where = this.v.lerpVectors(this.positions[a]!, this.positions[b]!, 0.5);
       const p = this.project(where, camera, width, height);
       if (!p) continue;
-      const attacker = store.players.get(battle.attacker)?.color ?? '#ffffff';
+      const attacker = store.players.get(battle.attacker)?.color ?? (battle.by === 'tide' ? TIDE_COLOR : '#ffffff');
       const defender = store.players.get(battle.defender)?.color ?? '#ffffff';
       // One ring for each ship lost, up to a few a side; without a full account, one for whoever is known to have lost one.
       const { forces } = battle;
@@ -201,54 +200,107 @@ export class EventLayer {
     ctx.globalAlpha = 1;
   }
 
-  /** The Tide's wake: every system it has swallowed wears a faint ring until the Tide is over. */
-  private drawWake(camera: THREE.Camera, front: Front, now: number, width: number, height: number): void {
+  /**
+   * The Tide: rings at its origin, a streak on its way to each system it will
+   * strike, and a ring round each of those that tightens as breakers gather.
+   */
+  private drawTide(camera: THREE.Camera, store: GameStore, now: number, beat: number, width: number, height: number): void {
     const { ctx } = this;
-    ctx.beginPath();
-    for (let i = 0; i < this.positions.length; i++) {
-      if (front.at[i]! > now) continue;
-      const p = this.project(this.positions[i]!, camera, width, height, 8);
-      if (!p) continue;
-      ctx.moveTo(p.x + 4, p.y);
-      ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+    const { tide } = store;
+    const start = tide?.origin ? this.indexById.get(tide.origin) : undefined;
+    if (!tide || start === undefined) return;
+    ctx.strokeStyle = TIDE_COLOR;
+    ctx.fillStyle = TIDE_COLOR;
+    const from = this.project(this.positions[start]!, camera, width, height);
+    if (from) {
+      ctx.lineWidth = 1.5;
+      for (let ring = 0; ring < 3; ring++) {
+        const phase = (beat * 0.6 + ring / 3) % 1;
+        ctx.globalAlpha = this.animate ? 1 - phase : 0.7 - ring * 0.2;
+        ctx.beginPath();
+        ctx.arc(from.x, from.y, 10 + (this.animate ? phase : (ring + 1) / 3) * 22, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
-    ctx.globalAlpha = 0.3;
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = front.color;
-    ctx.stroke();
-    ctx.globalAlpha = 1;
+    for (const strike of tide.strikes) {
+      const index = this.indexById.get(strike.system);
+      if (strike.outcome !== null || index === undefined) continue;
+      const p = this.project(this.positions[index]!, camera, width, height);
+      if (!p) continue;
+      const gathered = strike.breakers !== null;
+      const origin = this.project(this.positions[start]!, camera, width, height, 4000);
+      if (!gathered && origin && index !== start) {
+        const t = Math.min(1, Math.max(0, (now - tide.tremorAt) / (strike.gathersAt - tide.tremorAt)));
+        const head = { x: origin.x + (p.x - origin.x) * t, y: origin.y + (p.y - origin.y) * t };
+        ctx.lineWidth = 1;
+        ctx.globalAlpha = 0.35;
+        ctx.setLineDash([2, 6]);
+        ctx.beginPath();
+        ctx.moveTo(head.x, head.y);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.lineWidth = 2;
+        ctx.globalAlpha = 0.6;
+        ctx.beginPath();
+        ctx.moveTo(origin.x, origin.y);
+        ctx.lineTo(head.x, head.y);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(head.x, head.y, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const share = gathered ? Math.min(1, Math.max(0, (strike.landsAt - now) / Math.max(1, strike.landsAt - strike.gathersAt))) : 1;
+      ctx.globalAlpha = gathered && this.animate ? 0.65 + 0.35 * Math.sin(beat * 6) : 0.85;
+      ctx.lineWidth = gathered ? 2.25 : 1.5;
+      ctx.setLineDash(gathered ? [] : [4, 4]);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 17 + share * 9, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      const label = !gathered ? `Tide in ${formatCountdown(strike.gathersAt - now)}` : share > 0 ? `${breakersText(strike.breakers!)}, in ${formatCountdown(strike.landsAt - now)}` : `${breakersText(strike.breakers!)} attacking`;
+      this.label(label, p.x + 22, p.y - 18, TIDE_COLOR);
+    }
+    if (from && !tide.strikes.some((strike) => strike.system === tide.origin && strike.outcome === null)) this.label(`Tide ${tide.n} comes from here`, from.x + 20, from.y + 16, TIDE_COLOR);
   }
 
-  /** Where a front starts: rings that pulse outwards until it sets off, then stand still, with a few words beside them. */
-  private drawOrigin(camera: THREE.Camera, front: Front, sweeping: boolean, beat: number, width: number, height: number): void {
+  /** Where labels have been put in this frame, so that those of systems close together do not cover each other. */
+  private readonly labels: { x: number; y: number; width: number }[] = [];
+
+  /** A few words on the map, moved down as far as it takes to be clear of the others. */
+  private label(text: string, x: number, y: number, color: string): void {
+    const { ctx } = this;
+    ctx.font = `600 11px ${FONT_FAMILY}`;
+    const width = ctx.measureText(text).width;
+    for (let i = 0; i < this.labels.length; i++) {
+      const other = this.labels[i]!;
+      if (Math.abs(other.y - y) >= 14 || x > other.x + other.width + 6 || other.x > x + width + 6) continue;
+      y = other.y + 14;
+      i = -1;
+    }
+    this.labels.push({ x, y, width });
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y);
+  }
+
+  /** Where an alliance broke: a ring broken in two, with a few words beside it. */
+  private drawOrigin(camera: THREE.Camera, front: Front, width: number, height: number): void {
     const { ctx } = this;
     const p = this.project(this.positions[front.origin]!, camera, width, height);
     if (!p) return;
     ctx.strokeStyle = front.color;
     ctx.lineWidth = 1.5;
-    if (front.kind === 'rift') {
-      // A ring broken in two.
-      for (const start of [0.35, Math.PI + 0.35]) {
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 15, start, start + Math.PI - 0.7);
-        ctx.stroke();
-      }
-    } else {
-      for (let ring = 0; ring < 3; ring++) {
-        const phase = sweeping ? (ring + 1) / 3 : (beat * 0.6 + ring / 3) % 1;
-        ctx.globalAlpha = sweeping ? 0.7 - ring * 0.2 : 1 - phase;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 10 + phase * 22, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      ctx.globalAlpha = 1;
+    for (const start of [0.35, Math.PI + 0.35]) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 15, start, start + Math.PI - 0.7);
+      ctx.stroke();
     }
-    ctx.font = `600 11px ${FONT_FAMILY}`;
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
-    ctx.strokeText(front.label, p.x + 20, p.y + 16);
-    ctx.fillStyle = front.color;
-    ctx.fillText(front.label, p.x + 20, p.y + 16);
+    this.label(front.label, p.x + 20, p.y + 16, front.color);
   }
 
   /** Canvas coordinates of a world point, or null if it is behind the camera or far off screen. */
@@ -259,12 +311,4 @@ export class EventLayer {
     const y = (-v.y * 0.5 + 0.5) * height;
     return x > -margin && x < width + margin && y > -margin && y < height + margin ? { x, y } : null;
   }
-}
-
-/** The words beside the Tide's origin. */
-export function tideLabel(store: GameStore): string {
-  const tide = store.tide;
-  if (!tide) return '';
-  const now = store.now();
-  return tidePhase(tide, now) === 'tremor' ? `Tide ${tide.n} rises here in ${formatCountdown(tide.startAt - now)}` : `Tide ${tide.n} rose here`;
 }

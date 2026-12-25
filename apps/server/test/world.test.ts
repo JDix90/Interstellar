@@ -33,10 +33,12 @@ import {
   RELOCATE_COST,
   RENOWN_BY_TIER,
   STOCKPILE_MS,
-  TIDE_MS,
-  TREMOR_MS,
   CALM_MS,
-  tideSweep,
+  GATHER_MS,
+  LANDFALL_LIMIT_MS,
+  WARNING_MS,
+  breakerMuster,
+  isBreaker,
   WATCH_CYCLE_MS,
   WATCH_WINDOW_MS,
   siegeEndsAt,
@@ -937,9 +939,9 @@ describe('World: supply', () => {
 
 describe('World: wardens and flying a system by hand', () => {
   /** A world where free systems are guarded. Time moves in the steps the field is played in. */
-  function guarded(store: Store = new MemoryStore(), map: GalaxyData = galaxy) {
+  function guarded(store: Store = new MemoryStore(), map: GalaxyData = galaxy, tides = false) {
     const clock = { now: 1_000_000 };
-    const world = new World(map, store, () => clock.now, () => 0, 1, false, false, true);
+    const world = new World(map, store, () => clock.now, () => 0, 1, tides, false, true);
     const deltas: Delta[] = [];
     world.onDelta = (delta) => deltas.push(structuredClone(delta));
     const frames: { system: string; units: FieldUnit[]; watcher: string; view: FieldView }[] = [];
@@ -1239,6 +1241,243 @@ describe('World: wardens and flying a system by hand', () => {
     world.move(ada, adasShip, away);
     run(400_000);
     expect(holder(home)).toBe(bob);
+  });
+
+  describe('against the Tide', () => {
+    const tremorAt = 1_000_000 + CALM_MS;
+    const startAt = tremorAt + WARNING_MS;
+    const landsAt = startAt + GATHER_MS;
+
+    /** Ada at home with the ships given and as many batteries, and so many breakers gathering there. */
+    function struck(fits: Fit[], batteries: number, breakers: number, store?: Store) {
+      const g = guarded(store, galaxy, true);
+      const inside = g.world as unknown as { ships: Map<string, Ship>; tide: { strikes: { breakers: number }[] }; destroy(ship: Ship): void; changed(ship: Ship): void };
+      const [first] = g.ships(g.ada);
+      const ids = fits.map((fit, i) => {
+        inside.changed({ id: `ada${i}`, owner: g.ada, at: g.home, journey: null, claim: null, order: { kind: 'guard' }, fit });
+        return `ada${i}`;
+      });
+      inside.destroy(inside.ships.get(first!.id)!);
+      g.clock.now += 100_000;
+      g.world.tick();
+      for (let i = 0; i < batteries; i++) expect(g.world.fortify(g.ada, g.home)).toEqual({ ok: true });
+      const until = (t: number) => {
+        // Nothing is flown before then, so there is no need to go step by step.
+        g.clock.now = t - FIELD_STEP_MS;
+        g.world.tick();
+        g.run(FIELD_STEP_MS);
+      };
+      until(startAt);
+      inside.tide.strikes[0]!.breakers = breakers;
+      const player = (id = g.ada) => g.world.snapshot().players.find((p) => p.id === id)!;
+      const holding = () => g.world.snapshot().holdings.find((h) => h.system === g.home);
+      const battles = () => g.deltas.flatMap((d) => d.battles ?? []);
+      g.deltas.length = 0;
+      return { ...g, inside, ids, until, player, holding, battles };
+    }
+
+    it('keeps what it will strike to itself until the tremor, then names it to everyone', () => {
+      const { world, clock, deltas, home } = guarded(undefined, galaxy, true);
+      clock.now = tremorAt - 1;
+      world.tick();
+      expect(world.snapshot().tide).toEqual({ n: 1, origin: null, tremorAt, startAt, strikes: [], last: null });
+      deltas.length = 0;
+      clock.now = tremorAt;
+      world.tick();
+      const tide = { n: 1, origin: home, tremorAt, startAt, strikes: [{ system: home, gathersAt: startAt, landsAt, breakers: null, outcome: null }], last: null };
+      expect(deltas.at(-1)!.tide).toEqual(tide);
+      clock.now = startAt;
+      world.tick();
+      expect(world.snapshot().tide.strikes[0]).toMatchObject({ breakers: 1, outcome: null });
+    });
+
+    it('is fought by whatever is there when nobody is flying: held, the system is kept as it was and earns Renown', () => {
+      const { ada, home, until, player, holding, battles, world, ships } = struck(['cutter'], 1, 1);
+      until(landsAt - 1000);
+      expect(battles()).toEqual([]);
+      until(landsAt);
+      expect(battles()).toMatchObject([{ at: home, attacker: '', defender: ada, by: 'tide', forces: { attacker: { ships: ['breaker'], lost: ['breaker'] }, defender: { lost: [] } } }]);
+      expect(holding()).toEqual({ system: home, owner: ada, defence: 1, darkAt: null });
+      expect(ships(ada)).toHaveLength(1);
+      expect(player()).toMatchObject({ renown: RENOWN_BY_TIER[1], tideRenown: 0, capital: home });
+      // It was the only strike, so that Tide is over and the calm before the next has begun.
+      expect(world.snapshot().tide).toMatchObject({ n: 2, origin: null, strikes: [], tremorAt: landsAt + CALM_MS, last: { n: 1, winner: ada, renown: RENOWN_BY_TIER[1], held: 1, fell: 0 } });
+    });
+
+    it('puts back batteries it destroyed, if the system holds', () => {
+      const { until, holding, battles } = struck(['cutter', 'cutter'], 2, 6);
+      until(landsAt);
+      expect(battles()[0]!.forces!.defender.lost).toContain('battery');
+      expect(holding()).toMatchObject({ defence: 2 });
+      expect(holding()).not.toHaveProperty('hulls');
+    });
+
+    it('takes a system nothing defends: it is free, its wardens are back, and it can be won back', () => {
+      const { world, run, ada, home, ids, until, player, holder, left, fly, free, ships, holding } = struck(['cutter', 'cutter', 'cutter'], 0, 2);
+      const away = free(4);
+      expect(world.move(ada, ids, away)).toEqual({ ok: true });
+      until(landsAt);
+      expect(holding()).toBeUndefined();
+      expect(player()).toMatchObject({ capital: null, renown: 0 });
+      const wardens = left(home);
+      expect(wardens).toBeGreaterThan(0);
+      expect(world.snapshot().tide.last).toMatchObject({ winner: null, held: 0, fell: 1 });
+      expect(world.snapshot().chronicle.map((entry) => entry.text)).toContainEqual(expect.stringMatching(/^The Tide took .+, Ada's capital\.$/));
+      run(200_000);
+      expect(ships(ada)).toHaveLength(3);
+      for (const id of ids) fly(ada, id, home);
+      run(1000);
+      // Not simply taken back: someone guards it again.
+      expect(holder(home)).toBeUndefined();
+      const inside = world as unknown as { wardensFell(system: string, left: number, by: string[], t: number): void };
+      inside.wardensFell(home, 0, [ada], 0);
+      run(FIELD_STEP_MS);
+      expect(holder(home)).toBe(ada);
+    });
+
+    it('lets ships that cannot win break off at half strength, though the system is lost', () => {
+      const { world, clock, run, ada, home, ids, until, ships, holding, frames } = struck(['cutter', 'cutter', 'cutter', 'cutter'], 0, 6);
+      until(landsAt);
+      expect(holding()).toBeUndefined();
+      expect(ships(ada).map((ship) => ship.id)).toHaveLength(2);
+      expect(ships(ada).every((ship) => ids.includes(ship.id) && ship.at === home && !ship.claim)).toBe(true);
+      // They wait at the edge, clear of the wardens that are back.
+      world.view(ada, home);
+      frames.length = 0;
+      run(5000);
+      expect(ships(ada)).toHaveLength(2);
+      const units = frames.at(-1)!.units;
+      expect(units.filter((unit) => isBreaker(unit.id))).toEqual([]);
+      expect(units.filter((unit) => unit.id.startsWith('w')).length).toBeGreaterThan(0);
+      expect(clock.now).toBeGreaterThan(landsAt);
+    });
+
+    it('can be met before it comes in: beat the breakers where they gather and the system is held at once', () => {
+      const { world, clock, run, ada, home, holding, player, battles } = struck(['cutter', 'cutter'], 0, 1);
+      world.view(ada, home);
+      const muster = breakerMuster(galaxy.seed, home, 1);
+      expect(world.steer(ada, home, muster.x, muster.y)).toEqual({ ok: true });
+      run(25_000);
+      expect(clock.now).toBeLessThan(landsAt);
+      expect(holding()?.owner).toBe(ada);
+      expect(player().renown).toBe(RENOWN_BY_TIER[1]);
+      expect(battles()).toEqual([]);
+    });
+
+    it('is fought out live when its holder is watching, and won there', () => {
+      const { world, run, ada, home, until, holding, player, battles, frames } = struck(['cutter', 'cutter'], 1, 1);
+      world.view(ada, home);
+      until(landsAt);
+      run(2000);
+      expect(world.snapshot().tide.strikes[0]).toMatchObject({ breakers: 1, outcome: null });
+      expect(frames.at(-1)!.units.some((unit) => isBreaker(unit.id))).toBe(true);
+      run(30_000);
+      expect(world.snapshot().tide.n).toBe(2);
+      expect(holding()).toMatchObject({ owner: ada, defence: 1 });
+      expect(player().renown).toBe(RENOWN_BY_TIER[1]);
+      // Nobody settled it for her.
+      expect(battles()).toEqual([]);
+    });
+
+    it('takes a system in front of its holder once nothing is left to defend it', () => {
+      const { world, run, ada, home, until, holding, battles, news } = struck(['cutter'], 1, 5);
+      world.view(ada, home);
+      until(landsAt);
+      expect(holding()?.owner).toBe(ada);
+      run(LANDFALL_LIMIT_MS - 1000);
+      // With no ship or system left she starts again, as anyone would, but what she had built is gone.
+      expect(world.snapshot().tide.last).toMatchObject({ held: 0, fell: 1, winner: null });
+      expect(holding()?.defence ?? 0).toBe(0);
+      expect(battles()).toMatchObject([{ attacker: ada, defender: '', by: 'tide' }]);
+      expect(news.map((item) => item.text)).toContainEqual(expect.stringMatching(/^The Tide destroyed a battery of yours/));
+    });
+
+    it('is settled at once when its holder looks away, and after a minute if they only run', () => {
+      const away = struck(['cutter', 'cutter'], 0, 1);
+      away.world.view(away.ada, away.home);
+      away.until(landsAt);
+      away.world.view(away.ada, null);
+      away.run(FIELD_STEP_MS);
+      expect(away.battles()).toMatchObject([{ by: 'tide', attacker: '' }]);
+      expect(away.world.snapshot().tide.n).toBe(2);
+
+      // A runner that keeps out of reach does not put it off for ever.
+      const g = struck(['runner'], 0, 2);
+      g.world.view(g.ada, g.home);
+      g.until(landsAt);
+      let turn = 0;
+      while (g.clock.now < landsAt + LANDFALL_LIMIT_MS - 1000 && g.world.snapshot().tide.n === 1) {
+        turn += 0.35;
+        g.world.steer(g.ada, g.home, Math.cos(turn) * 74, Math.sin(turn) * 74);
+        g.run(1000);
+      }
+      g.run(2000);
+      expect(g.world.snapshot().tide.n).toBe(2);
+    });
+
+    it('is fought by allies there too, who are told how it went', () => {
+      const { world, clock, ada, home, inside, until, holding, news } = struck([], 0, 1);
+      const bob = world.join(undefined, 'Bob').playerId;
+      world.ally(ada, bob);
+      world.ally(bob, ada);
+      inside.changed({ id: 'bob0', owner: bob, at: home, journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' });
+      expect(clock.now).toBeLessThan(landsAt);
+      until(landsAt);
+      expect(holding()?.owner).toBe(ada);
+      expect(news.filter((item) => item.to === bob).at(-1)!.text).toMatch(/^Your ships fought the Tide at .+, which held\. You lost none\.$/);
+    });
+
+    it('calls up ships with orders to relieve sieges', () => {
+      const g = guarded(undefined, galaxy, true);
+      const inside = g.world as unknown as { changed(ship: Ship): void };
+      const [first] = g.ships(g.ada);
+      inside.changed({ ...first!, id: 'spare', at: HOME.near[0]!, claim: null, order: { kind: 'relieve' } });
+      expect(g.world.move(g.ada, first!.id, g.free(4))).toEqual({ ok: true });
+      g.clock.now = startAt - 1;
+      g.world.tick();
+      expect(g.ships(g.ada).find((ship) => ship.id === 'spare')!.journey).toBeNull();
+      g.clock.now = startAt;
+      g.world.tick();
+      expect(g.ships(g.ada).find((ship) => ship.id === 'spare')!.journey!.stops.at(-1)!.id).toBe(g.home);
+    });
+
+    it('passes a system nobody holds by the time it gets there', () => {
+      const g = guarded(undefined, galaxy, true);
+      g.clock.now = tremorAt;
+      g.world.tick();
+      const inside = g.world as unknown as { holdings: Map<string, string> };
+      inside.holdings.delete(g.home);
+      g.clock.now = startAt;
+      g.world.tick();
+      expect(g.world.snapshot().tide).toMatchObject({ n: 2, last: { held: 0, fell: 0, winner: null } });
+    });
+
+    it('is as it was after a restart, and waits while the server is down', () => {
+      const store = new SqliteStore(':memory:');
+      const { world, clock, home } = struck(['cutter'], 0, 1, store);
+      const again = (at: number) => new World(galaxy, store, () => at, () => 0, 1, true, false, true);
+      expect(again(clock.now).snapshot().tide).toEqual(world.snapshot().tide);
+      // Two days later it has not come in: there is time to look first.
+      const back = clock.now + 2 * 86_400_000;
+      const later = again(back);
+      expect(later.snapshot().tide.strikes[0]!.landsAt).toBe(back + GATHER_MS);
+      later.tick();
+      expect(later.snapshot().holdings.map((holding) => holding.system)).toEqual([home]);
+      store.close();
+    });
+
+    it('starts afresh from a save with the Tide as it used to be', () => {
+      const store = new MemoryStore();
+      const old = { n: 7, origin: null, tremorAt: 5, startAt: 9, last: { n: 6, winner: null, renown: 0 }, done: 0 };
+      store.tide = old as unknown as NonNullable<MemoryStore['tide']>;
+      const { world } = guarded(store, galaxy, true);
+      expect(world.snapshot().tide).toEqual({ n: 7, origin: null, tremorAt, startAt, strikes: [], last: null });
+    });
+
+    it('can keep a slower pace than the rest of the game', () => {
+      const { tide } = new World(galaxy, new MemoryStore(), () => 0, () => 0, 1, 360).snapshot();
+      expect(tide).toMatchObject({ tremorAt: CALM_MS * 360, startAt: (CALM_MS + WARNING_MS) * 360 });
+    });
   });
 
   /** Bob brings the ships given to Ada's home, which has batteries and no ships of hers. */
@@ -2070,128 +2309,7 @@ describe('World: breaking an alliance', () => {
   });
 });
 
-describe('World: the Tide', () => {
-  // The world is made at this time, so the first Tide starts a calm later. With
-  // the test's fixed dice it rises at A, Ada's home, and reaches each system
-  // down the line a fifth of its length after the one before.
-  const startAt = 1_000_000 + CALM_MS;
-  const step = TIDE_MS / 5;
-
-  it('keeps its origin to itself until the tremor', () => {
-    const { world, deltas, clock, wait } = onTheLine(undefined, true);
-    expect(world.snapshot().tide).toEqual({ n: 1, origin: null, tremorAt: startAt - TREMOR_MS, startAt, last: null });
-    wait(startAt - TREMOR_MS - clock.now - 1);
-    expect(world.snapshot().tide.origin).toBeNull();
-    deltas.length = 0;
-    wait(1);
-    expect(deltas).toHaveLength(1);
-    expect(deltas[0]!.tide).toEqual({ n: 1, origin: 'a', tremorAt: startAt - TREMOR_MS, startAt, last: null });
-    // The tremor goes into the chronicle too.
-    expect(deltas[0]!.chronicle).toMatchObject([{ kind: 'tide', system: 'a', at: startAt - TREMOR_MS }]);
-  });
-
-  it('swallows each system as it arrives: the holder banks Renown and the system is free again', () => {
-    const { world, deltas, clock, ship, holder, player, wait, ada, bob } = onTheLine(undefined, true);
-    world.fortify(ada, 'a');
-    wait(startAt - clock.now - 1);
-    expect(holder('a')).toBe(ada);
-    deltas.length = 0;
-    wait(1);
-    expect(holder('a')).toBeUndefined();
-    expect(deltas.at(-1)!.freed).toEqual(['a']);
-    expect(player(ada)).toMatchObject({ renown: RENOWN_BY_TIER[1], tideRenown: RENOWN_BY_TIER[1], capital: null, income: 0 });
-    // Her ship is still there and claims it afresh, without its defences.
-    expect(ship(ada).claim).toEqual({ startedAt: startAt, doneAt: startAt + CLAIM_MS });
-    wait(CLAIM_MS);
-    expect(holder('a')).toBe(ada);
-    expect(player(ada).capital).toBe('a');
-    expect(world.snapshot().holdings.find((h) => h.system === 'a')!.defence).toBe(0);
-    // It is swallowed once in a Tide, so it is safe now. Bob's home, at the far end, is not yet touched.
-    expect(holder('b')).toBe(bob);
-    expect(player(bob).renown).toBe(0);
-  });
-
-  it('ends when it has crossed the map, names a winner, and the next one rises after a calm', () => {
-    const { world, deltas, clock, ship, holder, player, wait, send, ada, bob } = onTheLine(undefined, true);
-    // Ada takes her home back behind the wave, then C before the wave gets there.
-    wait(startAt + CLAIM_MS - clock.now);
-    send(ada, ship(ada).id, 'c');
-    wait(CLAIM_MS);
-    expect(holder('c')).toBe(ada);
-    wait(startAt + step - clock.now);
-    expect(holder('c')).toBeUndefined();
-    expect(player(ada).tideRenown).toBe(RENOWN_BY_TIER[1]! + RENOWN_BY_TIER[4]!);
-
-    wait(startAt + TIDE_MS - clock.now - 1);
-    expect(holder('b')).toBe(bob);
-    expect(world.snapshot().tide.n).toBe(1);
-    deltas.length = 0;
-    wait(1);
-    const ended = startAt + TIDE_MS;
-    const next = { n: 2, origin: null, tremorAt: ended + CALM_MS - TREMOR_MS, startAt: ended + CALM_MS, last: { n: 1, winner: ada, renown: 9 } };
-    expect(deltas.at(-1)!.tide).toEqual(next);
-    expect(world.snapshot().tide).toEqual(next);
-    // What was banked is kept; the count for the Tide starts again.
-    expect(player(ada)).toMatchObject({ renown: 9, tideRenown: 0 });
-    expect(player(bob)).toMatchObject({ renown: 8, tideRenown: 0 });
-    // The next one comes, and swallows what was settled since.
-    wait(ended + CALM_MS - clock.now);
-    expect(world.snapshot().tide.origin).toBe('a');
-    expect(holder('a')).toBeUndefined();
-    expect(player(ada).renown).toBe(17);
-  });
-
-  it('banks nothing for a system that has gone dark', () => {
-    const { clock, holder, player, wait, darkAt, reachD, ada } = onTheLine(undefined, true);
-    reachD();
-    // D is cut off from A, and by the time the Tide gets there its reserves are long gone.
-    expect(darkAt('d')).not.toBeNull();
-    wait(startAt + step * 2 - clock.now);
-    expect(holder('d')).toBeUndefined();
-    expect(player(ada).renown).toBe(RENOWN_BY_TIER[1]);
-  });
-
-  it('starts a claim that was under way afresh when it passes', () => {
-    const { clock, ship, holder, wait, send, bob } = onTheLine(undefined, true);
-    // Bob docks at F a few seconds before the Tide gets there.
-    const reachesF = startAt + step * 4;
-    wait(reachesF - 5000 - clock.now);
-    send(bob, ship(bob).id, 'f');
-    expect(ship(bob).claim!.doneAt).toBeLessThan(reachesF + CLAIM_MS);
-    wait(reachesF - clock.now);
-    expect(ship(bob).claim).toEqual({ startedAt: reachesF, doneAt: reachesF + CLAIM_MS });
-    wait(CLAIM_MS);
-    expect(holder('f')).toBe(bob);
-  });
-
-  it('starts a pilot who joins during a Tide in its wake', () => {
-    const { world, clock, ship, wait } = twoPlayers(undefined, undefined, true);
-    wait(startAt + TIDE_MS / 4 - clock.now);
-    const { origin } = world.snapshot().tide;
-    const graph = buildRouteGraph(galaxy);
-    const sweep = tideSweep(graph, origin!, startAt, 1);
-    const carol = world.join(undefined, 'Carol').playerId;
-    expect(sweep[graph.index.get(ship(carol).at)!]).toBeLessThanOrEqual(clock.now);
-  });
-
-  it('carries on after a restart', () => {
-    const store = new SqliteStore(':memory:');
-    const { world, clock, wait } = onTheLine(store, true);
-    wait(startAt + step * 1.5 - clock.now);
-    const restarted = new World(line, store, () => clock.now, () => 0);
-    const online = (state: ReturnType<World['snapshot']>) => ({ ...state, players: state.players.map((p) => ({ ...p, online: true })) });
-    expect(online(restarted.snapshot())).toEqual(world.snapshot());
-    clock.now += TIDE_MS + CALM_MS;
-    restarted.tick();
-    world.tick();
-    expect(online(restarted.snapshot())).toEqual(world.snapshot());
-    expect(restarted.snapshot().tide).toMatchObject({ n: 2, origin: 'a' });
-    store.close();
-  });
-});
-
 describe('World: relics', () => {
-  const graph = buildRouteGraph(galaxy);
   /** Where the first pilot to join starts, with the test's fixed dice. */
   const firstHome = (() => {
     const { world, ship } = setup();
@@ -2314,34 +2432,31 @@ describe('World: relics', () => {
   });
 
   describe('and the Tide', () => {
-    const startAt = 1_000_000 + CALM_MS;
-    // With the test's fixed dice the Tide rises at the map's first system.
-    const reaches = tideSweep(graph, galaxy.systems[0]!.id, startAt, 1)[graph.index.get(firstHome)!]!;
+    const lands = 1_000_000 + CALM_MS + WARNING_MS + GATHER_MS;
 
-    it('takes an ordinary home, for its ordinary worth', () => {
+    it('earns an ordinary home its ordinary worth', () => {
       const { ada, clock, wait, holder, player } = wielding('compass', true);
-      wait(reaches - clock.now);
-      expect(holder(firstHome)).toBeUndefined();
+      wait(lands - clock.now);
+      expect(holder(firstHome)).toBe(ada);
       expect(player(ada).renown).toBe(RENOWN_BY_TIER[1]);
     });
 
-    it('banks half as much again for the Crown\'s wielder', () => {
+    it("earns the Crown's wielder half as much again", () => {
       const { ada, clock, wait, holder, player } = wielding('crown', true);
-      wait(reaches - clock.now);
-      expect(holder(firstHome)).toBeUndefined();
+      wait(lands - clock.now);
+      expect(holder(firstHome)).toBe(ada);
       expect(player(ada).renown).toBe(RENOWN_BY_TIER[1]! * 1.5);
     });
 
-    it('passes over the system the Anchor rests at', () => {
-      const { world, ada, clock, wait, holder, player } = wielding('anchor', true);
-      wait(10_000);
-      expect(world.fortify(ada, firstHome)).toEqual({ ok: true });
-      wait(reaches - clock.now + 1000);
+    it('passes over the system the Anchor rests at, however weak', () => {
+      const { ada, clock, wait, fly, holder, player } = wielding('anchor', true);
+      fly(ada, elsewhere(40, firstHome));
+      wait(lands - clock.now + 1000);
       expect(holder(firstHome)).toBe(ada);
       expect(player(ada)).toMatchObject({ renown: 0, capital: firstHome });
-      expect(world.snapshot().holdings.find((h) => h.system === firstHome)!.defence).toBe(1);
     });
   });
+
 });
 
 describe('World: the chronicle', () => {
@@ -2404,11 +2519,11 @@ describe('World: the chronicle', () => {
     const store = new SqliteStore(':memory:');
     const { world, clock, wait } = setup(store, galaxy, true);
     const ada = world.join(undefined, 'Ada').playerId;
-    wait(CALM_MS + TIDE_MS + 1000);
+    wait(CALM_MS + WARNING_MS + GATHER_MS + 1000);
     const told = texts(world);
     expect(told[0]).toBe('Ada entered the galaxy.');
-    expect(told[1]).toMatch(/^A tremor at .+: Tide 1 gathers there\.$/);
-    expect(told[2]).toBe(`Tide 1 crossed the galaxy. Ada banked the most, ${RENOWN_BY_TIER[1]} Renown.`);
+    expect(told[1]).toMatch(/^A tremor at .+: Tide 1 gathers there, and will strike .+\.$/);
+    expect(told[2]).toBe(`Tide 1 is over: 1 held against it and 0 fell. Ada earned the most, ${RENOWN_BY_TIER[1]} Renown.`);
     expect(world.snapshot().chronicle[2]).toMatchObject({ kind: 'tide', who: ada, system: null });
     const later = new World(galaxy, store, () => clock.now, () => 0, 1, true);
     expect(later.snapshot().chronicle).toEqual(world.snapshot().chronicle);

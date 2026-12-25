@@ -15,7 +15,6 @@ import {
   fleetText,
   LY_PER_SQUARE,
   NAME_MAX_LENGTH,
-  TIDE_MS,
   WATCH_CYCLE_MS,
   WATCH_WINDOW_MS,
   gridLabel,
@@ -23,7 +22,6 @@ import {
   paced,
   relicKind,
   searchSystems,
-  tidePhase,
   type ChronicleEntry,
   type ChronicleKind,
   type Fit,
@@ -685,8 +683,8 @@ export function setupFleet(
     onJoinConvoy(shipId: string): void;
     /** Adds every ship docked beside the selected one, or leaves them all out again if they are in already. */
     onWholeConvoy(): void;
-    /** Server time the Tide reaches a system, or null while its origin is unknown. */
-    tideAt(system: string): number | null;
+    /** What the Tide means for this player now: see tideStatus() in tide.ts. */
+    tideStatus(): { text: string; clock: string; near: boolean };
     /** The system selected on the map, which a patrol would run to. */
     selectedSystem(): string | null;
   },
@@ -765,36 +763,9 @@ export function setupFleet(
     const relicText = wielded.length === 0 ? '' : `You wield ${wielded.length === 1 ? wielded[0] : `${wielded.slice(0, -1).join(', ')} and ${wielded.at(-1)}`}.`;
     if (el('fleetRelics').textContent !== relicText) el('fleetRelics').textContent = relicText;
     const tideLine = el('fleetTide');
-    const tide = store.tide;
-    let tideText = '';
-    let near = false;
-    if (tide && tide.startAt < Number.MAX_SAFE_INTEGER) {
-      const phase = tidePhase(tide, now);
-      if (phase === 'calm') tideText = `Calm. A tremor will give Tide ${tide.n}'s origin away in ${formatCountdown(tide.tremorAt - now)}.`;
-      else {
-        const from = nameOf(tide.origin!);
-        const capitalAt = me.capital ? handlers.tideAt(me.capital) : null;
-        const reaches = capitalAt !== null && capitalAt > now ? ` It reaches your capital in ${formatCountdown(capitalAt - now)}.` : '';
-        near = capitalAt !== null && capitalAt > now && capitalAt - now < paced(TIDE_MS, store.pace) / 8;
-        if (phase === 'tremor') tideText = `Tide ${tide.n} rises at ${from} in ${formatCountdown(tide.startAt - now)}.${reaches}`;
-        else {
-          const whole = paced(TIDE_MS, store.pace);
-          const done = Math.min(1, (now - tide.startAt) / whole);
-          tideText = `Tide ${tide.n} is sweeping out from ${from}: ${Math.round(done * 100)}% of the way, ${formatCountdown(tide.startAt + whole - now)} left. You have banked ${me.tideRenown} Renown in it.${reaches}`;
-        }
-      }
-    }
+    const { text: tideText, clock, near } = handlers.tideStatus();
     if (tideLine.textContent !== tideText) tideLine.textContent = tideText;
     // The strip a phone shows: what this pilot has, and the one clock that matters most.
-    let clock = '';
-    if (tide && tide.startAt < Number.MAX_SAFE_INTEGER) {
-      const phase = tidePhase(tide, now);
-      const capitalAt = me.capital ? handlers.tideAt(me.capital) : null;
-      if (phase === 'calm') clock = ` · tremor in ${formatCountdown(tide.tremorAt - now)}`;
-      else if (capitalAt !== null && capitalAt > now) clock = ` · Tide reaches you in ${formatCountdown(capitalAt - now)}`;
-      else if (phase === 'tremor') clock = ` · Tide in ${formatCountdown(tide.startAt - now)}`;
-      else clock = ` · Tide ends in ${formatCountdown(tide.startAt + paced(TIDE_MS, store.pace) - now)}`;
-    }
     const brief = `${Math.floor(store.myCredits)} cr · ${plural(held, 'system')} · ${plural(store.myShips.length, 'ship')}${clock}`;
     if (summary.textContent !== brief) summary.textContent = brief;
     toggle.classList.toggle('near', near);

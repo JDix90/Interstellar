@@ -33,7 +33,8 @@ const rng = createRng(seed);
 const clock = { now: 0 };
 const world = new World(galaxy, new MemoryStore(), () => clock.now, () => rng.next());
 
-const totals = { built: 0, fortified: 0, fights: 0, blockades: 0, shotDown: 0, stormed: 0, captures: 0, cutOff: 0, exiles: 0, raids: 0, wentDark: 0, moved: 0, crossings: 0, sieges: 0, relieved: 0 };
+const totals = { built: 0, fortified: 0, fights: 0, blockades: 0, shotDown: 0, stormed: 0, captures: 0, cutOff: 0, exiles: 0, raids: 0, wentDark: 0, moved: 0, crossings: 0, sieges: 0, relieved: 0, withstood: 0, fell: 0 };
+let lastTide = 0;
 const holder = new Map<string, string>();
 const cut = new Set<string>();
 /** Cut-off systems already counted as having gone dark. */
@@ -42,6 +43,12 @@ const capitals = new Map<string, string | null>();
 /** Ships already counted as having started a siege. */
 const besieging = new Set<string>();
 world.onDelta = (delta) => {
+  const ended = delta.tide?.last;
+  if (ended && ended.n > lastTide) {
+    lastTide = ended.n;
+    totals.withstood += ended.held;
+    totals.fell += ended.fell;
+  }
   for (const battle of delta.battles ?? []) {
     // A fight at a system the attacker's side holds is a siege being broken.
     if (!battle.between && !battle.passing && battle.by === 'ship' && holder.get(battle.at) !== undefined && holder.get(battle.at) !== battle.defender) totals.relieved++;
@@ -205,12 +212,12 @@ for (let step = 1; step <= (minutes * 60_000) / STEP_MS; step++) {
     const mine = state.holdings.filter((h) => h.owner === id);
     return `${mine.length}(${mine.filter((h) => isDark(h, clock.now)).length})/${p.income}/${state.ships.filter((s) => s.owner === id).length}/${p.renown}`.padEnd(18);
   });
-  console.log(`${String((step * STEP_MS) / 60_000).padStart(3)} min  ${line.join(' ')}  held ${state.holdings.length} of ${galaxy.systems.length}  tide ${state.tide.n}${state.tide.origin && clock.now >= state.tide.startAt ? ' sweeping' : ''}`);
+  console.log(`${String((step * STEP_MS) / 60_000).padStart(3)} min  ${line.join(' ')}  held ${state.holdings.length} of ${galaxy.systems.length}  tide ${state.tide.n}${state.tide.origin && clock.now >= state.tide.startAt ? ' striking' : ''}`);
 }
 console.log(
   `Ships built ${totals.built}, defence levels bought ${totals.fortified}. Ship fights ${totals.fights}, blockade interceptions ${totals.blockades}, ` +
     `defended systems attacked ${totals.stormed} times for ${totals.shotDown} ships lost, systems captured from another player ${totals.captures}.\n` +
     `Sieges begun ${totals.sieges}, broken by a relieving ship ${totals.relieved}. Ships lost crossing on a lane ${totals.crossings}.\n` +
-    `Tides finished ${world.snapshot().tide.n - 1}; last winner ${world.snapshot().players.findIndex((p) => p.id === world.snapshot().tide.last?.winner) + 1 || 'nobody'} with ${world.snapshot().tide.last?.renown ?? 0} Renown.\n` +
+    `Tides finished ${world.snapshot().tide.n - 1}, with ${totals.withstood} systems held against them and ${totals.fell} fallen; last winner ${world.snapshot().players.findIndex((p) => p.id === world.snapshot().tide.last?.winner) + 1 || 'nobody'} with ${world.snapshot().tide.last?.renown ?? 0} Renown.\n` +
     `Times a system was cut off ${totals.cutOff}, of which it went dark ${totals.wentDark}. Raids sent ${totals.raids}, capitals lost ${totals.exiles}, capitals moved ${totals.moved}.`,
 );

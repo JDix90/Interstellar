@@ -34,8 +34,6 @@ import {
   WARDENS,
   wardenKindOf,
   wardenNames,
-  tidePhase,
-  tideSweep,
   travelHoursFrom,
   validateGalaxy,
   worldToGrid,
@@ -47,7 +45,8 @@ import {
   type Ship,
 } from '@galaxy/shared';
 import { OrbitRig } from './camera.ts';
-import { EventLayer, RIFT_COLOR, TIDE_COLOR, tideLabel, type Front } from './events.ts';
+import { breakersText, defendersText, threatNote, threatTo, tideStatus, type Threat } from './tide.ts';
+import { EventLayer, RIFT_COLOR, type Front } from './events.ts';
 import { LabelLayer, type LabelState } from './labels.ts';
 import { formatCountdown, formatPay, formatSpan } from './format.ts';
 import { connectGame } from './net.ts';
@@ -240,15 +239,6 @@ function start(data: GalaxyData): void {
   };
 
   /** Brings the details panel's game lines up to date: who holds the system, and what this player can do there. */
-  /** When the Tide reaches each system, worked out once per Tide. */
-  let sweep: { key: string; at: Float64Array } | null = null;
-  function tideAt(system: string): number | null {
-    const tide = store.tide;
-    if (!tide || tide.origin === null) return null;
-    const key = `${tide.n}|${tide.origin}|${tide.startAt}|${store.pace}`;
-    if (sweep?.key !== key) sweep = { key, at: tideSweep(routeGraph, tide.origin, tide.startAt, store.pace) };
-    return sweep.at[routeGraph.index.get(system) ?? -1] ?? null;
-  }
 
   function updateOrders(): void {
     const me = store.link === 'online' ? store.me : null;
@@ -283,12 +273,8 @@ function start(data: GalaxyData): void {
     if (level > 0) notes.push(supply === 'dark' ? `defences ${level} of ${MAX_DEFENCE}, down` : `defences ${level} of ${MAX_DEFENCE}${store.batteryHulls.has(selected) ? ', damaged' : ''}`);
     if (supply === 'cut') notes.push(`cut off, reserves last ${formatCountdown(store.darkAt.get(selected)! - store.now())}`);
     if (supply === 'dark') notes.push('gone dark');
-    const reached = tideAt(selected);
-    if (reached !== null && store.tide) {
-      const now = store.now();
-      if (reached > now) notes.push(`the Tide reaches here in ${formatCountdown(reached - now)}`);
-      else if (tidePhase(store.tide, now) === 'sweeping') notes.push('the Tide has passed');
-    }
+    const threat = threatTo(store, selected, friendly);
+    if (threat) notes.push(threatNote(threat));
     panel.setOwner({ text: notes.join(' · '), color: holder?.color ?? null });
 
     const fleet = store.myShips;
@@ -402,14 +388,9 @@ function start(data: GalaxyData): void {
     return at;
   }
 
-  /** Tells the map what is spreading across it: the Tide once its origin is known, and every alliance breaking. */
+  /** Tells the map what is spreading across it: every alliance breaking. */
   function updateFronts(): void {
     const fronts: Front[] = [];
-    const tide = store.link === 'online' ? store.tide : null;
-    const origin = tide?.origin ? indexById.get(tide.origin) : undefined;
-    if (tide?.origin && origin !== undefined && tideAt(tide.origin) !== null) {
-      fronts.push({ kind: 'tide', at: sweep!.at, origin, color: TIDE_COLOR, label: tideLabel(store) });
-    }
     for (const id of riftSweeps.keys()) {
       if (!store.rifts.has(id)) riftSweeps.delete(id);
     }
@@ -420,7 +401,7 @@ function start(data: GalaxyData): void {
         if (!at || start === undefined) continue;
         const name = (id: string) => (id === store.you ? 'you' : store.players.get(id)?.name ?? 'a pilot');
         const label = `${name(rift.by)} broke with ${name(rift.with)} here`;
-        fronts.push({ kind: 'rift', at, origin: start, color: RIFT_COLOR, label: label[0]!.toUpperCase() + label.slice(1) });
+        fronts.push({ at, origin: start, color: RIFT_COLOR, label: label[0]!.toUpperCase() + label.slice(1) });
       }
     }
     events.fronts = fronts;
@@ -494,6 +475,11 @@ function start(data: GalaxyData): void {
     updateSupply();
     updateOrders();
     updateFronts();
+    // Clocks run in these too, while the Tide is about.
+    if (store.tide?.strikes.length) {
+      updateStandoff();
+      updateField();
+    }
   }, 500);
 
   const flyToShip = (shipId: string | undefined) => {
@@ -533,7 +519,7 @@ function start(data: GalaxyData): void {
     },
     onFind: (playerId) => flyToShip(store.shipsOf(playerId)[0]?.id),
     selectedSystem: () => (state.selected >= 0 ? data.systems[state.selected]!.id : null),
-    tideAt,
+    tideStatus: () => tideStatus(store, friendly),
     onPact(playerId) {
       const relation = store.relation(playerId);
       if (relation === 'none' || relation === 'invited') game.ally(playerId);
@@ -631,6 +617,9 @@ function start(data: GalaxyData): void {
   /** Where ships were last left to fight, and the news before that: what comes after is how it went, or why it did not. */
   let leftAt: { system: string; before: string | null } | null = null;
 
+  /** The strike the choice card is about, if it is about the Tide. */
+  let tideCard: { key: string; system: string; empty: boolean } | null = null;
+
   /** What leaving ships to fight means. */
   const autoText = (count: number): string => (count === 1 ? 'it takes on everything there at once, to the end.' : 'they take on everything there at once, and fall back at half strength.');
 
@@ -657,15 +646,43 @@ function start(data: GalaxyData): void {
         `${holding ? '' : `${ships.length === 1 ? 'It waits' : 'They wait'} at the edge, out of reach. `}Take command to fly them yourself, or let them fight without you: ${autoText(ships.length)}`;
       break;
     }
+    tideCard = standoff ? null : findTideCard();
     const news = standoff && leftAt?.system === standoff.system && store.notice !== leftAt.before ? store.notice : null;
     el('standoffNews').textContent = news ?? '';
     el('standoffNews').hidden = news === null;
-    el('standoff').hidden = standoff === null;
-    document.body.classList.toggle('standing-off', standoff !== null);
+    const shown = standoff !== null || tideCard !== null;
+    el('standoff').hidden = !shown;
+    el('standoffAuto').textContent = tideCard?.empty ? 'Leave it' : 'Let them fight';
+    el('standoffFly').textContent = tideCard?.empty ? 'Go there' : 'Take command';
+    document.body.classList.toggle('standing-off', shown);
+  }
+
+  /** Breakers gathering at a system this player holds, or has ships at and is a friend of: the same choice, but with a time limit. */
+  function findTideCard(): typeof tideCard {
+    if (store.link !== 'online' || !store.natives) return null;
+    for (const { system } of store.tide?.strikes ?? []) {
+      const threat = threatTo(store, system, friendly);
+      const key = `tide ${store.tide!.n}|${system}`;
+      if (!threat || threat.stage === 'coming' || seenTo.has(key)) continue;
+      const mine = store.holdings.get(system) === store.you;
+      if (!mine && !threat.ships.some((ship) => ship.owner === store.you)) continue;
+      const name = data.systems[indexById.get(system)!]!.name;
+      const there = defendersText(threat);
+      el('standoffTitle').textContent = `The Tide is at ${name}`;
+      const when = threat.stage === 'in' ? 'They are attacking now.' : `They attack in ${formatCountdown(threat.left)}.`;
+      const what = `${breakersText(threat.breakers)} ${threat.breakers === 1 ? 'has' : 'have'} gathered in its outskirts. ${when}`.replace('They attack', threat.breakers === 1 ? 'It attacks' : 'They attack').replace('They are', threat.breakers === 1 ? 'It is' : 'They are');
+      el('standoffText').textContent =
+        there === null
+          ? `${what} Nothing defends the system, so it falls unless you get ships there or build defences first.`
+          : `${what} You have ${there} there. Take command to fight it yourself, or leave them to it: ${threat.wouldHold ? 'by themselves they would hold.' : 'by themselves they would not hold.'}`;
+      return { key, system, empty: there === null };
+    }
+    return null;
   }
   /** Notes that this player has seen to the ships in the card now shown. */
   function seeTo(): string | null {
-    const system = standoff?.system ?? null;
+    const system = standoff?.system ?? tideCard?.system ?? null;
+    if (tideCard) seenTo.add(tideCard.key);
     for (const id of standoff?.ids ?? []) seenTo.add(id);
     updateStandoff();
     return system;
@@ -677,7 +694,8 @@ function start(data: GalaxyData): void {
   });
   // Not seen to: if they come back beaten, the choice is there again.
   el('standoffAuto').addEventListener('click', () => {
-    if (!standoff) return;
+    // The Tide needs no answer: they fight it anyway when it comes in.
+    if (!standoff) return void seeTo();
     leftAt = { system: standoff.system, before: store.notice };
     game.autofight(standoff.system);
   });
@@ -925,6 +943,18 @@ function start(data: GalaxyData): void {
   // Credits grow, and a press goes stale, without a message to say so.
   setInterval(() => closeUp && updateField(), 500);
 
+  /** What a pilot needs to know with breakers at the system they are looking at. */
+  function strikeText(threat: Threat, mine: number, orders: string): string {
+    const { breakers, stage, left, batteries, wouldHold } = threat;
+    const one = breakers === 1;
+    const there = defendersText(threat);
+    const help = batteries > 0 ? ' Near your batteries they are under fire from those too.' : '';
+    if (stage === 'in') return `${breakersText(breakers)} ${one ? 'has' : 'have'} come in, for every ship and battery here. ${mine > 0 ? `${orders}${help}` : ''} Destroy ${one ? 'it' : 'them all'} and the system is held, with its batteries put back as they were. If you look away, or it takes longer than a minute, it is settled without you.`;
+    const come = `${breakersText(breakers)} ${one ? 'gathers' : 'gather'} inside the blue ring, and ${one ? 'attacks' : 'attack'} in ${formatCountdown(left)}.`;
+    if (there === null) return `${come} Nothing defends this system: get ships here or build defences, or it falls.`;
+    return `${come} ${mine > 0 ? `${orders} Go out to meet them now, or wait for them here.${help}` : ''} Without you, ${there} ${wouldHold ? 'would hold.' : 'would not hold.'}`;
+  }
+
   /** Says, in the system panel, what guards the system and what this player can do about it. */
   function updateField(): void {
     const note = el('sysField');
@@ -957,7 +987,10 @@ function start(data: GalaxyData): void {
     el('sysAuto').hidden = foe === null;
     el('sysAutoText').textContent = `Would rather not fly? Without you, ${autoText(mine)}`;
     let text: string;
-    if (foe && foe.batteries > 0) text = `${holder!.name} holds this system with ${foe.batteries} ${foe.batteries === 1 ? 'battery' : 'batteries'}${enemies.length > 0 ? ` and ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly; firing is automatic. A battery fires on whatever comes inside its red ring, so ${foe.batteries === 1 ? 'together you do better than alone' : 'come in from one side and take them one at a time'}. Until ${foe.batteries === 1 ? 'it is' : 'all are'} gone you cannot besiege the system. Lost ships are gone for good.`;
+    const threat = threatTo(store, system.id, friendly);
+    const struck = threat !== null && threat.stage !== 'coming' && (holder?.id === store.you || (mine > 0 && friendly(holder!.id, system.id)));
+    if (struck) text = strikeText(threat, mine, `${tap} where ${ships} should fly.`);
+    else if (foe && foe.batteries > 0) text = `${holder!.name} holds this system with ${foe.batteries} ${foe.batteries === 1 ? 'battery' : 'batteries'}${enemies.length > 0 ? ` and ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly; firing is automatic. A battery fires on whatever comes inside its red ring, so ${foe.batteries === 1 ? 'together you do better than alone' : 'come in from one side and take them one at a time'}. Until ${foe.batteries === 1 ? 'it is' : 'all are'} gone you cannot besiege the system. Lost ships are gone for good.`;
     else if (fighting && siding) text = `${foes} ${foes.includes(' and ') ? 'are' : 'is'} here, and the wardens have taken their side as allies: come inside a red ring and its warden wakes. ${tap} where ${ships} should fly. A ship that is destroyed is gone for good.`;
     else if (fighting) text = `${foes} ${enemies.length === 1 ? 'has a ship' : `${new Set(enemies.map((ship) => ship.owner)).size === 1 ? 'has' : 'have'} ${enemies.length} ships`} here. ${tap} where ${ships} should fly; both sides fire by themselves at whatever comes in range. Nobody can take this system while enemies share it. A ship that is destroyed is gone for good.`;
     else if (mine > 0 && siding) text = `The wardens here have taken the side of an enemy of yours who is their ally. ${tap} where ${ships} should fly. Come inside a red ring and its warden wakes. Destroying one makes an enemy of its people.`;
@@ -969,7 +1002,7 @@ function start(data: GalaxyData): void {
     else if (guards > 0) text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system. ${known} Send ships here to deal with its people, or to take it.`;
     else text = 'Nothing guards this system. The first ship to dock here takes it.';
     note.textContent = text;
-    note.classList.toggle('danger', (foe?.batteries ?? 0) > 0 || fighting || siding || (mine > 0 && people?.stance === 'enemy'));
+    note.classList.toggle('danger', struck || (foe?.batteries ?? 0) > 0 || fighting || siding || (mine > 0 && people?.stance === 'enemy'));
     updatePeople(system.name, people, mine > 0);
     // On a phone the list of worlds gives way to the field while ships are being flown.
     document.body.classList.toggle('commanding', mine > 0);

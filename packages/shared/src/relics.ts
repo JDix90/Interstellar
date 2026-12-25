@@ -3,7 +3,7 @@ import type { RouteGraph } from './route.ts';
 // Relics: a handful of things older than any empire, each resting at a system.
 // Whoever holds that system wields the relic, for as long as they hold it and
 // keep it supplied. A ship can take a relic aboard and carry it elsewhere,
-// which is the only way to keep one from the Tide or to bring one home; a
+// which is the only way to keep one out of reach or to bring one home; a
 // relic does nothing while it is carried, and if the ship is lost it falls to
 // the system where that happened, for whoever holds or takes it.
 
@@ -18,7 +18,7 @@ export interface RelicKind {
 
 /** Extra ships the Anvil lets a fleet have. */
 export const ANVIL_SHIPS = 3;
-/** How much more Renown the Crown's wielder banks for each system the Tide takes. */
+/** How much more Renown the Crown's wielder earns for each system held against the Tide. */
 export const CROWN_RENOWN = 1.5;
 /** How long the Compass's wielder's ships take over any journey, against anyone else's. */
 export const COMPASS_TIME = 0.75;
@@ -26,9 +26,9 @@ export const COMPASS_TIME = 0.75;
 export const RELICS: readonly RelicKind[] = [
   { power: 'lantern', name: 'The Lantern', effect: 'The system it rests at supplies your systems as a second capital does, and never goes dark.' },
   { power: 'anvil', name: 'The Anvil', effect: `Your fleet may have ${ANVIL_SHIPS} more ships.` },
-  { power: 'crown', name: 'The Crown', effect: 'You bank half as much Renown again for every system the Tide takes from you.' },
+  { power: 'crown', name: 'The Crown', effect: 'You earn half as much Renown again for every system you hold against the Tide.' },
   { power: 'compass', name: 'The Compass', effect: 'Your ships make every journey in three quarters of the time.' },
-  { power: 'anchor', name: 'The Anchor', effect: 'The Tide passes over the system it rests at: it keeps its holder and its defences, and banks nothing.' },
+  { power: 'anchor', name: 'The Anchor', effect: 'The Tide passes over the system it rests at, which then earns no Renown either.' },
 ];
 
 export const relicKind = (power: RelicPower): RelicKind => RELICS.find((kind) => kind.power === power)!;

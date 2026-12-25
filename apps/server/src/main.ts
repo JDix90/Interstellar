@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validateGalaxy } from '@galaxy/shared';
+import { SLOW_TIDE_PACE, validateGalaxy } from '@galaxy/shared';
 import { startServer } from './server.ts';
 import { SqliteStore } from './store.ts';
 import { World } from './world.ts';
@@ -27,9 +27,11 @@ const galaxy = validateGalaxy(JSON.parse(readFileSync(galaxyFile, 'utf8')));
 const store = new SqliteStore(dbFile);
 const pace = Number(env.GALAXY_PACE ?? 1);
 if (!(pace > 0)) throw new Error('GALAXY_PACE must be a number above zero.');
-// The Tide is off unless GALAXY_TIDE=on, while it is being redesigned. GALAXY_RELICS=off runs a game with no relics;
+// The Tide comes every day or two, however quick the rest of the game is, unless GALAXY_TIDE=fast has it keep
+// the game's own pace; GALAXY_TIDE=off runs a game without it. GALAXY_RELICS=off runs a game with no relics;
 // GALAXY_NATIVES=off one where free systems are unguarded and claimed by waiting, as before.
-const world = new World(galaxy, store, Date.now, Math.random, pace, env.GALAXY_TIDE === 'on', env.GALAXY_RELICS !== 'off', env.GALAXY_NATIVES !== 'off');
+const tides = env.GALAXY_TIDE === 'off' ? false : env.GALAXY_TIDE === 'fast' ? true : Math.max(pace, SLOW_TIDE_PACE);
+const world = new World(galaxy, store, Date.now, Math.random, pace, tides, env.GALAXY_RELICS !== 'off', env.GALAXY_NATIVES !== 'off');
 const server = await startServer({ world, port, host, allowedOrigins });
 
 const { players, ships } = world.snapshot();

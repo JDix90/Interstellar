@@ -110,9 +110,9 @@ export interface Player {
   watch: number;
   /** The system their supply runs from, or null if they have none: not yet claimed, or lost. */
   capital: string | null;
-  /** Renown banked over every Tide. It is never lost. */
+  /** Renown earned by holding systems against the Tide. It is never lost. */
   renown: number;
-  /** Renown banked during the Tide now under way, or the one that will come next. */
+  /** Renown earned during the Tide now under way, or the one that will come next. */
   tideRenown: number;
   /** Ids of the players this one is allied with. Always mutual. */
   allies: string[];
@@ -234,16 +234,17 @@ export const isDark = (holding: Pick<Holding, 'darkAt'>, now: number): boolean =
 /** A ship reached a system and was fought there. */
 export interface Battle {
   at: string;
-  /** Player whose ship or convoy arrived. Unless `forces` says otherwise, one ship of theirs was lost. */
+  /** Player whose ship or convoy arrived; empty for the Tide. Unless `forces` says otherwise, one ship of theirs was lost. */
   attacker: string;
-  /** Player whose docked ships or batteries met it. Empty for wardens. */
+  /** Player whose docked ships or batteries met it. Empty for wardens, and for the Tide when it destroyed a ship being flown. */
   defender: string;
   /**
    * 'ship': two sides settled it between them, as told in `forces`; the defender's may include batteries. 'defences': a battery destroyed it.
    * 'wardens': the wardens guarding a free system destroyed it, or settled it as told in `forces`. 'raiders': the same, by raiders in a system's outskirts.
+   * 'tide': the Tide's breakers destroyed it, or came in on the defender's system and settled it as told in `forces`.
    * 'guns': the defender's ships destroyed it in the space round a system, and only it was lost.
    */
-  by: 'ship' | 'defences' | 'wardens' | 'guns' | 'raiders';
+  by: 'ship' | 'defences' | 'wardens' | 'guns' | 'raiders' | 'tide';
   /** True if the attacker was only passing through, so ran into a blockade. */
   passing: boolean;
   /**

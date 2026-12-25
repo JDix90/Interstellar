@@ -1,4 +1,5 @@
 import { battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide } from '@galaxy/shared';
+import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
 export type Link = 'connecting' | 'online' | 'offline';
@@ -238,6 +239,7 @@ export class GameStore {
       case 'delta':
         // Every message is a little late, so the largest gap seen is the closest to the truth.
         this.offset = Math.max(this.offset, message.now - receivedAt);
+        const renownBefore = this.me?.renown ?? 0;
         for (const player of message.players ?? []) {
           this.reportDiplomacy(this.players.get(player.id), player);
           this.players.set(player.id, player);
@@ -262,8 +264,10 @@ export class GameStore {
         }
         for (const id of message.gone ?? []) this.ships.delete(id);
         this.reportSupply(message.holdings ?? []);
-        // The Tide taking systems is bigger news than the cuts it causes, so it is reported after them.
-        this.reportTide(message.tide, message.freed ?? []);
+        const tideBefore = this.tide;
+        if (message.tide) this.tide = message.tide;
+        const wasMine = new Set([...this.holdings].filter(([, owner]) => owner === this.you).map(([system]) => system));
+        const fromTide = tideNews(this, tideBefore, (system) => wasMine.has(system), message.freed ?? [], (this.me?.renown ?? 0) - renownBefore);
         for (const system of message.freed ?? []) {
           this.holdings.delete(system);
           this.defences.delete(system);
@@ -288,6 +292,14 @@ export class GameStore {
         for (const battle of message.battles ?? []) {
           const both = battle.by === 'guns' && battle.attacker === this.you && message.battles!.some((other) => other.by === 'guns' && other.at === battle.at && other.attacker === battle.defender && other.defender === this.you);
           if (both) this.notice = `Your ship and ${this.nameOf(battle.defender)}'s destroyed each other at ${this.systemName(battle.at)}. It is gone for good: build another at a system you or an ally holds.`;
+        }
+        // What the Tide has done is bigger news than the cuts and losses that came of it.
+        if (fromTide) {
+          // The end of a Tide does not hide what it did here just before.
+          const { outcome } = this;
+          const ended = (message.tide?.n ?? 0) > (tideBefore?.n ?? Infinity);
+          this.notice = ended && outcome && outcome.text === this.notice && this.now() - outcome.at < 30_000 ? `${outcome.text} ${fromTide}` : fromTide;
+          if (/ held against the Tide|The Tide took /.test(fromTide)) this.outcome = { text: this.notice, at: this.now() };
         }
         this.battleLog.splice(0, Math.max(0, this.battleLog.length - 24));
         if (message.chronicle?.length) this.chronicle = [...this.chronicle, ...message.chronicle].slice(-CHRONICLE_SENT);
@@ -342,23 +354,8 @@ export class GameStore {
     return null;
   }
 
-  /** Tells this player what the Tide has done: taken systems of theirs, given its origin away, or ended. Call before the systems are freed. */
-  private reportTide(tide: Tide | undefined, freed: string[]): void {
-    const before = this.tide;
-    if (tide) this.tide = tide;
-    const mine = freed.filter((system) => this.holdings.get(system) === this.you);
-    // Players are updated first, so a capital the Tide took is already gone from this player.
-    if (mine.length > 0 && this.me?.capital === null) this.notice = `The Tide took ${mine.length === 1 ? this.systemName(mine[0]!) : `${mine.length} of your systems`}, and your capital with it. What they were worth is banked as Renown. Plant a new capital behind the Tide.`;
-    else if (mine.length === 1) this.notice = `The Tide took ${this.systemName(mine[0]!)}. What it was worth is banked as Renown.`;
-    else if (mine.length > 1) this.notice = `The Tide took ${mine.length} of your systems. What they were worth is banked as Renown.`;
-    if (!tide || !before) return;
-    if (tide.origin !== null && before.origin === null) {
-      this.notice = `A tremor: Tide ${tide.n} will rise at ${this.systemName(tide.origin)} in ${formatCountdown(tide.startAt - this.now())} and spread from there.`;
-    } else if (tide.n > before.n && tide.last) {
-      const { winner, renown, n } = tide.last;
-      this.notice = winner === null ? `Tide ${n} is over. Nobody banked any Renown.` : `Tide ${n} is over. ${winner === this.you ? 'You' : this.nameOf(winner)} banked the most: ${renown} Renown.`;
-    }
-  }
+  /** The last news of a system of this player's holding or falling, and when it came. */
+  private outcome: { text: string; at: number } | null = null;
 
   /** Tells this player when a relic they had a hand in is taken aboard, set down or lost. Call before lost ships are forgotten. */
   private reportRelic(before: Relic | undefined, after: Relic): void {
@@ -425,7 +422,7 @@ export class GameStore {
     const where = this.systemName(battle.at);
     const mine = battle.attacker === this.you;
     if (!mine && battle.defender !== this.you) return;
-    const them = mine && battle.by === 'wardens' ? 'the wardens' : this.nameOf(mine ? battle.defender : battle.attacker);
+    const them = battle.by === 'tide' ? 'the Tide' : mine && battle.by === 'wardens' ? 'the wardens' : this.nameOf(mine ? battle.defender : battle.attacker);
     if (battle.forces) {
       const account = this.account(battle, them, mine);
       this.reports.push(account);
@@ -436,6 +433,8 @@ export class GameStore {
     }
     if (battle.by === 'raiders') {
       this.notice = `Raiders destroyed your ship in the outskirts of ${where}. It is gone for good: build another at a system you or an ally holds.`;
+    } else if (battle.by === 'tide') {
+      this.notice = `The Tide destroyed your ship at ${where}. It is gone for good: build another at a system you or an ally holds.`;
     } else if (battle.by === 'wardens') {
       this.notice = `The wardens of ${where} destroyed your ship. It is gone for good: build another at a system you or an ally holds.`;
     } else if (battle.by === 'guns') {
