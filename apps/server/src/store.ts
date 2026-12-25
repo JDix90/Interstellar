@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { RELICS, isFit, type Build, type ChronicleEntry, type ChronicleKind, type Claim, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust } from '@galaxy/shared';
+import { RELICS, isFit, type Build, type ChronicleEntry, type ChronicleKind, type Claim, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
 
 /** A saved player. The token itself is never stored, only its hash. */
 export interface Account {
@@ -65,6 +65,7 @@ export interface Saved {
   relics: Relic[];
   /** Wardens left at systems where that differs from what the map seeds. */
   wardens: { system: string; left: number }[];
+  wild: Wild[];
   /** The latest entries of the chronicle, oldest first. */
   chronicle: ChronicleEntry[];
 }
@@ -88,6 +89,8 @@ export interface Store {
   deleteRift(id: string): void;
   saveRelic(relic: Relic): void;
   saveWardens(system: string, left: number): void;
+  saveWild(wild: Wild): void;
+  deleteWild(system: string): void;
   saveOutskirts(outskirts: SavedOutskirts): void;
   saveChart(chart: Chart): void;
   saveTrust(trust: SavedTrust): void;
@@ -107,6 +110,7 @@ export class MemoryStore implements Store {
   readonly rifts = new Map<string, SavedRift>();
   readonly relics = new Map<string, Relic>();
   readonly wardens = new Map<string, number>();
+  readonly wild = new Map<string, Wild>();
   readonly outskirts = new Map<string, SavedOutskirts>();
   readonly charts = new Map<string, Chart>();
   readonly trust = new Map<string, SavedTrust>();
@@ -122,6 +126,7 @@ export class MemoryStore implements Store {
       rifts: [...this.rifts.values()].map((rift) => ({ ...rift })),
       relics: [...this.relics.values()].map((relic) => ({ ...relic })),
       wardens: [...this.wardens].map(([system, left]) => ({ system, left })),
+      wild: [...this.wild.values()].map((wild) => ({ ...wild })),
       outskirts: [...this.outskirts.values()].map((outskirts) => structuredClone(outskirts)),
       charts: [...this.charts.values()].map((chart) => structuredClone(chart)),
       trust: [...this.trust.values()].map((trust) => ({ ...trust })),
@@ -177,6 +182,14 @@ export class MemoryStore implements Store {
 
   saveWardens(system: string, left: number): void {
     this.wardens.set(system, left);
+  }
+
+  saveWild(wild: Wild): void {
+    this.wild.set(wild.system, { ...wild });
+  }
+
+  deleteWild(system: string): void {
+    this.wild.delete(system);
   }
 
   saveOutskirts(outskirts: SavedOutskirts): void {
@@ -307,6 +320,7 @@ export class SqliteStore implements Store {
     this.db.exec('CREATE TABLE IF NOT EXISTS relics (id TEXT PRIMARY KEY, at_system TEXT NOT NULL, carrier TEXT);');
     this.db.exec('CREATE TABLE IF NOT EXISTS builds (id TEXT PRIMARY KEY, owner TEXT NOT NULL, at_system TEXT NOT NULL, fit TEXT NOT NULL, started_at INTEGER NOT NULL, done_at INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS wardens (system TEXT PRIMARY KEY, remaining INTEGER NOT NULL);');
+    this.db.exec('CREATE TABLE IF NOT EXISTS wild (system TEXT PRIMARY KEY, tide INTEGER NOT NULL, worth INTEGER NOT NULL, breakers INTEGER NOT NULL, taken INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS outskirts (system TEXT PRIMARY KEY, gone TEXT NOT NULL, downed TEXT NOT NULL, downed_at INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS charts (player TEXT NOT NULL, system TEXT NOT NULL, found TEXT NOT NULL, PRIMARY KEY (player, system));');
     this.db.exec('CREATE TABLE IF NOT EXISTS trust (player TEXT NOT NULL, system TEXT NOT NULL, trust INTEGER NOT NULL, PRIMARY KEY (player, system));');
@@ -405,6 +419,10 @@ export class SqliteStore implements Store {
       .prepare('SELECT system, remaining FROM wardens')
       .all()
       .map((row) => ({ system: String(row.system), left: Number(row.remaining) }));
+    const wild = this.db
+      .prepare('SELECT system, tide, worth, breakers, taken FROM wild')
+      .all()
+      .map((row) => ({ system: String(row.system), tide: Number(row.tide), worth: Number(row.worth), breakers: Number(row.breakers), taken: Number(row.taken) !== 0 }));
     const outskirts = this.db
       .prepare('SELECT system, gone, downed, downed_at FROM outskirts')
       .all()
@@ -417,7 +435,7 @@ export class SqliteStore implements Store {
       .prepare('SELECT player, system, trust FROM trust')
       .all()
       .map((row) => ({ player: String(row.player), system: String(row.system), trust: Number(row.trust) }));
-    return { accounts, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, outskirts, charts, trust };
+    return { accounts, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, outskirts, charts, trust };
   }
 
   saveAccount(account: Account): void {
@@ -500,6 +518,14 @@ export class SqliteStore implements Store {
     this.db
       .prepare('INSERT INTO relics (id, at_system, carrier) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET at_system = excluded.at_system, carrier = excluded.carrier')
       .run(relic.id, relic.at, relic.carrier);
+  }
+
+  saveWild({ system, tide, worth, breakers, taken }: Wild): void {
+    this.db.prepare('INSERT OR REPLACE INTO wild (system, tide, worth, breakers, taken) VALUES (?, ?, ?, ?, ?)').run(system, tide, worth, breakers, Number(taken));
+  }
+
+  deleteWild(system: string): void {
+    this.db.prepare('DELETE FROM wild WHERE system = ?').run(system);
   }
 
   saveOutskirts({ system, gone, downed, downedAt }: SavedOutskirts): void {

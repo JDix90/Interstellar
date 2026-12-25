@@ -19,6 +19,7 @@ export * from './fits.ts';
 export * from './defences.ts';
 export * from './battle.ts';
 export * from './wardens.ts';
+export * from './wild.ts';
 export * from './field.ts';
 export * from './outskirts.ts';
 export * from './natives.ts';

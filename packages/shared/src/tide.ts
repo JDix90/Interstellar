@@ -9,8 +9,8 @@ import { travelHoursFrom, type RouteGraph } from './route.ts';
 // breakers (see breakers.ts) gather in the outskirts, and then they come in.
 //
 // A system that is held stays as it was, and earns its holder Renown. One that
-// falls is free again, and its wardens are back. Then comes a calm, and
-// another Tide.
+// falls is free again, and wild (see wild.ts). Then comes a calm, and another
+// Tide.
 
 /** From the end of one Tide to the tremor before the next. */
 export const CALM_MS = 240_000;
@@ -31,11 +31,13 @@ const REGION_SHARE = 0.05;
 export const STRIKE_SHARE = 1 / 3;
 /** The most breakers that come for one system. */
 export const MAX_BREAKERS = 6;
-/** How many breakers come for a system, by how many its holder has. */
-export const breakersFor = (systemsHeld: number): number => Math.min(MAX_BREAKERS, 1 + Math.floor(systemsHeld / 3));
+/** How many breakers come for a system, by how many its holder has: one fewer, but never none, if they wield the Anchor. */
+export const breakersFor = (systemsHeld: number, anchored = false): number => Math.max(1, Math.min(MAX_BREAKERS, 1 + Math.floor(systemsHeld / 3)) - Number(anchored));
 
 /** Renown for holding a system of each tier against the Tide. */
 export const RENOWN_BY_TIER = [0, 8, 4, 2, 1];
+/** What an ally whose ships helped hold a system earns, as a share of what its holder does, rounded up. */
+export const HELPER_RENOWN = 0.5;
 
 /** How a finished Tide came out. */
 export interface TideResult {

@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { BATTERY, type Build, WATCH_WINDOW_MS, journeyProgress, paced, relicKind, type GalaxyData, type Journey, type Ship } from '@galaxy/shared';
 import type { RouteHop } from './overlays.ts';
 import { formatCountdown } from './format.ts';
-import { RELIC_COLOR, drawRelic, drawShip, STANCE_COLOR } from './glyphs.ts';
+import { RELIC_COLOR, drawRelic, drawShip, drawSite, STANCE_COLOR } from './glyphs.ts';
+import { TIDE_COLOR } from './events.ts';
 import type { GameStore } from './store.ts';
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
@@ -161,6 +162,23 @@ export class ShipLayer {
       ctx.lineTo(p.x - 4, p.y - 17);
       ctx.closePath();
       ctx.fill();
+    }
+
+    // Wild systems: a broken blue ring, with the sign of a wreck above it while that is there to recover.
+    for (const { system, taken, worth } of store.wild.values()) {
+      const index = this.indexById.get(system);
+      const p = index === undefined ? null : this.project(this.positions[index]!, camera, width, height);
+      if (!p) continue;
+      if (!taken) {
+        ctx.strokeStyle = TIDE_COLOR;
+        ctx.lineWidth = 1.75;
+        for (let i = 0; i < 3; i++) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 11, (i * Math.PI * 2) / 3 + 0.3, ((i + 1) * Math.PI * 2) / 3 - 0.3);
+          ctx.stroke();
+        }
+      }
+      if (worth > 0) drawSite(ctx, 'wreck', p.x, p.y - 21, 7, false);
     }
 
     // Relics at rest: a gold sign up and to the right of their system, named.

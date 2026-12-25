@@ -4,6 +4,7 @@ import { FITS, TENDER_RANGE, TENDER_RATE, type Fit, type Handling } from './fits
 import { ALLY_REPAIR_RATE, type Stance } from './natives.ts';
 import { createRng, hashString } from './rng.ts';
 import { WARDENS, type WardenInfo, type WardenKind } from './wardens.ts';
+import { RECOVER_MS, wildWarden } from './wild.ts';
 import {
   BEACON_MS,
   DEN_HULL,
@@ -13,6 +14,7 @@ import {
   HAVEN_RADIUS,
   SALVAGE_MS,
   SITE_REACH,
+  WRECK_SITE,
   type Outskirts,
   type Site,
   type SitePlan,
@@ -43,7 +45,8 @@ import {
 //
 // When the Tide strikes a system (see tide.ts), its breakers gather in the
 // outskirts and go for ships that come near them there. Then they come in, for
-// every ship and battery in the haven.
+// every ship and battery in the haven. In a system it took, a few stay behind
+// to guard what they carried off (see wild.ts).
 //
 // Beyond the haven lie the outskirts, where raiders rove and there are
 // structures to find: see outskirts.ts. There, players see only what is near
@@ -143,7 +146,7 @@ export interface FieldEvents {
   lostBreakers: number;
   /** The den destroyed, and whose ships did it. */
   lostDen: { site: number; by: string | null } | null;
-  /** Derelicts stripped, and whether a tender was there to help. */
+  /** Derelicts stripped, or the wreck recovered, and whether a tender was there to help. */
   stripped: { site: number; by: string; tended: boolean }[];
   /** Players who have read the beacon. */
   read: string[];
@@ -188,6 +191,8 @@ interface Raider extends Body {
 
 interface BreakerBody extends Body {
   post: Point;
+  /** Where all of them gather, by which one Tide's are told from another's. */
+  muster: Point;
   prey: string | null;
 }
 
@@ -300,6 +305,8 @@ export class Field {
   private mustered = 0;
   /** Whether the breakers here have come in. */
   private landed = false;
+  /** What the Tide carried off, if that is still out here. */
+  private wreck: SitePlan | null = null;
   private readonly den: Den | null;
   private readonly plan: Outskirts;
   /** Structures with nothing more to be had from them. */
@@ -320,10 +327,11 @@ export class Field {
    * `posts` are the system's warden posts; the first `left` of them still have
    * their warden. `gone` lists the structures of the outskirts already spent,
    * and `downed` the raiders already destroyed, by number. `random` decides
-   * how far round its beat each raider is, and `kind` is what the wardens fly.
+   * how far round its beat each raider is, and `kind` is what the wardens fly,
+   * which are tougher in a `wild` system.
    */
-  constructor(posts: Point[], left: number, plan: Outskirts = { sites: [], raiders: [] }, gone: readonly number[] = [], downed: readonly number[] = [], random: () => number = () => 0, kind: WardenKind = 'sentry') {
-    this.warden = WARDENS[kind];
+  constructor(posts: Point[], left: number, plan: Outskirts = { sites: [], raiders: [] }, gone: readonly number[] = [], downed: readonly number[] = [], random: () => number = () => 0, kind: WardenKind = 'sentry', wild = false) {
+    this.warden = wild ? wildWarden(WARDENS[kind]) : WARDENS[kind];
     this.wardens = posts.slice(0, left).map((post, i) => ({ ...this.body(`w${i}`, post, this.warden.hull), post, prey: null }));
     this.plan = plan;
     for (const site of gone) this.spent.add(site);
@@ -405,12 +413,24 @@ export class Field {
    */
   storm(count: number, post: Point, landed: boolean): void {
     this.landed = landed;
+    // Those who stayed behind from an earlier Tide give way to the next.
+    const held = this.breakers[0];
+    if (held && distance(held.muster, post) > 0.1) this.breakers.length = 0;
     this.breakers.length = Math.min(this.breakers.length, count);
     while (this.breakers.length < count) {
       const { x, y } = slot(this.breakers.length);
       const place = { x: post.x + x * 1.5, y: post.y + y * 1.5 };
-      this.breakers.push({ ...this.body(`t${this.mustered++}`, place, BREAKER.hull), post: place, prey: null, heading: Math.atan2(-place.y, -place.x) });
+      this.breakers.push({ ...this.body(`t${this.mustered++}`, place, BREAKER.hull), post: place, muster: post, prey: null, heading: Math.atan2(-place.y, -place.x) });
     }
+  }
+
+  /** Says whether what the Tide carried off is out here, and where. */
+  strew(at: Point | null): void {
+    this.wreck = at && { x: at.x, y: at.y, id: WRECK_SITE, kind: 'wreck', worth: 0 };
+  }
+
+  private get sites(): SitePlan[] {
+    return this.wreck ? [...this.plan.sites, this.wreck] : this.plan.sites;
   }
 
   /** The breakers here with the hull each has. */
@@ -691,11 +711,12 @@ export class Field {
   private useSites(t: number, dt: number): Pick<FieldEvents, 'stripped' | 'read' | 'sighted'> {
     const events: Pick<FieldEvents, 'stripped' | 'read' | 'sighted'> = { stripped: [], read: [], sighted: [] };
     const owners = new Set([...this.ships.values()].map((ship) => ship.owner!));
-    for (const site of this.plan.sites) {
+    for (const site of this.sites) {
       for (const owner of owners) {
         const ships = this.shipsOf(owner);
         const nearest = Math.min(...ships.map((ship) => distance(ship, site)));
-        if (ships.some((ship) => distance(ship, site) <= FITS[ship.fit].sensors)) events.sighted.push({ site: site.id, by: owner });
+        // Everyone knows where the wreck is: it is where the breakers gathered.
+        if (site.kind !== 'wreck' && ships.some((ship) => distance(ship, site) <= FITS[ship.fit].sensors)) events.sighted.push({ site: site.id, by: owner });
         if (site.kind === 'drydock') {
           for (const ship of ships) {
             if (distance(ship, site) <= SITE_REACH && t - ship.hitAt >= DOCK_DELAY_MS) ship.hull = Math.min(ship.max, ship.hull + DOCK_RATE * dt);
@@ -711,9 +732,11 @@ export class Field {
         this.work.set(key, done);
         if (done < needed) continue;
         this.work.delete(key);
-        if (site.kind === 'derelict') {
-          this.spent.add(site.id);
+        if (site.kind === 'derelict' || site.kind === 'wreck') {
+          if (site.kind === 'wreck') this.wreck = null;
+          else this.spent.add(site.id);
           events.stripped.push({ site: site.id, by: owner, tended: ships.some((ship) => ship.fit === 'tender' && distance(ship, site) <= SITE_REACH) });
+          if (site.kind === 'wreck') break;
         } else {
           this.hasRead.add(owner);
           events.read.push(owner);
@@ -725,6 +748,7 @@ export class Field {
 
   /** How long a structure takes a player to use, or null if there is nothing there for them to do. */
   private workOn(site: SitePlan, owner: string): number | null {
+    if (site.kind === 'wreck') return RECOVER_MS;
     if (site.kind === 'derelict') return this.spent.has(site.id) ? null : SALVAGE_MS;
     return site.kind === 'beacon' && !this.hasRead.has(owner) ? BEACON_MS : null;
   }
@@ -754,7 +778,7 @@ export class Field {
         burn,
         mends,
       }));
-    const known = this.plan.sites.filter((site) => found.includes(site.id));
+    const known = this.sites.filter((site) => site.kind === 'wreck' || found.includes(site.id));
     const unknown = this.plan.sites.filter((site) => !found.includes(site.id));
     const sites = known.map((site) => ({
       id: site.id,

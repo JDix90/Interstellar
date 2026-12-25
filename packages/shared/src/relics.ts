@@ -18,7 +18,7 @@ export interface RelicKind {
 
 /** Extra ships the Anvil lets a fleet have. */
 export const ANVIL_SHIPS = 3;
-/** How much more Renown the Crown's wielder earns for each system held against the Tide. */
+/** How much more Renown the Crown's wielder earns for each system they hold, or help hold, against the Tide. */
 export const CROWN_RENOWN = 1.5;
 /** How long the Compass's wielder's ships take over any journey, against anyone else's. */
 export const COMPASS_TIME = 0.75;
@@ -26,9 +26,9 @@ export const COMPASS_TIME = 0.75;
 export const RELICS: readonly RelicKind[] = [
   { power: 'lantern', name: 'The Lantern', effect: 'The system it rests at supplies your systems as a second capital does, and never goes dark.' },
   { power: 'anvil', name: 'The Anvil', effect: `Your fleet may have ${ANVIL_SHIPS} more ships.` },
-  { power: 'crown', name: 'The Crown', effect: 'You earn half as much Renown again for every system you hold against the Tide.' },
+  { power: 'crown', name: 'The Crown', effect: 'You earn half as much Renown again for every system you hold, or help an ally hold, against the Tide.' },
   { power: 'compass', name: 'The Compass', effect: 'Your ships make every journey in three quarters of the time.' },
-  { power: 'anchor', name: 'The Anchor', effect: 'The Tide passes over the system it rests at, which then earns no Renown either.' },
+  { power: 'anchor', name: 'The Anchor', effect: 'The Tide passes over the system it rests at, which then earns no Renown either, and sends one Breaker fewer, but at least one, against each of your others.' },
 ];
 
 export const relicKind = (power: RelicPower): RelicKind => RELICS.find((kind) => kind.power === power)!;

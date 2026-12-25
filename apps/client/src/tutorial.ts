@@ -110,7 +110,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'The Tide',
-    body: () => 'Every so often a Tide comes for what pilots have built. A tremor gives it away well ahead: the map shows where it comes from and every system it will strike, which is never more than a third of what you hold. As it reaches each one its Breakers gather in the outskirts, more of them the more you hold, and after a while they come in. Move ships, build defences, call your allies, or decide what to give up. Fly out and fight them, or leave it to your ships and batteries: the pilot card says whether they would hold. A system that holds is kept just as it was and earns you Renown, which is never lost and is what the standings rank by. One that falls is free again, with its wardens back.',
+    body: () => 'Every so often a Tide comes for what pilots have built. A tremor gives it away well ahead: the map shows where it comes from and every system it will strike, which is never more than a third of what you hold. As it reaches each one its Breakers gather in the outskirts, more of them the more you hold, and after a while they come in. Move ships, build defences, call your allies, or decide what to give up. Fly out and fight them, or leave it to your ships and batteries: the pilot card says whether they would hold. A system that holds is kept just as it was and earns you Renown, which is never lost and is what the standings rank by. One that falls turns wild: its wardens are tougher than before, and what the Tide carried off lies in its outskirts, guarded by a few Breakers, for whoever flies in and recovers it. Helping an ally hold a system earns you half its Renown.',
     spot: '#fleetTide',
   },
   {

@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Fit, Player, ServerMessage, Ship } from '@galaxy/shared';
 import { ALLY_TRUST, peopleOf } from '@galaxy/shared';
-import { tideStatus } from '../src/tide.ts';
+import { tideStatus, wildNote, wreckText } from '../src/tide.ts';
 import { GameStore } from '../src/store.ts';
 
 const ada: Player = { id: 'p1', name: 'Ada', color: '#fff', online: true, credits: 10, income: 5, asOf: 0, capital: null, watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] };
 const bob: Player = { id: 'p2', name: 'Bob', color: '#000', online: true, credits: 0, income: 0, asOf: 0, capital: null, watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] };
 const adaShip: Ship = { id: 's1', owner: 'p1', at: 'alpha', journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' };
 const bobShip: Ship = { id: 's2', owner: 'p2', at: 'beta', journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' };
-const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], builds: [], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, wardens: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, strikes: [], last: null } };
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], builds: [], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, wardens: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, strikes: [], last: null } };
 
 describe('GameStore', () => {
   it('takes the whole state from a welcome and tells listeners', () => {
@@ -170,6 +170,38 @@ describe('GameStore', () => {
 
     store.apply({ type: 'delta', now: 0, healed: ['r1'] }, 0);
     expect(store.riftWith('p2')).toBeNull();
+  });
+
+  it('knows which systems are wild, whose people then answer to nobody, until they are tamed', () => {
+    const store = new GameStore((id) => id.toUpperCase());
+    const wild = { system: 'gamma', tide: 3, worth: 120, breakers: 2, taken: false };
+    // They were allies once, which counts for nothing now.
+    store.apply({ ...welcome, natives: true, wild: [wild], trust: [{ system: 'gamma', trust: ALLY_TRUST }] }, 0);
+    expect(store.isWild('gamma')).toBe(true);
+    expect(store.wardensAt('gamma')).toBeGreaterThan(0);
+    expect(store.peopleAt('gamma')).toBeNull();
+    expect(store.alliedPeoples).toEqual([]);
+    expect(wildNote(wild)).toBe('wild since Tide 3 took it, with a wreck worth 120 credits in its outskirts, guarded by 2 Breakers');
+    expect(wreckText(wild)).toContain('for 6 seconds to recover 120 credits. 2 Breakers guard it');
+    store.apply({ type: 'delta', now: 0, wild: [{ ...wild, taken: true, breakers: 0 }] }, 0);
+    expect(store.isWild('gamma')).toBe(false);
+    expect(wildNote(store.wild.get('gamma')!)).toBe('a wreck worth 120 credits in its outskirts');
+    store.apply({ type: 'delta', now: 0, tamed: ['gamma'] }, 0);
+    expect(store.wild.size).toBe(0);
+    expect(wreckText(undefined)).toBe('');
+  });
+
+  it('does not let what came of it hide the news of helping an ally against the Tide', () => {
+    const store = new GameStore((id) => id.toUpperCase());
+    store.apply({ ...welcome, natives: true }, 0);
+    const news = 'Your ships fought the Tide at BETA, which held. You lost Cutter, and earned 4 Renown.';
+    store.apply({ type: 'news', text: news }, 0);
+    store.apply({ type: 'delta', now: 0, gone: ['s1'], battles: [{ at: 'beta', attacker: 'p1', defender: '', by: 'tide', passing: false }] }, 0);
+    expect(store.notice).toBe(news);
+    // Only the changes that came with it: what happens next is news again.
+    store.apply({ type: 'news', text: 'Something else.' }, 0);
+    store.apply({ type: 'delta', now: 0 }, 0);
+    expect(store.notice).toBe('Something else.');
   });
 
   it('follows the Tide: what it is coming for, what holds, what falls and how it ends', () => {

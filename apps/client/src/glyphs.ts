@@ -8,7 +8,7 @@ export const RELIC_COLOR = '#ffd27a';
 export const RAIDER_COLOR = '#ff9f45';
 /** Wardens and their peoples, by what they are to this player. */
 export const STANCE_COLOR: Record<Stance, string> = { ally: '#7fe0a0', neutral: '#a9b8cf', enemy: '#ff5d5d' };
-export const SITE_COLOR: Record<SiteKind, string> = { derelict: '#b9c4d6', beacon: '#7fd4f0', drydock: '#8fe3a5', den: RAIDER_COLOR };
+export const SITE_COLOR: Record<SiteKind, string> = { derelict: '#b9c4d6', beacon: '#7fd4f0', drydock: '#8fe3a5', den: RAIDER_COLOR, wreck: '#7fd8ff' };
 const OUTLINE = 'rgba(4, 6, 12, 0.9)';
 
 /**
@@ -319,6 +319,16 @@ export function drawSite(ctx: CanvasRenderingContext2D, kind: SiteKind, x: numbe
       ctx.beginPath();
       ctx.arc(0, 0, u * 0.28, 0, Math.PI * 2);
       ctx.stroke();
+      break;
+    case 'wreck':
+      // A crate cast up on two waves.
+      path([[-0.5, -0.95], [0.5, -0.8], [0.4, 0.15], [-0.6, 0]]);
+      for (const y of [0.45, 0.95]) {
+        ctx.beginPath();
+        ctx.moveTo(-1.05 * u, y * u);
+        ctx.bezierCurveTo(-0.5 * u, (y - 0.5) * u, 0.5 * u, (y + 0.5) * u, 1.05 * u, y * u);
+        ctx.stroke();
+      }
       break;
   }
   ctx.restore();
