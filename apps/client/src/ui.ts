@@ -537,6 +537,15 @@ export function setupSystemPanel(
   let focused = -1;
 
   el('sysBack').addEventListener('click', handlers.onBack);
+  const more = el('sysMore');
+  /** On a phone, whether everything about the system is shown while flying there, or only what matters now. */
+  const setMore = (open: boolean) => {
+    document.body.classList.toggle('system-open', open);
+    more.setAttribute('aria-expanded', String(open));
+    more.textContent = open ? 'Less' : 'More';
+    if (!open) panel.scrollTop = 0;
+  };
+  more.addEventListener('click', () => setMore(!document.body.classList.contains('system-open')));
 
   const setFocus = (body: number) => {
     focused = body;
@@ -582,6 +591,7 @@ export function setupSystemPanel(
         list.append(note);
       }
       setFocus(-1);
+      setMore(false);
       panel.hidden = false;
     },
     hide() {

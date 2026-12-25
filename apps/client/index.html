@@ -140,7 +140,12 @@
     </aside>
 
     <aside id="systemPanel" class="system" hidden aria-label="Star system">
-      <button id="sysBack" type="button">&larr; Back to galaxy</button>
+      <!-- While ships are flown on a phone this is a slim sheet: what matters now in a line, and the rest when asked for. -->
+      <div class="system-head">
+        <button id="sysBack" type="button" aria-label="Back to galaxy">&larr; Back<span> to galaxy</span></button>
+        <p id="sysBrief"></p>
+        <button id="sysMore" type="button" aria-expanded="false" aria-controls="systemPanel">More</button>
+      </div>
       <h2 id="sysName"></h2>
       <p id="sysMeta" class="region"></p>
       <p id="sysStars" class="system-stars"></p>
@@ -166,6 +171,8 @@
       <ol id="sysBodies"></ol>
       <p class="route-help">Not to scale. Click a world to follow it.</p>
     </aside>
+
+    <div id="stick" class="stick" role="img" aria-label="Thumb control: drag to fly your ships by hand"><i></i></div>
 
     <section id="standoff" class="standoff" role="alertdialog" aria-labelledby="standoffTitle" aria-describedby="standoffText" hidden>
       <button id="standoffClose" class="icon" type="button" aria-label="Decide later">&times;</button>
