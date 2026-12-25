@@ -44,7 +44,11 @@ describe('planning a Tide', () => {
   });
 
   it('sends more breakers the more a pilot holds', () => {
-    expect([1, 2, 3, 6, 15, 100].map(breakersFor)).toEqual([1, 1, 2, 3, MAX_BREAKERS, MAX_BREAKERS]);
+    expect([1, 2, 3, 6, 15, 100].map((held) => breakersFor(held))).toEqual([1, 1, 2, 3, MAX_BREAKERS, MAX_BREAKERS]);
+  });
+
+  it('sends one fewer against whoever wields the Anchor, but never none', () => {
+    expect([1, 3, 6, 100].map((held) => breakersFor(held, true))).toEqual([1, 1, 2, MAX_BREAKERS - 1]);
   });
 
   it('knows which strikes are still to be settled', () => {

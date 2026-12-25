@@ -39,6 +39,12 @@ import {
   WARNING_MS,
   breakerMuster,
   isBreaker,
+  MAX_STAYING,
+  WILD_DAMAGE,
+  WILD_HULL,
+  wreckWorth,
+  type WardenKind,
+  type Wild,
   WATCH_CYCLE_MS,
   WATCH_WINDOW_MS,
   siegeEndsAt,
@@ -1335,6 +1341,67 @@ describe('World: wardens and flying a system by hand', () => {
       expect(holder(home)).toBe(ada);
     });
 
+    it('leaves a system it takes wild: tougher wardens who answer to nobody, and something to recover', () => {
+      const store = new SqliteStore(':memory:');
+      const { world, run, ada, home, ids, until, player, holder, fly, free, holding, deltas, clock, news, ships } = struck(['cutter', 'cutter', 'cutter'], 0, 5, store);
+      expect(world.move(ada, ids, free(4))).toEqual({ ok: true });
+      until(landsAt);
+      expect(holding()).toBeUndefined();
+      const { pays, wardens } = populationOf(galaxy.systems.find((s) => s.id === home)!);
+      const wild = { system: home, tide: 1, worth: wreckWorth(pays, 0), breakers: MAX_STAYING, taken: false };
+      expect(world.snapshot().wild).toEqual([wild]);
+      expect(deltas.flatMap((d) => d.wild ?? [])).toContainEqual(wild);
+      expect(new World(galaxy, store, () => clock.now, () => 0, 1, true, false, true).snapshot().wild).toEqual([wild]);
+      // New pilots are not started there, nor is anyone's trust to be had.
+      expect(world.snapshot().ships.find((s) => s.owner === world.join(undefined, 'Cy').playerId)?.at).not.toBe(home);
+      for (const id of ids) fly(ada, id, home);
+      expect(world.gift(ada, home)).toMatchObject({ ok: false, code: 'no-people' });
+
+      // Her cutters see off one of those guarding the wreck, and then the others, and recover it.
+      const inside = world as unknown as { changeWild(wild: Wild): void };
+      inside.changeWild({ ...wild, breakers: 1 });
+      // There is a limit to what a pilot can have, so she starts from nothing.
+      const { accounts } = world as unknown as { accounts: Map<string, { credits: number; asOf: number }> };
+      Object.assign(accounts.get(ada)!, { credits: 0, asOf: clock.now });
+      const { income } = player();
+      const from = clock.now;
+      const muster = breakerMuster(galaxy.seed, home, 1);
+      world.view(ada, home);
+      world.steer(ada, home, muster.x, muster.y);
+      run(60_000);
+      expect(ships(ada)).toHaveLength(3);
+      expect(news.map((item) => item.text)).toContainEqual(expect.stringMatching(new RegExp(`^Tidewreck recovered at .+: ${wild.worth} credits\\.$`)));
+      expect(creditsAt(player(), clock.now) - (income * (clock.now - from)) / 1000).toBeGreaterThanOrEqual(wild.worth);
+      expect(world.snapshot().wild).toEqual([{ ...wild, worth: 0, breakers: 0 }]);
+      expect(holder(home)).toBeUndefined();
+
+      // With its wardens gone the system is hers, and there is nothing wild about it.
+      const { wardensFell } = world as unknown as { wardensFell(system: string, left: number, by: string[], t: number): void };
+      wardensFell.call(world, home, 0, [ada], clock.now);
+      world.steer(ada, home, 0, 0);
+      run(30_000);
+      expect(holder(home)).toBe(ada);
+      expect(world.snapshot().wild).toEqual([]);
+      expect(deltas.flatMap((d) => d.tamed ?? [])).toEqual([home]);
+      expect(world.snapshot().chronicle.at(-1)!.text).toMatch(/^Ada won .+ back from the wild\.$/);
+      expect(wardens).toBeGreaterThan(0);
+      store.close();
+    });
+
+    it('lets ships be left to fight wild wardens, who are harder to beat than others', () => {
+      const { world, ada, home, ids, until, fly, free, battles, deltas } = struck(['cutter'], 0, 1);
+      expect(world.move(ada, ids, free(4))).toEqual({ ok: true });
+      until(landsAt);
+      fly(ada, ids[0]!, home);
+      deltas.length = 0;
+      expect(world.autofight(ada, home)).toEqual({ ok: true });
+      const { attacker, defender } = battles()[0]!.forces!;
+      const [kind] = defender.ships;
+      expect(defender.guns).toBeCloseTo(defender.ships.length * WARDENS[kind as WardenKind].damage * WILD_DAMAGE, 0);
+      expect(defender.hull).toBe(Math.round(defender.ships.length * WARDENS[kind as WardenKind].hull * WILD_HULL));
+      expect(attacker.lost).toEqual(['cutter']);
+    });
+
     it('lets ships that cannot win break off at half strength, though the system is lost', () => {
       const { world, clock, run, ada, home, ids, until, ships, holding, frames } = struck(['cutter', 'cutter', 'cutter', 'cutter'], 0, 6);
       until(landsAt);
@@ -1347,7 +1414,11 @@ describe('World: wardens and flying a system by hand', () => {
       run(5000);
       expect(ships(ada)).toHaveLength(2);
       const units = frames.at(-1)!.units;
-      expect(units.filter((unit) => isBreaker(unit.id))).toEqual([]);
+      // Three of the breakers have gone back to where they gathered, and leave them alone.
+      const muster = breakerMuster(galaxy.seed, home, 1);
+      const stayed = units.filter((unit) => isBreaker(unit.id));
+      expect(stayed).toHaveLength(MAX_STAYING);
+      for (const unit of stayed) expect(Math.hypot(unit.x - muster.x, unit.y - muster.y)).toBeLessThan(12);
       expect(units.filter((unit) => unit.id.startsWith('w')).length).toBeGreaterThan(0);
       expect(clock.now).toBeGreaterThan(landsAt);
     });
@@ -1424,7 +1495,27 @@ describe('World: wardens and flying a system by hand', () => {
       expect(clock.now).toBeLessThan(landsAt);
       until(landsAt);
       expect(holding()?.owner).toBe(ada);
-      expect(news.filter((item) => item.to === bob).at(-1)!.text).toMatch(/^Your ships fought the Tide at .+, which held\. You lost none\.$/);
+      expect(news.filter((item) => item.to === bob).at(-1)!.text).toMatch(/^Your ships fought the Tide at .+, which held\. You lost none, and earned 4 Renown\.$/);
+    });
+
+    it('rewards allies who help to hold a system, even those who lose the ship they did it with', () => {
+      const { world, run, ada, home, inside, player, holding, news } = struck(['cutter', 'cutter'], 0, 1);
+      const [bob, cy, di] = ['Bob', 'Cy', 'Di'].map((name) => world.join(undefined, name).playerId) as [string, string, string];
+      for (const ally of [bob, cy]) {
+        world.ally(ada, ally);
+        world.ally(ally, ada);
+      }
+      inside.changed({ id: 'bob0', owner: bob, at: home, journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' });
+      const { fallen } = world as unknown as { fallen: Map<string, Set<string>> };
+      fallen.set(home, new Set([cy]));
+      world.view(ada, home);
+      const muster = breakerMuster(galaxy.seed, home, 1);
+      world.steer(ada, home, muster.x, muster.y);
+      run(25_000);
+      expect(holding()?.owner).toBe(ada);
+      expect([ada, bob, cy, di].map((id) => player(id).renown)).toEqual([RENOWN_BY_TIER[1], RENOWN_BY_TIER[1]! / 2, RENOWN_BY_TIER[1]! / 2, 0]);
+      for (const ally of [bob, cy]) expect(news.filter((item) => item.to === ally).map((item) => item.text)).toContainEqual(expect.stringMatching(/^You helped hold .+ against the Tide, and earned 4 Renown\.$/));
+      expect(news.some((item) => item.to === di && item.text.includes('helped hold'))).toBe(false);
     });
 
     it('calls up ships with orders to relieve sieges', () => {

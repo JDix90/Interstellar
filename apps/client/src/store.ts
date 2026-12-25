@@ -1,4 +1,4 @@
-import { battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide } from '@galaxy/shared';
+import { battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -49,6 +49,8 @@ export class GameStore {
   natives = false;
   /** Wardens left at systems where that is not what the map seeds. */
   readonly wardens = new Map<string, number>();
+  /** Systems the Tide has taken, while there is still something wild about them. */
+  readonly wild = new Map<string, Wild>();
   /** What peoples think of this player, where that is not what the map seeds. */
   readonly trust = new Map<string, number>();
   /** The map's seed, which says who lives where. Set once, by whoever loads the map. */
@@ -219,6 +221,8 @@ export class GameStore {
         this.rifts.clear();
         this.relics.clear();
         this.wardens.clear();
+        this.wild.clear();
+        for (const wild of message.wild) this.wild.set(wild.system, wild);
         this.trust.clear();
         for (const { system, trust } of message.trust) this.trust.set(system, trust);
         this.field = null;
@@ -301,9 +305,14 @@ export class GameStore {
           this.notice = ended && outcome && outcome.text === this.notice && this.now() - outcome.at < 30_000 ? `${outcome.text} ${fromTide}` : fromTide;
           if (/ held against the Tide|The Tide took /.test(fromTide)) this.outcome = { text: this.notice, at: this.now() };
         }
+        // Nor do any of them hide how an ally's stand went, said just before.
+        if (this.stand !== null) this.notice = fromTide ? `${this.stand} ${fromTide}` : this.stand;
+        this.stand = null;
         this.battleLog.splice(0, Math.max(0, this.battleLog.length - 24));
         if (message.chronicle?.length) this.chronicle = [...this.chronicle, ...message.chronicle].slice(-CHRONICLE_SENT);
         for (const { system, left } of message.wardens ?? []) this.wardens.set(system, left);
+        for (const wild of message.wild ?? []) this.wild.set(wild.system, wild);
+        for (const system of message.tamed ?? []) this.wild.delete(system);
         break;
       case 'field': {
         const same = this.field?.system === message.system;
@@ -321,6 +330,8 @@ export class GameStore {
         break;
       case 'news':
         this.notice = message.text;
+        // The changes that it is about come next.
+        if (/^(You helped hold .+ against the Tide|Your ships fought the Tide)/.test(message.text)) this.stand = message.text;
         break;
       case 'error':
         this.notice = message.message;
@@ -356,6 +367,8 @@ export class GameStore {
 
   /** The last news of a system of this player's holding or falling, and when it came. */
   private outcome: { text: string; at: number } | null = null;
+  /** News of this player's ships helping an ally against the Tide, until the changes that came of it have arrived. */
+  private stand: string | null = null;
 
   /** Tells this player when a relic they had a hand in is taken aboard, set down or lost. Call before lost ships are forgotten. */
   private reportRelic(before: Relic | undefined, after: Relic): void {
@@ -495,9 +508,14 @@ export class GameStore {
     return this.wardens.get(system) ?? this.populationAt(system).wardens;
   }
 
+  /** Whether a system is as the Tide left it, with nobody having taken it since. */
+  isWild(system: string): boolean {
+    return this.wild.get(system)?.taken === false;
+  }
+
   /** The people of a free system, with their trust in this player, or null if it has none. */
   peopleAt(system: string): (People & { stance: Stance }) | null {
-    if (this.wardensAt(system) === 0) return null;
+    if (this.wardensAt(system) === 0 || this.isWild(system)) return null;
     const people = peopleOf(this.seed, system, this.economyAt(system));
     const trust = this.trust.get(system) ?? people.trust;
     return { craft: people.craft, trust, stance: stanceAt(trust) };
@@ -517,7 +535,7 @@ export class GameStore {
   get alliedPeoples(): string[] {
     if (!this.natives) return [];
     // Nobody starts out as an ally, so all of them have been heard of from the server.
-    return [...this.trust].filter(([system, trust]) => stanceAt(trust) === 'ally' && !this.holdings.has(system) && this.wardens.get(system) !== 0).map(([system]) => system);
+    return [...this.trust].filter(([system, trust]) => stanceAt(trust) === 'ally' && !this.holdings.has(system) && this.wardens.get(system) !== 0 && !this.isWild(system)).map(([system]) => system);
   }
 
   /** Stops showing a field, when this player looks away from it. */

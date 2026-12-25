@@ -1,4 +1,4 @@
-import { BREAKER, BATTERY, FITS, breakersFor, fleetText, holdAgainst, inWords, strikeOn, tidePhase, type Fighter, type Ship, type Strike } from '@galaxy/shared';
+import { BREAKER, BATTERY, FITS, RECOVER_MS, breakersFor, fleetText, holdAgainst, inWords, strikeOn, tidePhase, type Fighter, type Ship, type Strike, type Wild } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -28,7 +28,7 @@ export function threatTo(store: GameStore, system: string, friendly: Friendly): 
   const holder = store.holdings.get(system);
   if (!strike || holder === undefined) return null;
   const now = store.now();
-  const breakers = strike.breakers ?? breakersFor(store.systemsOf(holder));
+  const breakers = strike.breakers ?? breakersFor(store.systemsOf(holder), store.relicsOf(holder).some((relic) => relic.id === 'anchor'));
   // An enemy's system is defended by whoever is a friend of theirs, which only they can be sure of.
   const defends = (ship: Ship) => (friendly(holder, system) ? friendly(ship.owner, system) : ship.owner === holder);
   const ships = [...store.ships.values()].filter((ship) => !ship.journey && ship.at === system && defends(ship));
@@ -85,6 +85,19 @@ export function tideStatus(store: GameStore, friendly: Friendly): { text: string
   return { text: `${from} ${threats.map(line).join(' ')}`, clock, near: threats.some((threat) => threat.stage !== 'coming') };
 }
 
+/** What is wild about a system, as a note for the details panel, or null if nothing is. */
+export function wildNote({ tide, taken, worth, breakers }: Wild): string | null {
+  const wreck = worth > 0 ? `a wreck worth ${worth} credits in its outskirts${breakers > 0 ? `, guarded by ${breakersText(breakers)}` : ''}` : null;
+  return [taken ? null : `wild since Tide ${tide} took it`, wreck].filter((part) => part !== null).join(', with ') || null;
+}
+
+/** The same in the system view, as sentences: what there is to recover, and how. */
+export function wreckText(wild: Wild | undefined): string {
+  if (!wild || wild.worth === 0) return '';
+  const guard = wild.breakers > 0 ? ` ${breakersText(wild.breakers)} ${wild.breakers === 1 ? 'guards' : 'guard'} it, and ${wild.breakers === 1 ? 'goes' : 'go'} for ships inside the blue ring.` : ' Nothing guards it.';
+  return ` The wreck in the outskirts is what the Tide carried off: hold a ship beside it for ${RECOVER_MS / 1000} seconds to recover ${wild.worth} credits.${guard}`;
+}
+
 /** Tells this player what the Tide has done between two states of the game, or null if nothing that concerns them. `mine` says what they held before, and `earned` the Renown they have gained. */
 export function tideNews(store: GameStore, before: GameStore['tide'], mine: (system: string) => boolean, freed: readonly string[], earned: number): string | null {
   const { tide } = store;
@@ -95,7 +108,7 @@ export function tideNews(store: GameStore, before: GameStore['tide'], mine: (sys
   const over = tide.n > before.n;
   const now = (system: string) => (over ? null : tide.strikes.find((strike) => strike.system === system) ?? null);
   const fell = pending.filter((system) => freed.includes(system));
-  if (fell.length > 0) parts.push(`The Tide took ${names(fell)}${store.me?.capital === null ? ', and your capital with it. Choose a system you hold and plant a new one.' : '. Wardens guard it again, and it can be won back.'}`);
+  if (fell.length > 0) parts.push(`The Tide took ${names(fell)}${store.me?.capital === null ? ', and your capital with it. Choose a system you hold and plant a new one.' : `. It has turned wild: its wardens are tougher than they were, but it can be won back, and what the Tide carried off lies in ${fell.length === 1 ? 'its' : 'their'} outskirts.`}`);
   const held = pending.filter((system) => (over ? !fell.includes(system) && earned > 0 : now(system)?.outcome === 'held'));
   if (held.length > 0) parts.push(`${names(held)} held against the Tide${earned > 0 ? `, and earned you ${earned} Renown` : ''}.`);
   for (const strike of tide.strikes) {

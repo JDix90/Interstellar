@@ -45,7 +45,7 @@ import {
   type Ship,
 } from '@galaxy/shared';
 import { OrbitRig } from './camera.ts';
-import { breakersText, defendersText, threatNote, threatTo, tideStatus, type Threat } from './tide.ts';
+import { breakersText, defendersText, threatNote, threatTo, tideStatus, wildNote, wreckText, type Threat } from './tide.ts';
 import { EventLayer, RIFT_COLOR, type Front } from './events.ts';
 import { LabelLayer, type LabelState } from './labels.ts';
 import { formatCountdown, formatPay, formatSpan } from './format.ts';
@@ -268,7 +268,10 @@ function start(data: GalaxyData): void {
     const guards = store.wardensAt(selected);
     const people = store.peopleAt(selected);
     if (people) notes.push(`home to ${people.craft}, ${people.stance === 'ally' ? 'your allies' : people.stance === 'enemy' ? 'hostile to you' : 'neutral to you'}`);
-    if (guards > 0) notes.push(`${guards} ${guards === 1 ? 'warden' : 'wardens'}, ${guards === 1 ? 'a ' : ''}${wardenNames(wardenKindOf(data.systems[state.selected]!), guards)}`);
+    const wild = store.wild.get(selected);
+    const wildness = wild ? wildNote(wild) : null;
+    if (wildness) notes.push(wildness);
+    if (guards > 0) notes.push(`${guards} ${store.isWild(selected) ? 'wild ' : ''}${guards === 1 ? 'warden' : 'wardens'}, ${guards === 1 ? 'a ' : ''}${wardenNames(wardenKindOf(data.systems[state.selected]!), guards)}`);
     if (holder?.capital === selected) notes.push(holder.id === me.id ? 'your capital' : 'their capital');
     if (level > 0) notes.push(supply === 'dark' ? `defences ${level} of ${MAX_DEFENCE}, down` : `defences ${level} of ${MAX_DEFENCE}${store.batteryHulls.has(selected) ? ', damaged' : ''}`);
     if (supply === 'cut') notes.push(`cut off, reserves last ${formatCountdown(store.darkAt.get(selected)! - store.now())}`);
@@ -604,9 +607,10 @@ function start(data: GalaxyData): void {
       ids.push(ship.id);
     }
     const parts = [...fleets].map(([owner, force]) => `${store.players.get(owner)?.name ?? 'another pilot'}'s ${fleetText(force)}`);
-    if (store.peopleAt(system)?.stance === 'enemy') {
+    const wild = store.isWild(system) && store.wardensAt(system) > 0;
+    if (wild || store.peopleAt(system)?.stance === 'enemy') {
       const guards = store.wardensAt(system);
-      parts.push(`${guards} hostile ${wardenNames(wardenKindOf(data.systems[indexById.get(system)!]!), guards)}`);
+      parts.push(`${guards} ${wild ? 'wild' : 'hostile'} ${wardenNames(wardenKindOf(data.systems[indexById.get(system)!]!), guards)}`);
     }
     return parts.length === 0 ? null : { text: inWords(parts), ids, batteries };
   }
@@ -987,6 +991,8 @@ function start(data: GalaxyData): void {
     el('sysAuto').hidden = foe === null;
     el('sysAutoText').textContent = `Would rather not fly? Without you, ${autoText(mine)}`;
     let text: string;
+    const wild = store.isWild(system.id);
+    const wreck = wreckText(store.wild.get(system.id));
     const threat = threatTo(store, system.id, friendly);
     const struck = threat !== null && threat.stage !== 'coming' && (holder?.id === store.you || (mine > 0 && friendly(holder!.id, system.id)));
     if (struck) text = strikeText(threat, mine, `${tap} where ${ships} should fly.`);
@@ -995,14 +1001,15 @@ function start(data: GalaxyData): void {
     else if (fighting) text = `${foes} ${enemies.length === 1 ? 'has a ship' : `${new Set(enemies.map((ship) => ship.owner)).size === 1 ? 'has' : 'have'} ${enemies.length} ships`} here. ${tap} where ${ships} should fly; both sides fire by themselves at whatever comes in range. Nobody can take this system while enemies share it. A ship that is destroyed is gone for good.`;
     else if (mine > 0 && siding) text = `The wardens here have taken the side of an enemy of yours who is their ally. ${tap} where ${ships} should fly. Come inside a red ring and its warden wakes. Destroying one makes an enemy of its people.`;
     else if (mine > 0 && people?.stance === 'enemy') text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system against you. ${known} ${tap} where ${ships} should fly; firing is automatic. ${unseen > 0 ? 'Come close and they wake' : 'Come inside a red ring and its warden wakes'}. Destroy them all to take the system. Lost ships are gone for good.`;
-    else if (mine > 0) text = `${tap} to fly ${ships} round ${holder?.id === store.you ? 'your system' : 'this system'}.`;
-    else if (holder?.id === store.you) text = 'You hold this system. None of your ships are here.';
+    else if (wild && guards > 0) text = `The Tide took this system, and ${guards === 1 ? 'the warden left here has' : `the ${guards} wardens left here have`} turned: twice as tough, hitting harder, and past talking to. ${known} ${mine > 0 ? `${tap} where ${ships} should fly; firing is automatic. ${unseen > 0 ? 'Come close and they wake' : 'Come inside a red ring and its warden wakes'}. Destroy them all to take the system.${wreck}` : `Send ships here to win it back.${wreck}`}`;
+    else if (mine > 0) text = `${tap} to fly ${ships} round ${holder?.id === store.you ? 'your system' : 'this system'}.${wreck}`;
+    else if (holder?.id === store.you) text = `You hold this system. None of your ships are here.${wreck}`;
     else if (holder) text = `${holder.name} holds this system.`;
     else if (people?.stance === 'ally') text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} your allies here. ${known} None of your ships are here.`;
     else if (guards > 0) text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system. ${known} Send ships here to deal with its people, or to take it.`;
     else text = 'Nothing guards this system. The first ship to dock here takes it.';
     note.textContent = text;
-    note.classList.toggle('danger', struck || (foe?.batteries ?? 0) > 0 || fighting || siding || (mine > 0 && people?.stance === 'enemy'));
+    note.classList.toggle('danger', struck || (foe?.batteries ?? 0) > 0 || fighting || siding || (mine > 0 && (people?.stance === 'enemy' || (wild && guards > 0))));
     updatePeople(system.name, people, mine > 0);
     // On a phone the list of worlds gives way to the field while ships are being flown.
     document.body.classList.toggle('commanding', mine > 0);

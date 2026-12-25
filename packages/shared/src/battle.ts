@@ -2,6 +2,7 @@ import { BREAKER } from './breakers.ts';
 import { BATTERY } from './defences.ts';
 import { FITS, FIT_IDS, TENDER_RATE, isFit, type Fit } from './fits.ts';
 import { WARDENS, WARDEN_KINDS, wardenNames, type WardenKind } from './wardens.ts';
+import { wildWarden } from './wild.ts';
 
 // How a battle is settled when nobody flies it: convoys that meet on the way,
 // and ships whose pilot, having reached an enemy's system, would rather leave
@@ -25,11 +26,15 @@ const LONGEST = 300;
 export type Combatant = Fit | WardenKind | 'battery' | 'breaker';
 
 const statsOf = (kind: Combatant): { hull: number; damage: number; range: number } => (kind === 'battery' ? BATTERY : kind === 'breaker' ? BREAKER : isFit(kind) ? FITS[kind] : WARDENS[kind]);
+/** What one fighter deals each second: a wild system's wardens hit harder than others of their kind. */
+const damageOf = ({ fit, wild }: Fighter): number => (wild ? wildWarden(statsOf(fit)) : statsOf(fit)).damage;
 
 export interface Fighter {
   id: string;
   fit: Combatant;
   hull: number;
+  /** Whether it is a warden of a wild system. */
+  wild?: boolean;
 }
 
 /** One side of a battle, for telling its owner what happened. */
@@ -70,7 +75,7 @@ export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand
 
   /** What one side's fire does to the other, by ship. Worked out for both before either is applied, so that they fire at once. */
   const volley = (from: Fighter[], to: Fighter[], gap: number): [Fighter, number][] => {
-    let left = alive(from).reduce((sum, { fit }) => sum + (statsOf(fit).range >= gap ? statsOf(fit).damage : 0), 0);
+    let left = alive(from).reduce((sum, ship) => sum + (statsOf(ship.fit).range >= gap ? damageOf(ship) : 0), 0);
     const hits: [Fighter, number][] = [];
     const targets = alive(to).sort((x, y) => Number(y.fit === 'bulwark') - Number(x.fit === 'bulwark') || x.hull - y.hull || x.id.localeCompare(y.id));
     for (const ship of targets) {
@@ -105,7 +110,7 @@ export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand
   const force = (before: readonly Fighter[], after: Fighter[], fled: boolean): Force => ({
     ships: before.map((ship) => ship.fit),
     lost: after.filter((ship) => ship.hull <= 0).map((ship) => ship.fit),
-    guns: before.reduce((sum, { fit }) => sum + statsOf(fit).damage, 0),
+    guns: Math.round(before.reduce((sum, ship) => sum + damageOf(ship), 0) * 10) / 10,
     hull: Math.round(before.reduce((sum, { hull }) => sum + hull, 0)),
     hullLeft: Math.round(after.reduce((sum, { hull }) => sum + Math.max(0, hull), 0)),
     fled,
