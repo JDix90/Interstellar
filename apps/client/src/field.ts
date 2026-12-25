@@ -1,12 +1,16 @@
 import {
   BATTERY,
+  BREAKER,
   DEN_HULL,
   FIELD_RADIUS,
   HAVEN_RADIUS,
   FITS,
   SITE_INFO,
   WARDENS,
+  breakerMuster,
   isBattery,
+  isBreaker,
+  strikeOn,
   wardenPosts,
   type FieldUnit,
   type Fit,
@@ -14,7 +18,8 @@ import {
   type Site,
   type WardenKind,
 } from '@galaxy/shared';
-import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR, drawBattery, drawRaider, drawShip, drawSite, drawWarden } from './glyphs.ts';
+import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR, drawBattery, drawBreaker, drawRaider, drawShip, drawSite, drawWarden } from './glyphs.ts';
+import { TIDE_COLOR } from './events.ts';
 import type { GameStore } from './store.ts';
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
@@ -134,6 +139,16 @@ export class FieldLayer {
       ctx.setLineDash(friend ? [2, 6] : [5, 5]);
       this.ring(project, battery.x, battery.y, BATTERY.range);
     }
+    // Where breakers gather, until they come in: go inside and they come for you.
+    const strike = strikeOn(store.tide, system);
+    if (strike?.breakers && store.now() < strike.landsAt) {
+      const muster = breakerMuster(seed, system, store.tide!.n);
+      ctx.strokeStyle = TIDE_COLOR;
+      ctx.globalAlpha = 0.6;
+      ctx.setLineDash([5, 5]);
+      this.ring(project, muster.x, muster.y, BREAKER.sight);
+      ctx.globalAlpha = 1;
+    }
     ctx.setLineDash([]);
 
     // Where this player's ships are heading.
@@ -191,7 +206,7 @@ export class FieldLayer {
       const den = unit.aim?.startsWith('d') ? field.sites.find((site) => `d${site.id}` === unit.aim) : undefined;
       const target = den ? { at: project(den.x, den.y) } : unit.aim ? placed.get(unit.aim) : undefined;
       if (!target) continue;
-      ctx.strokeStyle = unit.id.startsWith('r') ? RAIDER_COLOR : unit.owner === null ? wardenColor : store.players.get(unit.owner)?.color ?? '#ffffff';
+      ctx.strokeStyle = isBreaker(unit.id) ? TIDE_COLOR : unit.id.startsWith('r') ? RAIDER_COLOR : unit.owner === null ? wardenColor : store.players.get(unit.owner)?.color ?? '#ffffff';
       ctx.globalAlpha = 0.85;
       ctx.lineWidth = 1.25;
       ctx.setLineDash([4, 7]);
@@ -218,12 +233,14 @@ export class FieldLayer {
       const warden = unit.id.startsWith('w');
       const raider = unit.id.startsWith('r');
       const battery = isBattery(unit.id);
-      const color = warden ? wardenColor : raider ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
+      const breaker = isBreaker(unit.id);
+      const color = breaker ? TIDE_COLOR : warden ? wardenColor : raider ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
       if (warden) drawWarden(ctx, kind, at.x, at.y, heading, 9, color, unit.aim !== null, this.animate ? time * 0.5 : 0);
       else if (battery) drawBattery(ctx, at.x, at.y, heading, 9, color, unit.aim !== null);
       else {
         if (unit.burn) this.drawBurn(at.x, at.y, heading, time);
-        if (raider) drawRaider(ctx, at.x, at.y, heading, 9);
+        if (breaker) drawBreaker(ctx, at.x, at.y, heading, 9, color);
+        else if (raider) drawRaider(ctx, at.x, at.y, heading, 9);
         else drawShip(ctx, at.x, at.y, heading, unit.owner === store.you ? 10 : 9, color, unit.owner === store.you, fitOf(unit));
         if (this.chosen.has(unit.id) && this.chosen.size < mine.length) this.drawChosen(at.x, at.y);
       }

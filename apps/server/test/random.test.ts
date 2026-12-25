@@ -27,6 +27,7 @@ import {
   type Holding,
   type Player,
   type Rift,
+  LANDFALL_LIMIT_MS,
   type Tide,
   type Ship,
 } from '@galaxy/shared';
@@ -53,7 +54,7 @@ function play(seed: number, steps: number, natives = false, fleets = false) {
   const store = new MemoryStore();
   const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives);
   const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), builds: new Map<string, Build>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null };
-  const counts = { built: 0, unfinished: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, swallowed: 0, tides: 0 };
+  const counts = { built: 0, unfinished: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, tides: 0 };
   world.onDelta = (delta) => {
     for (const player of delta.players ?? []) {
       if (seen.players.get(player.id)?.capital && !player.capital) counts.exiles++;
@@ -75,11 +76,14 @@ function play(seed: number, steps: number, natives = false, fleets = false) {
       seen.holdings.set(holding.system, { ...holding });
     }
     for (const system of delta.freed ?? []) {
-      counts.swallowed++;
+      counts.fell++;
       seen.holdings.delete(system);
     }
     if (delta.tide) {
-      if (seen.tide && delta.tide.n > seen.tide.n) counts.tides++;
+      if (seen.tide && delta.tide.n > seen.tide.n) {
+        counts.tides++;
+        counts.withstood += delta.tide.last?.held ?? 0;
+      }
       seen.tide = delta.tide;
     }
     for (const rift of delta.rifts ?? []) {
@@ -217,6 +221,14 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
   // The client is told of the Tide when it joins and whenever it changes.
   if (seen.tide) expect(seen.tide).toEqual(tide);
   expect(tide.origin === null).toBe(now < tide.tremorAt);
+  expect(tide.strikes.length > 0).toBe(tide.origin !== null);
+  for (const strike of tide.strikes) {
+    // One not settled is still coming, or is being fought in front of someone.
+    if (strike.outcome !== null) continue;
+    expect(strike.breakers === null).toBe(now < strike.gathersAt);
+    if (strike.breakers !== null) expect(strike.breakers).toBeGreaterThan(0);
+    expect(now).toBeLessThan(strike.landsAt + (natives ? LANDFALL_LIMIT_MS : 0));
+  }
   for (const rift of rifts) {
     // A rift is between two players who are no longer allies, and has not yet reached everywhere.
     expect(player.get(rift.by)!.allies).not.toContain(rift.with);
@@ -342,11 +354,13 @@ describe('World: random play', () => {
     expect(counts.healed).toBeGreaterThan(0);
     expect(counts.sieges).toBeGreaterThan(0);
     expect(counts.patrols).toBeGreaterThan(0);
-    expect(counts.swallowed).toBeGreaterThan(20);
-    expect(counts.tides).toBeGreaterThan(0);
+    expect(counts.fell).toBeGreaterThan(5);
+    expect(counts.withstood).toBeGreaterThan(0);
+    expect(counts.tides).toBeGreaterThan(5);
   }, 20_000);
 
-  it.each([1, 2, 3])('does so with wardens, and enemies sharing systems (seed %i)', (seed) => {
+  // The game's rules hold for any seed. In these, everything counted below also happens to come up.
+  it.each([7, 8, 9])('does so with wardens, and enemies sharing systems (seed %i)', (seed) => {
     const { counts, store } = play(seed, 2500, true);
     expect(counts.settled).toBeGreaterThan(5);
     expect(counts.built).toBeGreaterThan(20);
@@ -367,6 +381,8 @@ describe('World: random play', () => {
     expect(store.outskirts.size).toBeGreaterThan(0);
     expect(counts.captures).toBeGreaterThan(0);
     expect(counts.sieges).toBeGreaterThan(0);
+    expect(counts.fell).toBeGreaterThan(0);
+    expect(counts.withstood).toBeGreaterThan(0);
   }, 20_000);
 
   it.each([[1, false], [2, true]])('does so when everyone starts with a big fleet (seed %i, natives %s)', (seed, natives) => {

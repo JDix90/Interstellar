@@ -13,6 +13,8 @@ import type { Outcome, World } from './world.ts';
 const HELLO_TIMEOUT_MS = 5000;
 const HEARTBEAT_MS = 30_000;
 const MAX_CONNECTIONS = 500;
+/** A gap this long between ticks means the machine was asleep. */
+const ASLEEP_MS = 30_000;
 /** Each connection may send this many messages a second, with a short burst allowed. */
 const RATE_PER_SECOND = 10;
 const RATE_BURST = 20;
@@ -171,7 +173,14 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     });
   });
 
-  const tick = setInterval(() => world.tick(), options.tickMs ?? (world.natives ? 100 : 250));
+  // The Tide waits for as long as this machine was asleep.
+  let ticked = Date.now();
+  const tick = setInterval(() => {
+    const gap = Date.now() - ticked;
+    if (gap > ASLEEP_MS) world.delayTide(gap);
+    ticked = Date.now();
+    world.tick();
+  }, options.tickMs ?? (world.natives ? 100 : 250));
   // Drop connections that stopped answering, so their players show as offline.
   const heartbeat = setInterval(() => {
     for (const [socket, session] of sessions) {

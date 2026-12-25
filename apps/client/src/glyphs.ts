@@ -222,6 +222,28 @@ export function drawRelic(ctx: CanvasRenderingContext2D, power: RelicPower, x: n
   ctx.restore();
 }
 
+/** One of the Tide's breakers: a crest with a wake behind it, pointing along `angle`. */
+export function drawBreaker(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, size: number, color: string): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.strokeStyle = color;
+  ctx.fillStyle = 'rgba(6, 34, 52, 0.95)';
+  ctx.lineWidth = 1.75;
+  ctx.beginPath();
+  ctx.moveTo(-size * 0.55, -size * 1.15);
+  ctx.quadraticCurveTo(size * 1.6, 0, -size * 0.55, size * 1.15);
+  ctx.quadraticCurveTo(size * 0.45, 0, -size * 0.55, -size * 1.15);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-size * 1.05, -size * 0.6);
+  ctx.quadraticCurveTo(-size * 0.25, 0, -size * 1.05, size * 0.6);
+  ctx.stroke();
+  ctx.restore();
+}
+
 /** A raider: a swept hook, unlike any pilot's ship, pointing along `angle`. */
 export function drawRaider(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, size: number): void {
   ctx.save();
