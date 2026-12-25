@@ -59,7 +59,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Fly and explore',
-    body: () => 'In a system, W, A, S and D fly your ships by hand; let go and they glide to a stop. With several there, click one to choose it alone, or use the numbered buttons, and only those chosen take orders. Inside the dotted ring your ships are safe from raiders. Beyond it lie the outskirts, where you see only what is near your ships: wrecks to strip for credits, beacons that show where everything is, drydocks that mend you, and raider dens worth a bounty. Ripples off a ship point roughly towards something you have not found. A ship out there does not hold or defend the system, and flies back in by itself if you leave it for long.',
+    body: () => 'In a system, W, A, S and D fly your ships by hand, or the round thumb control on a phone; let go and they glide to a stop. With several there, click one to choose it alone, or use the numbered buttons, and only those chosen take orders. Inside the dotted ring your ships are safe from raiders. Beyond it lie the outskirts, where you see only what is near your ships: wrecks to strip for credits, beacons that show where everything is, drydocks that mend you, and raider dens worth a bounty. Ripples off a ship point roughly towards something you have not found. A ship out there does not hold or defend the system, and flies back in by itself if you leave it for long.',
   },
   {
     title: 'Win them over',
@@ -171,6 +171,8 @@ export function setupTutorial(store: GameStore, selectedSystem: () => string | n
     spotted?.classList.remove('tutorial-spot');
     spotted = selector ? document.querySelector(selector) : null;
     spotted?.classList.add('tutorial-spot');
+    // On a phone it may be further down a sheet than can be seen.
+    spotted?.scrollIntoView({ block: 'nearest' });
   };
 
   function show(step: number): void {

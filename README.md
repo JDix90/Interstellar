@@ -111,7 +111,14 @@ Select a system and choose "Send ship here" to move the selected ship; pick whic
 
 **Reading the map.** A ring in a pilot's colour is a system they hold; a double ring a capital; a broken ring one cut off. Dashes flow out from your capital along your supply. A tightening ring is a siege, solid once the holder's watch has opened. A dashed green ring under a diamond is a people who are your allies. A barred ring is an enemy ship sitting on your supply. Pale blue rings pulse where the Tide comes from, with a streak on its way to each system it will strike; a blue ring tightens round one where its Breakers are gathering. Red points running along the lanes are an alliance breaking. A faint ship in a ring that is filling in is one being built. A burst of tracer lines is a battle. Gold signs are relics. In a star-system close-up, the ships docked there circle the main world.
 
-**Phones.** On a narrow screen the pilot card is a strip along the bottom that opens when pressed, and the details panel, planner, tutorial and chronicle are sheets. One finger moves the map, two pinch to zoom, twist to turn and drag up or down to tilt.
+**Phones.** On a narrow screen the pilot card is a strip along the bottom that opens when pressed, and the details panel, planner, tutorial and chronicle are sheets, which stand at the sides when the phone is held sideways. The Build button stays in view at the bottom of the details sheet. In a system with your ships, a round thumb control flies those chosen by hand, faster the further it is pushed, and the panel is a slim sheet: *More* shows the rest. One finger moves the map, two pinch to zoom, twist to turn and drag up or down to tilt.
+
+To play on a phone on the same network as your computer, let the page be reached from it and tell the game server to accept that address, with your computer's own in place of `192.168.1.20`:
+
+```sh
+ALLOWED_ORIGINS=http://localhost:5173,http://192.168.1.20:5173 npm run server
+npm run dev:phone     # in a second terminal; it prints the address to open
+```
 
 A tutorial opens on a player's first visit and from the "?" button afterwards. Its steps are in `apps/client/src/tutorial.ts`; each one with a task finishes when the player has really done it, and takes its numbers from the game's constants.
 

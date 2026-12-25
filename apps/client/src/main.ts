@@ -53,6 +53,7 @@ import { connectGame } from './net.ts';
 import type { RouteHop } from './overlays.ts';
 import { buildGalaxyScene } from './scene.ts';
 import { ShipLayer } from './ships.ts';
+import { setupStick } from './stick.ts';
 import { GameStore } from './store.ts';
 import { buildSystemView, type SystemView } from './systemView.ts';
 import { FieldLayer } from './field.ts';
@@ -339,7 +340,7 @@ function start(data: GalaxyData): void {
     else if (full) panel.setBuild({ label: 'Fleet is full', enabled: false });
     else {
       const cost = shipPrice(size, builders?.craft ?? null, goods);
-      panel.setBuild({ label: `Build a ${name} here · ${cost} credits, ${formatSpan(populations.get(selected)!.buildMs * store.pace)}`, enabled: possible && credits >= cost });
+      panel.setBuild({ label: `Build a ${name} · ${cost} credits, ${formatSpan(populations.get(selected)!.buildMs * store.pace)}`, enabled: possible && credits >= cost });
     }
     if (!refittable) panel.setRefit(null);
     else {
@@ -576,10 +577,13 @@ function start(data: GalaxyData): void {
     onFocus: (body) => focusBody(body),
   });
 
+  /** Whether panels are sheets along the bottom, as on a phone held upright, and not at the sides. As in the styles. */
+  const sheetsBelow = () => innerWidth <= 640 && !(innerHeight <= 500 && innerWidth >= 500);
+
   /** How far to move the subject off centre to clear the system panel: beside it on wide screens, above it on phones. */
   function clearOfSystemPanel(): [right: number, up: number] {
     const panel = el('systemPanel');
-    return innerWidth > 640 ? [(panel.offsetWidth + 16) / 2, 0] : [0, panel.offsetHeight / 2];
+    return !sheetsBelow() ? [(panel.offsetWidth + 16) / 2, 0] : [0, panel.offsetHeight / 2];
   }
 
   /** Frames the whole system clear of the panel. */
@@ -726,10 +730,11 @@ function start(data: GalaxyData): void {
       noticeOnEntry = store.notice;
       attackAskedAt = -Infinity;
       game.view(system.id);
+      // The view is centred clear of the panel, so that has to be the size it will be.
+      updateField();
       // With ships here, start over the main world, where they are flown.
       if (store.myShips.some((ship) => !ship.journey && ship.at === system.id)) commandView();
       systemRig.snap();
-      updateField();
       state.selected = index;
       state.hover = -1;
       setParams({ system: system.id, view: 'system' });
@@ -743,6 +748,7 @@ function start(data: GalaxyData): void {
       closeUp?.view.dispose();
       closeUp = null;
       flyKeys.clear();
+      stick.release();
       helm = { x: 0, y: 0, at: 0, ships: [] };
       game.view(null);
       store.clearField();
@@ -771,12 +777,20 @@ function start(data: GalaxyData): void {
     systemRig.flyTo(position, (HAVEN_RADIUS * FIELD_SCALE * 2) / narrow, ...clearOfSystemPanel());
   }
 
+  // The thumb control sits above the sheet at the bottom of a phone, however tall that is.
+  new ResizeObserver(() => document.body.style.setProperty('--sheet', `${el('systemPanel').offsetHeight}px`)).observe(el('systemPanel'));
+
   // --- Flying ships in a system ---------------------------------------------
 
   /** Ships chosen to take orders, by id. When none are, orders go to all of them here. */
   const picked = new Set<string>();
   /** Movement keys held down. */
   const flyKeys = new Set<string>();
+  /** Turns to the space round the main world, if the camera is elsewhere, to fly there. */
+  const lookToFly = () => {
+    if (closeUp && closeUp.focus !== closeUp.view.mainIndex) commandView();
+  };
+  const stick = setupStick(el('stick'), lookToFly);
   /** The direction last sent for ships flown by hand, when, and to which. */
   let helm = { x: 0, y: 0, at: 0, ships: [] as string[] };
   /** Set until the camera has the chosen ships in view. */
@@ -784,6 +798,8 @@ function start(data: GalaxyData): void {
   let noticeOnEntry: string | null = null;
   /** The server closes a connection that sends too much, so changes of direction are spaced out, and held ones repeated. */
   const HELM_GAP_MS = 130;
+  /** A thumb is never still, so its smaller changes wait longer. */
+  const STICK_GAP_MS = 220;
   const HELM_REPEAT_MS = 500;
   const FLY_KEYS: Record<string, [right: number, up: number]> = { KeyW: [0, 1], KeyS: [0, -1], KeyA: [-1, 0], KeyD: [1, 0] };
 
@@ -811,22 +827,25 @@ function start(data: GalaxyData): void {
     updateField();
   }
 
-  /** Sends the direction held on the keyboard to the ships chosen, when it has changed or is due again. */
-  function flyByKeys(now: number): void {
+  /** Sends the direction held on the keyboard or the thumb control to the ships chosen, when it has changed or is due again. */
+  function flyByHand(now: number): void {
     if (!closeUp) return;
     let [right, up] = [0, 0];
     for (const key of flyKeys) {
       right += FLY_KEYS[key]![0];
       up += FLY_KEYS[key]![1];
     }
-    const length = Math.hypot(right, up) || 1;
+    const byStick = right === 0 && up === 0;
+    // Keys go at full speed; the thumb control as fast as it is pushed.
+    const length = byStick ? 1 : Math.hypot(right, up);
+    if (byStick) ({ right, up } = stick.push);
     // From directions on the screen to directions in the field, whichever way the camera faces.
     const [sin, cos] = [Math.sin(systemRig.azimuth), Math.cos(systemRig.azimuth)];
     const x = (right * cos - up * sin) / length;
     const y = (-right * sin - up * cos) / length;
     const idle = right === 0 && up === 0;
     const wasIdle = helm.x === 0 && helm.y === 0;
-    if ((idle && wasIdle) || now - helm.at < HELM_GAP_MS) return;
+    if ((idle && wasIdle) || now - helm.at < (byStick && !idle && !wasIdle ? STICK_GAP_MS : HELM_GAP_MS)) return;
     const ships = chosenShips();
     const changed = Math.hypot(x - helm.x, y - helm.y) > 0.03 || ships.join() !== helm.ships.join();
     if (!changed && now - helm.at < HELM_REPEAT_MS) return;
@@ -844,7 +863,7 @@ function start(data: GalaxyData): void {
     const at = fieldLayer.centre();
     if (!closeUp || !at || closeUp.focus !== closeUp.view.mainIndex || systemRig.held) return;
     if (!at.moving && !seeking) return;
-    const wide = innerWidth > 640;
+    const wide = !sheetsBelow();
     const panelSize = el('systemPanel');
     const [left, bottom] = wide ? [panelSize.offsetWidth + 16, innerHeight] : [0, innerHeight - panelSize.offsetHeight];
     const margin = 0.36;
@@ -1009,6 +1028,21 @@ function start(data: GalaxyData): void {
     else if (guards > 0) text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system. ${known} Send ships here to deal with its people, or to take it.`;
     else text = 'Nothing guards this system. The first ship to dock here takes it.';
     note.textContent = text;
+    // The same in a few words, for a phone while ships are flown there.
+    const wildThings = store.wild.get(system.id);
+    el('sysBrief').textContent = struck
+      ? `${breakersText(threat.breakers)} ${threat.breakers === 1 ? (threat.stage === 'in' ? 'is attacking' : 'attacks') : threat.stage === 'in' ? 'are attacking' : 'attack'}${threat.stage === 'in' ? '' : ` in ${formatCountdown(threat.left)}`}`
+      : foe
+        ? `Against you: ${foe.text}`
+        : siding
+          ? 'The wardens have sided with your enemy'
+          : people
+            ? people.stance === 'ally'
+              ? `Your allies, the ${people.craft}`
+              : `Neutral ${people.craft}: trust ${people.trust} of ${ALLY_TRUST}`
+            : wildThings?.worth
+              ? `Tidewreck: ${wildThings.worth} credits${wildThings.breakers > 0 ? `, ${breakersText(wildThings.breakers)}` : ''}`
+              : 'Drag the control, or tap where to fly';
     note.classList.toggle('danger', struck || (foe?.batteries ?? 0) > 0 || fighting || siding || (mine > 0 && (people?.stance === 'enemy' || (wild && guards > 0))));
     updatePeople(system.name, people, mine > 0);
     // On a phone the list of worlds gives way to the field while ships are being flown.
@@ -1024,8 +1058,9 @@ function start(data: GalaxyData): void {
     fieldLayer.chosen = new Set(chosenShips());
     if (mine === 0) return;
     updateShipButtons();
-    const keys = matchMedia('(pointer: coarse)').matches ? '' : 'Fly by hand with W A S D; let go and they glide to a stop.';
-    const choose = mine === 1 ? '' : keys ? ' Press 1 to 9 or click a ship to choose it, with Shift to add more; 0 chooses all.' : 'Tap a number, or a ship, to choose which ones go.';
+    const touch = matchMedia('(pointer: coarse)').matches;
+    const keys = touch ? 'Drag the round control to fly by hand: the further, the faster. Let go and they glide to a stop.' : 'Fly by hand with W A S D; let go and they glide to a stop.';
+    const choose = mine === 1 ? '' : !touch ? ' Press 1 to 9 or click a ship to choose it, with Shift to add more; 0 chooses all.' : ' Tap a number, or a ship, to choose which ones go.';
     el('sysHelm').textContent = keys + choose;
     const field = store.field?.system === system.id ? store.field : null;
     const found = field?.sites.map((site) => `${SITE_INFO[site.kind].name.toLowerCase()}${site.spent ? ' (spent)' : ''}`) ?? [];
@@ -1064,7 +1099,7 @@ function start(data: GalaxyData): void {
     const size = box.getSize(new THREE.Vector3());
     const span = Math.max(size.x, size.z * 1.3);
     // On wide screens the planner covers the left edge, so frame the route beside it.
-    const plannerWidth = innerWidth > 640 ? el('routePanel').offsetWidth + 16 : 0;
+    const plannerWidth = !sheetsBelow() ? el('routePanel').offsetWidth + 16 : 0;
     const dist = THREE.MathUtils.clamp(span * (1.5 + plannerWidth / innerWidth) + 30, 45, 360);
     rig.flyTo(box.getCenter(new THREE.Vector3()), dist, plannerWidth / 2);
   }
@@ -1197,7 +1232,7 @@ function start(data: GalaxyData): void {
     if (e.code in FLY_KEYS) {
       e.preventDefault();
       flyKeys.add(e.code);
-      if (closeUp.focus !== closeUp.view.mainIndex) commandView();
+      lookToFly();
     } else if (!e.repeat && /^Digit\d$/.test(e.code)) {
       const n = Number(e.code.slice(5));
       if (n === 0) {
@@ -1208,8 +1243,12 @@ function start(data: GalaxyData): void {
   });
   window.addEventListener('keyup', (e) => flyKeys.delete(e.code));
   // A key let go of while another window has the keyboard is never heard of.
-  window.addEventListener('blur', () => flyKeys.clear());
-  document.addEventListener('visibilitychange', () => flyKeys.clear());
+  const letGo = () => {
+    flyKeys.clear();
+    stick.release();
+  };
+  window.addEventListener('blur', letGo);
+  document.addEventListener('visibilitychange', letGo);
 
   const hint = el('hint');
   if (matchMedia('(pointer: coarse)').matches) hint.textContent = 'Drag to move. Pinch to zoom. Twist to turn. Two fingers up or down to tilt.';
@@ -1272,7 +1311,7 @@ function start(data: GalaxyData): void {
         fieldPoint.set(main.x + x * FIELD_SCALE, 0, main.z + y * FIELD_SCALE).project(systemCamera);
         return { x: (fieldPoint.x * 0.5 + 0.5) * innerWidth, y: (-fieldPoint.y * 0.5 + 0.5) * innerHeight };
       }, time, dpr);
-      flyByKeys(Date.now());
+      flyByHand(Date.now());
       keepInView(dt);
       if (!el('sysFlight').hidden) updateShipButtons();
       return;

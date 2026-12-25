@@ -8,6 +8,7 @@
   ],
   "scripts": {
     "dev": "npm run dev -w @galaxy/client",
+    "dev:phone": "npm run dev -w @galaxy/client -- --host",
     "server": "npm run start -w @galaxy/server",
     "build": "npm run build -w @galaxy/client",
     "gen": "node scripts/gen-galaxy.ts",
