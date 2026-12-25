@@ -1,4 +1,4 @@
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
@@ -8,6 +8,7 @@ import {
   type ErrorCode,
   type ServerMessage,
 } from '@galaxy/shared';
+import { servePage, type Page } from './page.ts';
 import type { Outcome, World } from './world.ts';
 
 const HELLO_TIMEOUT_MS = 5000;
@@ -23,8 +24,10 @@ export interface ServerOptions {
   world: World;
   port: number;
   host: string;
-  /** Web pages allowed to connect, as origins such as http://localhost:5173. */
+  /** Web pages allowed to connect besides any served from the server's own address, as origins such as http://localhost:5173. */
   allowedOrigins: string[];
+  /** The built page, if this server is to deliver that too. */
+  page?: Page;
   /** How often arrivals are settled, in milliseconds. */
   tickMs?: number;
 }
@@ -42,15 +45,27 @@ interface Session {
   refilledAt: number;
 }
 
+/** Whether a page came from the address it is now connecting to. */
+function sameHost(origin: string, host: string | undefined): boolean {
+  try {
+    return host !== undefined && new URL(origin).host === host.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 /** Puts a world on the network: one WebSocket per player, JSON messages, changes sent to everyone. */
 export function startServer(options: ServerOptions): Promise<RunningServer> {
   const { world } = options;
   const sessions = new Map<WebSocket, Session>();
 
-  // Anyone who opens the address in a browser gets a plain answer rather than an error.
-  const http = createServer((_request, response) => {
+  const http = createServer((request, response) => {
+    // For a host to ask whether the server is well.
+    const health = request.url === '/health';
+    if (options.page && !health) return servePage(options.page, request, response);
+    // Anyone who opens the address in a browser gets a plain answer rather than an error.
     response.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
-    response.end('Galaxy Atlas game server. It is running; open the map to play.\n');
+    response.end(health ? 'ok\n' : 'Galaxy Atlas game server. It is running; open the map to play.\n');
   });
 
   const wss = new WebSocketServer({
@@ -59,8 +74,8 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     maxPayload: MAX_CLIENT_MESSAGE_BYTES,
     // Browsers always say which page is connecting; only ours may. Other
     // programs send no origin and are let in.
-    verifyClient: ({ origin }: { origin?: string }) =>
-      sessions.size < MAX_CONNECTIONS && (!origin || options.allowedOrigins.includes(origin)),
+    verifyClient: ({ origin, req }: { origin?: string; req: IncomingMessage }) =>
+      sessions.size < MAX_CONNECTIONS && (!origin || options.allowedOrigins.includes(origin) || sameHost(origin, req.headers.host)),
   });
 
   const send = (socket: WebSocket, message: ServerMessage) => {

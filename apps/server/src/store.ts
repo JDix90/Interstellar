@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 import { RELICS, isFit, type Build, type ChronicleEntry, type ChronicleKind, type Claim, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
 
 /** A saved player. The token itself is never stored, only its hash. */
@@ -52,11 +52,36 @@ export interface SavedTrust extends Trust {
   player: string;
 }
 
+/** What a battle has left a ship with, where that is anything. */
+export interface Damage {
+  ship: string;
+  /** Its hull, or null if it is whole. */
+  hull: number | null;
+  /** When it last had that hull and was not yet mending. */
+  at: number;
+  /** When it is fit to blockade again after breaking off; 0 if it is. */
+  shaken: number;
+}
+
+/** A fight with the Tide that is not yet settled. */
+export interface TideFight {
+  system: string;
+  /** The hull of each battery before the fight, to be put back if the system holds. */
+  stood: number[] | null;
+  /** Pilots who have lost a ship there. */
+  fallen: string[];
+}
+
+export interface SavedTide extends Tide {
+  fights?: TideFight[];
+}
+
 export interface Saved {
+  damage: Damage[];
   trust: SavedTrust[];
   outskirts: SavedOutskirts[];
   charts: Chart[];
-  tide: Tide | null;
+  tide: SavedTide | null;
   accounts: Account[];
   ships: Ship[];
   builds: Build[];
@@ -72,8 +97,9 @@ export interface Saved {
 
 /**
  * Where game state is kept between runs. The world holds everything in memory
- * and writes each change through; it reads only once, at start-up. Swapping
- * SQLite for Postgres means writing one more class with these methods.
+ * and writes each change through; it reads only once, at start-up. What is
+ * written between two commits is kept as a whole or, after a crash, not at all.
+ * Swapping SQLite for Postgres means writing one more class with these methods.
  */
 export interface Store {
   load(): Saved;
@@ -84,7 +110,9 @@ export interface Store {
   deleteBuild(id: string): void;
   saveHolding(holding: Holding): void;
   deleteHolding(system: string): void;
-  saveTide(tide: Tide): void;
+  saveDamage(damage: Damage): void;
+  deleteDamage(ship: string): void;
+  saveTide(tide: SavedTide): void;
   saveRift(rift: SavedRift): void;
   deleteRift(id: string): void;
   saveRelic(relic: Relic): void;
@@ -95,6 +123,8 @@ export interface Store {
   saveChart(chart: Chart): void;
   saveTrust(trust: SavedTrust): void;
   saveChronicle(entry: ChronicleEntry): void;
+  /** Everything written so far belongs together and is to be kept. */
+  commit(): void;
   close(): void;
 }
 
@@ -115,7 +145,8 @@ export class MemoryStore implements Store {
   readonly charts = new Map<string, Chart>();
   readonly trust = new Map<string, SavedTrust>();
   readonly chronicle: ChronicleEntry[] = [];
-  tide: Tide | null = null;
+  readonly damage = new Map<string, Damage>();
+  tide: SavedTide | null = null;
 
   load(): Saved {
     return {
@@ -131,6 +162,7 @@ export class MemoryStore implements Store {
       charts: [...this.charts.values()].map((chart) => structuredClone(chart)),
       trust: [...this.trust.values()].map((trust) => ({ ...trust })),
       chronicle: this.chronicle.slice(-CHRONICLE_KEPT).map((entry) => ({ ...entry })),
+      damage: [...this.damage.values()].map((damage) => ({ ...damage })),
       tide: this.tide && structuredClone(this.tide),
     };
   }
@@ -163,7 +195,15 @@ export class MemoryStore implements Store {
     this.holdings.delete(system);
   }
 
-  saveTide(tide: Tide): void {
+  saveDamage(damage: Damage): void {
+    this.damage.set(damage.ship, { ...damage });
+  }
+
+  deleteDamage(ship: string): void {
+    this.damage.delete(ship);
+  }
+
+  saveTide(tide: SavedTide): void {
     this.tide = structuredClone(tide);
   }
 
@@ -207,6 +247,8 @@ export class MemoryStore implements Store {
   saveChronicle(entry: ChronicleEntry): void {
     this.chronicle.push({ ...entry });
   }
+
+  commit(): void {}
 
   close(): void {}
 }
@@ -263,15 +305,40 @@ function parseJourney(text: unknown): Journey | null {
   }
 }
 
+export class SaveInUse extends Error {}
+
+/** Keeps an open save to this program alone: two servers on one would each undo the other's changes. */
+export function holdSave(db: DatabaseSync, file: string): void {
+  try {
+    db.exec('PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; BEGIN IMMEDIATE; COMMIT;');
+  } catch (error) {
+    if (/locked|busy/i.test(String(error))) throw new SaveInUse(`Another game server is already using ${file}. Stop it first.`);
+    throw error;
+  }
+}
+
+/** Writes a copy of an open save to a file that does not exist yet. It holds only what has been committed. */
+export function copySave(db: DatabaseSync, file: string): void {
+  db.prepare('VACUUM INTO ?').run(file);
+}
+
 /** One SQLite file, using the database built into Node. */
 export class SqliteStore implements Store {
   private readonly db: DatabaseSync;
+  private readonly statements = new Map<string, StatementSync>();
+  /** Whether there are writes that have not been committed. */
+  private pending = false;
 
   constructor(file: string) {
     if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
     this.db = new DatabaseSync(file);
+    try {
+      holdSave(this.db, file);
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
     this.db.exec(`
-      PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS accounts (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -324,12 +391,34 @@ export class SqliteStore implements Store {
     this.db.exec('CREATE TABLE IF NOT EXISTS outskirts (system TEXT PRIMARY KEY, gone TEXT NOT NULL, downed TEXT NOT NULL, downed_at INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS charts (player TEXT NOT NULL, system TEXT NOT NULL, found TEXT NOT NULL, PRIMARY KEY (player, system));');
     this.db.exec('CREATE TABLE IF NOT EXISTS trust (player TEXT NOT NULL, system TEXT NOT NULL, trust INTEGER NOT NULL, PRIMARY KEY (player, system));');
+    this.db.exec('CREATE TABLE IF NOT EXISTS damage (ship TEXT PRIMARY KEY, hull REAL, at INTEGER NOT NULL, shaken INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS chronicle (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, system TEXT, who TEXT);');
   }
 
   private addColumn(table: string, column: string, definition: string): void {
     const columns = this.db.prepare(`PRAGMA table_info(${table})`).all();
     if (!columns.some((row) => row.name === column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+
+  /** Makes a change, as part of whatever is committed next. */
+  private write(sql: string, ...values: SQLInputValue[]): void {
+    if (!this.pending) this.db.exec('BEGIN');
+    this.pending = true;
+    let statement = this.statements.get(sql);
+    if (!statement) this.statements.set(sql, (statement = this.db.prepare(sql)));
+    statement.run(...values);
+  }
+
+  commit(): void {
+    if (!this.pending) return;
+    this.db.exec('COMMIT');
+    this.pending = false;
+  }
+
+  /** Writes a copy of the whole save, as it is now, to a file that does not exist yet. */
+  copyTo(file: string): void {
+    this.commit();
+    copySave(this.db, file);
   }
 
   load(): Saved {
@@ -390,10 +479,10 @@ export class SqliteStore implements Store {
       .prepare('SELECT id, by_player, with_player, origin, at, done FROM rifts')
       .all()
       .map((row) => ({ id: String(row.id), by: String(row.by_player), with: String(row.with_player), origin: String(row.origin), at: Number(row.at), done: Number(row.done) }));
-    let tide: Tide | null = null;
+    let tide: SavedTide | null = null;
     try {
       const row = this.db.prepare('SELECT state FROM tide WHERE id = 1').get();
-      if (row) tide = JSON.parse(String(row.state)) as Tide;
+      if (row) tide = JSON.parse(String(row.state)) as SavedTide;
     } catch {
       // An unreadable Tide is started afresh.
     }
@@ -435,124 +524,115 @@ export class SqliteStore implements Store {
       .prepare('SELECT player, system, trust FROM trust')
       .all()
       .map((row) => ({ player: String(row.player), system: String(row.system), trust: Number(row.trust) }));
-    return { accounts, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, outskirts, charts, trust };
+    const damage = this.db
+      .prepare('SELECT ship, hull, at, shaken FROM damage')
+      .all()
+      .map((row) => ({ ship: String(row.ship), hull: row.hull === null ? null : Number(row.hull), at: Number(row.at), shaken: Number(row.shaken) }));
+    return { damage, accounts, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, outskirts, charts, trust };
   }
 
   saveAccount(account: Account): void {
-    this.db
-      .prepare(
-        `INSERT INTO accounts (id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET name = excluded.name, color = excluded.color, credits = excluded.credits,
-           as_of = excluded.as_of, allies = excluded.allies, offers = excluded.offers, capital = excluded.capital, watch = excluded.watch,
-           renown = excluded.renown, tide_renown = excluded.tide_renown`,
-      )
-      .run(
-        account.id, account.name, account.color, account.tokenHash, account.createdAt, account.credits, account.asOf,
-        JSON.stringify(account.allies), JSON.stringify(account.offers), account.capital, account.watch, account.renown, account.tideRenown,
-      );
+    this.write(
+      `INSERT INTO accounts (id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET name = excluded.name, color = excluded.color, credits = excluded.credits,
+         as_of = excluded.as_of, allies = excluded.allies, offers = excluded.offers, capital = excluded.capital, watch = excluded.watch,
+         renown = excluded.renown, tide_renown = excluded.tide_renown`,
+      account.id, account.name, account.color, account.tokenHash, account.createdAt, account.credits, account.asOf,
+      JSON.stringify(account.allies), JSON.stringify(account.offers), account.capital, account.watch, account.renown, account.tideRenown,
+    );
   }
 
   saveShip(ship: Ship): void {
-    this.db
-      .prepare(
-        `INSERT INTO ships (id, owner, at_system, journey, claim, standing, fit) VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET at_system = excluded.at_system, journey = excluded.journey, claim = excluded.claim, standing = excluded.standing, fit = excluded.fit`,
-      )
-      .run(
-        ship.id, ship.owner, ship.at, ship.journey ? JSON.stringify(ship.journey) : null, ship.claim ? JSON.stringify(ship.claim) : null,
-        JSON.stringify(ship.order), ship.fit,
-      );
+    this.write(
+      `INSERT INTO ships (id, owner, at_system, journey, claim, standing, fit) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET at_system = excluded.at_system, journey = excluded.journey, claim = excluded.claim, standing = excluded.standing, fit = excluded.fit`,
+      ship.id, ship.owner, ship.at, ship.journey ? JSON.stringify(ship.journey) : null, ship.claim ? JSON.stringify(ship.claim) : null,
+      JSON.stringify(ship.order), ship.fit,
+    );
   }
 
   deleteShip(id: string): void {
-    this.db.prepare('DELETE FROM ships WHERE id = ?').run(id);
+    this.write('DELETE FROM ships WHERE id = ?', id);
   }
 
   saveBuild({ id, owner, at, fit, startedAt, doneAt }: Build): void {
-    this.db
-      .prepare('INSERT OR REPLACE INTO builds (id, owner, at_system, fit, started_at, done_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(id, owner, at, fit, Math.round(startedAt), Math.round(doneAt));
+    this.write('INSERT OR REPLACE INTO builds (id, owner, at_system, fit, started_at, done_at) VALUES (?, ?, ?, ?, ?, ?)', id, owner, at, fit, Math.round(startedAt), Math.round(doneAt));
   }
 
   deleteBuild(id: string): void {
-    this.db.prepare('DELETE FROM builds WHERE id = ?').run(id);
+    this.write('DELETE FROM builds WHERE id = ?', id);
   }
 
   saveHolding(holding: Holding): void {
-    this.db
-      .prepare(
-        `INSERT INTO holdings (system, owner, defence, hulls, dark_at) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (system) DO UPDATE SET owner = excluded.owner, defence = excluded.defence, hulls = excluded.hulls, dark_at = excluded.dark_at`,
-      )
-      .run(holding.system, holding.owner, holding.defence, holding.hulls ? JSON.stringify(holding.hulls) : null, holding.darkAt);
+    this.write(
+      `INSERT INTO holdings (system, owner, defence, hulls, dark_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (system) DO UPDATE SET owner = excluded.owner, defence = excluded.defence, hulls = excluded.hulls, dark_at = excluded.dark_at`,
+      holding.system, holding.owner, holding.defence, holding.hulls ? JSON.stringify(holding.hulls) : null, holding.darkAt,
+    );
   }
 
   deleteHolding(system: string): void {
-    this.db.prepare('DELETE FROM holdings WHERE system = ?').run(system);
+    this.write('DELETE FROM holdings WHERE system = ?', system);
   }
 
-  saveTide(tide: Tide): void {
-    this.db
-      .prepare('INSERT INTO tide (id, state) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET state = excluded.state')
-      .run(JSON.stringify(tide));
+  saveDamage({ ship, hull, at, shaken }: Damage): void {
+    this.write('INSERT OR REPLACE INTO damage (ship, hull, at, shaken) VALUES (?, ?, ?, ?)', ship, hull, Math.round(at), Math.round(shaken));
+  }
+
+  deleteDamage(ship: string): void {
+    this.write('DELETE FROM damage WHERE ship = ?', ship);
+  }
+
+  saveTide(tide: SavedTide): void {
+    this.write('INSERT INTO tide (id, state) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET state = excluded.state', JSON.stringify(tide));
   }
 
   saveRift(rift: SavedRift): void {
-    this.db
-      .prepare(
-        `INSERT INTO rifts (id, by_player, with_player, origin, at, done) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET done = excluded.done`,
-      )
-      .run(rift.id, rift.by, rift.with, rift.origin, rift.at, rift.done);
+    this.write(
+      `INSERT INTO rifts (id, by_player, with_player, origin, at, done) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET done = excluded.done`,
+      rift.id, rift.by, rift.with, rift.origin, rift.at, rift.done,
+    );
   }
 
   deleteRift(id: string): void {
-    this.db.prepare('DELETE FROM rifts WHERE id = ?').run(id);
+    this.write('DELETE FROM rifts WHERE id = ?', id);
   }
 
   saveWardens(system: string, left: number): void {
-    this.db.prepare('INSERT INTO wardens (system, remaining) VALUES (?, ?) ON CONFLICT (system) DO UPDATE SET remaining = excluded.remaining').run(system, left);
+    this.write('INSERT INTO wardens (system, remaining) VALUES (?, ?) ON CONFLICT (system) DO UPDATE SET remaining = excluded.remaining', system, left);
   }
 
   saveRelic(relic: Relic): void {
-    this.db
-      .prepare('INSERT INTO relics (id, at_system, carrier) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET at_system = excluded.at_system, carrier = excluded.carrier')
-      .run(relic.id, relic.at, relic.carrier);
+    this.write('INSERT INTO relics (id, at_system, carrier) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET at_system = excluded.at_system, carrier = excluded.carrier', relic.id, relic.at, relic.carrier);
   }
 
   saveWild({ system, tide, worth, breakers, taken }: Wild): void {
-    this.db.prepare('INSERT OR REPLACE INTO wild (system, tide, worth, breakers, taken) VALUES (?, ?, ?, ?, ?)').run(system, tide, worth, breakers, Number(taken));
+    this.write('INSERT OR REPLACE INTO wild (system, tide, worth, breakers, taken) VALUES (?, ?, ?, ?, ?)', system, tide, worth, breakers, Number(taken));
   }
 
   deleteWild(system: string): void {
-    this.db.prepare('DELETE FROM wild WHERE system = ?').run(system);
+    this.write('DELETE FROM wild WHERE system = ?', system);
   }
 
   saveOutskirts({ system, gone, downed, downedAt }: SavedOutskirts): void {
-    this.db
-      .prepare('INSERT INTO outskirts (system, gone, downed, downed_at) VALUES (?, ?, ?, ?) ON CONFLICT (system) DO UPDATE SET gone = excluded.gone, downed = excluded.downed, downed_at = excluded.downed_at')
-      .run(system, JSON.stringify(gone), JSON.stringify(downed), Math.round(downedAt));
+    this.write('INSERT INTO outskirts (system, gone, downed, downed_at) VALUES (?, ?, ?, ?) ON CONFLICT (system) DO UPDATE SET gone = excluded.gone, downed = excluded.downed, downed_at = excluded.downed_at', system, JSON.stringify(gone), JSON.stringify(downed), Math.round(downedAt));
   }
 
   saveChart({ player, system, found }: Chart): void {
-    this.db
-      .prepare('INSERT INTO charts (player, system, found) VALUES (?, ?, ?) ON CONFLICT (player, system) DO UPDATE SET found = excluded.found')
-      .run(player, system, JSON.stringify(found));
+    this.write('INSERT INTO charts (player, system, found) VALUES (?, ?, ?) ON CONFLICT (player, system) DO UPDATE SET found = excluded.found', player, system, JSON.stringify(found));
   }
 
   saveTrust({ player, system, trust }: SavedTrust): void {
-    this.db
-      .prepare('INSERT INTO trust (player, system, trust) VALUES (?, ?, ?) ON CONFLICT (player, system) DO UPDATE SET trust = excluded.trust')
-      .run(player, system, trust);
+    this.write('INSERT INTO trust (player, system, trust) VALUES (?, ?, ?) ON CONFLICT (player, system) DO UPDATE SET trust = excluded.trust', player, system, trust);
   }
 
   saveChronicle(entry: ChronicleEntry): void {
-    this.db
-      .prepare('INSERT OR REPLACE INTO chronicle (id, at, kind, text, system, who) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(entry.id, entry.at, entry.kind, entry.text, entry.system, entry.who);
+    this.write('INSERT OR REPLACE INTO chronicle (id, at, kind, text, system, who) VALUES (?, ?, ?, ?, ?, ?)', entry.id, entry.at, entry.kind, entry.text, entry.system, entry.who);
   }
 
   close(): void {
+    this.commit();
     this.db.close();
   }
 }

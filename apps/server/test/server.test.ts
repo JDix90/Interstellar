@@ -120,4 +120,12 @@ describe('game server', () => {
     const ours = client(url, { headers: { origin: 'http://localhost:5173' } });
     await expect(ours.opened).resolves.toBeUndefined();
   });
+
+  it('lets in the page it is reached from, on whatever address that is', async () => {
+    const url = await boot();
+    const own = client(url, { headers: { origin: url.replace('ws:', 'http:').replace('/ws', '') } });
+    await expect(own.opened).resolves.toBeUndefined();
+    const port = client(url, { headers: { origin: 'http://127.0.0.1:1' } });
+    await expect(port.opened).rejects.toThrow('refused');
+  });
 });

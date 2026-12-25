@@ -3,6 +3,7 @@ import type { GameStore } from './store.ts';
 
 const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 15_000;
+const RELOADED_KEY = 'atlas.reloaded';
 
 export interface GameLink {
   move(ships: string[], to: string): void;
@@ -53,6 +54,18 @@ function writeToken(key: string, token: string): void {
   }
 }
 
+/** Loads the page afresh when the server has moved on to a newer version of the game. Once only for each version, in case that does not help. */
+function reloadOnce(): void {
+  try {
+    if (sessionStorage.getItem(RELOADED_KEY) === String(PROTOCOL_VERSION)) return;
+    sessionStorage.setItem(RELOADED_KEY, String(PROTOCOL_VERSION));
+  } catch {
+    // Without storage there is no telling whether it has been tried, so leave it to the player.
+    return;
+  }
+  location.reload();
+}
+
 /**
  * Keeps a connection to the game server open, feeding what arrives into the
  * store and reconnecting with growing pauses when the connection drops.
@@ -88,7 +101,10 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
         if (viewing) ws.send(JSON.stringify({ type: 'view', system: viewing } satisfies ClientMessage));
       }
       // An out-of-date page would be refused again on every retry.
-      if (message.type === 'error' && message.code === 'bad-version') stopped = true;
+      if (message.type === 'error' && message.code === 'bad-version') {
+        stopped = true;
+        reloadOnce();
+      }
       store.apply(message);
     });
     ws.addEventListener('close', () => {

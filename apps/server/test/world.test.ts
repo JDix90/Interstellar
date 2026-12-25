@@ -1557,6 +1557,38 @@ describe('World: wardens and flying a system by hand', () => {
       store.close();
     });
 
+    it('puts back batteries it destroyed in a fight that a restart cut short, and remembers who lost ships there', () => {
+      const store = new SqliteStore(':memory:');
+      const { world, clock, run, ada, home, until, holding } = struck(['cutter'], 2, 6, store);
+      const bob = world.join(undefined, 'Bob').playerId;
+      world.ally(ada, bob);
+      world.ally(bob, ada);
+      world.view(ada, home);
+      until(landsAt);
+      for (let i = 0; i < 60 && holding()!.defence === 2; i++) run(500);
+      expect(holding()!.defence).toBe(1);
+      const before = world as unknown as { fallen: Map<string, Set<string>>; saveTide(): void };
+      before.fallen.set(home, new Set([bob]));
+      before.saveTide();
+      store.commit();
+
+      // The server stops dead, and the fight waits for people to come back.
+      const again = new World(galaxy, store, () => clock.now, () => 0, 1, true, false, true);
+      const after = () => again.snapshot().holdings.find((h) => h.system === home);
+      expect(Object.keys(again.snapshot().tide)).not.toContain('fights');
+      again.tick();
+      expect(after()!.defence).toBe(1);
+      const inside = again as unknown as { tide: { strikes: { breakers: number }[] }; changed(ship: Ship): void };
+      inside.tide.strikes[0]!.breakers = 1;
+      for (let i = 0; i < 6; i++) inside.changed({ id: `late${i}`, owner: ada, at: home, journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' });
+      clock.now = again.snapshot().tide.strikes[0]!.landsAt;
+      again.tick();
+      expect(again.snapshot().tide.last).toMatchObject({ held: 1, fell: 0 });
+      expect(after()).toMatchObject({ owner: ada, defence: 2 });
+      expect(again.snapshot().players.find((p) => p.id === bob)!.renown).toBe(RENOWN_BY_TIER[1]! / 2);
+      store.close();
+    });
+
     it('starts afresh from a save with the Tide as it used to be', () => {
       const store = new MemoryStore();
       const old = { n: 7, origin: null, tremorAt: 5, startAt: 9, last: { n: 6, winner: null, renown: 0 }, done: 0 };
@@ -1674,6 +1706,37 @@ describe('World: wardens and flying a system by hand', () => {
     again.tick();
     expect(again.snapshot().holdings.find((h) => h.system === home)).toEqual(before);
     expect(again.snapshot().ships.filter((ship) => ship.owner === bob && ship.claim)).toEqual([]);
+    store.close();
+  });
+
+  it('keeps the damage ships have over a restart, even one nobody planned', () => {
+    const store = new SqliteStore(':memory:');
+    const { world, clock, ships, run, bob, home } = assault(0, ['cutter', 'bulwark'], store);
+    type Hulls = { hullAt(ship: Ship, t: number): number; setHull(ship: Ship, hull: number, t: number): void; shaken: Map<string, number> };
+    const inside = world as unknown as Hulls;
+    const hulls = (of: World) => Object.fromEntries(of.snapshot().ships.filter((ship) => ship.owner === bob).map((ship) => [ship.id, Math.round((of as unknown as Hulls).hullAt(ship, clock.now))]));
+    const restarted = () => new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true);
+    for (const ship of ships(bob)) inside.setHull(ship, 30, clock.now);
+    inside.shaken.set('bob0', clock.now + 60_000);
+    // Stopped properly, nothing at all is lost.
+    world.rest();
+    expect(hulls(restarted())).toEqual({ bob0: 30, bob1: 30 });
+    expect((restarted() as unknown as Hulls).shaken.get('bob0')).toBe(clock.now + 60_000);
+
+    // On the way a ship does not mend, whether the server is up or not. Cut off, it has lost no more than a moment.
+    expect(world.move(bob, ['bob0'], elsewhere(40, home))).toEqual({ ok: true });
+    run(3000);
+    const flying = hulls(world).bob0!;
+    expect(flying).toBeLessThan(40);
+    expect(hulls(restarted()).bob0).toBe(flying);
+    // The one that stayed mends, and once it is whole there is nothing left to save.
+    run(120_000);
+    expect(hulls(world).bob1).toBe(FITS.bulwark.hull);
+    expect(store.load().damage.map((damage) => damage.ship)).not.toContain('bob1');
+    // A ship that is destroyed leaves nothing behind.
+    const { destroy, ships: all } = world as unknown as { destroy(ship: Ship): void; ships: Map<string, Ship> };
+    destroy.call(world, all.get('bob0')!);
+    expect(store.load().damage).toEqual([]);
     store.close();
   });
 

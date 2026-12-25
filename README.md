@@ -10,7 +10,7 @@ npm run dev        # the map, at http://localhost:5173
 npm run server     # the game server, in a second terminal
 ```
 
-The map works without the game server; the multiplayer card just shows as offline until it is running. Node 24 or later is needed, because the server runs TypeScript directly and uses Node's built-in SQLite.
+The map works without the game server; the multiplayer card just shows as offline until it is running. Node 22.18 or later is needed, because the server runs TypeScript directly and uses Node's built-in SQLite.
 
 Other commands:
 
@@ -19,6 +19,8 @@ Other commands:
 | `npm test` | Runs all tests: shared rules, server and client store |
 | `npm run typecheck` | Typechecks everything |
 | `npm run build` | Production build of the client |
+| `npm start` | The whole game, page and server, at http://localhost:8787. Run `npm run build` first |
+| `npm run restore` | Lists the backups of the game, or goes back to one |
 | `npm run gen -- 1234` | Regenerates `apps/client/public/galaxy.json` from a seed |
 
 ## Layout
@@ -37,7 +39,7 @@ Other commands:
   - `main.ts` wires it together and handles deep links: `?system=<id>` and `?from=<id>&to=<id>`.
 - `apps/server` is the game server.
   - `world.ts` is the game itself and the only code that changes it. It knows nothing about sockets.
-  - `server.ts` puts a world on the network; `store.ts` saves it; `main.ts` starts everything.
+  - `server.ts` puts a world on the network; `page.ts` delivers the built page; `store.ts` saves the game and `backups.ts` keeps copies of it; `main.ts` starts everything.
 - `scripts/gen-galaxy.ts` writes the static map data.
 
 ## Using your own map data
@@ -113,11 +115,11 @@ Select a system and choose "Send ship here" to move the selected ship; pick whic
 
 **Phones.** On a narrow screen the pilot card is a strip along the bottom that opens when pressed, and the details panel, planner, tutorial and chronicle are sheets, which stand at the sides when the phone is held sideways. The Build button stays in view at the bottom of the details sheet. In a system with your ships, a round thumb control flies those chosen by hand, faster the further it is pushed, and the panel is a slim sheet: *More* shows the rest. One finger moves the map, two pinch to zoom, twist to turn and drag up or down to tilt.
 
-To play on a phone on the same network as your computer, let the page be reached from it and tell the game server to accept that address, with your computer's own in place of `192.168.1.20`:
+To play on a phone on the same network as your computer, start the game server as usual and open the map to the network. It prints the address to open:
 
-```sh
-ALLOWED_ORIGINS=http://localhost:5173,http://192.168.1.20:5173 npm run server
-npm run dev:phone     # in a second terminal; it prints the address to open
+```bash
+npm run server
+npm run dev:phone     # in a second terminal
 ```
 
 A tutorial opens on a player's first visit and from the "?" button afterwards. Its steps are in `apps/client/src/tutorial.ts`; each one with a task finishes when the player has really done it, and takes its numbers from the game's constants.
@@ -134,9 +136,13 @@ How it fits together:
 - **Changes only.** A client gets the whole state once, on joining, and after that only the players and ships that changed.
 - **The client renders from a store.** `GameStore` is changed only by server messages; the map and the multiplayer card read from it.
 - **Pilots are guest accounts.** The server issues a random token, which the browser keeps in local storage and presents to resume its pilot. The server stores only a hash of it. There are no passwords or sign-in yet.
-- **State is saved** to a SQLite file, `apps/server/data/atlas.db`, on every change, so pilots, ships, holdings, defences, alliances, credits, the Tide, relics and the chronicle survive a restart. Delete the file to start afresh. Saving goes through the small `Store` interface in `apps/server/src/store.ts`; a Postgres version is one more class.
+- **State is saved** to a SQLite file, `apps/server/data/atlas.db`, on every change, so pilots, ships, holdings, defences, alliances, credits, the Tide, relics and the chronicle survive a restart. What one moment changes is saved together, so a crash cannot leave half of it. The damage ships have is saved every two seconds and when the server is stopped; where they were flying in a system is not, nor is damage to wardens. Only one server can use a file at a time. Delete the file to start afresh. Saving goes through the small `Store` interface in `apps/server/src/store.ts`; a Postgres version is one more class.
 
-Server settings are environment variables: `PORT` (8787), `HOST` (127.0.0.1, so it is not reachable from other machines unless you change it), `ALLOWED_ORIGINS` (the pages allowed to connect, comma-separated), `DB_FILE` and `GALAXY_FILE`. In development the map reaches the server through Vite's proxy at `/ws`; to point it elsewhere set `VITE_SERVER_URL`.
+- **Backups** are made in `apps/server/data/backups` each time the server starts, before anything can change the save, and every hour. One is kept for each hour of the last day and each day of the last two weeks, besides the latest three. `npm run restore` lists them, and `npm run restore -- latest` (or a name from the list) goes back to one the next time the server starts; the game it replaces is kept beside it. They are on the same disk as the game, so they do not help if that is lost.
+
+**One server for everything.** After `npm run build`, `npm start` delivers the page and the game from one address, which is how it is meant to be hosted. A host should run `node apps/server/src/main.ts --page` itself rather than through npm, which does not pass on the signal to stop, and set `HOST=0.0.0.0`. `/health` answers `ok` while it is up. When a new version of the server starts, pages still open reconnect, and reload themselves if they are out of date.
+
+Server settings are environment variables: `PORT` (8787), `HOST` (127.0.0.1, so it is not reachable from other machines unless you change it), `ALLOWED_ORIGINS` (pages at other addresses that may connect, comma-separated; one served from the same address always may), `DB_FILE`, `BACKUP_DIR` and `GALAXY_FILE`. In development the map reaches the server through Vite's proxy at `/ws`; to point it elsewhere set `VITE_SERVER_URL`.
 
 ## Controls
 
@@ -146,4 +152,4 @@ With supply lines, bots that expand outwards from what they hold pace much as be
 
 ## Not built yet
 
-Matchmaking or separate game rooms (there is one shared galaxy), and upkeep or anything else that keeps credits scarce late on. Sign-in with real accounts, Postgres, and anything needed to run the server on the public internet (TLS, per-address connection limits, running more than one server process). The simulation's bots do not plan round the Tide, use relics or read the chronicle. Systems' holder rings are a fixed size on screen, so zoomed right in they sit inside the system's own glow.
+Matchmaking or separate game rooms (there is one shared galaxy), and upkeep or anything else that keeps credits scarce late on. Sign-in with real accounts, Postgres, and anything needed to run the server on the public internet (TLS, invitations, per-address connection limits, backups kept elsewhere, running more than one server process). The simulation's bots do not plan round the Tide, use relics or read the chronicle. Systems' holder rings are a fixed size on screen, so zoomed right in they sit inside the system's own glow.
