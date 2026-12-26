@@ -322,6 +322,8 @@ const SITE: Record<SiteKind, (kit: Kit) => void> = {
     k.ball([0, 0, 0], [1.2, 0.85, 1.05], HULL, 9, 0.16).box([1, 0, 0], [0.4, 0.34, 0.6], TRIM);
     k.box([1.1, 0.24, 0], [0.34, 0.1, 0.8], METAL).box([1.1, -0.24, 0], [0.34, 0.1, 0.8], METAL);
     k.tube([-0.3, 0.95, 0.2], 0.8, 0.07, 0.03, METAL, true).tube([0.3, 0.8, -0.5], 0.5, 0.06, 0.03, METAL, true);
+    // Its guns, one on each side.
+    for (const z of [-1, 1]) k.ball([0, 0.3, z * 0.98], [0.3, 0.26, 0.3], METAL, 7).box([0.34, 0.36, z * 1.02], [0.62, 0.09, 0.09], PLATE).box([0.34, 0.36, z * 1.16], [0.62, 0.09, 0.09], PLATE);
     for (const at of [[-0.6, 0.55, 0.5], [0.2, 0.62, 0.62], [-0.3, 0.3, -0.84]] as const) k.box(at, [0.12, 0.12, 0.12], TRIM);
   },
   // What the Tide carried off, tangled in splinters of itself.

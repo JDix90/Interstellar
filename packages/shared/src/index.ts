@@ -6,6 +6,8 @@ export * from './search.ts';
 export * from './regions.ts';
 export * from './route.ts';
 export * from './system.ts';
+export * from './belt.ts';
+export * from './colonies.ts';
 export * from './game.ts';
 export * from './protocol.ts';
 export * from './supply.ts';

@@ -77,207 +77,6 @@ button:hover {
   outline-offset: 2px;
 }
 
-/* The left column: search and planner at the top, the multiplayer card at the
-   bottom. They share the window's height, so the two never overlap: the top
-   keeps its size and the card takes what is left, scrolling its lists. The
-   planner's leg list is capped (see #routeLegs) to leave the card some room. */
-.left {
-  position: fixed;
-  top: 16px;
-  left: 16px;
-  bottom: 44px;
-  width: min(360px, calc(100vw - 32px));
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 10px;
-  /* The gap between the two is map: clicks there go through to it. */
-  pointer-events: none;
-}
-
-.left > * {
-  pointer-events: auto;
-}
-
-.top {
-  flex: none;
-}
-
-.top h1 {
-  width: fit-content;
-  margin: 0 0 8px;
-  padding: 4px 10px;
-  /* Backed like the other controls, so map names behind it do not show through. */
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  backdrop-filter: blur(8px);
-  font-size: 18px;
-  font-weight: 650;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--warm);
-}
-
-.top h1 span {
-  margin-left: 6px;
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  color: var(--muted);
-}
-
-.search {
-  position: relative;
-}
-
-.search input {
-  width: 100%;
-  padding: 11px 14px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  backdrop-filter: blur(8px);
-}
-
-.search input::placeholder {
-  color: var(--muted);
-}
-
-.search ul {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  right: 0;
-  margin: 0;
-  padding: 4px;
-  list-style: none;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  backdrop-filter: blur(8px);
-  max-height: 50vh;
-  overflow-y: auto;
-  z-index: 5;
-}
-
-.search li {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-.search li small {
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.search li[aria-selected='true'],
-.search li:hover {
-  background: rgba(127, 216, 200, 0.14);
-}
-
-.search li.empty {
-  color: var(--muted);
-  cursor: default;
-  background: none;
-}
-
-.panel {
-  position: fixed;
-  top: 16px;
-  right: 16px;
-  width: min(340px, calc(100vw - 32px));
-  /* Stops short of the map controls in the corner below it. */
-  max-height: calc(100vh - 340px);
-  overflow-y: auto;
-  padding: 18px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  backdrop-filter: blur(8px);
-}
-
-.panel .icon {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  font-size: 20px;
-  line-height: 1;
-}
-
-.panel .region {
-  margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.panel .region i {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-}
-
-.panel h2 {
-  margin: 4px 40px 10px 0;
-  font-size: 26px;
-  font-weight: 650;
-  overflow-wrap: anywhere;
-}
-
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.chips span {
-  padding: 3px 9px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-size: 13px;
-}
-
-.chips span:first-child {
-  border-color: var(--warm);
-  color: var(--warm);
-}
-
-.panel .desc {
-  margin: 14px 0 0;
-}
-
-.panel .desc:empty {
-  display: none;
-}
-
-.actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin: 14px 0;
-}
-
-.actions .primary {
-  grid-column: 1 / -1;
-  background: var(--warm);
-  border-color: var(--warm);
-  color: #1a1305;
-  font-weight: 600;
-}
-
-.actions .span {
-  grid-column: 1 / -1;
-}
-
 .fits {
   padding-top: 4px;
   font-size: 13px;
@@ -351,151 +150,10 @@ button:hover {
   color: var(--muted);
 }
 
-.layers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.layers button {
-  padding: 5px 11px;
-  font-size: 13px;
-  color: var(--muted);
-  backdrop-filter: blur(8px);
-}
-
-.layers button[aria-pressed='true'] {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.wide {
-  width: 100%;
-  margin-top: 8px;
-  backdrop-filter: blur(8px);
-}
-
-.wide[aria-expanded='true'] {
-  border-color: var(--route);
-  color: var(--route);
-}
-
-.route {
-  margin-top: 8px;
-  padding: 14px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  backdrop-filter: blur(8px);
-}
-
-.route-fields {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  gap: 8px 10px;
-}
-
-.route-fields label {
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.route-fields input {
-  padding: 8px 10px;
-  background: rgba(255, 255, 255, 0.04);
-}
-
 .route-help {
   margin: 12px 0 0;
   color: var(--muted);
   font-size: 13px;
-}
-
-.route-totals {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  margin-top: 14px;
-}
-
-.route-totals b {
-  display: block;
-  font-size: 17px;
-  color: var(--route);
-}
-
-.route-totals span {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-#routeLegs {
-  margin: 14px 0 0;
-  padding: 12px 0 0;
-  list-style: none;
-  border-top: 1px solid var(--border);
-  font-size: 14px;
-  /* Only the leg list scrolls, so the pickers' result lists are never clipped.
-     670px is everything else in the left column: the controls above, the rest
-     of the planner, and about 180px for the multiplayer card. */
-  max-height: max(62px, calc(100vh - 670px));
-  overflow-y: auto;
-}
-
-#routeLegs li {
-  display: grid;
-  grid-template-columns: 10px 1fr;
-  gap: 2px 10px;
-  padding: 6px 0;
-}
-
-#routeLegs i {
-  grid-row: 1 / 3;
-  width: 4px;
-  border-radius: 2px;
-  justify-self: center;
-}
-
-#routeLegs small {
-  color: var(--muted);
-}
-
-.route .actions {
-  grid-template-columns: repeat(3, 1fr);
-  margin-bottom: 0;
-}
-
-.panel dl {
-  margin: 0;
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 8px 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-  font-size: 14px;
-}
-
-.panel dt {
-  color: var(--muted);
-}
-
-.panel dd {
-  margin: 0;
-}
-
-/* Star-system close-up: the galaxy's own controls step aside. */
-body.in-system .top .search,
-body.in-system .layers,
-body.in-system #routeBtn,
-body.in-system #routePanel,
-body.in-system #panel,
-body.in-system #status,
-body.in-system #fleet,
-body.in-system #hint,
-body.in-system #helpBtn {
-  display: none;
 }
 
 .system {
@@ -831,398 +489,6 @@ body.commanding.in-system .special:not([hidden]) {
   opacity: 1;
 }
 
-/* Multiplayer: connection, this pilot's ship, and who else is online. */
-.fleet {
-  display: flex;
-  flex-direction: column;
-  flex: 0 1 auto;
-  min-height: 98px;
-  overflow-y: auto;
-  width: min(250px, 100%);
-  padding: 12px 14px;
-  font-size: 13px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  backdrop-filter: blur(8px);
-}
-
-.fleet > * {
-  flex: none;
-}
-
-.fleet > #fleetBody {
-  display: flex;
-  flex-direction: column;
-  flex: 0 1 auto;
-  min-height: 0;
-}
-
-.fleet > #fleetBody[hidden] {
-  display: none;
-}
-
-#fleetBody > * {
-  flex: none;
-}
-
-.fleet p {
-  margin: 0;
-}
-
-.fleet-link {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-}
-
-.fleet-link i {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--muted);
-}
-
-.fleet-link i.online {
-  background: #6fe39a;
-}
-
-.fleet-me {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 10px !important;
-}
-
-.fleet-me b {
-  font-size: 15px;
-  overflow-wrap: anywhere;
-}
-
-.fleet-me span {
-  display: flex;
-  gap: 6px;
-}
-
-.fleet-me button {
-  padding: 2px 8px;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-#fleetNameForm {
-  display: flex;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-#fleetNameForm[hidden] {
-  display: none;
-}
-
-#fleetNameForm input {
-  flex: 1;
-  min-width: 0;
-  padding: 6px 8px;
-  color: var(--text);
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-
-.fleet-wealth {
-  margin-top: 4px !important;
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-}
-
-.fleet-goods {
-  margin-top: 4px !important;
-  color: var(--muted);
-}
-
-.fleet-goods:empty {
-  display: none;
-}
-
-.fleet-relics {
-  margin-top: 4px !important;
-  color: var(--relic);
-}
-
-.fleet-relics:empty {
-  display: none;
-}
-
-.panel .relic {
-  margin: 12px 0 0;
-  padding: 8px 10px;
-  font-size: 13px;
-  border: 1px solid var(--relic);
-  border-radius: 8px;
-  background: rgba(255, 210, 122, 0.07);
-}
-
-.panel .relic[hidden] {
-  display: none;
-}
-
-.panel .relic b {
-  display: block;
-  color: var(--relic);
-  letter-spacing: 0.04em;
-}
-
-.fleet-tide {
-  margin-top: 6px !important;
-  padding: 5px 8px;
-  font-size: 12px;
-  border-left: 2px solid var(--accent);
-  background: rgba(127, 216, 200, 0.07);
-}
-.fleet-tide.near {
-  border-left-color: var(--warm);
-  background: rgba(255, 207, 112, 0.09);
-}
-.fleet-tide:empty {
-  display: none;
-}
-
-.fleet-watch {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 4px !important;
-  font-size: 12px;
-  color: var(--muted, #9aa6c0);
-}
-.fleet-watch button,
-.fleet-orders button {
-  flex: none;
-  width: auto;
-  padding: 3px 8px;
-  font-size: 12px;
-}
-.fleet-orders {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  margin-top: 6px;
-  font-size: 12px;
-}
-.fleet-orders[hidden] {
-  display: none;
-}
-.fleet-orders span {
-  flex: 1 1 100%;
-  color: var(--muted, #9aa6c0);
-}
-.fleet-orders button[aria-pressed='true'] {
-  border-color: var(--accent, #7fb4ff);
-  color: var(--accent, #7fb4ff);
-}
-
-.fleet-notice {
-  margin-top: 6px !important;
-  color: var(--warm);
-}
-
-.fleet-notice:empty {
-  display: none;
-}
-
-.fleet-battle {
-  margin-top: 8px;
-  padding: 8px 10px;
-  font-size: 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-
-.fleet-battle[hidden] {
-  display: none;
-}
-
-.fleet-battle p {
-  margin: 0;
-  color: var(--muted);
-}
-
-.fleet-battle p:first-child {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-  color: var(--warm);
-}
-
-.fleet-battle button {
-  flex: none;
-  width: auto;
-  padding: 3px 8px;
-  font-size: 12px;
-}
-
-.fleet-battle dl {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 2px 8px;
-  margin: 6px 0;
-}
-
-.fleet-battle dt {
-  font-weight: 600;
-}
-
-.fleet-battle dd {
-  margin: 0;
-}
-
-.fleet h3 {
-  margin: 12px 0 4px;
-  padding-top: 8px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-  border-top: 1px solid var(--border);
-}
-
-.fleet ul,
-.fleet ol {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* The two lists are what shrinks when the card is squeezed: standings first, then ships. */
-#fleetBody > #fleetShips {
-  flex: 0 1 auto;
-  min-height: 44px;
-  max-height: 132px;
-  overflow-y: auto;
-}
-
-/* Room for two ships at least, however much is above them. */
-#fleetBody > #fleetShips:has(li:nth-child(2)) {
-  min-height: 88px;
-}
-
-#fleetBody > #fleetPilots {
-  flex: 0 1000 auto;
-  min-height: 44px;
-  overflow-y: auto;
-}
-
-.fleet li button {
-  display: grid;
-  grid-template-columns: 10px 1fr;
-  gap: 0 8px;
-  align-items: center;
-  width: 100%;
-  padding: 4px 6px;
-  text-align: left;
-  background: none;
-  border-color: transparent;
-}
-
-.fleet li button:hover {
-  border-color: var(--border);
-}
-
-.fleet li button[aria-pressed='true'] {
-  border-color: var(--route);
-  background: rgba(127, 240, 220, 0.08);
-}
-
-.fleet li {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.fleet li button.pact {
-  display: block;
-  flex: none;
-  width: auto;
-  padding: 3px 8px;
-  font-size: 12px;
-  border-color: var(--border);
-}
-
-.fleet li button.pact[hidden] {
-  display: none;
-}
-
-.fleet li i {
-  grid-row: 1 / 3;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-}
-
-.fleet li small {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.fleet li.offline {
-  opacity: 0.55;
-}
-
-.panel .owner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 12px 0 0;
-  font-size: 13px;
-}
-
-.panel .owner[hidden] {
-  display: none;
-}
-
-.panel .owner i {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  border: 2px solid var(--muted);
-}
-
-/* The tutorial card sits beside the multiplayer card, clear of the planner and the details panel. */
-.tutorial {
-  position: fixed;
-  left: 282px;
-  bottom: 44px;
-  width: clamp(280px, calc(100vw - 660px), 420px);
-  padding: 14px 16px;
-  font-size: 14px;
-  background: var(--surface);
-  border: 1px solid var(--route);
-  border-radius: var(--radius);
-  backdrop-filter: blur(8px);
-}
-
-.standoff {
-  position: fixed;
-  top: 16px;
-  left: 50%;
-  width: min(420px, calc(100vw - 760px));
-  min-width: 320px;
-  transform: translateX(-50%);
-  padding: 14px 16px;
-  font-size: 14px;
-  background: var(--surface);
-  border: 1px solid #ff5d5d;
-  border-radius: var(--radius);
-  backdrop-filter: blur(8px);
-}
-
 .gate {
   position: fixed;
   left: 50%;
@@ -1239,15 +505,8 @@ body.commanding.in-system .special:not([hidden]) {
 
 /* Until they are let in there is nothing to teach and no fleet to show. */
 .gate[hidden],
-body.in-system .gate,
-body.barred .tutorial,
-body.barred .fleet,
-body.barred .standoff {
+body.in-system .gate {
   display: none !important;
-}
-
-body.barred .tutorial-spot {
-  outline: none;
 }
 
 .gate h2 {
@@ -1288,6 +547,119 @@ body.barred .tutorial-spot {
 }
 
 .gate .gate-why[hidden] {
+  display: none;
+}
+
+/* What is known of a world. It stays beside the field, which goes on behind it. */
+.world {
+  position: fixed;
+  z-index: 6;
+  inset: 56px 64px auto auto;
+  width: min(320px, calc(100vw - 32px));
+  max-height: calc(100dvh - 72px);
+  margin: 0;
+  padding: 14px 16px 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--text);
+  font-size: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  backdrop-filter: blur(8px);
+}
+
+.world .icon {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+
+.world h2 {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  margin: 0 36px 0 0;
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+
+.world h2 i {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+}
+
+.world .region {
+  margin: 2px 0 0;
+}
+
+.world dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 5px 14px;
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+
+.world dt {
+  color: var(--muted);
+}
+
+.world dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.world-verdict {
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  border-left: 2px solid var(--border);
+  background: rgba(140, 170, 210, 0.06);
+}
+
+.world-verdict.good {
+  border-left-color: var(--route);
+  background: rgba(127, 240, 220, 0.06);
+}
+
+.world-progress {
+  height: 4px;
+  margin-top: 12px;
+  overflow: hidden;
+  background: rgba(140, 170, 210, 0.18);
+  border-radius: 2px;
+}
+
+.world-progress i {
+  display: block;
+  height: 100%;
+  background: var(--route);
+}
+
+.world-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.world-actions:not(:has(button:not([hidden]))) {
+  display: none;
+}
+
+.world-actions p {
+  flex: 1 1 140px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.world [hidden] {
   display: none;
 }
 
@@ -1571,138 +943,6 @@ p.standoff-news[hidden] {
   }
 }
 
-body.in-system .tutorial,
-body.learning .hint {
-  display: none;
-}
-
-/* The chronicle opens beside the map controls. */
-.chronicle {
-  position: fixed;
-  right: 76px;
-  bottom: 16px;
-  display: flex;
-  flex-direction: column;
-  width: min(380px, calc(100vw - 92px));
-  max-height: min(60vh, 560px);
-  padding: 14px 16px;
-  font-size: 13px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  backdrop-filter: blur(8px);
-  z-index: 4;
-}
-
-.chronicle[hidden] {
-  display: none;
-}
-
-.chronicle .icon {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  font-size: 18px;
-  line-height: 1;
-}
-
-.chronicle h2 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 650;
-}
-
-.chronicle-sub {
-  margin: 2px 28px 8px 0;
-  color: var(--muted);
-}
-
-.chronicle-sub[hidden] {
-  display: none;
-}
-
-.chronicle ol {
-  margin: 0 -6px;
-  padding: 0;
-  list-style: none;
-  overflow-y: auto;
-}
-
-.chronicle li button {
-  display: grid;
-  grid-template-columns: 3px 1fr;
-  gap: 1px 10px;
-  width: 100%;
-  padding: 6px;
-  text-align: left;
-  background: none;
-  border-color: transparent;
-}
-
-.chronicle li button:hover {
-  border-color: var(--border);
-}
-
-.chronicle li i {
-  grid-row: 1 / 3;
-  align-self: stretch;
-  border-radius: 2px;
-  background: var(--muted);
-}
-
-.chronicle li small {
-  color: var(--muted);
-}
-
-#chronicleBtn {
-  position: relative;
-  display: grid;
-  place-items: center;
-}
-
-#chronicleBtn[aria-expanded='true'] {
-  border-color: var(--route);
-  color: var(--route);
-}
-
-/* Something has been written since the chronicle was last read. */
-#chronicleBtn.unread::after {
-  content: '';
-  position: absolute;
-  top: 7px;
-  right: 7px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--warm);
-}
-
-body.in-system .chronicle,
-body.in-system #chronicleBtn {
-  display: none;
-}
-
-.tools {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  /* The gaps between them are map. */
-  pointer-events: none;
-}
-
-.tools button {
-  pointer-events: auto;
-  min-width: 44px;
-  min-height: 44px;
-  backdrop-filter: blur(8px);
-}
-
 #soundBtn[aria-pressed='false'] {
   color: var(--muted);
 }
@@ -1710,31 +950,6 @@ body.in-system #chronicleBtn {
 #soundBtn[aria-pressed='true'] .sound-off,
 #soundBtn[aria-pressed='false'] .sound-on {
   display: none;
-}
-
-.hint,
-.status {
-  position: fixed;
-  bottom: 16px;
-  margin: 0;
-  font-size: 13px;
-  color: var(--muted);
-  pointer-events: none;
-}
-
-.hint {
-  left: 50%;
-  transform: translateX(-50%);
-  text-align: center;
-  transition: opacity 0.6s;
-}
-
-.hint.gone {
-  opacity: 0;
-}
-
-.status {
-  left: 16px;
 }
 
 .loader {
@@ -1751,17 +966,6 @@ body.in-system #chronicleBtn {
 .loader.done {
   opacity: 0;
   pointer-events: none;
-}
-
-.fleet-toggle {
-  display: none;
-}
-
-/* A window too short for the open planner and even the smallest card: the card steps aside. */
-@media (max-height: 659px) {
-  body.planning .fleet {
-    display: none;
-  }
 }
 
 @media (pointer: coarse) {
@@ -1802,186 +1006,31 @@ body.in-system #chronicleBtn {
   .stick.held i {
     background: var(--route);
   }
-
-  /* The galaxy's controls make way for it in a system. */
-  body.commanding .tools {
-    bottom: 156px;
-  }
 }
 
 /* A phone, held either way up. */
 @media (max-width: 640px), (max-height: 500px) {
-  /* The map keeps the screen. Search and the layer chips sit in two
-     rows at the top; the pilot card is a strip along the bottom that opens
-     into a sheet; details, the planner and the tutorial are sheets too. */
-  .left {
-    top: max(10px, env(safe-area-inset-top));
-    left: 10px;
-    width: calc(100vw - 20px);
-    bottom: max(10px, env(safe-area-inset-bottom));
-  }
-
-  .top h1 {
-    display: none;
-  }
-
-  .top {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .top > .search,
-  .top > .route {
-    flex: 1 1 100%;
-  }
-
-  .search input {
-    padding: 9px 12px;
-  }
-
-  .layers {
-    flex: 1 1 0;
-    flex-wrap: nowrap;
-    min-width: 0;
-    margin-top: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .layers button {
-    flex: none;
-    padding: 7px 10px;
-    background: var(--surface);
-  }
-
-  .wide {
-    flex: none;
+  /* A world's card is at the top, clear of the controls ships are flown with. */
+  .world {
+    inset: calc(max(10px, env(safe-area-inset-top)) + 44px) 10px auto 10px;
     width: auto;
-    margin-top: 0;
-    padding: 7px 12px;
-    font-size: 13px;
+    max-width: 380px;
+    max-height: min(46dvh, calc(100dvh - 70px));
   }
 
-  .route {
-    margin-top: 0;
-  }
-
-  .panel {
-    top: auto;
-    bottom: 0;
-    right: 0;
-    width: 100%;
-    max-height: 50vh;
-    max-height: 50dvh;
-    padding: 14px 14px max(14px, env(safe-area-inset-bottom));
-    border-radius: var(--radius) var(--radius) 0 0;
-  }
-
-  .panel h2 {
-    font-size: 21px;
-    margin-bottom: 8px;
-  }
-
-  .panel .desc,
-  .panel .chips,
-  .panel dl {
-    display: none;
-  }
-
-  .panel .owner {
-    margin-top: 0;
-  }
-
-  /* Two buttons to a row. First seeing the system and sending ships, then what
-     can be built, then the rest. */
-  .panel .actions {
+  /* What a scan found, and what can be done, before the figures: those can be scrolled to. */
+  .world[open] {
     display: flex;
-    flex-wrap: wrap;
-    margin: 10px 0 0;
+    flex-direction: column;
   }
 
-  .panel .actions > * {
-    flex: 1 1 calc(50% - 4px);
-    min-width: 0;
-  }
-
-  .panel .actions button {
-    min-height: 44px;
-    font-size: 14px;
-  }
-
-  /* The ships say what they are. */
-  .panel #pFitsLabel {
-    display: none;
-  }
-
-  .panel .fits > div {
-    margin-top: 0;
-  }
-
-  .panel .fits > div button {
-    font-size: 11px;
-  }
-
-  .panel .actions .primary,
-  .panel #pSend {
-    order: -2;
-  }
-
-  .panel .actions .span:not(#pSend) {
-    order: -1;
-  }
-
-  .panel #pFits {
-    flex-basis: 100%;
-  }
-
-  /* Building stays in reach at the bottom of the sheet, whatever is above it. */
-  .panel #pBuild {
-    position: sticky;
-    bottom: 0;
-    flex-basis: 100%;
-    background: #12291f;
-    border-color: var(--accent);
-    /* Hides what scrolls past in the sheet's margins below and beside it. */
-    box-shadow: 0 8px 0 8px #0c121e;
-    z-index: 1;
-  }
-
-  .panel #pBuild:disabled {
-    background: #10161f;
-    border-color: var(--border);
-  }
-
-  .panel .actions .tutorial-spot {
-    scroll-margin-bottom: 60px;
-  }
-
-  /* It only says that the ship is here already. */
-  #pSend:disabled {
-    display: none;
-  }
-
-  #pCopy {
-    display: none;
-  }
-
-  /* Fingers pinch to zoom, so only help and reset stay, under the top rows. */
-  .tools {
-    top: 104px;
-    right: 10px;
-    bottom: auto;
+  .world dl {
+    order: 1;
   }
 
   #zoomIn,
   #zoomOut {
     display: none;
-  }
-
-  .tools button {
-    min-width: 40px;
-    min-height: 40px;
   }
 
   .system {
@@ -1990,21 +1039,6 @@ body.in-system #chronicleBtn {
     left: 0;
     width: 100%;
     max-height: 42vh;
-    border-radius: var(--radius) var(--radius) 0 0;
-  }
-
-  body.in-system .tools {
-    top: 64px;
-    bottom: auto;
-  }
-
-  .chronicle {
-    left: 0;
-    right: 0;
-    bottom: 0;
-    width: 100%;
-    max-height: 62vh;
-    padding-bottom: max(14px, env(safe-area-inset-bottom));
     border-radius: var(--radius) var(--radius) 0 0;
   }
 
@@ -2109,145 +1143,6 @@ body.in-system #chronicleBtn {
     visibility: hidden;
   }
 
-  body.chronicling .fleet,
-  body.chronicling .tutorial {
-    display: none;
-  }
-
-  /* The pilot card: a strip, until it is pressed. */
-  .fleet {
-    width: 100%;
-    min-height: 0;
-    padding: 0;
-    max-height: 64vh;
-  }
-
-  .fleet-toggle {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    width: 100%;
-    min-height: 44px;
-    padding: 8px 12px;
-    text-align: left;
-    font-size: 13px;
-    font-variant-numeric: tabular-nums;
-    background: none;
-    border: 0;
-  }
-
-  .fleet-toggle.near {
-    color: var(--warm);
-  }
-
-  .fleet-toggle i {
-    flex: none;
-    width: 8px;
-    height: 8px;
-    border-left: 2px solid var(--muted);
-    border-top: 2px solid var(--muted);
-    transform: translateY(2px) rotate(45deg);
-  }
-
-  body.fleet-open .fleet-toggle i {
-    transform: translateY(-2px) rotate(225deg);
-  }
-
-  .fleet > .fleet-link,
-  .fleet > #fleetBody {
-    display: none;
-  }
-
-  .fleet.down > .fleet-link {
-    display: flex;
-    padding: 0 12px 10px;
-  }
-
-  body.fleet-open .fleet > .fleet-link {
-    display: flex;
-    padding: 0 12px;
-  }
-
-  body.fleet-open .fleet > #fleetBody:not([hidden]) {
-    display: flex;
-    padding: 0 12px 12px;
-    overflow-y: auto;
-  }
-
-  body.fleet-open #fleetBody > #fleetShips,
-  body.fleet-open #fleetBody > #fleetPilots {
-    flex: none;
-    max-height: none;
-    overflow: visible;
-  }
-
-  .fleet li button,
-  .fleet-watch button,
-  .fleet-orders button,
-  .fleet-battle button,
-  .fleet li button.pact {
-    min-height: 36px;
-  }
-
-  /* The details sheet and the open planner need the room. */
-  body.planning .fleet,
-  body:has(#panel:not([hidden])) .fleet {
-    display: none;
-  }
-
-  /* The open pilot card reaches up to the map controls. */
-  body.fleet-open .tools {
-    display: none;
-  }
-
-  /* The tutorial is a sheet above the strip. While the details sheet is up,
-     which several steps ask for, it moves under the top rows instead. */
-  .tutorial {
-    left: 10px;
-    right: 10px;
-    top: auto;
-    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 54px);
-    width: auto;
-    max-height: 46vh;
-    max-height: 46dvh;
-    padding: 10px 12px;
-    font-size: 13px;
-  }
-
-  /* Only what there is to read scrolls: the buttons stay in reach. */
-  body:not(.in-system):not(.planning):not(.fleet-open) .standoff:not([hidden]) {
-    display: flex;
-    flex-direction: column;
-    max-height: 60vh;
-    max-height: 60dvh;
-  }
-
-  .standoff > * {
-    flex: none;
-  }
-
-  .standoff > #standoffText {
-    flex: 0 1 auto;
-    min-height: 40px;
-    overflow-y: auto;
-  }
-
-  body:not(.in-system):not(.planning):not(.fleet-open):not(.standing-off) .tutorial:not([hidden]) {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .tutorial > * {
-    flex: none;
-  }
-
-  .tutorial > #tutorialBody {
-    flex: 0 1 auto;
-    min-height: 40px;
-    overflow-y: auto;
-  }
-
   .tutorial-task {
     margin-top: 8px !important;
     padding: 6px 10px;
@@ -2262,51 +1157,13 @@ body.in-system #chronicleBtn {
   }
 
   .tutorial .icon,
-  .standoff .icon,
-  .chronicle .icon,
-  .panel .icon {
+  .standoff .icon {
     width: 40px;
     height: 40px;
   }
 
-  body:has(#panel:not([hidden])) .tutorial {
-    top: 100px;
-    right: 58px;
-    bottom: auto;
-    max-height: calc(50vh - 108px);
-    max-height: calc(50dvh - 108px);
-  }
-
   .tutorial h2 {
     font-size: 16px;
-  }
-
-  body.planning .tutorial,
-  body.standing-off .tutorial,
-  body.fleet-open .tutorial {
-    display: none;
-  }
-
-  /* Above the pilot strip, or at the top when details fill the bottom. */
-  .standoff {
-    top: auto;
-    left: 10px;
-    right: 10px;
-    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 54px);
-    width: auto;
-    min-width: 0;
-    transform: none;
-    font-size: 13px;
-  }
-
-  body:has(#panel:not([hidden])) .standoff {
-    top: 100px;
-    bottom: auto;
-  }
-
-  body.planning .standoff,
-  body.fleet-open .standoff {
-    display: none;
   }
 
   .gate {
@@ -2317,48 +1174,8 @@ body.in-system #chronicleBtn {
     transform: none;
   }
 
-  /* Whatever is open covers the same part of the screen. */
-  body:has(#panel:not([hidden])) .gate,
-  body.planning .gate,
-  body.chronicling .gate {
-    display: none;
-  }
-
   .standoff-actions button {
     min-height: 40px;
-  }
-
-  /* The open planner spans the screen, so the buttons give way to it. */
-  body.planning .tools {
-    display: none;
-  }
-
-  #routeLegs {
-    max-height: 22vh;
-  }
-
-  .hint {
-    display: none;
-  }
-
-  .status {
-    display: none;
-  }
-}
-
-/* A small phone. */
-@media (max-width: 640px) and (max-height: 600px) {
-  .panel {
-    max-height: 54vh;
-    max-height: 54dvh;
-  }
-
-  .panel > .region {
-    display: none;
-  }
-
-  .panel h2 {
-    margin-top: 0;
   }
 }
 
@@ -2366,55 +1183,6 @@ body.in-system #chronicleBtn {
 @media (max-height: 500px) and (min-width: 500px) {
   :root {
     --side: min(340px, 46vw);
-  }
-
-  .left {
-    left: max(10px, env(safe-area-inset-left));
-    width: var(--side);
-  }
-
-  .fleet {
-    max-height: none;
-  }
-
-  body.fleet-open .top,
-  body.planning .top > .search,
-  body.planning .layers {
-    display: none;
-  }
-
-  /* They no longer meet. */
-  body.fleet-open .tools {
-    display: flex;
-  }
-
-  .tools {
-    top: 10px;
-    right: max(10px, env(safe-area-inset-right));
-  }
-
-  body.in-system .tools {
-    top: 10px;
-  }
-
-  .panel,
-  .chronicle {
-    top: 0;
-    bottom: 0;
-    left: auto;
-    width: var(--side);
-    max-height: none;
-    padding-right: max(14px, env(safe-area-inset-right));
-    border-radius: 0;
-  }
-
-  body:has(#panel:not([hidden])) .tools,
-  body.chronicling .tools {
-    display: none;
-  }
-
-  body.chronicling .fleet {
-    display: flex;
   }
 
   .system,
@@ -2433,52 +1201,9 @@ body.in-system #chronicleBtn {
     bottom: max(16px, env(safe-area-inset-bottom));
     visibility: visible;
   }
-
-  .top h1 {
-    display: none;
-  }
-
-  .tutorial,
-  .standoff {
-    left: calc(max(10px, env(safe-area-inset-left)) + var(--side) + 10px);
-    right: calc(max(10px, env(safe-area-inset-right)) + 52px);
-    bottom: 10px;
-    min-width: 0;
-    max-height: calc(100vh - 20px);
-    max-height: calc(100dvh - 20px);
-  }
-
-  body:not(.in-system):not(.planning):not(.fleet-open) .standoff:not([hidden]) {
-    max-height: calc(100vh - 20px);
-    max-height: calc(100dvh - 20px);
-  }
-
-  /* With details on the right they take the place of the pilot card, on the left. */
-  body:has(#panel:not([hidden])) .tutorial,
-  body:has(#panel:not([hidden])) .standoff {
-    top: auto;
-    left: max(10px, env(safe-area-inset-left));
-    right: auto;
-    bottom: 10px;
-    width: var(--side);
-    max-height: calc(100vh - 112px);
-    max-height: calc(100dvh - 112px);
-  }
-
-  /* Too short for its parts to scroll separately, so it all does, once there is a route to read. */
-  .route:has(#routeResult:not([hidden])) {
-    max-height: calc(100vh - 64px);
-    max-height: calc(100dvh - 64px);
-    overflow-y: auto;
-  }
-
-  #routeLegs {
-    max-height: none;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hint,
   .fade,
   .loader {
     transition: none;
@@ -2487,13 +1212,4 @@ body.in-system #chronicleBtn {
   .tutorial-spot {
     animation: none;
   }
-}
-
-/* The game server cannot be reached: say so loudly, since ships vanish. */
-.fleet.down {
-  border-color: #e0a84a;
-}
-.fleet.down p {
-  color: #f1cf8e;
-  white-space: normal;
 }

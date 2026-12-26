@@ -1,7 +1,7 @@
 import { BREAKER } from './breakers.ts';
 import { BATTERY } from './defences.ts';
 import { FITS, FIT_IDS, TENDER_RATE, isFit, type Fit } from './fits.ts';
-import { RAIDER } from './outskirts.ts';
+import { DEN, RAIDER } from './outskirts.ts';
 import { WARDENS, WARDEN_KINDS, wardenNames, type WardenKind } from './wardens.ts';
 import { wildWarden } from './wild.ts';
 
@@ -23,10 +23,10 @@ const CLOSING = 3.2;
 /** A battle nobody has won after this many seconds is broken off by both sides. */
 const LONGEST = 300;
 
-/** What can fight a battle: ships by their fit, wardens by their kind, batteries, raiders, and the Tide's breakers. */
-export type Combatant = Fit | WardenKind | 'battery' | 'breaker' | 'raider';
+/** What can fight a battle: ships by their fit, wardens by their kind, batteries, raiders and their dens, and the Tide's breakers. */
+export type Combatant = Fit | WardenKind | 'battery' | 'breaker' | 'raider' | 'den';
 
-const statsOf = (kind: Combatant): { hull: number; damage: number; range: number } => (kind === 'battery' ? BATTERY : kind === 'breaker' ? BREAKER : kind === 'raider' ? RAIDER : isFit(kind) ? FITS[kind] : WARDENS[kind]);
+const statsOf = (kind: Combatant): { hull: number; damage: number; range: number } => (kind === 'battery' ? BATTERY : kind === 'breaker' ? BREAKER : kind === 'raider' ? RAIDER : kind === 'den' ? DEN : isFit(kind) ? FITS[kind] : WARDENS[kind]);
 /** What one fighter deals each second: a wild system's wardens hit harder than others of their kind. */
 const damageOf = ({ fit, wild }: Fighter): number => (wild ? wildWarden(statsOf(fit)) : statsOf(fit)).damage;
 
@@ -36,6 +36,8 @@ export interface Fighter {
   hull: number;
   /** Whether it is a warden of a wild system. */
   wild?: boolean;
+  /** For one that joins a battle already going on: after how many seconds, and what it is inside until then. If that is destroyed first, it never joins. */
+  joins?: { after: number; from: string };
 }
 
 /** One side of a battle, for telling its owner what happened. */
@@ -53,7 +55,7 @@ export interface Force {
 }
 
 export interface BattleResult {
-  /** Hull left to each ship that came through, by its id. */
+  /** Hull left to each ship that came through, or never had to join in, by its id. */
   left: Map<string, number>;
   a: Force;
   b: Force;
@@ -70,7 +72,20 @@ export const slipsPast = (convoy: readonly Fit[], other: readonly Fit[]): boolea
 export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand: 'both' | 'b' | null = null): BattleResult {
   const sides = [a, b].map((side) => side.map((ship) => ({ ...ship })));
   const [first, second] = sides as [Fighter[], Fighter[]];
-  const alive = (side: Fighter[]) => side.filter((ship) => ship.hull > 0);
+  let round = 0;
+  /** Those that were still inside something when it was destroyed. */
+  const buried = new Set<Fighter>();
+  const waiting = (ship: Fighter) => ship.joins !== undefined && round < ship.joins.after;
+  const standing = (side: Fighter[]) => side.filter((ship) => ship.hull > 0);
+  const alive = (side: Fighter[]) => standing(side).filter((ship) => !waiting(ship));
+  /** Loses whatever is inside something that has been destroyed. */
+  const bury = (side: Fighter[]) => {
+    for (const ship of standing(side)) {
+      if (!waiting(ship) || side.some((other) => other.id === ship.joins!.from && other.hull > 0)) continue;
+      ship.hull = 0;
+      buried.add(ship);
+    }
+  };
   const beaten = (side: Fighter[]) => alive(side).length <= side.length / 2;
   let fled = [false, false];
 
@@ -96,9 +111,11 @@ export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand
     }
   };
 
-  for (let round = 0; ; round++) {
+  for (; ; round++) {
     const gap = Math.max(0, SIGHT - round * CLOSING);
     for (const [ship, hit] of [...volley(first, second, gap), ...volley(second, first, gap)]) ship.hull -= hit;
+    bury(first);
+    bury(second);
     if (alive(first).length === 0 || alive(second).length === 0) break;
     if (stand === 'both') continue;
     fled = [beaten(first), stand === null && beaten(second)];
@@ -108,17 +125,22 @@ export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand
     mend(second);
   }
 
-  const force = (before: readonly Fighter[], after: Fighter[], fled: boolean): Force => ({
-    ships: before.map((ship) => ship.fit),
-    lost: after.filter((ship) => ship.hull <= 0).map((ship) => ship.fit),
-    guns: Math.round(before.reduce((sum, ship) => sum + damageOf(ship), 0) * 10) / 10,
-    hull: Math.round(before.reduce((sum, { hull }) => sum + hull, 0)),
-    hullLeft: Math.round(after.reduce((sum, { hull }) => sum + Math.max(0, hull), 0)),
-    fled,
-  });
+  const force = (before: readonly Fighter[], after: Fighter[], fled: boolean): Force => {
+    // Only what took part.
+    const met = (ship: Fighter) => !waiting(ship) && !buried.has(ship);
+    const [began, ended] = [before.filter((_, i) => met(after[i]!)), after.filter(met)];
+    return {
+      ships: began.map((ship) => ship.fit),
+      lost: ended.filter((ship) => ship.hull <= 0).map((ship) => ship.fit),
+      guns: Math.round(began.reduce((sum, ship) => sum + damageOf(ship), 0) * 10) / 10,
+      hull: Math.round(began.reduce((sum, { hull }) => sum + hull, 0)),
+      hullLeft: Math.round(ended.reduce((sum, { hull }) => sum + Math.max(0, hull), 0)),
+      fled,
+    };
+  };
   const over = alive(first).length === 0 || alive(second).length === 0;
   return {
-    left: new Map([...alive(first), ...alive(second)].map((ship) => [ship.id, Math.max(0.1, Math.round(ship.hull * 10) / 10)])),
+    left: new Map([...standing(first), ...standing(second)].map((ship) => [ship.id, Math.max(0.1, Math.round(ship.hull * 10) / 10)])),
     a: force(a, first, !over && fled[0]!),
     b: force(b, second, !over && fled[1]!),
   };
@@ -162,11 +184,11 @@ export function battleReasons(winner: Force, loser: Force): string[] {
 /** Phrases as a list in words. */
 export const inWords = (parts: readonly string[]): string => (parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
 
-const nameOf = (kind: Combatant, n: number): string => (kind === 'battery' ? (n === 1 ? 'Battery' : 'Batteries') : kind === 'breaker' ? (n === 1 ? 'Breaker' : 'Breakers') : kind === 'raider' ? (n === 1 ? 'Raider' : 'Raiders') : isFit(kind) ? `${FITS[kind].name}${n === 1 ? '' : 's'}` : wardenNames(kind, n));
+const nameOf = (kind: Combatant, n: number): string => (kind === 'battery' ? (n === 1 ? 'Battery' : 'Batteries') : kind === 'breaker' ? (n === 1 ? 'Breaker' : 'Breakers') : kind === 'raider' ? (n === 1 ? 'Raider' : 'Raiders') : kind === 'den' ? (n === 1 ? 'Raider den' : 'Raider dens') : isFit(kind) ? `${FITS[kind].name}${n === 1 ? '' : 's'}` : wardenNames(kind, n));
 
 /** Ships and whatever else fights in words, such as "2 Lances and 1 Bulwark". */
 export function fleetText(fits: readonly Combatant[]): string {
-  const kinds: Combatant[] = [...FIT_IDS, 'battery', ...WARDEN_KINDS, 'raider', 'breaker'];
+  const kinds: Combatant[] = [...FIT_IDS, 'battery', ...WARDEN_KINDS, 'raider', 'den', 'breaker'];
   const parts = kinds
     .map((fit) => ({ fit, n: fits.filter((other) => other === fit).length }))
     .filter(({ n }) => n > 0)

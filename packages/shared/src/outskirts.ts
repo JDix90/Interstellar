@@ -23,7 +23,17 @@ export const DOCK_DELAY_MS = 2000;
 
 /** What a raider flies. */
 export const RAIDER = { hull: 45, damage: 6, range: 21 };
-export const DEN_HULL = 150;
+/**
+ * A den: its guns fire on any ship that comes in range, further than most can
+ * fire back. The first shot to hit it has the raiders inside man their ships.
+ * They come out a few at a time, and any still inside when it is destroyed are
+ * lost with it.
+ */
+export const DEN = { hull: 400, damage: 10, range: 28 };
+/** How many raiders are inside, how many come out at once at most, and how long there is between one lot and the next. */
+export const DEN_CREW = { least: 2, most: 10, atOnce: 3, soonestMs: 5000, latestMs: 10_000 };
+/** Raiders from inside a den are numbered from here on, clear of those the map seeds. */
+export const DEN_RAIDERS = 100;
 /** Credits for destroying a den, and for each raider. */
 export const DEN_BOUNTY = 60;
 export const RAIDER_BOUNTY = 8;
@@ -45,8 +55,8 @@ export const WRECK_SITE = 99;
 /**
  * Raiders and who holds a system. They keep to its outskirts while it has a
  * holder or wardens. Once its wardens are gone and nobody holds it, those left
- * come in for it: whoever wants it has to destroy them too, and if nobody does,
- * they hold it, hostile to everyone, until someone comes who can.
+ * come in for it: whoever wants it has to destroy them too, and their den if it
+ * stands, and if nobody does, they hold it, hostile to everyone, until someone comes who can.
  */
 export const raidersIn = (plan: Outskirts, downed: readonly number[]): number => plan.raiders.filter((_, n) => !downed.includes(n)).length;
 
@@ -54,7 +64,7 @@ export const SITE_INFO: Record<SiteKind, { name: string; use: string }> = {
   derelict: { name: 'Derelict', use: 'Hold a ship beside it to strip it for credits.' },
   beacon: { name: 'Old beacon', use: 'Hold a ship beside it to learn where everything else out here is.' },
   drydock: { name: 'Drydock', use: 'Ships beside it are mended quickly.' },
-  den: { name: 'Raider den', use: 'Raiders keep coming while it stands. Destroy it for a bounty.' },
+  den: { name: 'Raider den', use: 'Its guns fire on ships in range, and more raiders launch once it is hit. Destroy it for a bounty.' },
   wreck: { name: 'Tidewreck', use: 'What the Tide carried off. Hold a ship beside it to recover it.' },
 };
 
@@ -115,8 +125,17 @@ export interface Site extends Point {
   kind: SiteKind;
   /** Stripped or destroyed: nothing more to be had from it. */
   spent: boolean;
-  /** For a den: what is left of it, out of DEN_HULL. */
+  /** For a den: what is left of it, out of DEN.hull, and the id of the ship its guns are on, if any. */
   hull: number | null;
+  aim: string | null;
   /** How far along this player is with using it, from 0 to 1. */
   progress: number;
 }
+
+const between = (random: () => number, least: number, most: number): number => least + Math.floor(random() * (most - least + 1));
+/** How many raiders are in a den that nobody has disturbed. */
+export const denCrew = (random: () => number): number => between(random, DEN_CREW.least, DEN_CREW.most);
+/** How many of those left inside come out next. */
+export const denSortie = (random: () => number, inside: number): number => Math.min(inside, between(random, 1, DEN_CREW.atOnce));
+/** How long until the next come out, in milliseconds. */
+export const denPause = (random: () => number): number => DEN_CREW.soonestMs + random() * (DEN_CREW.latestMs - DEN_CREW.soonestMs);

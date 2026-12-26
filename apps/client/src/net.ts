@@ -33,6 +33,9 @@ export interface GameLink {
   /** Mends the batteries of a system this player holds. */
   repair(at: string): void;
   rename(name: string): void;
+  /** Has a Cutter of this player's scan a world of the system it is at, or founds a colony on one it has scanned. */
+  scan(at: string, body: number): void;
+  colonise(at: string, body: number): void;
   /** Paints all this player's ships. */
   paint(livery: Livery): void;
   /** Starts watching the space round a system, or stops (null). Asked again by itself after a reconnection. */
@@ -104,6 +107,11 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
   const send = (message: ClientMessage) => {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
     else store.setNotice('Not connected to the game server.');
+  };
+
+  /** Sends an order to ships, unless there are none left to give it to: the last may just have been lost. */
+  const order = (ships: string[], message: ClientMessage) => {
+    if (ships.length > 0) send(message);
   };
 
   const open = () => {
@@ -178,16 +186,18 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
     attack: (at) => send({ type: 'attack', at }),
     autofight: (at) => send({ type: 'autofight', at }),
     repair: (at) => send({ type: 'repair', at }),
+    scan: (at, body) => send({ type: 'scan', at, body }),
+    colonise: (at, body) => send({ type: 'colonise', at, body }),
     rename: (name) => send({ type: 'rename', name }),
     paint: (livery) => send({ type: 'paint', livery }),
     view: (system) => {
       viewing = system;
       if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'view', system } satisfies ClientMessage));
     },
-    steer: (system, x, y, ships, formation) => send({ type: 'steer', system, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, ships, formation }),
-    form: (system, formation, ships) => send({ type: 'form', system, formation, ships }),
-    target: (system, target, ships) => send({ type: 'target', system, target, ships }),
-    special: (system, ships) => send({ type: 'special', system, ships }),
+    steer: (system, x, y, ships, formation) => order(ships, { type: 'steer', system, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, ships, formation }),
+    form: (system, formation, ships) => order(ships, { type: 'form', system, formation, ships }),
+    target: (system, target, ships) => order(ships, { type: 'target', system, target, ships }),
+    special: (system, ships) => order(ships, { type: 'special', system, ships }),
     helm: (system, x, y, ships) => {
       const message: ClientMessage = { type: 'helm', system, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, ships };
       if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));

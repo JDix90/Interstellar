@@ -1,3 +1,4 @@
+import type { Box } from './camera.ts';
 import type { Fit, RelicPower, SiteKind, Stance } from '@galaxy/shared';
 
 // The small drawn signs of the star chart: one for a ship, one for each relic.
@@ -216,4 +217,16 @@ export function drawSite(ctx: CanvasRenderingContext2D, kind: SiteKind, x: numbe
       break;
   }
   ctx.restore();
+}
+
+/** A box being dragged out to choose ships with. */
+export function drawBox(ctx: CanvasRenderingContext2D, { x0, y0, x1, y1 }: Box): void {
+  // Under a finger that has only just come to rest there is no box yet: show that one has been started.
+  const grow = Math.max(x1 - x0, y1 - y0) < 6 ? 22 : 0;
+  const box = [x0 - grow, y0 - grow, x1 - x0 + grow * 2, y1 - y0 + grow * 2] as const;
+  ctx.fillStyle = 'rgba(127, 240, 220, 0.1)';
+  ctx.fillRect(...box);
+  ctx.strokeStyle = 'rgba(127, 240, 220, 0.85)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(...box);
 }

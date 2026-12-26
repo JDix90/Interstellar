@@ -1,11 +1,9 @@
 import * as THREE from 'three';
-import { createRng, type Body, type BodyKind, type SystemDetail } from '@galaxy/shared';
+import { BELT_HALF, FIELD_SCALE, ORBIT_START, ORBIT_STEP, createRng, type Body, type BodyKind, type SystemDetail } from '@galaxy/shared';
 import { buildBackdrop } from './scene.ts';
 
 // The close-up is a diagram, not a scale model: orbits are evenly spaced and
 // worlds are drawn far larger than they would be.
-const ORBIT_START = 22;
-const ORBIT_STEP = 16;
 const BODY_SCALE = 1.7;
 const STAR_SCALE = 6;
 
@@ -268,25 +266,83 @@ function circle(radius: number, color: string, opacity: number): THREE.LineLoop 
   return new THREE.LineLoop(geometry, new THREE.LineBasicMaterial({ color, transparent: true, opacity }));
 }
 
-/** A ring of rocks, drawn at a fixed pixel size so they stay specks up close. */
-function belt(radius: number, seed: number): THREE.Points {
+/**
+ * An asteroid belt: rocks that ships weave between, in a haze of smaller ones.
+ * It is as wide as the space in which it does ships harm; see belt.ts.
+ */
+function belt(radius: number, seed: number): THREE.Object3D {
   const rng = createRng(seed);
-  const count = 1400;
+  const half = BELT_HALF * FIELD_SCALE;
+  const group = new THREE.Group();
+  // Thickest along the middle, and nothing beyond the edge.
+  const across = () => Math.max(-1, Math.min(1, rng.gauss() * 0.45)) * half;
+  const count = Math.round(radius * 34);
   const position = new Float32Array(count * 3);
   for (let i = 0; i < count; i++) {
-    const a = rng.range(0, Math.PI * 2);
-    const r = radius + rng.gauss() * 1.6;
-    position.set([Math.cos(a) * r, rng.gauss() * 0.35, Math.sin(a) * r], i * 3);
+    const [a, r] = [rng.range(0, Math.PI * 2), radius + across()];
+    position.set([Math.cos(a) * r, rng.gauss() * 0.4, Math.sin(a) * r], i * 3);
   }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
-  const material = new THREE.PointsMaterial({ color: '#9a917f', size: 1.6, sizeAttenuation: false, transparent: true, opacity: 0.7, depthWrite: false });
-  return new THREE.Points(geometry, material);
+  const dust = new THREE.BufferGeometry();
+  dust.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  group.add(new THREE.Points(dust, new THREE.PointsMaterial({ color: '#9a917f', size: 1.6, sizeAttenuation: false, transparent: true, opacity: 0.6, depthWrite: false })));
+
+  // One lump, with its faces flat, turned and stretched differently for each rock.
+  const lump = new THREE.IcosahedronGeometry(1, 1);
+  const corners = lump.getAttribute('position');
+  for (let i = 0; i < corners.count; i++) {
+    const [x, y, z] = [corners.getX(i), corners.getY(i), corners.getZ(i)];
+    // From where the corner is, so that faces that share it still meet.
+    const k = 0.82 + 0.3 * Math.abs(Math.sin(x * 5.1 + y * 3.7 + z * 7.3));
+    corners.setXYZ(i, x * k, y * k, z * k);
+  }
+  lump.computeVertexNormals();
+  const rocks = new THREE.InstancedMesh(lump, new THREE.ShaderMaterial({
+    vertexShader: /* glsl */ `
+      varying vec3 vNormal;
+      varying vec3 vWorld;
+      varying vec3 vTone;
+      void main() {
+        vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
+        vWorld = world.xyz;
+        vNormal = mat3(modelMatrix) * mat3(instanceMatrix) * normal;
+        vTone = instanceColor;
+        gl_Position = projectionMatrix * viewMatrix * world;
+      }
+    `,
+    // Lit by the suns, which sit at the origin.
+    fragmentShader: /* glsl */ `
+      varying vec3 vNormal;
+      varying vec3 vWorld;
+      varying vec3 vTone;
+      void main() {
+        float sun = max(dot(normalize(vNormal), normalize(-vWorld)), 0.0);
+        gl_FragColor = vec4(vTone * (0.16 + 1.05 * sun), 1.0);
+      }
+    `,
+  }), Math.round(radius * 7));
+  const at = new THREE.Object3D();
+  const tone = new THREE.Color();
+  for (let i = 0; i < rocks.count; i++) {
+    const [a, r] = [rng.range(0, Math.PI * 2), radius + across()];
+    const size = 0.09 + 0.34 * rng.next() ** 3;
+    at.position.set(Math.cos(a) * r, rng.gauss() * 0.3, Math.sin(a) * r);
+    at.rotation.set(rng.range(0, 6.3), rng.range(0, 6.3), rng.range(0, 6.3));
+    at.scale.set(size * rng.range(0.7, 1.3), size * rng.range(0.6, 1), size);
+    at.updateMatrix();
+    rocks.setMatrixAt(i, at.matrix);
+    rocks.setColorAt(i, tone.set('#a0917c').lerp(new THREE.Color('#5d5a5e'), rng.next()));
+  }
+  // They are all round the suns, so there is no telling from one place whether any is in view.
+  rocks.frustumCulled = false;
+  group.add(rocks);
+  return group;
 }
 
 export interface SystemLabelState {
   hover: number;
   focus: number;
+  /** The world being scanned and how far along that is, from 0 to 1. */
+  scan?: { body: number; share: number } | null;
 }
 
 export interface SystemView {
@@ -307,8 +363,10 @@ export interface SystemView {
   /** Moves everything along its orbit. `time` is in seconds. */
   update(time: number): void;
   drawLabels(canvas: HTMLCanvasElement, camera: THREE.PerspectiveCamera, dpr: number, state: SystemLabelState): void;
-  /** Index of the body under a canvas position, or -1. Uses the last drawn frame. */
-  pick(x: number, y: number): number;
+  /** Index of the body under a canvas position, or -1. Uses the last drawn frame. `exact` leaves out near misses. */
+  pick(x: number, y: number, exact?: boolean): number;
+  /** Shows how large the colony on a world is, from 0 for none to 1, by its lights at night. */
+  settle(index: number, share: number): void;
   dispose(): void;
 }
 
@@ -362,8 +420,9 @@ export function buildSystemView(detail: SystemDetail, options: { animate: boolea
     });
 
     scene.add(pivot);
-    // Inner worlds orbit faster, as real ones do.
-    return { body, orbit, radius, pivot, globe, moons, speed: 0.11 / Math.pow(1 + index, 1.2), position: new THREE.Vector3() };
+    // Inner worlds orbit faster, as real ones do. The main world keeps its place: the space ships fly in is measured
+    // from it, and a belt has to be in the same part of that for everyone.
+    return { body, orbit, radius, pivot, globe, moons, speed: body.main ? 0 : 0.11 / Math.pow(1 + index, 1.2), position: new THREE.Vector3() };
   });
 
   if (detail.beltAfter !== null) {
@@ -445,6 +504,29 @@ export function buildSystemView(detail: SystemDetail, options: { animate: boolea
         ctx.fillStyle = item.body.main ? '#ffcf70' : emphasised ? '#ffffff' : '#b3c0d4';
         ctx.fillText(item.body.name, x, p.y);
 
+        if (state.scan?.body === i) {
+          const around = Math.max(12, p.r + 9);
+          ctx.strokeStyle = '#7ff0dc';
+          ctx.lineWidth = 1;
+          ctx.globalAlpha = 0.35;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, around, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, around, -Math.PI / 2, -Math.PI / 2 + state.scan.share * Math.PI * 2);
+          ctx.stroke();
+          // A line passing down over it, there and back.
+          const sweep = Math.sin(state.scan.share * Math.PI * 6) * p.r;
+          const wide = Math.sqrt(Math.max(0, p.r ** 2 - sweep ** 2));
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(p.x - wide, p.y + sweep);
+          ctx.lineTo(p.x + wide, p.y + sweep);
+          ctx.stroke();
+        }
+
         // Up close the world speaks for itself; a ring would only crowd it.
         if (emphasised && (i === state.hover || p.r < 28)) {
           ctx.beginPath();
@@ -456,13 +538,18 @@ export function buildSystemView(detail: SystemDetail, options: { animate: boolea
       });
     },
 
-    pick(x, y) {
+    settle(index, share) {
+      const item = bodies[index];
+      if (item) (item.globe.material as THREE.ShaderMaterial).uniforms.uLights!.value = Math.max(lookFor(item.body).lights, share);
+    },
+
+    pick(x, y, exact = false) {
       let best = -1;
       let bestDistance = Infinity;
       projected.forEach((p, i) => {
         if (!p.visible) return;
         const d = Math.hypot(p.x - x, p.y - y);
-        if (d <= Math.max(14, p.r + 6) && d < bestDistance) {
+        if (d <= (exact ? Math.max(9, p.r) : Math.max(14, p.r + 6)) && d < bestDistance) {
           bestDistance = d;
           best = i;
         }

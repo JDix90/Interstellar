@@ -1,4 +1,4 @@
-import { BREAKER, BATTERY, FITS, RECOVER_MS, breakersFor, fleetText, holdAgainst, inWords, strikeOn, tidePhase, type Fighter, type Ship, type Strike, type Wild } from '@galaxy/shared';
+import { BREAKER, BATTERY, FITS, RECOVER_MS, breakersFor, fleetText, holdAgainst, inWords, strikeOn, tidePhase, type Fighter, type WardenKind, WARDENS, type Ship, type Strike, type Wild } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -17,6 +17,8 @@ export interface Threat {
   /** The ships and batteries that would meet them, and whether they would win if nobody flew them. */
   ships: Ship[];
   batteries: number;
+  /** Wardens of its colonies, by kind. */
+  guards: WardenKind[];
   wouldHold: boolean;
   /** Time until what comes next: breakers gathering, or coming in. */
   left: number;
@@ -35,17 +37,19 @@ export function threatTo(store: GameStore, system: string, friendly: Friendly): 
   const hullOf = (ship: Ship) => (store.field?.system === system ? store.field.units.get(ship.id)?.hull : undefined) ?? FITS[ship.fit].hull;
   const batteries = store.supplyOf(system) === 'dark' ? 0 : store.defences.get(system) ?? 0;
   const guns = Array.from({ length: batteries }, (_, i): Fighter => ({ id: `b${i}`, fit: 'battery', hull: store.batteryHulls.get(system)?.[i] ?? BATTERY.hull }));
-  const defenders: Fighter[] = [...ships.map((ship): Fighter => ({ id: ship.id, fit: ship.fit, hull: hullOf(ship) })), ...guns];
+  const kind = store.wardenKindAt(system);
+  const guards = Array<WardenKind>(store.guardsAt(system)).fill(kind);
+  const defenders: Fighter[] = [...ships.map((ship): Fighter => ({ id: ship.id, fit: ship.fit, hull: hullOf(ship) })), ...guns, ...guards.map((fit, i): Fighter => ({ id: `c${i}`, fit, hull: WARDENS[fit].hull }))];
   const wouldHold = defenders.length > 0 && holdAgainst(defenders, Array.from({ length: breakers }, (_, i): Fighter => ({ id: `t${i}`, fit: 'breaker', hull: BREAKER.hull }))).held;
   const stage = strike.breakers === null ? 'coming' : now < strike.landsAt ? 'gathering' : 'in';
-  return { strike, stage, breakers, ships, batteries, wouldHold, left: Math.max(0, (stage === 'coming' ? strike.gathersAt : strike.landsAt) - now) };
+  return { strike, stage, breakers, ships, batteries, guards, wouldHold, left: Math.max(0, (stage === 'coming' ? strike.gathersAt : strike.landsAt) - now) };
 }
 
 export const breakersText = (count: number): string => fleetText(Array(count).fill('breaker'));
 
 /** What there is to meet it, in words, or null if there is nothing. */
-export const defendersText = ({ ships, batteries }: Threat): string | null =>
-  ships.length + batteries === 0 ? null : fleetText([...ships.map((ship) => ship.fit), ...Array<'battery'>(batteries).fill('battery')]);
+export const defendersText = ({ ships, batteries, guards }: Threat): string | null =>
+  ships.length + batteries + guards.length === 0 ? null : fleetText([...ships.map((ship) => ship.fit), ...Array<'battery'>(batteries).fill('battery'), ...guards]);
 
 /** The strikes on this player's own systems that are still to be settled, the first first. */
 export function threatsToMe(store: GameStore, friendly: Friendly): Threat[] {

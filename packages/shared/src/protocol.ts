@@ -1,5 +1,6 @@
 import { type Build, NAME_MAX_LENGTH, type Battle, type Holding, type Player, type Rift, type Ship } from './game.ts';
 import type { ChronicleEntry } from './chronicle.ts';
+import type { Colonies, Scans } from './colonies.ts';
 import { FIELD_RADIUS, type FieldView } from './field.ts';
 import { isFit, type Fit } from './fits.ts';
 import { isFormation, type Formation } from './formations.ts';
@@ -11,7 +12,7 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 24;
+export const PROTOCOL_VERSION = 26;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -69,6 +70,10 @@ export type ClientMessage =
   /** Give credits to the people of a free system where I have a ship, or attack them. */
   | { type: 'gift'; at: string }
   | { type: 'attack'; at: string }
+  /** Have a cutter of mine scan one of the worlds of the system it is at, by its place among them. */
+  | { type: 'scan'; at: string; body: number }
+  /** Found a colony on a world I have scanned, in a system I hold. */
+  | { type: 'colonise'; at: string; body: number }
   | { type: 'rename'; name: string }
   /** Paint all my ships, now and to come. */
   | { type: 'paint'; livery: Livery };
@@ -79,10 +84,11 @@ export interface Wardens {
   left: number;
 }
 
-/** How many raiders there are at a system, where some of those the map seeds it with have been destroyed or are back. */
+/** How many raiders there are at a system, and whether their den stands, where that has been other than what the map seeds it with. */
 export interface Raiders {
   system: string;
   left: number;
+  den: boolean;
 }
 
 export type ErrorCode =
@@ -114,6 +120,10 @@ export type ErrorCode =
   | 'no-relic'
   | 'no-ships'
   | 'no-people'
+  | 'no-cutter'
+  | 'no-world'
+  | 'not-scanned'
+  | 'no-colony'
   | 'not-welcome'
   | 'too-poor'
   | 'bad-name'
@@ -122,7 +132,7 @@ export type ErrorCode =
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; trust: Trust[] }
+  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; colonies: Colonies[]; trust: Trust[]; scans: Scans[] }
   /**
    * Only what changed. Each player, ship or holding listed replaces the copy
    * the client holds; `gone` lists ships that no longer exist, `rifts` ones
@@ -131,11 +141,16 @@ export type ServerMessage =
    * `freed` lists systems that no longer have a holder; `tide` replaces the Tide.
    * Each relic listed replaces the client's copy of it. `chronicle` lists new entries in the galaxy's history, oldest first.
    * `left` lists players who are no longer in the galaxy, by id.
+   * Each system's colonies listed replace the client's copy of them.
    * Each wild system listed replaces the client's copy of it; `tamed` lists those with nothing wild left about them.
    */
-  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; wild?: Wild[]; tamed?: string[]; left?: string[] }
+  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; wild?: Wild[]; tamed?: string[]; left?: string[]; colonies?: Colonies[] }
   /** What this player sees of the space round the system they are watching, ten times a second while they watch. */
   | ({ type: 'field'; system: string; now: number } & FieldView)
+  /** This player can no longer see into the system they are watching: they have no ships there any more, and neither hold it nor have allies there. */
+  | { type: 'unseen'; system: string }
+  /** What this player's cutters know of a system's worlds has changed, or a scan has begun or stopped. */
+  | ({ type: 'scans' } & Scans)
   /** What a system's people think of this player has changed. */
   | ({ type: 'trust' } & Trust)
   /** Something that has happened to this player alone, in words. */
@@ -220,6 +235,9 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       if (message.type === 'special') return { type: 'special', system, ...some };
       return isShortString(message.target, 40) ? { type: 'target', system, target: message.target, ...some } : null;
     }
+    case 'scan':
+    case 'colonise':
+      return isShortString(message.at, 80) && Number.isInteger(message.body) && (message.body as number) >= 0 && (message.body as number) < 64 ? { type: message.type, at: message.at, body: message.body as number } : null;
     case 'rename':
       return isShortString(message.name, NAME_MAX_LENGTH * 4) ? { type: 'rename', name: message.name } : null;
     case 'paint':

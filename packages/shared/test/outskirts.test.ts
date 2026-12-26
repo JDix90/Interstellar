@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEN_HULL,
+  DEN,
   ENTRY_RADIUS,
+  FITS,
   FIELD_RADIUS,
   FIELD_STEP_MS,
   Field,
@@ -14,6 +15,7 @@ import {
   UNATTENDED_MS,
   WARDENS,
   WARDEN_KINDS,
+  createRng,
   generateGalaxy,
   outskirtsOf,
   populationOf,
@@ -235,20 +237,98 @@ describe('the outskirts', () => {
     field.restock();
     expect(field.frame()).toHaveLength(1);
 
-    for (const id of ['s1', 's2']) field.add(id, 'ada', SHIP_HULL, 0);
+    const ids = ['s1', 's2', 's3', 's4', 's5', 's6'];
+    for (const id of ids) field.add(id, 'ada', SHIP_HULL, 0);
     field.steer('ada', 150, 0);
-    expect(field.view('ada', [0]).sites[0]!.hull).toBe(DEN_HULL);
+    expect(field.view('ada', [0]).sites[0]!.hull).toBe(DEN.hull);
     const events = play(field, 0, 60_000);
-    // The raider first: it shoots back, and the den does not.
+    // The raiders first: a den is left until there is nothing else in range.
     const raider = events.findIndex((e) => e.lostRaiders.length > 0);
     const den = events.findIndex((e) => e.lostDen !== null);
     expect(raider).toBeGreaterThan(-1);
     expect(den).toBeGreaterThan(raider);
-    expect(events.map((e) => e.lostDen).filter(Boolean)).toEqual([{ site: 0, by: 'ada' }]);
+    expect(events.map((e) => e.lostDen).filter(Boolean)).toMatchObject([{ site: 0, by: 'ada' }]);
     expect(field.view('ada', [0]).sites[0]).toMatchObject({ spent: true, hull: 0 });
     field.restock();
-    expect(field.frame().map((u) => u.id)).toEqual(['s1', 's2']);
+    expect(field.frame().map((u) => u.id)).toEqual(ids);
     // Built afresh from what was saved, it is still gone.
     expect(new Field([], 0, plan, [0], [0]).denStands).toBe(false);
+  });
+
+  describe('a raider den', () => {
+    const plan: Outskirts = { sites: [site(0, 'den', 150, 0)], raiders: [] };
+    /** A field with a den and so many ships beside it, whose every random choice is `luck`. */
+    const besieged = (ships: number, luck: () => number) => {
+      const field = new Field([], 0, plan, [], [], luck);
+      for (let i = 0; i < ships; i++) field.add(`s${i}`, 'ada', SHIP_HULL, 0);
+      return field;
+    };
+
+    it('fires on ships that come in range, and stirs only once it is hit', () => {
+      const field = besieged(1, () => 0);
+      field.steer('ada', 150 - DEN.range - 4, 0);
+      expect(play(field, 0, 40_000).every((e) => e.stirred === null)).toBe(true);
+      expect(at(field, 's0').hull).toBe(SHIP_HULL);
+      expect(field.view('ada', [0]).sites[0]!.aim).toBeNull();
+      // Inside its range and outside their own, ships are hit and cannot hit back.
+      expect(DEN.range).toBeGreaterThan(FITS.cutter.range);
+      field.steer('ada', 150 - (DEN.range + FITS.cutter.range) / 2, 0);
+      const events = play(field, 40_000, 6000);
+      expect(at(field, 's0').hull).toBeLessThan(SHIP_HULL);
+      expect(field.view('ada', [0]).sites[0]!.aim).toBe('s0');
+      expect(events.every((e) => e.stirred === null && e.sortied === 0)).toBe(true);
+      expect(field.crew).toBeNull();
+    });
+
+    it('sends out 2 to 10 raiders once hit, at most 3 at a time, 5 to 10 seconds apart', () => {
+      const totals = new Set<number>();
+      for (let seed = 1; seed <= 60; seed++) {
+        const rng = createRng(seed);
+        const field = besieged(1, () => rng.range(0, 1));
+        // Kept alive, along with the den, to see all of them come out.
+        const { ships, den } = field as unknown as { ships: Map<string, { hull: number }>; den: { hull: number } };
+        field.steer('ada', 150, 0);
+        const waves: { t: number; n: number }[] = [];
+        let stirred = 0;
+        for (let t = 0; t < 140_000; t += FIELD_STEP_MS) {
+          ships.get('s0')!.hull = SHIP_HULL;
+          den.hull = DEN.hull;
+          const e = field.step(t);
+          if (e.stirred !== null) stirred++;
+          if (e.sortied > 0) waves.push({ t, n: e.sortied });
+        }
+        expect(stirred).toBe(1);
+        const total = waves.reduce((sum, wave) => sum + wave.n, 0);
+        totals.add(total);
+        expect(field.crew).toBe(0);
+        for (const { n } of waves) expect(n).toBeGreaterThanOrEqual(1);
+        for (const { n } of waves) expect(n).toBeLessThanOrEqual(3);
+        waves.slice(1).forEach((wave, i) => {
+          expect(wave.t - waves[i]!.t).toBeGreaterThanOrEqual(5000);
+          expect(wave.t - waves[i]!.t).toBeLessThanOrEqual(10_000 + FIELD_STEP_MS);
+        });
+      }
+      expect(Math.min(...totals)).toBe(2);
+      expect(Math.max(...totals)).toBe(10);
+    });
+
+    it('can be named from out of sight by a pilot who has it on their chart', () => {
+      const field = besieged(1, () => 0);
+      expect(field.pursue('ada', 'd0')).toBe(false);
+      expect(field.pursue('ada', 'd0', undefined, true)).toBe(true);
+      const events = play(field, 0, 40_000);
+      expect(events.some((e) => e.stirred === 'ada')).toBe(true);
+    });
+
+    it('takes whoever is still inside with it', () => {
+      const field = besieged(8, () => 0.99);
+      field.steer('ada', 150, 0);
+      const events = play(field, 0, 90_000);
+      const sent = events.reduce((sum, e) => sum + e.sortied, 0);
+      const { inside } = events.find((e) => e.lostDen)!.lostDen!;
+      expect(inside).toBeGreaterThan(0);
+      expect(sent + inside).toBe(10);
+      expect(events.flatMap((e) => e.lostRaiders)).toHaveLength(sent);
+    });
   });
 });

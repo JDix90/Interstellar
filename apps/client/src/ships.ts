@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { BATTERY, type Build, WATCH_WINDOW_MS, journeyProgress, paced, relicKind, type GalaxyData, type Journey, type Ship } from '@galaxy/shared';
 import type { RouteHop } from './overlays.ts';
 import { formatCountdown } from './format.ts';
-import { RAIDER_COLOR, RELIC_COLOR, drawRelic, drawShip, drawSite, STANCE_COLOR } from './glyphs.ts';
+import type { Box } from './camera.ts';
+import { RAIDER_COLOR, RELIC_COLOR, drawBox, drawRelic, drawShip, drawSite, STANCE_COLOR } from './glyphs.ts';
 import { TIDE_COLOR } from './events.ts';
 import type { GameStore } from './store.ts';
 
@@ -68,8 +69,16 @@ export class ShipLayer {
     return best;
   }
 
+  /** A box being dragged out on the map to choose ships with. */
+  box: Box | null = null;
+
+  /** This player's ships inside a box, as last drawn. */
+  within({ x0, y0, x1, y1 }: Box, store: GameStore): string[] {
+    return this.drawn.filter(({ id, x, y }) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && store.ships.get(id)?.owner === store.you).map(({ id }) => id);
+  }
+
   /** Draws everything. Call after the labels, with the canvas already sized. */
-  /** `convoy` is every ship the next order would go to, the selected one included. */
+  /** `convoy` is every ship the next order would go to, `selected` included. */
   draw(camera: THREE.Camera, store: GameStore, selected: string | null, convoy: ReadonlySet<string>, width: number, height: number, dpr: number): void {
     this.drawn = [];
     if (store.link !== 'online') return;
@@ -317,6 +326,7 @@ export class ShipLayer {
     }
     ctx.globalAlpha = 1;
     ctx.textAlign = 'left';
+    if (this.box) drawBox(ctx, this.box);
   }
 
   /**

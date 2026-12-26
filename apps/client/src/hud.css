@@ -1,0 +1,1395 @@
+/* The galaxy view: a bar along the top, alerts down the left, the chosen
+   system on the right and this pilot's ships along the bottom. One grid holds
+   them all, so nothing can cover anything else. The gaps are map. */
+
+.hud {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 300px) minmax(0, 1fr) minmax(0, 332px);
+  gap: 12px;
+  padding: 10px 14px 14px;
+  pointer-events: none;
+}
+
+.hud [hidden] {
+  display: none !important;
+}
+
+.topbar > *,
+.hud-left > *,
+.standoff,
+.panel,
+.dock > *,
+.tools button {
+  pointer-events: auto;
+}
+
+.topbar button,
+.pop,
+.alerts li,
+.news,
+.battle,
+.tutorial,
+.standoff,
+.panel,
+.dock-bar,
+.dock-groups li,
+.tools button,
+.search input,
+.search ul {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  backdrop-filter: blur(8px);
+}
+
+:where(.hud) :is(h2, h3, p, ul, ol, dl, dd) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+:where(.hud) h3 {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.hud button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.hud .icon {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  font-size: 19px;
+  line-height: 1;
+}
+
+.hud .primary {
+  background: var(--warm);
+  border-color: var(--warm);
+  color: #1a1305;
+  font-weight: 650;
+}
+
+/* --- The bar along the top ------------------------------------------------ */
+
+.topbar {
+  position: relative;
+  z-index: 6;
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  height: 42px;
+}
+
+.topbar h1 {
+  margin: 0 8px 0 2px;
+  color: var(--warm);
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  text-shadow: 0 0 8px var(--bg), 0 0 3px var(--bg);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.topbar h1 span {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.topbar:not(.playing) :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn),
+body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn) {
+  display: none;
+}
+
+.bar-stats,
+.bar-tide,
+.bar-icon {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  height: 42px;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+
+.bar-stats {
+  gap: 18px;
+}
+
+.bar-stats span {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-stats svg {
+  color: var(--accent);
+}
+
+.bar-stats span:first-child svg,
+.bar-stats span:last-child svg {
+  color: var(--warm);
+}
+
+.bar-stats b {
+  font-size: 16px;
+}
+
+.bar-stats small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.bar-tide {
+  color: var(--accent);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-tide.near {
+  border-color: var(--warm);
+  color: var(--warm);
+}
+
+.bar-icon {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.bar-icon:hover,
+.topbar button[aria-expanded='true'] {
+  border-color: var(--route);
+  color: var(--text);
+}
+
+#chronicleBtn {
+  position: relative;
+}
+
+/* Something has been written since the chronicle was last read. */
+#chronicleBtn.unread::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  left: 24px;
+  width: 8px;
+  height: 8px;
+  background: var(--warm);
+  border-radius: 50%;
+}
+
+.search {
+  position: relative;
+  flex: 0 1 220px;
+  min-width: 110px;
+  margin-left: auto;
+}
+
+.search input {
+  width: 100%;
+  height: 42px;
+  padding: 0 14px;
+}
+
+.search input::placeholder {
+  color: var(--muted);
+}
+
+.search ul {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 320px;
+  max-width: calc(100vw - 28px);
+  max-height: 50vh;
+  padding: 4px;
+  overflow-y: auto;
+}
+
+.search li {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.search li small {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.search li[aria-selected='true'],
+.search li:hover {
+  background: rgba(127, 216, 200, 0.14);
+}
+
+.search li.empty {
+  color: var(--muted);
+  background: none;
+  cursor: default;
+}
+
+/* What the bar's buttons open. */
+.pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 340px;
+  max-width: calc(100vw - 20px);
+  max-height: min(620px, calc(100dvh - 90px));
+  padding: 14px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 13px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
+.pop-left {
+  right: auto;
+  left: 0;
+}
+
+.pop > * {
+  flex: none;
+}
+
+.pop h2 {
+  margin-right: 36px;
+  font-size: 18px;
+}
+
+.pop > p {
+  color: var(--muted);
+}
+
+.pop > p:empty {
+  display: none;
+}
+
+.pop .relics {
+  color: var(--relic);
+}
+
+.pop h3 {
+  margin-top: 6px;
+}
+
+.pop-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.pop-row.watch {
+  justify-content: space-between;
+  padding: 8px 10px;
+  background: rgba(140, 170, 210, 0.07);
+  border-radius: 8px;
+}
+
+.pop-row button,
+.pop form button {
+  padding: 5px 10px;
+  font-size: 13px;
+}
+
+.pop form {
+  display: flex;
+  gap: 6px;
+}
+
+.pop form input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.rows {
+  margin: 0 -6px;
+}
+
+.rows li,
+.rows li > button:first-child {
+  display: flex;
+  align-items: center;
+}
+
+.rows li {
+  gap: 4px;
+}
+
+.rows li > button:first-child {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 10px 1fr;
+  gap: 0 9px;
+  min-width: 0;
+  padding: 6px;
+  text-align: left;
+  background: none;
+  border-color: transparent;
+  backdrop-filter: none;
+}
+
+.rows li > button:first-child:hover {
+  border-color: var(--border);
+}
+
+.rows li i {
+  grid-row: 1 / 3;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.rows li small {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.rows li.offline {
+  opacity: 0.6;
+}
+
+.rows .pact {
+  flex: none;
+  padding: 4px 9px;
+  font-size: 12px;
+}
+
+.layers button[data-layer] {
+  display: flex;
+  justify-content: space-between;
+  padding: 9px 12px;
+  color: var(--muted);
+}
+
+.layers button[data-layer]::after {
+  content: 'Hidden';
+  font-size: 12px;
+}
+
+.layers button[data-layer][aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.layers button[data-layer][aria-pressed='true']::after {
+  content: 'Shown';
+  color: var(--accent);
+}
+
+.layers {
+  width: 240px;
+}
+
+.chronicle {
+  width: 380px;
+}
+
+.chronicle ol {
+  margin: 0 -6px;
+}
+
+.chronicle li button {
+  display: grid;
+  grid-template-columns: 3px 1fr;
+  gap: 1px 10px;
+  width: 100%;
+  padding: 6px;
+  text-align: left;
+  background: none;
+  border-color: transparent;
+  backdrop-filter: none;
+}
+
+.chronicle li button:hover {
+  border-color: var(--border);
+}
+
+.chronicle li i {
+  grid-row: 1 / 3;
+  align-self: stretch;
+  background: var(--muted);
+  border-radius: 2px;
+}
+
+.chronicle li small {
+  color: var(--muted);
+}
+
+/* --- Alerts, news and the tutorial, on the left ----------------------------- */
+
+.hud-left {
+  grid-area: 2 / 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.hud-left > * {
+  flex: none;
+}
+
+.alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.alerts li,
+.news,
+.battle {
+  position: relative;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+
+.alerts li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  border-left: 3px solid var(--accent);
+}
+
+.alerts li.warn {
+  border-left-color: var(--warm);
+}
+
+.alerts li.danger {
+  border-left-color: #ff5d5d;
+}
+
+.alerts b,
+.alerts span {
+  flex: 1 1 100%;
+}
+
+.alerts span {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.alerts button {
+  margin-top: 6px;
+  padding: 4px 12px;
+  font-size: 12px;
+}
+
+.news {
+  padding-right: 42px;
+  border-left: 3px solid var(--warm);
+}
+
+.news .icon {
+  top: 5px;
+  right: 5px;
+}
+
+.battle-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--warm);
+}
+
+.battle-head button {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.battle p {
+  color: var(--muted);
+}
+
+.battle dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 8px;
+  margin: 6px 0;
+}
+
+.battle dt {
+  font-weight: 600;
+}
+
+.tutorial {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto !important;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 190px;
+  padding: 12px 14px;
+  font-size: 13px;
+  border-color: var(--route);
+}
+
+.tutorial > * {
+  flex: none;
+}
+
+/* Only what there is to read scrolls: the buttons stay in reach. */
+#tutorialBody {
+  flex: 0 1 auto;
+  min-height: 40px;
+  overflow-y: auto;
+}
+
+.hud-middle {
+  position: relative;
+  grid-area: 2 / 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 0;
+}
+
+.standoff {
+  position: relative;
+  width: min(420px, 100%);
+  max-height: 100%;
+  padding: 14px 16px;
+  overflow-y: auto;
+  font-size: 14px;
+  border-color: #ff5d5d;
+}
+
+.hint {
+  margin-top: auto;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+  text-shadow: 0 0 6px var(--bg), 0 0 2px var(--bg);
+  transition: opacity 0.6s;
+}
+
+.hint.gone,
+body:has(#tutorial:not([hidden])) .hint {
+  opacity: 0;
+}
+
+/* --- The chosen system, on the right ------------------------------------------ */
+
+.panel {
+  position: relative;
+  grid-area: 2 / 3;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 100%;
+  padding: 14px 16px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.panel > * {
+  flex: none;
+}
+
+.panel h2 {
+  margin-right: 38px;
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.panel .owner {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: -8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.panel .owner i {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--muted);
+  border-radius: 50%;
+}
+
+.stats {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 6px;
+}
+
+.stats > div {
+  padding: 7px 9px;
+  background: rgba(140, 170, 210, 0.07);
+  border-radius: 8px;
+}
+
+.stats dt,
+.stats small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.stats dd {
+  font-size: 16px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats .danger dd {
+  color: #ff8a80;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tags li {
+  padding: 3px 9px;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.tags .good {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.tags .warn {
+  border-color: var(--warm);
+  color: var(--warm);
+}
+
+.tags .danger {
+  border-color: #ff5d5d;
+  color: #ff8a80;
+}
+
+.panel-main,
+.panel-links {
+  display: flex;
+  gap: 8px;
+}
+
+.panel-main button {
+  flex: 1 1 auto;
+  padding: 8px 10px;
+  white-space: nowrap;
+  min-height: 42px;
+}
+
+#pSend {
+  flex-grow: 3;
+  font-variant-numeric: tabular-nums;
+}
+
+#pSend:disabled {
+  background: none;
+  border-color: var(--border);
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.panel .relic {
+  padding: 8px 10px;
+  font-size: 13px;
+  background: rgba(255, 210, 122, 0.07);
+  border: 1px solid var(--relic);
+  border-radius: 8px;
+}
+
+.panel .relic b {
+  display: block;
+  color: var(--relic);
+}
+
+.panel-part {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+#pBuild:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.panel summary {
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.panel details > * + * {
+  margin-top: 10px;
+}
+
+.panel .region {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.panel .region i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.panel .desc {
+  font-size: 14px;
+}
+
+.panel .desc:empty {
+  display: none;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 14px;
+  font-size: 13px;
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+/* --- The dock ------------------------------------------------------------------- */
+
+.dock {
+  grid-area: 3 / 1 / 4 / 4;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  justify-self: center;
+  /* Clear of the map controls in the corner. */
+  max-width: calc(100% - 400px);
+}
+
+.dock-bar {
+  display: flex;
+  gap: 6px 12px;
+  align-items: center;
+  max-width: 100%;
+  padding: 5px 6px 5px 14px;
+  font-size: 13px;
+}
+
+.dock-bar b {
+  font-weight: 600;
+}
+
+.dock-bar > span {
+  color: var(--muted);
+}
+
+.dock-bar button {
+  padding: 5px 11px;
+  font-size: 12px;
+}
+
+.dock-orders {
+  display: flex;
+}
+
+.dock-orders button {
+  color: var(--muted);
+  background: none;
+  border-radius: 0;
+}
+
+.dock-orders button + button {
+  margin-left: -1px;
+}
+
+.dock-orders button:first-child {
+  border-radius: 8px 0 0 8px;
+}
+
+.dock-orders button:last-child {
+  border-radius: 0 8px 8px 0;
+}
+
+.dock-orders button[aria-pressed='true'] {
+  z-index: 1;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.dock-groups {
+  display: flex;
+  gap: 8px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.dock-groups li {
+  flex: none;
+  min-width: 132px;
+  padding: 7px;
+}
+
+.dock-groups li.chosen {
+  border-color: var(--route);
+}
+
+.dock-head {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  justify-content: space-between;
+  width: 100%;
+  padding: 1px 4px 4px;
+  text-align: left;
+  background: none;
+  border: 0;
+}
+
+.dock-head:disabled {
+  opacity: 1 !important;
+}
+
+.dock-head:not(:disabled):hover b {
+  color: var(--route);
+}
+
+.dock-head b {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dock-head small {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dock-ships {
+  display: flex;
+  gap: 4px;
+  align-items: stretch;
+}
+
+.dock-ships canvas {
+  position: static;
+  width: 26px;
+  height: 26px;
+}
+
+.dock-ships button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 38px;
+  padding: 0;
+  background: rgba(140, 170, 210, 0.06);
+}
+
+.dock-ships button[aria-pressed='true'] {
+  background: rgba(127, 240, 220, 0.16);
+  border-color: var(--route);
+}
+
+.dock-ships button i {
+  position: absolute;
+  top: 1px;
+  right: 4px;
+  color: var(--warm);
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.dock-ships .dock-enter {
+  width: auto;
+  margin-left: auto;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.dock-build {
+  display: flex;
+  align-items: center;
+  height: 38px;
+  padding: 0 8px 0 4px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+}
+
+.dock-build canvas {
+  opacity: 0.5;
+}
+
+.dock-build small {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Map controls ----------------------------------------------------------------- */
+
+.tools {
+  grid-area: 3 / 3;
+  display: flex;
+  gap: 6px;
+  align-self: end;
+  justify-self: end;
+}
+
+.tools button {
+  min-width: 42px;
+  min-height: 42px;
+}
+
+/* --- Inside a system, and before being let in --------------------------------------- */
+
+body.in-system :is(.hud-left, .hud-middle, .panel, .dock, .search, #helpBtn, #mapBtn, #chronicleBtn, #pilotsBtn, .bar-tide),
+body.barred :is(.tutorial, .standoff, .dock) {
+  display: none !important;
+}
+
+/* What this pilot has stays in sight, for founding colonies and giving gifts. */
+body.in-system .bar-stats {
+  margin-left: auto;
+}
+
+body.in-system .bar-stats {
+  pointer-events: none;
+}
+
+.system {
+  top: 64px;
+  max-height: calc(100vh - 80px);
+}
+
+.world {
+  inset: 64px 14px auto auto;
+  max-height: calc(100dvh - 140px);
+}
+
+/* --- Narrower windows ----------------------------------------------------------------- */
+
+@media (max-width: 1360px) {
+  .bar-icon span,
+  .topbar h1 span {
+    display: none;
+  }
+}
+
+@media (max-width: 1080px) {
+  .bar-stats small {
+    display: none;
+  }
+
+  .hud {
+    grid-template-columns: minmax(0, 270px) minmax(0, 1fr) minmax(0, 310px);
+  }
+}
+
+@media (max-width: 980px) {
+  .topbar h1 {
+    display: none;
+  }
+
+  .dock {
+    justify-self: start;
+    max-width: calc(100% - 200px);
+    align-items: flex-start;
+  }
+
+  .dock-bar > span {
+    display: none;
+  }
+}
+
+/* The ships' round control is in this corner while they are flown with it. */
+@media (pointer: coarse) {
+  body.commanding .tools {
+    margin-bottom: 142px;
+  }
+}
+
+/* --- A phone, held either way up --------------------------------------------------------- */
+
+@media (max-width: 640px), (max-height: 500px) {
+  .hud {
+    grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+    gap: 8px;
+    padding: max(8px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom));
+  }
+
+  .topbar {
+    flex-wrap: wrap;
+    gap: 6px;
+    height: auto;
+  }
+
+  .bar-stats {
+    flex: 1 1 auto;
+    gap: 10px;
+    justify-content: space-between;
+    padding: 0 10px;
+  }
+
+  .bar-stats span {
+    gap: 4px;
+  }
+
+  .bar-stats b {
+    font-size: 14px;
+  }
+
+  .bar-stats svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .bar-icon {
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+  }
+
+  .bar-tide {
+    height: 40px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+
+  .search {
+    flex: 1 1 80px;
+    min-width: 80px;
+    margin: 0;
+  }
+
+  .search input {
+    height: 40px;
+  }
+
+  .search ul {
+    right: auto;
+    left: 0;
+  }
+
+  .pop {
+    right: 0;
+    left: 0;
+    width: auto;
+    max-width: none;
+    max-height: calc(100dvh - 130px);
+  }
+
+  .hud-left {
+    grid-area: 2 / 1;
+    gap: 6px;
+    padding-right: 48px;
+  }
+
+  .hud-middle {
+    grid-area: 2 / 1;
+    justify-content: flex-end;
+  }
+
+  .hint {
+    display: none;
+  }
+
+  .alerts {
+    gap: 6px;
+  }
+
+  .alerts li,
+  .news {
+    padding: 7px 10px;
+    font-size: 12px;
+  }
+
+  .news {
+    display: flex;
+    align-items: center;
+    min-height: 52px;
+    padding-right: 54px;
+  }
+
+  .tutorial {
+    min-height: 150px;
+    max-height: 46dvh;
+    padding: 10px 12px;
+  }
+
+  .tutorial-task {
+    padding: 6px 10px;
+  }
+
+  /* One thing at a time: a choice to make comes before what there is to learn. */
+  body.standing-off .tutorial,
+  body.popped :is(.hud-left, .hud-middle) {
+    visibility: hidden;
+  }
+
+  .standoff {
+    font-size: 13px;
+  }
+
+  .hud button {
+    min-height: 40px;
+  }
+
+  .hud .icon {
+    width: 40px;
+    min-height: 40px;
+  }
+
+  .dock {
+    grid-area: 3 / 1;
+    justify-self: stretch;
+    max-width: 100%;
+  }
+
+  .dock-bar {
+    width: 100%;
+  }
+
+  .dock-bar b {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dock-bar button {
+    padding: 5px 9px;
+  }
+
+  .dock-groups {
+    align-self: stretch;
+    scrollbar-width: none;
+  }
+
+  .dock-ships button {
+    width: 44px;
+    height: 42px;
+  }
+
+  .dock-head {
+    min-height: 0 !important;
+  }
+
+  /* The details take the dock's place while they are open. */
+  .panel {
+    grid-area: 3 / 1;
+    max-height: 52dvh;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .panel h2 {
+    font-size: 19px;
+  }
+
+  body:has(#panel:not([hidden])) .dock {
+    display: none;
+  }
+
+  body:has(#panel:not([hidden])) .tutorial {
+    max-height: calc(48dvh - 130px);
+  }
+
+  /* Fingers pinch to zoom, so only sound and the way back to the whole map stay. */
+  .tools {
+    grid-area: 2 / 1;
+    flex-direction: column;
+    align-self: start;
+    min-width: 40px;
+  }
+
+  #zoomIn,
+  #zoomOut {
+    display: none;
+  }
+
+  .tools button {
+    min-width: 40px;
+  }
+
+  body.in-system .topbar {
+    display: none;
+  }
+
+  body.in-system .tools {
+    grid-area: 1 / 1;
+  }
+
+  body.commanding .tools {
+    margin-bottom: 0;
+  }
+
+  .system {
+    top: auto;
+    bottom: 0;
+    max-height: 42vh;
+  }
+
+  .world {
+    inset: max(8px, env(safe-area-inset-top)) 56px auto 8px;
+    max-height: min(46dvh, calc(100dvh - 70px));
+  }
+}
+
+/* A phone on its side: details stand at the side instead of along the bottom. */
+@media (max-height: 500px) and (min-width: 500px) {
+  .hud {
+    grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) min(330px, 44vw);
+    padding-right: max(8px, env(safe-area-inset-right));
+    padding-left: max(8px, env(safe-area-inset-left));
+  }
+
+  .topbar {
+    flex-wrap: nowrap;
+  }
+
+  .panel {
+    grid-area: 2 / 2 / 4 / 3;
+    max-height: 100%;
+  }
+
+  .dock {
+    grid-area: 3 / 1;
+  }
+
+  body:has(#panel:not([hidden])) .dock {
+    display: flex;
+  }
+
+  .pop {
+    right: 0;
+    left: auto;
+    width: 360px;
+    max-height: calc(100dvh - 66px);
+  }
+
+  .pop-left {
+    right: auto;
+    left: 0;
+  }
+
+  /* Alerts and the tutorial stand at the side too, until the details need the room. */
+  .hud-left {
+    grid-area: 2 / 2 / 4 / 3;
+  }
+
+  body:has(#panel:not([hidden])) .hud-left {
+    grid-area: 2 / 1;
+    padding-right: 0;
+  }
+
+  .tutorial {
+    max-height: 100%;
+  }
+
+  body:has(#panel:not([hidden])) .tutorial {
+    min-height: 0;
+    max-height: none;
+  }
+
+  body:has(#panel:not([hidden])) .tutorial > :not(#tutorialTask, #tutorialTitle) {
+    display: none;
+  }
+
+  .tools {
+    grid-area: 2 / 2;
+    justify-self: end;
+  }
+
+  body:has(#panel:not([hidden])) .tools {
+    display: none;
+  }
+
+  body.in-system .tools {
+    grid-area: 1 / 2;
+    display: flex;
+  }
+
+  .system {
+    top: 0;
+    bottom: auto;
+    max-height: 100dvh;
+  }
+}
+
+@media (max-height: 500px) and (min-width: 500px) {
+  /* A choice to make takes the whole of its side, and the dock steps aside for it. */
+  .hud-middle {
+    grid-area: 2 / 1 / 4 / 2;
+  }
+
+  body.standing-off .dock {
+    display: none !important;
+  }
+
+  /* The system panel is at the top here, so the special need not stand above it. */
+  body.commanding.in-system .special:not([hidden]) {
+    bottom: max(16px, env(safe-area-inset-bottom));
+  }
+
+  .world {
+    max-height: calc(100dvh - 16px);
+  }
+}
+
+@media (max-height: 500px) and (min-width: 500px) {
+  /* No room for passing news beside a lesson. */
+  .hud-left:has(#tutorial:not([hidden])) .news {
+    display: none;
+  }
+}
+
+#standoffFly {
+  border-color: var(--warm);
+  color: #1a1305;
+}
