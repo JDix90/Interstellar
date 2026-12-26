@@ -76,8 +76,10 @@ import { FieldLayer, unitsNow } from './field.ts';
 import { FieldScene } from './fieldScene.ts';
 import { SoundBoard } from './sound.ts';
 import { setupPaint } from './paint.ts';
+import { missionOf, type Mission } from './mission.ts';
+import { Radar } from './radar.ts';
 import { setupTutorial } from './tutorial.ts';
-import { setupChronicle, setupGate, setupLayers, setupPanel, setupSearch, setupSystemPanel, type Stat, type Tag } from './ui.ts';
+import { fitIcon, setupChronicle, setupGate, setupLayers, setupPanel, setupSearch, setupSystemPanel, type Stat, type Tag } from './ui.ts';
 import { setupHud, setupPopovers } from './hud.ts';
 
 /** Where the formation last chosen is remembered. */
@@ -652,32 +654,44 @@ function start(data: GalaxyData): void {
     }, FADE_MS);
   }
 
-  const systemPanel = setupSystemPanel(data, {
+  const systemPanel = setupSystemPanel({
     onBack: () => exitSystem(),
     onFocus: (body) => {
+      // Choosing the world whose card is open closes it and goes back to seeing it all.
+      if (closeUp?.focus === body && worldCard.showing) {
+        worldCard.close();
+        return focusBody(-1);
+      }
       focusBody(body);
-      if (body >= 0) openWorld(body);
-      else worldCard.close();
+      openWorld(body);
     },
   });
 
   /** Whether panels are sheets along the bottom, as on a phone held upright, and not at the sides. As in the styles. */
   const sheetsBelow = () => innerWidth <= 640 && !(innerHeight <= 500 && innerWidth >= 500);
 
-  /** How far to move the subject off centre to clear the system panel: beside it on wide screens, above it on phones. */
-  function clearOfSystemPanel(): [right: number, up: number] {
-    const panel = el('systemPanel');
-    return !sheetsBelow() ? [(panel.offsetWidth + 16) / 2, 0] : [0, panel.offsetHeight / 2];
+  /** The part of the screen between what is along the top and the bottom of the system view, and how much of its width is clear of what is at the sides. */
+  function clearSpace(): { top: number; bottom: number; across: number } {
+    const dock = el('sysFlight');
+    const beside = sheetsBelow() || innerHeight <= 500 ? 0 : (el('mission').offsetWidth + 24) * 2;
+    // Upright on a phone, what there is to do is right across the top.
+    return { top: 60 + (sheetsBelow() ? Math.min(150, el('mission').offsetHeight) : 0), bottom: innerHeight - (dock.hidden ? 0 : dock.offsetHeight + 14), across: Math.max(0.4, 1 - beside / innerWidth) };
+  }
+
+  /** How far to move the subject off the middle of the screen, to the middle of that. */
+  function clearOfHud(): [right: number, up: number] {
+    const { top, bottom } = clearSpace();
+    return [0, (innerHeight - bottom - top) / 2];
   }
 
   /** Frames the whole system clear of the panel. */
   function systemOverview(): void {
     if (!closeUp) return;
     // Pull back far enough for the widest orbit to fit a narrow screen too.
-    const fit = 1.15 / (Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * systemCamera.aspect);
+    const fit = 1.15 / (Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * systemCamera.aspect * clearSpace().across);
     systemRig.home.dist = THREE.MathUtils.clamp(closeUp.view.extent * Math.max(2.2, fit), 90, 1000);
     systemRig.reset();
-    systemRig.flyTo(new THREE.Vector3(), undefined, ...clearOfSystemPanel());
+    systemRig.flyTo(new THREE.Vector3(), undefined, ...clearOfHud());
   }
 
   // --- Ships that have reached an enemy ---------------------------------------
@@ -862,7 +876,7 @@ function start(data: GalaxyData): void {
       store.clearField();
       systemRig.enabled = false;
       rig.enabled = true;
-      document.body.classList.remove('in-system');
+      document.body.classList.remove('in-system', 'commanding');
       systemPanel.hide();
       setParams({ view: null });
       // Pull back out to where the dive started.
@@ -880,11 +894,11 @@ function start(data: GalaxyData): void {
     systemRig.lookFrom(Math.atan2(-position.x, -position.z) + 0.75, 0.75);
     // Near enough to see the ships for what they are. The view keeps up with them, so it need not take in the whole haven.
     const narrow = Math.sqrt(Math.min(1, systemCamera.aspect));
-    systemRig.flyTo(position, (HAVEN_RADIUS * FIELD_SCALE * 1.55) / narrow, ...clearOfSystemPanel());
+    systemRig.flyTo(position, (HAVEN_RADIUS * FIELD_SCALE * 1.55) / narrow, ...clearOfHud());
   }
 
-  // The thumb control sits above the sheet at the bottom of a phone, however tall that is.
-  new ResizeObserver(() => document.body.style.setProperty('--sheet', `${el('systemPanel').offsetHeight}px`)).observe(el('systemPanel'));
+  // The thumb control sits above the dock on a phone, however tall that is.
+  new ResizeObserver(() => document.body.style.setProperty('--sheet', `${el('sysFlight').offsetHeight}px`)).observe(el('sysFlight'));
 
   // --- Flying ships in a system ---------------------------------------------
 
@@ -1001,6 +1015,20 @@ function start(data: GalaxyData): void {
     return Math.hypot(dx, dy) > SPACING * 1.5 ? [...formUp(ships, formation, Math.atan2(dy, dx)).values()] : [];
   }
 
+  /** Sends the ships chosen to a point in the field, or as near to it as the field goes. */
+  function steerTo(x: number, y: number): void {
+    const ships = chosenShips();
+    if (!closeUp || !store.field || ships.length === 0) return;
+    const k = Math.min(1, FIELD_RADIUS / Math.max(1, Math.hypot(x, y)));
+    fieldLayer.goal = { x: x * k, y: y * k, at: Date.now(), places: placesAt(ships, x * k, y * k) };
+    game.steer(data.systems[closeUp.index]!.id, x * k, y * k, ships, formation);
+    el('sysHint').classList.add('gone');
+  }
+  const radar = new Radar(el<HTMLCanvasElement>('radarChart'), (x, y) => {
+    lookToFly();
+    steerTo(x, y);
+  });
+
   /** Picks one ship alone, or with `add` puts it in or takes it out of those picked. Picking the only one picked goes back to all. */
   function pickShip(id: string, add: boolean): void {
     const alone = picked.size === 1 && picked.has(id);
@@ -1056,7 +1084,10 @@ function start(data: GalaxyData): void {
     const dropped = helm.ships.filter((id) => !ships.includes(id));
     if (!wasIdle && dropped.length > 0) game.helm(system, 0, 0, dropped);
     if (ships.length > 0) game.helm(system, idle ? 0 : x, idle ? 0 : y, ships);
-    if (!idle) fieldLayer.goal = null;
+    if (!idle) {
+      fieldLayer.goal = null;
+      el('sysHint').classList.add('gone');
+    }
     helm = { x: idle ? 0 : x, y: idle ? 0 : y, at: now, ships };
   }
 
@@ -1065,12 +1096,10 @@ function start(data: GalaxyData): void {
     const at = fieldLayer.centre();
     if (!closeUp || !at || closeUp.focus !== closeUp.view.mainIndex || systemRig.held) return;
     if (!at.moving && !seeking) return;
-    const wide = !sheetsBelow();
-    const panelSize = el('systemPanel');
-    const [left, bottom] = wide ? [panelSize.offsetWidth + 16, innerHeight] : [0, innerHeight - panelSize.offsetHeight];
+    const { top, bottom } = clearSpace();
     const margin = 0.36;
-    const x = THREE.MathUtils.clamp(at.x, left + (innerWidth - left) * margin, innerWidth - (innerWidth - left) * margin);
-    const y = THREE.MathUtils.clamp(at.y, bottom * margin, bottom * (1 - margin));
+    const x = THREE.MathUtils.clamp(at.x, innerWidth * margin, innerWidth * (1 - margin));
+    const y = THREE.MathUtils.clamp(at.y, top + (bottom - top) * margin, bottom - (bottom - top) * margin);
     if (Math.hypot(x - at.x, y - at.y) < 1) {
       seeking = false;
       return;
@@ -1081,49 +1110,59 @@ function start(data: GalaxyData): void {
     systemRig.shift((from.x - to.x) * k, (from.z - to.z) * k);
   }
 
-  /** The row of buttons, one for each ship here, that chooses which take orders. */
+  /** The dock: a card for each ship here, with its hull and its special, that chooses which take orders. */
   function updateShipButtons(): void {
     const here = shipsHere();
     const row = el('sysShips');
-    const key = here.map((id) => `${id}:${store.ships.get(id)?.fit}`).join();
+    const color = store.me?.color ?? '#ffffff';
+    const key = `${color} ${here.map((id) => `${id}:${store.ships.get(id)?.fit}`).join()}`;
     if (row.dataset.ships !== key) {
       row.dataset.ships = key;
-      const button = (label: string, title: string, onClick: (e: MouseEvent) => void) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.textContent = label;
-        b.title = title;
-        b.setAttribute('aria-label', title);
-        b.addEventListener('click', onClick);
-        return b;
-      };
       row.replaceChildren(
-        ...(here.length > 1 ? [button('All', 'Give orders to all ships here', () => {
-          picked.clear();
-          updateField();
-        })] : []),
         ...here.map((id, i) => {
-          const fit = FITS[store.ships.get(id)?.fit ?? 'cutter'].name;
-          const b = button(`${i + 1} ${fit}`, `Ship ${i + 1}, a ${fit}`, () => pickShip(id, true));
+          const fit = store.ships.get(id)?.fit ?? 'cutter';
+          const b = document.createElement('button');
+          b.type = 'button';
           b.dataset.ship = id;
-          b.append(document.createElement('i'));
+          b.addEventListener('click', () => pickShip(id, true));
+          const [number, name, wait, bar] = [document.createElement('small'), document.createElement('span'), document.createElement('em'), document.createElement('i')];
+          number.textContent = i < 9 ? String(i + 1) : '';
+          name.textContent = FITS[fit].name;
+          b.append(number, fitIcon(fit, color), name, wait, bar);
           return b;
         }),
       );
     }
     const some = here.some((id) => picked.has(id));
-    for (const b of row.querySelectorAll('button')) {
-      const id = b.dataset.ship;
-      b.setAttribute('aria-pressed', String(id ? !some || picked.has(id) : !some));
-      const bar = b.querySelector('i');
-      const unit = store.field?.units.get(id ?? '');
+    const since = store.field ? (Date.now() - store.field.at) / 1000 : 0;
+    here.forEach((id, i) => {
+      const b = row.children[i] as HTMLButtonElement;
+      const unit = store.field?.units.get(id);
+      const fit = store.ships.get(id)?.fit ?? 'cutter';
       const share = unit ? unit.hull / unit.max : 1;
-      if (bar) {
-        bar.style.width = `${Math.round(share * 100)}%`;
-        bar.classList.toggle('low', share < 0.3);
+      const wait = unit ? Math.max(0, unit.wait - since) : 0;
+      b.setAttribute('aria-pressed', String(!some || picked.has(id)));
+      b.style.setProperty('--hull', String(Math.max(0, share)));
+      b.classList.toggle('low', share < 0.3);
+      b.classList.toggle('hurt', share >= 0.3 && share < 0.65);
+      const left = wait > 0 ? String(Math.ceil(wait)) : '';
+      const em = b.querySelector('em')!;
+      if (em.textContent !== left) em.textContent = left;
+      const title = `Ship ${i + 1}, a ${FITS[fit].name}: ${unit ? `hull ${Math.ceil(unit.hull)} of ${unit.max}, ` : ''}${SPECIALS[fit].name} ${left ? `in ${left} s` : 'ready'}`;
+      if (b.title !== title) {
+        b.title = title;
+        b.setAttribute('aria-label', title);
       }
-    }
+    });
+    const chosen = chosenShips();
+    const text = here.length === 1 ? '1 ship' : chosen.length === here.length ? `All ${here.length} ships` : `${chosen.length} of ${here.length} ships`;
+    if (el('flightChosen').textContent !== text) el('flightChosen').textContent = text;
+    el('flightAll').hidden = chosen.length === here.length;
   }
+  el('flightAll').addEventListener('click', () => {
+    picked.clear();
+    updateField();
+  });
 
   /** The button that sets off the specials of the ships chosen: what it would do, and how long until it can. */
   function updateSpecial(): void {
@@ -1175,7 +1214,8 @@ function start(data: GalaxyData): void {
 
   /** Shows the people of the system in view: what they make of this player, and how to change it. */
   function updatePeople(name: string, people: ReturnType<typeof store.peopleAt>, present: boolean): void {
-    el('sysPeople').hidden = people === null;
+    el('sysPeople').hidden = people === null || (people.stance !== 'neutral' && (!present || people.stance === 'enemy'));
+    el('sysPeopleText').hidden = people === null;
     if (!people) return;
     const who = `The ${people.craft} of ${name}`;
     const everyAlly = 'let you build here, mend your ships, pass your supply on and fight your enemies here';
@@ -1186,13 +1226,14 @@ function start(data: GalaxyData): void {
           ? `${who} are your enemies and take no gifts. Destroying raiders or a den in their outskirts may change their minds.`
           : `${who} are neutral: trust ${people.trust} of ${ALLY_TRUST}. Earn it with gifts, or by clearing raiders from their outskirts. As allies they would ${everyAlly}. ${CRAFT_GIFT[people.craft].replace(/^They/, 'They also')}`;
     const meter = el('sysTrust');
-    meter.hidden = people.stance !== 'neutral';
+    meter.hidden = el('sysTrustRow').hidden = people.stance !== 'neutral';
+    el('sysTrustText').textContent = `${Math.max(0, people.trust)} of ${ALLY_TRUST}`;
     meter.setAttribute('aria-valuemax', String(ALLY_TRUST));
     meter.setAttribute('aria-valuenow', String(Math.max(0, people.trust)));
     meter.querySelector('i')!.style.width = `${(Math.max(0, people.trust) / ALLY_TRUST) * 100}%`;
     const gift = el<HTMLButtonElement>('sysGift');
     gift.hidden = !present || people.stance !== 'neutral';
-    gift.textContent = `Give ${GIFT_COST} credits`;
+    gift.textContent = `Gift ${GIFT_COST} credits`;
     gift.disabled = store.myCredits < GIFT_COST;
     const attack = el<HTMLButtonElement>('sysAttack');
     const asked = Date.now() - attackAskedAt < ATTACK_ASK_MS;
@@ -1228,10 +1269,7 @@ function start(data: GalaxyData): void {
   function updateField(): void {
     const note = el('sysField');
     if (!closeUp || store.link !== 'online' || !store.natives || !store.me) {
-      note.hidden = true;
-      el('sysFlight').hidden = true;
-      el('sysNews').hidden = true;
-      el('sysPeople').hidden = true;
+      for (const id of ['mission', 'sysFlight', 'sysNews', 'sysHint', 'radar']) el(id).hidden = true;
       document.body.classList.remove('commanding');
       el('sysAuto').hidden = true;
       return;
@@ -1254,7 +1292,7 @@ function start(data: GalaxyData): void {
     const known = `${(guards || store.guardsAt(system.id)) === 1 ? `It is a ${wardenNames(kind, 1)}` : `They are ${wardenNames(kind, 2)}`}: ${WARDENS[kind].text}${mine > 0 && guards > 0 && unseen > 0 ? ` ${guards === 1 ? 'It has not been spotted yet.' : seen === 0 ? 'None has been spotted yet.' : `${unseen} not spotted yet.`}` : ''}`;
     const foe = mine > 0 ? foesAt(system.id) : null;
     el('sysAuto').hidden = foe === null;
-    el('sysAutoText').textContent = `Would rather not fly? Without you, ${autoText(mine)}`;
+    el('sysAutoFight').title = `Without you, ${autoText(mine)}`;
     // What can be done with its other worlds, once it is this player's.
     const worlds = store.colonies.get(system.id)?.worlds.length ?? 0;
     const room = holder?.id === store.you && hasSettlers(system) && worlds < MAX_COLONIES && systemDetail(data.seed, system).bodies.filter((_, i) => canSettle(data.seed, system, i)).length > worlds;
@@ -1285,50 +1323,76 @@ function start(data: GalaxyData): void {
     else if (people?.stance === 'ally') text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} your allies here. ${known} None of your ships are here.`;
     else if (guards > 0) text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system. ${known} Send ships here to deal with its people, or to take it.`;
     else text = 'Nothing guards this system. The first ship to dock here takes it.';
-    note.textContent = text;
-    // The same in a few words, for a phone while ships are flown there.
-    const wildThings = store.wild.get(system.id);
-    el('sysBrief').textContent = struck
-      ? `${breakersText(threat.breakers)} ${threat.breakers === 1 ? (threat.stage === 'in' ? 'is attacking' : 'attacks') : threat.stage === 'in' ? 'are attacking' : 'attack'}${threat.stage === 'in' ? '' : ` in ${formatCountdown(threat.left)}`}`
-      : foe
-        ? `Against you: ${foe.text}`
-        : siding
-          ? 'The wardens have sided with your enemy'
-          : people
-            ? people.stance === 'ally'
-              ? `Your allies, the ${people.craft}`
-              : `Neutral ${people.craft}: trust ${people.trust} of ${ALLY_TRUST}`
-            : wildThings?.worth
-              ? `Tidewreck: ${wildThings.worth} credits${wildThings.breakers > 0 ? `, ${breakersText(wildThings.breakers)}` : ''}`
-              : 'Drag the control, or tap where to fly';
-    note.classList.toggle('danger', struck || (foe?.batteries ?? 0) + (foe?.guards ?? 0) > 0 || fighting || siding || (mine > 0 && (raided || people?.stance === 'enemy' || (wild && guards > 0))));
+    if (foe) text += ` If you let them fight without you, ${autoText(mine)}`;
+    if (note.textContent !== text) note.textContent = text;
+    updateMission(missionOf(store, system, friendly, room ? 1 : 0));
+    const own = el('sysHolder');
+    own.querySelector('i')!.style.background = holder?.color ?? (raided ? RAIDER_COLOR : 'transparent');
+    own.querySelector('span')!.textContent = holder ? (holder.id === store.you ? 'Held by you' : `Held by ${holder.name}`) : raided ? 'Held by raiders' : 'Nobody holds it';
     updatePeople(system.name, people, mine > 0);
-    // On a phone the list of worlds gives way to the field while ships are being flown.
+    // On a phone the list of worlds gives way to the ships while there are any to fly.
     document.body.classList.toggle('commanding', mine > 0);
-    note.hidden = false;
+    el('mission').hidden = false;
 
     const news = el('sysNews');
     if (store.notice !== noticeOnEntry) noticeOnEntry = null;
-    news.textContent = noticeOnEntry === null ? store.notice ?? '' : '';
-    news.hidden = news.textContent === '';
+    const latest = noticeOnEntry === null ? store.notice ?? '' : '';
+    if (latest !== el('sysNewsText').textContent) {
+      el('sysNewsText').textContent = latest;
+      newsUntil = Date.now() + 14_000;
+    }
+    news.hidden = latest === '' || Date.now() > newsUntil;
 
-    el('sysFlight').hidden = mine === 0;
+    el('sysFlight').hidden = el('sysHint').hidden = mine === 0;
+    el('sysOut').hidden = mine === 0;
+    el('radar').hidden = mine === 0;
     fieldLayer.chosen = new Set(chosenShips());
     if (mine === 0) return;
     updateShipButtons();
     updateForms();
-    const touch = matchMedia('(pointer: coarse)').matches;
-    const keys = touch ? 'Drag the round control to fly by hand: the further, the faster. Tap an enemy to go for it. Move out of red circles: a heavy shot is about to land there.' : 'Fly by hand with W A S D. Click an enemy, or press T, to go for it. Space uses your ships\' specials. Move out of red circles: a heavy shot is about to land there.';
-    const choose = mine === 1 ? '' : !touch ? ' Drag a box round ships to choose them, or click one or press 1 to 9, with Shift to add more; 0 chooses all. F brings them back into formation. Turn the view with Q and E, or by dragging with the right button.' : ' To choose which ones go, tap a number or a ship, or hold a finger down and then drag a box round them. Form up brings them back together.';
-    el('sysHelm').textContent = keys + choose;
     const field = store.field?.system === system.id ? store.field : null;
     const rocks = beltOf(systemDetail(data.seed, system)) ? ' Rocks in the asteroid belt wear down ships that fly through it, runners and lances most; bulwarks take no harm.' : '';
     const found = field?.sites.map((site) => `${SITE_INFO[site.kind].name.toLowerCase()}${site.spent ? ' (spent)' : ''}`) ?? [];
     const left = field?.hidden ?? 0;
+    const sights = field ? field.sites.length + left : 0;
+    el('radarText').textContent = sights === 0 ? 'Radar' : left === 0 ? 'All found' : `${sights - left} of ${sights} found`;
     el('sysOut').textContent = `Beyond the dotted ring are the outskirts, where raiders rove and you see only what is near your ships. ${
       left > 0 ? `${left} ${left === 1 ? 'structure' : 'structures'} still to find; ripples off a ship point roughly towards one.` : 'You have found everything here.'
     }${found.length > 0 ? ` Found: ${found.join(', ')}.` : ''}${rocks}`;
   }
+  let newsUntil = 0;
+  el('sysNewsClose').addEventListener('click', () => {
+    newsUntil = 0;
+    updateField();
+  });
+  el('sysHint').textContent = matchMedia('(pointer: coarse)').matches ? 'Tap where to fly, or push the round control. Guns fire by themselves.' : 'Click where to fly, or hold W A S D. Guns fire by themselves.';
+
+  /** Shows what there is to do here, building its steps afresh only when there are others. */
+  function updateMission({ title, line, tone, goals }: Mission): void {
+    const say = (target: Element, text: string) => {
+      if (target.textContent !== text) target.textContent = text;
+    };
+    el('mission').dataset.tone = tone;
+    say(el('missionTitle'), title);
+    say(el('missionLine'), line);
+    const list = el('missionGoals');
+    if (list.children.length !== goals.length) {
+      list.replaceChildren(
+        ...goals.map(() => {
+          const item = document.createElement('li');
+          item.append(document.createElement('i'), document.createElement('span'), document.createElement('small'));
+          return item;
+        }),
+      );
+    }
+    goals.forEach((goal, i) => {
+      const item = list.children[i]!;
+      if (item.className !== goal.state) item.className = goal.state;
+      say(item.children[1]!, goal.text);
+      say(item.children[2]!, goal.value);
+    });
+  }
+
   store.subscribe(updateField);
 
   const worldCard = setupWorldCard(store, data.seed, { onScan: (at, body) => game.scan(at, body), onColonise: (at, body) => game.colonise(at, body) });
@@ -1343,7 +1407,15 @@ function start(data: GalaxyData): void {
   /** The lights of colonies on the worlds in view. */
   function updateSettled(): void {
     if (!closeUp) return;
-    for (const { body, size } of store.colonies.get(data.systems[closeUp.index]!.id)?.worlds ?? []) closeUp.view.settle(body, 0.3 + size * 0.2);
+    const system = data.systems[closeUp.index]!;
+    const worlds = store.colonies.get(system.id)?.worlds ?? [];
+    for (const { body, size } of worlds) closeUp.view.settle(body, 0.3 + size * 0.2);
+    const scanned = store.scans.get(system.id)?.bodies ?? [];
+    systemPanel.setMarks(systemDetail(data.seed, system).bodies.map((_, i) => {
+      if (worlds.some((world) => world.body === i)) return { text: 'colony', good: true };
+      if (!scanned.includes(i)) return { text: '', good: false };
+      return canSettle(data.seed, system, i) ? { text: 'can settle', good: true } : { text: 'scanned', good: false };
+    }));
   }
   store.subscribe(updateSettled);
 
@@ -1357,7 +1429,7 @@ function start(data: GalaxyData): void {
     // View it from the sunward side, a little off to one side, so most of the
     // lit face shows.
     systemRig.lookFrom(Math.atan2(-position.x, -position.z) + 0.75, 1.15);
-    systemRig.flyTo(position, closeUp.view.bodyRadius(body) * 7 + 8, ...clearOfSystemPanel());
+    systemRig.flyTo(position, closeUp.view.bodyRadius(body) * 7 + 8, ...clearOfHud());
   }
 
   // --- Layers ------------------------------------------------------------
@@ -1427,13 +1499,7 @@ function start(data: GalaxyData): void {
       const ground = field && [...field.units.values()].some((unit) => unit.owner === store.you && !isPost(unit.id)) ? systemRig.groundAt(e.clientX, e.clientY) : null;
       if (ground) {
         const main = closeUp.view.bodyPosition(closeUp.view.mainIndex);
-        const [x, y] = [(ground.x - main.x) / FIELD_SCALE, (ground.z - main.z) / FIELD_SCALE];
-        const out = Math.hypot(x, y);
-        const k = out > FIELD_RADIUS ? FIELD_RADIUS / out : 1;
-        const ships = chosenShips();
-        fieldLayer.goal = { x: x * k, y: y * k, at: Date.now(), places: placesAt(ships, x * k, y * k) };
-        game.steer(system, x * k, y * k, ships, formation);
-        return;
+        steerTo((ground.x - main.x) / FIELD_SCALE, (ground.z - main.z) / FIELD_SCALE);
       }
       return;
     }
@@ -1528,7 +1594,7 @@ function start(data: GalaxyData): void {
     turnKeys.delete(e.code);
   });
   // A button pressed with the pointer lets go of the keyboard, so that Space goes to the ships and not to it again.
-  for (const id of ['systemPanel', 'special', 'soundBtn', 'world', 'hud']) {
+  for (const id of ['systemPanel', 'soundBtn', 'hud']) {
     el(id).addEventListener('click', (e) => {
       if (e.detail > 0 && document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
     });
@@ -1623,6 +1689,7 @@ function start(data: GalaxyData): void {
         fieldPoint.set(main.x + x * FIELD_SCALE, up, main.z + y * FIELD_SCALE).project(systemCamera);
         return { x: (fieldPoint.x * 0.5 + 0.5) * innerWidth, y: (-fieldPoint.y * 0.5 + 0.5) * innerHeight };
       }, time, dpr);
+      if (units && !el('radar').hidden) radar.draw(store, units, here.id, kind, fieldLayer.chosen, fieldLayer.goal, belt, systemRig.azimuth, time, dpr);
       flyByHand(Date.now());
       keepInView(dt);
       if (!el('sysFlight').hidden) updateShipButtons();

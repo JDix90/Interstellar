@@ -986,28 +986,10 @@ body:has(#tutorial:not([hidden])) .hint {
 
 /* --- Inside a system, and before being let in --------------------------------------- */
 
-body.in-system :is(.hud-left, .hud-middle, .panel, .dock, .search, #helpBtn, #mapBtn, #chronicleBtn, #pilotsBtn, .bar-tide),
+body.in-system :is(.topbar > h1, .hud-left, .hud-middle, .panel, #dock, .search, #helpBtn, #mapBtn, #chronicleBtn, #pilotsBtn, .bar-tide),
+body:not(.in-system) :is(.bar-system, #worldsBtn, #keysBtn),
 body.barred :is(.tutorial, .standoff, .dock) {
   display: none !important;
-}
-
-/* What this pilot has stays in sight, for founding colonies and giving gifts. */
-body.in-system .bar-stats {
-  margin-left: auto;
-}
-
-body.in-system .bar-stats {
-  pointer-events: none;
-}
-
-.system {
-  top: 64px;
-  max-height: calc(100vh - 80px);
-}
-
-.world {
-  inset: 64px 14px auto auto;
-  max-height: calc(100dvh - 140px);
 }
 
 /* --- Narrower windows ----------------------------------------------------------------- */
@@ -1042,13 +1024,6 @@ body.in-system .bar-stats {
 
   .dock-bar > span {
     display: none;
-  }
-}
-
-/* The ships' round control is in this corner while they are flown with it. */
-@media (pointer: coarse) {
-  body.commanding .tools {
-    margin-bottom: 142px;
   }
 }
 
@@ -1232,7 +1207,7 @@ body.in-system .bar-stats {
     font-size: 19px;
   }
 
-  body:has(#panel:not([hidden])) .dock {
+  body:has(#panel:not([hidden])) #dock {
     display: none;
   }
 
@@ -1255,29 +1230,6 @@ body.in-system .bar-stats {
 
   .tools button {
     min-width: 40px;
-  }
-
-  body.in-system .topbar {
-    display: none;
-  }
-
-  body.in-system .tools {
-    grid-area: 1 / 1;
-  }
-
-  body.commanding .tools {
-    margin-bottom: 0;
-  }
-
-  .system {
-    top: auto;
-    bottom: 0;
-    max-height: 42vh;
-  }
-
-  .world {
-    inset: max(8px, env(safe-area-inset-top)) 56px auto 8px;
-    max-height: min(46dvh, calc(100dvh - 70px));
   }
 }
 
@@ -1302,7 +1254,7 @@ body.in-system .bar-stats {
     grid-area: 3 / 1;
   }
 
-  body:has(#panel:not([hidden])) .dock {
+  body:has(#panel:not([hidden])) #dock {
     display: flex;
   }
 
@@ -1346,19 +1298,8 @@ body.in-system .bar-stats {
     justify-self: end;
   }
 
-  body:has(#panel:not([hidden])) .tools {
+  body:not(.in-system):has(#panel:not([hidden])) .tools {
     display: none;
-  }
-
-  body.in-system .tools {
-    grid-area: 1 / 2;
-    display: flex;
-  }
-
-  .system {
-    top: 0;
-    bottom: auto;
-    max-height: 100dvh;
   }
 }
 
@@ -1368,17 +1309,8 @@ body.in-system .bar-stats {
     grid-area: 2 / 1 / 4 / 2;
   }
 
-  body.standing-off .dock {
+  body.standing-off #dock {
     display: none !important;
-  }
-
-  /* The system panel is at the top here, so the special need not stand above it. */
-  body.commanding.in-system .special:not([hidden]) {
-    bottom: max(16px, env(safe-area-inset-bottom));
-  }
-
-  .world {
-    max-height: calc(100dvh - 16px);
   }
 }
 

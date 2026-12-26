@@ -1650,7 +1650,7 @@ export class World {
     const coming = raiders === 0 ? 'but raiders have a den in its outskirts' : `and ${raiders === 1 ? 'a raider is' : `${raiders} raiders are`} coming in to take it`;
     const task = raiders === 0 ? 'Destroy it' : `Destroy ${raiders === 1 ? 'it' : 'them all'}${den ? ', and the den they come from,' : ''}`;
     for (const player of new Set(this.dockedAt(system).map((ship) => ship.owner))) {
-      this.onNews(player, `The wardens of ${this.placeName(system)} are gone, ${coming}. ${task} and the system is yours.${den ? ' The den is on your chart.' : ''}`);
+      this.onNews(player, `The wardens of ${this.placeName(system)} are gone, ${coming}. ${task} and the system is yours.${den ? ' The den is on your radar.' : ''}`);
     }
   }
 
@@ -1902,7 +1902,7 @@ export class World {
     }
     for (const player of events.read) {
       const more = this.chart(player, system, sites.map((site) => site.id));
-      this.onNews(player, more ? `The beacon still answers. Everything in the outskirts of ${place} is on your chart.` : 'The beacon has nothing to tell you that you had not found.');
+      this.onNews(player, more ? `The beacon still answers. Everything in the outskirts of ${place} is on your radar.` : 'The beacon has nothing to tell you that you had not found.');
     }
     for (const { site, by, tended } of events.stripped) {
       if (site === WRECK_SITE) {

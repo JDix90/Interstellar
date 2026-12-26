@@ -2104,7 +2104,7 @@ describe('World: wardens and flying a system by hand', () => {
       send();
       world.view(ada, target);
       clear();
-      expect(news.at(-1)!.text).toMatch(/^The wardens of .+ coming in to take it\. Destroy them all, and the den they come from, and the system is yours\. The den is on your chart\.$/);
+      expect(news.at(-1)!.text).toMatch(/^The wardens of .+ coming in to take it\. Destroy them all, and the den they come from, and the system is yours\. The den is on your radar\.$/);
       run(200);
       // It is on the chart, wherever the ships are.
       expect(frames.at(-1)!.view.sites).toMatchObject([{ id: den, kind: 'den', spent: false, aim: null }]);

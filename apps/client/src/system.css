@@ -1,0 +1,981 @@
+/* The system view, laid out like the galaxy view in hud.css: what there is to
+   do and the radar on the left, worlds on the right, ships along the bottom.
+   The bar along the top is the same one, with other things in it. */
+
+/* Panels that open from the bar go over what is below it. */
+body.in-system #hud {
+  z-index: 1;
+}
+
+.shud {
+  padding-top: 64px;
+}
+
+.shud[hidden] {
+  display: none;
+}
+
+.bar-system {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  min-width: 0;
+}
+
+.bar-system > div {
+  min-width: 0;
+  text-shadow: 0 0 6px var(--bg), 0 0 2px var(--bg);
+}
+
+#sysBack {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  height: 42px;
+  padding: 0 14px 0 10px;
+}
+
+#sysName {
+  overflow: hidden;
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#sysHolder {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+#sysHolder i {
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--muted);
+  border-radius: 50%;
+}
+
+/* What this pilot has stays in sight, for founding colonies and giving gifts. */
+body.in-system .bar-stats {
+  margin-left: auto;
+  pointer-events: none;
+}
+
+body.in-system .gate,
+#worldsBtn {
+  display: none;
+}
+
+/* --- Controls ------------------------------------------------------------- */
+
+.keys dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 9px 14px;
+  align-items: center;
+}
+
+.keys dt {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.keys .with-fingers {
+  display: none;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 22px;
+  margin-right: 3px;
+  padding: 1px 6px;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+}
+
+/* --- What there is to do, news and the radar, on the left --------------------- */
+
+.sys-left {
+  grid-area: 1 / 1 / 4 / 2;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.mission,
+.worlds,
+.world,
+.sys-left .news {
+  pointer-events: auto;
+}
+
+.mission,
+.worlds,
+.world {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  backdrop-filter: blur(8px);
+}
+
+.mission {
+  flex: 0 1 auto;
+  min-height: 0;
+  padding: 12px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 13px;
+  border-top: 3px solid var(--border);
+}
+
+.mission[data-tone='good'] {
+  border-top-color: var(--accent);
+}
+
+.mission[data-tone='danger'] {
+  border-top-color: #ff5d5d;
+}
+
+.mission h2 {
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+#missionLine {
+  margin-top: 2px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+#missionGoals {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+#missionGoals:empty {
+  display: none;
+}
+
+#missionGoals li {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  gap: 8px;
+  align-items: center;
+  color: var(--muted);
+}
+
+#missionGoals i {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--bg);
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 800;
+  line-height: 1;
+  border: 1.5px solid var(--muted);
+  border-radius: 50%;
+}
+
+#missionGoals .extra i {
+  border-style: dashed;
+}
+
+#missionGoals .now {
+  color: var(--text);
+  font-weight: 600;
+}
+
+#missionGoals .now i {
+  border-color: var(--warm);
+  background: radial-gradient(var(--warm) 38%, transparent 44%);
+}
+
+#missionGoals .now small {
+  color: var(--warm);
+}
+
+#missionGoals .done span {
+  text-decoration: line-through;
+}
+
+#missionGoals .done i {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+#missionGoals .done i::before {
+  content: '✓';
+}
+
+#missionGoals small {
+  max-width: 130px;
+  font-size: 12px;
+  font-weight: 400;
+  text-align: right;
+}
+
+#sysPeople {
+  margin-top: 12px;
+}
+
+.trust-row {
+  display: flex;
+  justify-content: space-between;
+}
+
+.trust-row span {
+  color: var(--muted);
+}
+
+.trust {
+  height: 6px;
+  margin-top: 5px;
+  overflow: hidden;
+  background: rgba(140, 170, 210, 0.18);
+  border-radius: 3px;
+}
+
+.trust i {
+  display: block;
+  height: 100%;
+  background: #7fe0a0;
+}
+
+.mission-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.mission-actions button {
+  flex: 1;
+  padding: 7px 8px;
+  font-size: 13px;
+}
+
+.mission-actions button.sure {
+  border-color: #ff5d5d;
+  color: #ff8d8d;
+}
+
+.mission summary {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.mission details p {
+  margin-top: 8px;
+  color: var(--muted);
+}
+
+.sys-left > :not(.mission) {
+  flex: none;
+}
+
+.radar {
+  align-self: flex-start;
+  width: 176px;
+  margin: auto 0 0;
+  pointer-events: auto;
+}
+
+.radar canvas {
+  position: static;
+  display: block;
+  width: 176px;
+  height: 176px;
+  border-radius: 50%;
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+
+.radar figcaption {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+  text-shadow: 0 0 6px var(--bg), 0 0 2px var(--bg);
+}
+
+/* --- Worlds, on the right --------------------------------------------------------- */
+
+.sys-right {
+  /* Clear of the map controls in the corner. */
+  grid-area: 1 / 3 / 4 / 4;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-end;
+  min-height: 0;
+  margin-bottom: 54px;
+}
+
+.worlds {
+  flex: 0 1 auto;
+  width: 232px;
+  min-height: 90px;
+  padding: 10px 8px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.worlds h3 {
+  margin: 0 8px 6px;
+}
+
+#sysBodies button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 5px 8px;
+  font-size: 13px;
+  text-align: left;
+  background: none;
+  border-color: transparent;
+}
+
+#sysBodies button:hover {
+  border-color: var(--border);
+}
+
+#sysBodies button[aria-pressed='true'] {
+  border-color: var(--route);
+  background: rgba(127, 240, 220, 0.08);
+}
+
+#sysBodies i {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+}
+
+#sysBodies b {
+  font-weight: 650;
+}
+
+#sysBodies b.main {
+  color: var(--warm);
+}
+
+#sysBodies span {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#sysBodies small {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+#sysBodies small.good {
+  color: var(--accent);
+}
+
+#sysBodies .belt {
+  margin: 3px 8px;
+  padding-left: 19px;
+  color: var(--muted);
+  font-size: 12px;
+  border-top: 1px dotted var(--muted);
+}
+
+/* What is known of a world, under the list it was chosen from. The field goes on behind it. */
+.world {
+  position: relative;
+  inset: auto;
+  flex: 0 1 auto;
+  width: 100%;
+  min-height: 170px;
+  max-height: none;
+  margin: 0;
+  padding: 12px 14px 14px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.world:not([open]) {
+  display: none;
+}
+
+.world h2 {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  margin-right: 38px;
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+
+.world h2 i {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+}
+
+.world .region {
+  color: var(--muted);
+}
+
+.world-verdict {
+  margin-top: 10px !important;
+  line-height: 1.45;
+}
+
+.world-verdict.good {
+  color: var(--accent);
+}
+
+.world-progress {
+  height: 4px;
+  margin-top: 10px;
+  overflow: hidden;
+  background: rgba(140, 170, 210, 0.18);
+  border-radius: 2px;
+}
+
+.world-progress i {
+  display: block;
+  height: 100%;
+  background: var(--route);
+}
+
+.world-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.world-actions:not(:has(button:not([hidden]))) {
+  display: none;
+}
+
+.world-actions p {
+  flex: 1 1 140px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.world dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 14px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.world dt {
+  color: var(--muted);
+}
+
+/* --- The ships here, along the bottom -------------------------------------------------- */
+
+.flight {
+  grid-area: 3 / 2;
+  justify-self: center;
+  width: max-content;
+  /* Only the radar and the map controls stand beside it down here. */
+  max-width: calc(100vw - 420px);
+}
+
+.shud .hint {
+  grid-area: 2 / 2;
+  align-self: end;
+}
+
+.flight .dock-bar {
+  padding-right: 6px;
+}
+
+#sysPaint {
+  display: grid;
+  place-items: center;
+  padding: 4px 7px;
+  color: var(--muted);
+}
+
+.flight-forms {
+  display: flex;
+  gap: 4px;
+}
+
+.flight-forms button {
+  display: grid;
+  place-items: center;
+  min-height: 30px;
+}
+
+.flight-forms button[data-form] {
+  width: 32px;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+}
+
+.flight-forms button[aria-pressed='true'] {
+  color: var(--route);
+  border-color: var(--route);
+}
+
+/* The shape says which it is; its name is there on hover and for screen readers. */
+.flight-forms button[data-form] span {
+  display: none;
+}
+
+.flight-forms svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+
+.flight-row {
+  display: flex;
+  gap: 10px;
+  max-width: 100%;
+  pointer-events: auto;
+}
+
+.flight-ships {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+/* A ship: its number, shape, kind and hull, with the wait for its special in the corner. */
+.flight-ships button {
+  position: relative;
+  display: grid;
+  flex: none;
+  justify-items: center;
+  width: 66px;
+  height: 70px;
+  padding: 6px 2px 10px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.flight-ships button[aria-pressed='true'] {
+  color: var(--text);
+  background: rgba(18, 48, 56, 0.95);
+  border-color: var(--route);
+}
+
+.flight-ships canvas {
+  position: static;
+  width: 30px;
+  height: 30px;
+}
+
+.flight-ships small,
+.flight-ships em {
+  position: absolute;
+  top: 3px;
+  font-size: 10px;
+  font-style: normal;
+}
+
+.flight-ships small {
+  left: 6px;
+  color: var(--muted);
+}
+
+/* Lit while its special is ready. */
+.flight-ships em {
+  right: 6px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.flight-ships em:empty {
+  top: 7px;
+  width: 6px;
+  height: 6px;
+  background: var(--route);
+  border-radius: 50%;
+}
+
+.flight-ships i {
+  --bar: #7fe0a0;
+  position: absolute;
+  right: 7px;
+  bottom: 5px;
+  left: 7px;
+  height: 4px;
+  background: linear-gradient(to right, var(--bar) calc(var(--hull, 1) * 100%), rgba(140, 170, 210, 0.2) 0);
+  border-radius: 2px;
+}
+
+.flight-ships .hurt i {
+  --bar: var(--warm);
+}
+
+.flight-ships .low i {
+  --bar: #ff5d5d;
+}
+
+.special {
+  position: relative;
+  display: grid;
+  flex: none;
+  align-content: center;
+  justify-items: center;
+  min-width: 118px;
+  height: 70px;
+  padding: 6px 14px 8px;
+  overflow: hidden;
+  color: var(--route);
+  border-color: var(--route);
+}
+
+.special b {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.special small {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.special i {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: currentColor;
+  transform-origin: left;
+}
+
+.special.waiting {
+  color: var(--muted);
+  border-color: var(--border);
+}
+
+/* --- Narrower windows, and phones -------------------------------------------------------- */
+
+@media (max-width: 980px) {
+  .shud {
+    grid-template-columns: minmax(0, 250px) minmax(0, 1fr) minmax(0, 232px);
+  }
+
+  .shud .dock {
+    align-items: center;
+  }
+}
+
+/* The ships' round control has the corner while they are flown with it. */
+@media (pointer: coarse) {
+  .keys .with-keys {
+    display: none;
+  }
+
+  .keys .with-fingers {
+    display: grid;
+  }
+
+  body.commanding .sys-right,
+  body.commanding .tools {
+    margin-bottom: 142px;
+  }
+}
+
+@media (max-width: 640px), (max-height: 500px) {
+  .shud {
+    grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+    padding-top: calc(56px + env(safe-area-inset-top));
+  }
+
+  body.in-system .topbar {
+    flex-wrap: nowrap;
+  }
+
+  .bar-system {
+    flex: 1 1 0;
+    gap: 9px;
+  }
+
+  #sysBack {
+    padding: 0 8px;
+  }
+
+  #sysBack span {
+    display: none;
+  }
+
+  #sysName {
+    font-size: 16px;
+  }
+
+  /* Credits are what is spent here. */
+  body.in-system .bar-stats {
+    flex: none;
+    height: 40px;
+    margin: 0;
+  }
+
+  body.in-system .bar-stats span:not(:first-child) {
+    display: none;
+  }
+
+  #worldsBtn {
+    display: flex;
+  }
+
+  .sys-left {
+    grid-area: 1 / 1;
+    /* Clear of the radar. */
+    padding-right: 104px;
+  }
+
+  .mission {
+    max-height: 44dvh;
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+
+  .mission h2 {
+    font-size: 15px;
+  }
+
+  /* Only the step to take now, until the rest is asked for. */
+  .mission:not(:has(details[open])) #missionGoals li:not(.now) {
+    display: none;
+  }
+
+  .mission:not(:has(details[open])) #missionGoals:not(:has(.now)) {
+    display: none;
+  }
+
+  /* A world's card takes the place of what is beside it. */
+  body.in-system.worlds-open .tools,
+  body.in-system:has(#world[open]) :is(.tools, .radar) {
+    visibility: hidden;
+  }
+
+  .mission summary {
+    margin-top: 4px;
+    padding: 4px 0;
+  }
+
+  .radar,
+  .radar canvas {
+    width: 96px;
+    height: 96px;
+  }
+
+  .radar {
+    position: absolute;
+    top: calc(56px + env(safe-area-inset-top));
+    right: max(8px, env(safe-area-inset-right));
+    margin: 0;
+  }
+
+  .radar figcaption {
+    font-size: 11px;
+  }
+
+  body.in-system .tools {
+    position: fixed;
+    top: calc(60px + env(safe-area-inset-top));
+    right: max(8px, env(safe-area-inset-right));
+    margin: 0;
+  }
+
+  body.commanding .tools {
+    top: calc(176px + env(safe-area-inset-top));
+  }
+
+  /* The list has the bottom to itself until there are ships there; then it opens from the bar. */
+  .sys-right {
+    display: contents;
+  }
+
+  .worlds {
+    grid-area: 2 / 1;
+    width: auto;
+    max-height: 38dvh;
+  }
+
+  body.commanding .worlds {
+    display: none;
+  }
+
+  body.commanding.worlds-open .worlds {
+    z-index: 1;
+    grid-area: 1 / 1;
+    display: block;
+    align-self: start;
+    max-height: 46dvh;
+  }
+
+  .world {
+    position: absolute;
+    z-index: 2;
+    inset: calc(56px + env(safe-area-inset-top)) 8px auto;
+    width: auto;
+    max-width: 400px;
+    max-height: 46dvh;
+  }
+
+  .shud .hint {
+    display: none;
+  }
+
+  .flight {
+    grid-area: 2 / 1;
+    align-items: stretch;
+    justify-self: stretch;
+    width: auto;
+    max-width: 100%;
+  }
+
+  .flight .dock-bar {
+    box-sizing: border-box;
+    width: auto;
+    padding: 4px 4px 4px 10px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .flight .dock-bar b {
+    flex: 1 0 auto;
+  }
+
+  .flight .dock-bar button {
+    flex: none;
+    min-width: 40px;
+  }
+
+  /* Under the other thumb. */
+  body.commanding .special {
+    position: absolute;
+    bottom: calc(var(--sheet, 120px) + 26px);
+    left: 12px;
+    min-width: 112px;
+    height: 60px;
+  }
+
+  body.commanding .stick {
+    bottom: calc(var(--sheet, 120px) + 20px);
+  }
+
+  body.worlds-open .stick,
+  body.worlds-open .special {
+    visibility: hidden;
+  }
+}
+
+/* A phone on its side: ships between the two thumbs. */
+@media (max-height: 500px) and (min-width: 500px) {
+  .shud {
+    padding-right: max(8px, env(safe-area-inset-right));
+    padding-left: max(8px, env(safe-area-inset-left));
+  }
+
+  .sys-left {
+    width: min(300px, 42vw);
+    padding: 0;
+  }
+
+  .flight {
+    align-items: center;
+    justify-self: center;
+    max-width: calc(100% - 290px);
+  }
+
+  body.commanding .special,
+  body.commanding .stick {
+    bottom: max(14px, env(safe-area-inset-bottom));
+  }
+
+  body.in-system:has(#world[open]) .stick {
+    visibility: hidden;
+  }
+
+  /* Beside the radar, clear of the round control under it. */
+  body.commanding .tools {
+    top: calc(56px + env(safe-area-inset-top));
+    right: calc(max(8px, env(safe-area-inset-right)) + 104px);
+  }
+
+  /* Little height to spare: the shapes say which ships they are. */
+  .flight .dock-bar {
+    padding: 2px 2px 2px 10px;
+  }
+
+  .flight .dock-bar button {
+    min-height: 34px;
+  }
+
+  .flight-ships button {
+    width: 52px;
+    height: 48px;
+  }
+
+  .flight-ships span {
+    display: none;
+  }
+
+  .mission {
+    max-height: calc(100dvh - 170px);
+  }
+
+  .mission-actions {
+    margin-top: 6px;
+  }
+
+  .mission-actions button {
+    min-height: 34px;
+    padding: 2px 8px;
+  }
+
+  #sysPeople {
+    margin-top: 6px;
+  }
+
+  .worlds,
+  body.commanding.worlds-open .worlds {
+    grid-area: 1 / 1 / 3 / 2;
+    align-self: start;
+    justify-self: end;
+    width: 260px;
+    max-height: 100%;
+  }
+
+  .world {
+    left: auto;
+    width: 300px;
+    max-height: calc(100dvh - 70px);
+  }
+}

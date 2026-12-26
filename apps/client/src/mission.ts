@@ -1,0 +1,137 @@
+import { CRAFT_GIFT, WARDENS, fleetText, inWords, wardenKindOf, wardenNames, type StarSystem } from '@galaxy/shared';
+import { formatCountdown } from './format.ts';
+import type { GameStore } from './store.ts';
+import { breakersText, threatTo, type Friendly } from './tide.ts';
+
+// What there is for this player to do at the system in view, as a title, a
+// line and a few steps that are ticked off: worked out from the store alone.
+
+export interface Goal {
+  text: string;
+  /** How much of it is left, in a few words. */
+  value: string;
+  /** Done, what to do now, what comes after it, or something that can be done but need not be. */
+  state: 'done' | 'now' | 'next' | 'extra';
+}
+
+export interface Mission {
+  title: string;
+  line: string;
+  tone: 'calm' | 'good' | 'danger';
+  goals: Goal[];
+}
+
+/** Steps in the order they are taken: those with nothing left are done, and the first of the others is the one to do now. */
+function inOrder(steps: { text: string; value: string; done: boolean }[]): Goal[] {
+  const now = steps.findIndex((step) => !step.done);
+  return steps.map(({ text, value, done }, i) => ({ text, value: done ? '' : value, state: done ? 'done' : i === now ? 'now' : 'next' }));
+}
+
+const many = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`;
+
+export function missionOf(store: GameStore, system: StarSystem, friendly: Friendly, room = 0): Mission {
+  const { id } = system;
+  const kind = wardenKindOf(system);
+  const docked = [...store.ships.values()].filter((ship) => !ship.journey && ship.at === id);
+  const mine = docked.filter((ship) => ship.owner === store.you);
+  const enemies = docked.filter((ship) => !friendly(ship.owner, id));
+  const holder = store.players.get(store.holdings.get(id) ?? '') ?? null;
+  const people = store.peopleAt(id);
+  const guards = store.wardensAt(id);
+  const { left: raiders, den } = store.raidersOf(id);
+  const wild = store.isWild(id);
+  const worth = store.wild.get(id)?.worth ?? 0;
+  const field = store.field?.system === id ? store.field : null;
+  const foes = inWords([...new Set(enemies.map((ship) => store.players.get(ship.owner)?.name ?? 'another pilot'))]);
+
+  /** Things to do here that nobody has to. */
+  const extras: Goal[] = [];
+  if (worth > 0) extras.push({ text: 'Recover the tidewreck', value: `${worth} credits`, state: 'extra' });
+
+  const threat = threatTo(store, id, friendly);
+  if (threat && threat.stage !== 'coming' && (holder?.id === store.you || (mine.length > 0 && friendly(holder!.id, id)))) {
+    const { breakers, stage, left, wouldHold, ships, batteries, guards: posts } = threat;
+    const alone = ships.length + batteries + posts.length === 0 ? 'Nothing defends this system.' : wouldHold ? 'What is here would hold without you.' : 'What is here would not hold without you.';
+    return {
+      title: stage === 'in' ? 'The Tide is attacking' : 'The Tide is gathering',
+      line: `${stage === 'in' ? '' : `It attacks in ${formatCountdown(left)}. `}${alone}`,
+      tone: 'danger',
+      goals: [{ text: breakers === 1 ? 'Destroy the Breaker' : 'Destroy every Breaker', value: breakersText(breakers), state: 'now' }],
+    };
+  }
+
+  if (mine.length === 0) {
+    const send = 'Send ships here from the galaxy map.';
+    if (holder?.id === store.you) return { title: 'You hold this system', line: room > 0 ? 'None of your ships are here. Bring a Cutter to scan its worlds: one could be settled.' : 'None of your ships are here.', tone: 'good', goals: extras };
+    if (holder) return { title: `${holder.name} holds this system`, line: friendly(holder.id, id) ? 'They are your ally.' : `None of your ships are here. ${send}`, tone: 'calm', goals: extras };
+    if (store.raidersHold(id)) return { title: 'Raiders hold this system', line: `Destroy them to take it. ${send}`, tone: 'danger', goals: [...inOrder([{ text: 'Destroy the raiders', value: many(raiders, 'raider'), done: raiders === 0 }, ...(den ? [{ text: 'Destroy their den', value: 'has guns', done: false }] : [])]), ...extras] };
+    if (guards === 0) return { title: 'Nothing guards this system', line: `The first ship to dock here takes it. ${send}`, tone: 'calm', goals: extras };
+    if (people?.stance === 'ally') return { title: `The ${people.craft} are your allies`, line: 'None of your ships are here.', tone: 'good', goals: extras };
+    return { title: wild ? 'The Tide took this system' : people?.stance === 'enemy' ? `The ${people.craft} are hostile` : `The ${people?.craft ?? 'people'} are neutral`, line: `${many(guards, 'warden')} on guard. ${send}`, tone: wild || people?.stance === 'enemy' ? 'danger' : 'calm', goals: extras };
+  }
+
+  const beat = { text: 'Beat the ships here', value: fleetText(enemies.map((ship) => ship.fit)), done: enemies.length === 0 };
+
+  // Somebody else's, and not a friend's: its defences first, and then a siege.
+  if (holder && holder.id !== store.you && !friendly(holder.id, id)) {
+    const batteries = store.supplyOf(id) === 'dark' ? 0 : store.defences.get(id) ?? 0;
+    const posts = store.guardsAt(id);
+    const claim = mine.find((ship) => ship.claim)?.claim;
+    return {
+      title: `Take it from ${holder.name}`,
+      line: batteries + posts + enemies.length > 0 ? 'They fire when you come inside a red ring.' : 'Nothing is left to stop you. Stay until it falls.',
+      tone: 'danger',
+      goals: [
+        ...inOrder([
+          ...(batteries > 0 ? [{ text: 'Destroy the batteries', value: `${batteries} left`, done: false }] : []),
+          ...(posts > 0 ? [{ text: "Destroy its colonies' wardens", value: `${posts} ${wardenNames(kind, posts)}`, done: false }] : []),
+          ...(enemies.length > 0 ? [beat] : []),
+          { text: 'Hold on until the siege is won', value: claim ? formatCountdown(claim.doneAt - store.now()) : '', done: false },
+        ]),
+        ...extras,
+      ],
+    };
+  }
+
+  if (enemies.length > 0) {
+    const siding = people !== null && people.stance !== 'enemy' && field?.roused === true;
+    return {
+      title: holder?.id === store.you ? 'Defend your system' : `Fight ${foes}`,
+      line: siding ? 'The wardens have taken their side.' : holder?.id === store.you ? `${foes} ${foes.includes(' and ') ? 'are' : 'is'} here.` : 'Nobody can take this system while enemies share it.',
+      tone: 'danger',
+      goals: [...inOrder([beat]), ...extras],
+    };
+  }
+
+  // Free, and hostile, wild or in raiders' hands: wardens, then raiders, then their den.
+  if (!holder && (people?.stance === 'enemy' || (wild && guards > 0) || guards === 0)) {
+    if (guards === 0 && raiders === 0 && !den) return { title: 'This system is yours to take', line: 'Nothing guards it any more.', tone: 'good', goals: extras };
+    const seen = field ? [...field.units.values()].filter((unit) => /^w\d+$/.test(unit.id)).length : guards;
+    const fighting = field !== null && [...field.units.values()].some((unit) => /^w\d+$/.test(unit.id) && unit.aim !== null);
+    const hidden = field !== null && WARDENS[kind].hides !== null && seen < guards;
+    return {
+      title: 'Take this system',
+      line: guards === 0 ? 'The wardens are gone, and raiders want it.' : fighting ? 'They are awake, and firing on you.' : wild ? 'The Tide turned its wardens: they are tougher.' : 'They wake when you come close.',
+      tone: 'danger',
+      goals: [
+        ...inOrder([
+          { text: 'Destroy the wardens', value: `${guards} ${wardenNames(kind, guards)}${hidden ? ', hidden' : ''}`, done: guards === 0 },
+          { text: guards > 0 ? 'Then beat the raiders who come' : 'Beat the raiders', value: `${raiders} left`, done: raiders === 0 },
+          ...(den ? [{ text: 'Destroy their den', value: 'has guns', done: false }] : []),
+        ]),
+        ...extras,
+      ],
+    };
+  }
+
+  // Nobody to fight for it. There may still be raiders to hunt, and worlds to settle.
+  if (raiders > 0 || den) extras.push({ text: den ? 'Clear out the raiders and their den' : 'Clear out the raiders', value: raiders > 0 ? `${raiders} left` : 'the den', state: 'extra' });
+  if (field && field.hidden > 0) extras.push({ text: 'Explore the outskirts', value: `${field.hidden} to find`, state: 'extra' });
+  if (holder?.id === store.you) {
+    if (room > 0) extras.unshift({ text: 'Settle one of its worlds', value: 'scan with a Cutter', state: 'extra' });
+    return { title: 'Your system', line: 'All is quiet.', tone: 'good', goals: extras };
+  }
+  if (holder) return { title: `${holder.name} holds this system`, line: 'They are your ally.', tone: 'good', goals: extras };
+  if (people?.stance === 'ally') return { title: `The ${people.craft} are your allies`, line: CRAFT_GIFT[people.craft], tone: 'good', goals: extras };
+  return { title: `The ${people!.craft} are neutral`, line: 'Win their trust, or fight them for the system.', tone: 'calm', goals: extras };
+}
