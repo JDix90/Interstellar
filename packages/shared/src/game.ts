@@ -182,10 +182,12 @@ export interface Ship {
 }
 
 /**
- * A ship under construction. It is paid for, and counts towards its owner's
- * fleet, but does nothing until it is done. Each player can have one at a
- * time at each system. It waits, finished, while enemy ships are docked there
- * or the system is dark, and is lost if its owner can no longer build there.
+ * A ship under construction, or waiting its turn. It is paid for, and counts
+ * towards its owner's fleet, but does nothing until it is done. Those a player
+ * orders at one system are built one after another. A finished one waits, and
+ * those behind it with it, while enemy ships are docked there or the system is
+ * dark. All are lost if their owner can no longer build there. Until it is
+ * delivered, its owner can cancel it for part of what it cost.
  */
 export interface Build {
   /** The id the ship will have. */
@@ -193,9 +195,15 @@ export interface Build {
   owner: string;
   at: string;
   fit: Fit;
+  /** What its owner paid for it. */
+  paid: number;
   startedAt: number;
   doneAt: number;
 }
+
+/** The share of a ship's price that comes back when it is cancelled. The rest is the cost of a change of mind. */
+export const CANCEL_SHARE = 0.75;
+export const cancelRefund = (build: Pick<Build, 'paid'>): number => Math.round(build.paid * CANCEL_SHARE);
 
 /**
  * An alliance that is breaking. Where the break has arrived the two players

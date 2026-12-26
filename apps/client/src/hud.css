@@ -1007,6 +1007,31 @@ body:has(#tutorial:not([hidden])) .hint {
   text-align: right;
 }
 
+.queue button {
+  flex: none;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.queue button:hover {
+  border-color: var(--muted);
+  color: var(--text);
+}
+
+@media (pointer: coarse) {
+  .queue button {
+    min-height: 40px;
+    padding: 4px 12px;
+  }
+}
+
 .dock-build small {
   color: var(--muted);
   font-variant-numeric: tabular-nums;

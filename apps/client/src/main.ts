@@ -32,6 +32,7 @@ import {
   FIT_NEEDS,
   FIT_SOURCE,
   canFit,
+  cancelRefund,
   economyOf,
   supplyLine,
   refitPrice,
@@ -163,6 +164,7 @@ function start(data: GalaxyData): void {
     onViewSystem: (system) => enterSystem(indexOf(system)),
     onSend: (system) => sendTo(system),
     onBuild: (system) => game.build(system.id, chosenFit),
+    onCancel: (build) => game.cancel(build),
     onPickFit(fit) {
       chosenFit = fit;
       updateOrders();
@@ -422,7 +424,7 @@ function start(data: GalaxyData): void {
     }
     panel.setQueue(ordered.map((build) => {
       const { left, held } = store.buildState(build);
-      return { id: build.id, fit: build.fit, text: held === 'dark' ? 'finished, held until supplied' : held === 'enemy' ? 'finished, held while enemies are here' : `ready in ${formatCountdown(left)}` };
+      return { id: build.id, fit: build.fit, refund: cancelRefund(build), text: held === 'dark' ? 'finished, held until supplied' : held === 'enemy' ? 'finished, held while enemies are here' : `ready in ${formatCountdown(left)}` };
     }));
     if (!yard) panel.setBuild(null);
     else if (full) panel.setBuild({ label: 'Fleet is full', enabled: false });

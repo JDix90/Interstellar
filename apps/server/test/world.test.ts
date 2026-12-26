@@ -415,6 +415,64 @@ describe('World: population and building', () => {
     expect(news.at(-1)).toMatch(/The 3 ships ordered there are lost\.$/);
   });
 
+  it('cancels a ship for three quarters of what was paid, and moves up those behind it', () => {
+    const store = new SqliteStore(':memory:');
+    const { world, clock, ships, player, deltas, wait, ada, bob, adaHome } = twoPlayers(store);
+    const each = buildMs(adaHome);
+    fund(world, ada);
+    for (let i = 0; i < 4; i++) world.build(ada, adaHome);
+    const [first, second, third, fourth] = world.snapshot().builds;
+    expect([first, second, third, fourth].map((b) => b!.paid)).toEqual([50, 100, 150, 200]);
+    const start = clock.now;
+    const credits = () => creditsAt(player(ada), clock.now);
+    const left = () => world.snapshot().builds.map((b) => [b.id, b.startedAt - start, b.doneAt - start]);
+    expect(world.cancel(bob, first!.id)).toMatchObject({ ok: false, code: 'unknown-build' });
+
+    // One in the middle: the one being built is not disturbed.
+    wait(each / 2);
+    let before = credits();
+    deltas.length = 0;
+    expect(world.cancel(ada, second!.id)).toEqual({ ok: true });
+    expect(credits() - before).toBeCloseTo(75);
+    expect(left()).toEqual([[first!.id, 0, each], [third!.id, each, each * 2], [fourth!.id, each * 2, each * 3]]);
+    expect(deltas.flatMap((d) => d.unbuilt ?? [])).toEqual([second!.id]);
+    expect(deltas.flatMap((d) => d.builds ?? []).map((b) => b.id)).toEqual([third!.id, fourth!.id]);
+    // It cannot be cancelled twice, and leaves room for another at the lower price.
+    expect(world.cancel(ada, second!.id)).toMatchObject({ ok: false, code: 'unknown-build' });
+
+    // The one at the front: the next starts now, from the beginning.
+    before = credits();
+    expect(world.cancel(ada, first!.id)).toEqual({ ok: true });
+    expect(credits() - before).toBeCloseTo(38);
+    expect(left()).toEqual([[third!.id, each / 2, each * 1.5], [fourth!.id, each * 1.5, each * 2.5]]);
+    // A restart remembers the order and what was paid.
+    expect(new World(galaxy, store, () => clock.now, () => 0, 1, false).snapshot().builds).toEqual(world.snapshot().builds);
+    wait(each);
+    expect(ships(ada)).toHaveLength(2);
+    expect(world.cancel(ada, third!.id)).toMatchObject({ ok: false, code: 'unknown-build' });
+    store.close();
+  });
+
+  it('starts the next ship afresh when a finished one that is held is cancelled', () => {
+    const { world, clock, ship, ships, wait, ada, bob, adaHome, bobHome } = twoPlayers();
+    const each = buildMs(adaHome);
+    fund(world, ada);
+    world.move(ada, ship(ada).id, elsewhere(150, adaHome));
+    const arrival = travelMs(ship(bob), adaHome);
+    world.move(bob, ship(bob).id, adaHome);
+    wait(arrival - 1000);
+    for (let i = 0; i < 3; i++) world.build(ada, adaHome);
+    wait(each * 1.5);
+    const [held, , last] = world.snapshot().builds;
+    // Behind one that is held, cancelling the last changes nothing for the others.
+    expect(world.cancel(ada, last!.id)).toEqual({ ok: true });
+    expect(world.cancel(ada, held!.id)).toEqual({ ok: true });
+    expect(world.snapshot().builds.map((b) => [b.startedAt, b.doneAt])).toEqual([[clock.now, clock.now + each]]);
+    world.move(bob, ship(bob).id, bobHome);
+    wait(each);
+    expect(ships(ada)).toHaveLength(2);
+  });
+
   it('loses an unfinished ship with the system it is being built at', () => {
     const { world, ship, ships, holder, wait, sit, ada, bob, adaHome } = twoPlayers();
     const news: string[] = [];
@@ -3302,6 +3360,8 @@ describe('parseClientMessage', () => {
     expect(parseClientMessage('{"type":"build","at":"abc","fit":"toString"}')).toBeNull();
     expect(parseClientMessage('{"type":"refit","ship":"s1","fit":"tender"}')).toEqual({ type: 'refit', ship: 's1', fit: 'tender' });
     expect(parseClientMessage('{"type":"refit","ship":"s1","fit":"yacht"}')).toBeNull();
+    expect(parseClientMessage('{"type":"cancel","build":"b1","refund":900}')).toEqual({ type: 'cancel', build: 'b1' });
+    expect(parseClientMessage('{"type":"cancel"}')).toBeNull();
     expect(parseClientMessage('{"type":"fortify","at":"abc","level":3}')).toEqual({ type: 'fortify', at: 'abc' });
     expect(parseClientMessage('{"type":"capital","at":"abc"}')).toEqual({ type: 'capital', at: 'abc' });
     expect(parseClientMessage('{"type":"ally","with":"p_1"}')).toEqual({ type: 'ally', with: 'p_1' });

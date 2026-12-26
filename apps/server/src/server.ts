@@ -181,6 +181,8 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
             return world.move(playerId, message.ships, message.to);
           case 'build':
             return world.build(playerId, message.at, message.fit);
+          case 'cancel':
+            return world.cancel(playerId, message.build);
           case 'refit':
             return world.refit(playerId, message.ship, message.fit);
           case 'fortify':

@@ -38,6 +38,7 @@ import {
   FIT_IDS,
   FIT_SOURCE,
   canFit,
+  cancelRefund,
   economyOf,
   goodsAt,
   supplyLine,
@@ -904,10 +905,37 @@ export class World {
       if (!this.pay(account, cost, now)) return fail('too-poor', `Your next ship costs ${cost} credits.`);
       // A yard works on one ship of each pilot's at a time: this one starts when the last of theirs there is done.
       const startedAt = Math.max(now, ...this.queueOf(playerId, at).map((build) => build.doneAt));
-      const build: Build = { id: newShipId(now), owner: playerId, at, fit, startedAt, doneAt: startedAt + paced(this.population.get(at)!.buildMs, this.pace) };
+      const build: Build = { id: newShipId(now), owner: playerId, at, fit, paid: cost, startedAt, doneAt: startedAt + paced(this.population.get(at)!.buildMs, this.pace) };
       this.builds.set(build.id, build);
       this.store.saveBuild(build);
       this.touched.builds.add(build.id);
+      return { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  /** Cancels a ship that has not been delivered yet, for part of its price. Those queued behind it move up. */
+  cancel(playerId: string, id: string): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before cancelling a ship.');
+      const build = this.builds.get(id);
+      if (!build || build.owner !== playerId) return fail('unknown-build', 'That ship is no longer being built.');
+      const queue = this.queueOf(playerId, build.at);
+      const place = queue.indexOf(build);
+      this.dropBuild(build);
+      // The next takes its place in the queue, or starts now if this one was at the front.
+      let from = place === 0 ? now : build.startedAt;
+      for (const next of queue.slice(place + 1)) {
+        next.doneAt = from + next.doneAt - next.startedAt;
+        next.startedAt = from;
+        from = next.doneAt;
+        this.store.saveBuild(next);
+        this.touched.builds.add(next.id);
+      }
+      this.earn(playerId, cancelRefund(build), now);
       return { ok: true };
     })();
     this.finish(now);

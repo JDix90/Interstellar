@@ -64,7 +64,7 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
   const store = new MemoryStore();
   const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives);
   const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), builds: new Map<string, Build>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null, wild: new Map<string, Wild>(), raiders: new Map<string, number>(), colonies: new Map<string, Colonies>() };
-  const counts = { founded: 0, grown: 0, levied: 0, avenged: 0, built: 0, unfinished: 0, queued: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0 };
+  const counts = { founded: 0, grown: 0, levied: 0, avenged: 0, built: 0, unfinished: 0, queued: 0, cancelled: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0 };
   world.onDelta = (delta) => {
     for (const player of delta.players ?? []) {
       if (seen.players.get(player.id)?.capital && !player.capital) counts.exiles++;
@@ -189,6 +189,8 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
         counts.settled++;
         world.build(me, at);
       }
+      const ordered = world.snapshot().builds.filter((b) => b.owner === me);
+      if (ordered.length > 1 && rng.next() < 0.2) counts.cancelled += Number(world.cancel(me, rng.pick(ordered).id).ok);
     }
     else if (roll < 0.72) {
       const at = held.length ? rng.pick(held) : anywhere();
@@ -448,6 +450,7 @@ describe('World: random play', () => {
     expect(counts.built).toBeGreaterThan(20);
     expect(counts.unfinished).toBeGreaterThan(0);
     expect(counts.queued).toBeGreaterThan(5);
+    expect(counts.cancelled).toBeGreaterThan(5);
     expect(counts.trade).toBeGreaterThan(1);
     expect(counts.refits).toBeGreaterThan(5);
     expect(counts.fits).toBeGreaterThan(1);

@@ -177,8 +177,8 @@ export interface Panel {
   setSend(state: { label: string; enabled: boolean } | null): void;
   /** Says what the system's population means in the game, under that fact. */
   setPopulation(text: string): void;
-  /** Lists the ships this player has ordered here, with how each is getting on. */
-  setQueue(ordered: readonly { id: string; fit: Fit; text: string }[]): void;
+  /** Lists the ships this player has ordered here, with how each is getting on and what cancelling it gives back. */
+  setQueue(ordered: readonly { id: string; fit: Fit; text: string; refund: number }[]): void;
   /** Sets the "build a ship" button, or hides it with null where this player cannot build. */
   setBuild(state: { label: string; enabled: boolean } | null): void;
   /**
@@ -212,6 +212,7 @@ export function setupPanel(
     onViewSystem(system: StarSystem): void;
     onSend(system: StarSystem): void;
     onBuild(system: StarSystem): void;
+    onCancel(build: string): void;
     onPickFit(fit: Fit): void;
     onRefit(): void;
     onSource(): void;
@@ -330,17 +331,24 @@ export function setupPanel(
       if (queue.dataset.key !== key) {
         queue.dataset.key = key;
         queue.replaceChildren(
-          ...ordered.map(({ fit }) => {
+          ...ordered.map(({ id, fit, refund }) => {
             const item = document.createElement('li');
             const name = document.createElement('span');
             name.textContent = FITS[fit].name;
-            item.append(fitIcon(fit), name, document.createElement('small'));
+            const cancel = document.createElement('button');
+            cancel.type = 'button';
+            cancel.textContent = `Cancel · +${refund}`;
+            cancel.title = `Cancel this ${FITS[fit].name} and get ${refund} credits back`;
+            cancel.setAttribute('aria-label', cancel.title);
+            // The next one moves up under the pointer, so the second half of a double click is not meant for it.
+            cancel.addEventListener('click', (event) => event.detail < 2 && handlers.onCancel(id));
+            item.append(fitIcon(fit), name, document.createElement('small'), cancel);
             return item;
           }),
         );
       }
       ordered.forEach(({ text }, i) => {
-        const small = queue.children[i]!.lastElementChild!;
+        const small = queue.children[i]!.querySelector('small')!;
         if (small.textContent !== text) small.textContent = text;
       });
       tidy();
