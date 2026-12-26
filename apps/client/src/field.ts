@@ -90,14 +90,19 @@ export class FieldLayer {
     return near[(near.findIndex((enemy) => enemy.id === current) + 1) % near.length]?.id ?? null;
   }
 
-  /** The middle of the ships orders go to, on the screen, and whether any is moving. Null if there are none. */
+  /** The middle of the ships orders go to, on the screen, leaning towards what they have been told to go for, and whether any is moving. Null if there are none. */
   centre(): (Point & { moving: boolean }) | null {
     const ships = this.placed.filter((ship) => this.chosen.has(ship.id));
     if (ships.length === 0) return null;
     const mean = (of: (ship: Point) => number) => ships.reduce((sum, ship) => sum + of(ship), 0) / ships.length;
-    return { x: mean((ship) => ship.x), y: mean((ship) => ship.y), moving: this.moving };
+    const at = { x: mean((ship) => ship.x), y: mean((ship) => ship.y) };
+    const target = this.prey.find((enemy) => enemy.id === this.named);
+    if (!target || !this.heart || Math.hypot(target.at.x - this.heart.x, target.at.y - this.heart.y) > NEAR_ENEMY) return { ...at, moving: this.moving };
+    return { x: at.x + (target.x - at.x) * 0.4, y: at.y + (target.y - at.y) * 0.4, moving: true };
   }
   private moving = false;
+  /** What the first of them with a target was told to go for. */
+  private named: string | null = null;
 
   /** A circle lying in the field's plane, as it appears on screen. */
   private ring(project: Project, cx: number, cy: number, radius: number): void {
@@ -116,7 +121,7 @@ export class FieldLayer {
   rest(): void {
     this.placed = [];
     this.prey = [];
-    this.heart = null;
+    this.heart = this.named = null;
     this.moving = false;
   }
 
@@ -148,6 +153,7 @@ export class FieldLayer {
       ...field.sites.filter((site) => site.kind === 'den' && !site.spent).map((site) => ({ id: `d${site.id}`, r: solid.reach(`d${site.id}`), at: { x: site.x, y: site.y }, ...project(site.x, site.y, solid.height(`d${site.id}`)) })),
     ];
     const told = mine.filter((unit) => this.chosen.has(unit.id));
+    this.named = told.find((unit) => unit.target !== null)?.target ?? null;
     if (told.length > 0) this.heart = { x: told.reduce((sum, unit) => sum + unit.x, 0) / told.length, y: told.reduce((sum, unit) => sum + unit.y, 0) / told.length };
 
     // The edge of the haven, and of the outskirts.
