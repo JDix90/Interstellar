@@ -1,3 +1,4 @@
+import type { Livery } from './livery.ts';
 import type { Force } from './battle.ts';
 import { BATTERY } from './defences.ts';
 import { defenceShare, type Goods } from './economy.ts';
@@ -99,6 +100,8 @@ export interface Player {
   id: string;
   name: string;
   color: string;
+  /** How their ships are painted. */
+  livery: Livery;
   online: boolean;
   /** Credits held at the moment `asOf`. Use creditsAt() for the amount now. */
   credits: number;

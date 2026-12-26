@@ -1,13 +1,14 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
-import { RELICS, isFit, type Build, type ChronicleEntry, type ChronicleKind, type Claim, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
+import { RELICS, isFit, readLivery, type Livery, type Build, type ChronicleEntry, type ChronicleKind, type Claim, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
 
 /** A saved player. The token itself is never stored, only its hash. */
 export interface Account {
   id: string;
   name: string;
   color: string;
+  livery: Livery;
   tokenHash: string;
   createdAt: number;
   /** When this player was last connected, not counting time the server was down since. */
@@ -296,6 +297,14 @@ function parseOrder(text: unknown): Order {
   return { kind: 'guard' };
 }
 
+function parseLivery(text: unknown): Livery {
+  try {
+    return readLivery(JSON.parse(String(text)));
+  } catch {
+    return readLivery(null);
+  }
+}
+
 function parseIds(text: unknown): string[] {
   if (typeof text !== 'string') return [];
   try {
@@ -396,6 +405,7 @@ export class SqliteStore implements Store {
     this.addColumn('accounts', 'seen_at', 'INTEGER');
     // Nothing says whether pilots from before this was kept ever did anything, so they are taken to have.
     this.addColumn('accounts', 'acted', 'INTEGER NOT NULL DEFAULT 1');
+    this.addColumn('accounts', 'livery', 'TEXT');
     this.db.exec('CREATE TABLE IF NOT EXISTS alive (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS tide (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL);');
     this.db.exec(`
@@ -447,12 +457,13 @@ export class SqliteStore implements Store {
 
   load(): Saved {
     const accounts = this.db
-      .prepare('SELECT id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted FROM accounts ORDER BY created_at')
+      .prepare('SELECT id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted, livery FROM accounts ORDER BY created_at')
       .all()
       .map((row) => ({
         id: String(row.id),
         name: String(row.name),
         color: String(row.color),
+        livery: parseLivery(row.livery),
         tokenHash: String(row.token_hash),
         createdAt: Number(row.created_at),
         // Those from before this was kept have their time away counted from now.
@@ -561,13 +572,13 @@ export class SqliteStore implements Store {
 
   saveAccount(account: Account): void {
     this.write(
-      `INSERT INTO accounts (id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO accounts (id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted, livery) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET name = excluded.name, color = excluded.color, credits = excluded.credits,
          as_of = excluded.as_of, allies = excluded.allies, offers = excluded.offers, capital = excluded.capital, watch = excluded.watch,
-         renown = excluded.renown, tide_renown = excluded.tide_renown, seen_at = excluded.seen_at, acted = excluded.acted`,
+         renown = excluded.renown, tide_renown = excluded.tide_renown, seen_at = excluded.seen_at, acted = excluded.acted, livery = excluded.livery`,
       account.id, account.name, account.color, account.tokenHash, account.createdAt, account.credits, account.asOf,
       JSON.stringify(account.allies), JSON.stringify(account.offers), account.capital, account.watch, account.renown, account.tideRenown,
-      account.seenAt, Number(account.acted),
+      account.seenAt, Number(account.acted), JSON.stringify(account.livery),
     );
   }
 

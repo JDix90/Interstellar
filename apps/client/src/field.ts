@@ -18,22 +18,33 @@ import {
   type Site,
   type WardenKind,
 } from '@galaxy/shared';
-import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR, drawBattery, drawBreaker, drawRaider, drawShip, drawSite, drawWarden } from './glyphs.ts';
+import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
 import { TIDE_COLOR } from './events.ts';
+import type { FieldScene } from './fieldScene.ts';
 import type { GameStore } from './store.ts';
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 /** Frames arrive ten times a second; drawing this far behind the newest lets movement be smoothed between two of them. */
 const RENDER_DELAY_MS = 110;
 
-/** Turns a point in the field into a place on the screen. */
-export type Project = (x: number, y: number) => Point;
+/** Turns a point in the field into a place on the screen. `up` is how far above the plane it is, in map units. */
+export type Project = (x: number, y: number, up?: number) => Point;
+
+/** Where everything in a field is now: part-way between the last two frames. */
+export function unitsNow(field: NonNullable<GameStore['field']>): FieldUnit[] {
+  const span = Math.max(1, field.at - field.prevAt);
+  const k = Math.min(1, Math.max(0, (Date.now() - RENDER_DELAY_MS - field.prevAt) / span));
+  return [...field.units.values()].map((unit) => {
+    const before = field.prev.get(unit.id) ?? unit;
+    return { ...unit, x: before.x + (unit.x - before.x) * k, y: before.y + (unit.y - before.y) * k, heading: before.heading + Math.atan2(Math.sin(unit.heading - before.heading), Math.cos(unit.heading - before.heading)) * k };
+  });
+}
 
 /**
- * Draws the space round a system's main world while this player is there:
- * the haven and the outskirts beyond it, the wardens and the ground they
- * guard, the batteries of its holder, raiders and structures that have been found, every ship with its
- * hull, who is firing at whom, and where this player's ships were last sent. In the line style of the rest of the map.
+ * Draws what there is to read over the space round a system's main world while
+ * this player is there: the edges of the haven and the outskirts, the ground
+ * that wardens guard, how far batteries reach, names, hulls, and where this
+ * player's ships were last sent. The things themselves are solid: see fieldScene.ts.
  */
 export class FieldLayer {
   private readonly ctx: CanvasRenderingContext2D;
@@ -42,7 +53,7 @@ export class FieldLayer {
   /** This player's ships that orders go to. Drawn with corner marks when they are not all of them. */
   chosen: ReadonlySet<string> = new Set();
   /** Where this player's ships were last drawn, so they can be clicked on. */
-  private placed: { id: string; x: number; y: number }[] = [];
+  private placed: { id: string; x: number; y: number; r: number }[] = [];
   animate = true;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -51,8 +62,8 @@ export class FieldLayer {
 
   /** The ship of this player's under a point on the screen, or null. */
   pick(x: number, y: number): string | null {
-    const near = this.placed.map((ship) => ({ id: ship.id, d: Math.hypot(ship.x - x, ship.y - y) })).sort((a, b) => a.d - b.d)[0];
-    return near && near.d <= 14 ? near.id : null;
+    const near = this.placed.map((ship) => ({ id: ship.id, r: ship.r, d: Math.hypot(ship.x - x, ship.y - y) })).sort((a, b) => a.d - b.d)[0];
+    return near && near.d <= Math.max(16, near.r) ? near.id : null;
   }
 
   /** The middle of the ships orders go to, on the screen, and whether any is moving. Null if there are none. */
@@ -77,7 +88,13 @@ export class FieldLayer {
     ctx.stroke();
   }
 
-  draw(store: GameStore, seed: number, system: string, kind: WardenKind, project: Project, time: number, dpr: number): void {
+  /** Nothing to show: there are no ships to click on either. */
+  rest(): void {
+    this.placed = [];
+    this.moving = false;
+  }
+
+  draw(store: GameStore, solid: FieldScene, units: readonly FieldUnit[], seed: number, system: string, kind: WardenKind, project: Project, time: number, dpr: number): void {
     const field = store.field;
     this.placed = [];
     if (store.link !== 'online' || !field || field.system !== system) return;
@@ -87,18 +104,11 @@ export class FieldLayer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    // Where each unit is now: part-way between the last two frames.
-    const span = Math.max(1, field.at - field.prevAt);
-    const k = Math.min(1, Math.max(0, (Date.now() - RENDER_DELAY_MS - field.prevAt) / span));
-    const units = [...field.units.values()].map((unit) => {
-      const before = field.prev.get(unit.id) ?? unit;
-      return { ...unit, x: before.x + (unit.x - before.x) * k, y: before.y + (unit.y - before.y) * k, heading: before.heading + Math.atan2(Math.sin(unit.heading - before.heading), Math.cos(unit.heading - before.heading)) * k };
-    });
-    const placed = new Map(units.map((unit) => [unit.id, { unit, at: project(unit.x, unit.y) }]));
+    const placed = new Map(units.map((unit) => [unit.id, { unit, at: project(unit.x, unit.y, solid.height(unit.id)) }]));
     const fitOf = (unit: FieldUnit): Fit => store.ships.get(unit.id)?.fit ?? 'cutter';
     const wardens = units.filter((unit) => unit.id.startsWith('w'));
     const mine = units.filter((unit) => unit.owner === store.you && !isBattery(unit.id));
-    this.placed = mine.map((unit) => ({ id: unit.id, ...placed.get(unit.id)!.at }));
+    this.placed = mine.map((unit) => ({ id: unit.id, r: solid.reach(unit.id), ...placed.get(unit.id)!.at }));
     this.moving = mine.some((unit) => {
       const before = this.chosen.has(unit.id) ? field.prev.get(unit.id) : undefined;
       const latest = field.units.get(unit.id)!;
@@ -118,7 +128,7 @@ export class FieldLayer {
     for (const ship of mine) {
       if (Math.hypot(ship.x, ship.y) > HAVEN_RADIUS) this.ring(project, ship.x, ship.y, FITS[fitOf(ship)].sensors);
     }
-    this.drawSites(field.sites, project);
+    this.drawSites(field.sites, project, solid);
     if (field.echo && placed.has(field.echo.ship)) this.drawEcho(field.echo, placed.get(field.echo.ship)!.unit, project, time);
 
     // Wardens wear what they are to this player: enemies if roused, whatever their people think.
@@ -126,10 +136,14 @@ export class FieldLayer {
     const wardenColor = STANCE_COLOR[stance];
     // The ground each warden in sight guards against this player: come inside and it wakes. Those that hide are not sent until spotted.
     if (wardens.length > 0 && stance === 'enemy') {
-      ctx.strokeStyle = 'rgba(255, 93, 93, 0.5)';
-      ctx.setLineDash([5, 5]);
       wardenPosts(seed, system, store.populationAt(system).wardens).forEach((post, i) => {
-        if (wardens.some((warden) => warden.id === `w${i}`)) this.ring(project, post.x, post.y, WARDENS[kind].aggro);
+        if (!wardens.some((warden) => warden.id === `w${i}`)) return;
+        // It stands out only when there is a ship near enough for it to matter.
+        const { aggro } = WARDENS[kind];
+        const off = Math.min(...mine.map((ship) => Math.hypot(ship.x - post.x, ship.y - post.y))) - aggro;
+        ctx.strokeStyle = `rgba(255, 93, 93, ${(0.55 - 0.37 * Math.min(1, Math.max(0, off / 24))).toFixed(2)})`;
+        ctx.setLineDash([3, 6]);
+        this.ring(project, post.x, post.y, aggro);
       });
     }
     // How far batteries reach: a warning round an enemy's, and just a mark round a friend's.
@@ -186,67 +200,13 @@ export class FieldLayer {
       }
     }
 
-    // Mending: a steady green line from a tender to the ship it is working on.
-    for (const { unit, at } of placed.values()) {
-      const patient = unit.mends ? placed.get(unit.mends) : undefined;
-      if (!patient) continue;
-      ctx.strokeStyle = SITE_COLOR.drydock;
-      ctx.globalAlpha = 0.8;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(at.x, at.y);
-      ctx.lineTo(patient.at.x, patient.at.y);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(patient.at.x, patient.at.y, this.animate ? 13 + Math.sin(time * 4) * 1.5 : 13, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    }
-
-    // Fire: a dashed tracer from each unit to what it is shooting.
-    for (const { unit, at } of placed.values()) {
-      const den = unit.aim?.startsWith('d') ? field.sites.find((site) => `d${site.id}` === unit.aim) : undefined;
-      const target = den ? { at: project(den.x, den.y) } : unit.aim ? placed.get(unit.aim) : undefined;
-      if (!target) continue;
-      ctx.strokeStyle = isBreaker(unit.id) ? TIDE_COLOR : unit.id.startsWith('r') ? RAIDER_COLOR : unit.owner === null ? wardenColor : store.players.get(unit.owner)?.color ?? '#ffffff';
-      ctx.globalAlpha = 0.85;
-      ctx.lineWidth = 1.25;
-      ctx.setLineDash([4, 7]);
-      ctx.lineDashOffset = this.animate ? -time * 60 : 0;
-      ctx.beginPath();
-      ctx.moveTo(at.x, at.y);
-      ctx.lineTo(target.at.x, target.at.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.lineDashOffset = 0;
-      // A spark where it lands.
-      const flicker = this.animate ? 2 + ((time * 9 + at.x) % 1) * 3 : 3;
-      ctx.beginPath();
-      ctx.arc(target.at.x, target.at.y, flicker, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    }
-
     const named = new Set<string>();
     for (const { unit, at } of placed.values()) {
-      // Turned into screen space, so a tilted view still shows ships pointing the way they do.
-      const ahead = project(unit.x + Math.cos(unit.heading), unit.y + Math.sin(unit.heading));
-      const heading = Math.atan2(ahead.y - at.y, ahead.x - at.x);
-      const warden = unit.id.startsWith('w');
-      const raider = unit.id.startsWith('r');
       const battery = isBattery(unit.id);
-      const breaker = isBreaker(unit.id);
-      const color = breaker ? TIDE_COLOR : warden ? wardenColor : raider ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
-      if (warden) drawWarden(ctx, kind, at.x, at.y, heading, 9, color, unit.aim !== null, this.animate ? time * 0.5 : 0);
-      else if (battery) drawBattery(ctx, at.x, at.y, heading, 9, color, unit.aim !== null);
-      else {
-        if (unit.burn) this.drawBurn(at.x, at.y, heading, time);
-        if (breaker) drawBreaker(ctx, at.x, at.y, heading, 9, color);
-        else if (raider) drawRaider(ctx, at.x, at.y, heading, 9);
-        else drawShip(ctx, at.x, at.y, heading, unit.owner === store.you ? 10 : 9, color, unit.owner === store.you, fitOf(unit));
-        if (this.chosen.has(unit.id) && this.chosen.size < mine.length) this.drawChosen(at.x, at.y);
-      }
-      this.drawHull(at.x, at.y + (warden || battery ? 15 : 14), unit, color);
+      const color = isBreaker(unit.id) ? TIDE_COLOR : unit.id.startsWith('w') ? wardenColor : unit.id.startsWith('r') ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
+      const r = solid.reach(unit.id);
+      if (this.chosen.has(unit.id) && this.chosen.size < mine.length) this.drawChosen(at.x, at.y, Math.max(15, r * 0.95));
+      this.drawHull(at.x, at.y + Math.max(13, r * 0.8), unit, color);
       if (unit.owner === null || named.has(`${unit.owner}|${battery}`)) continue;
       named.add(`${unit.owner}|${battery}`);
       ctx.font = `500 11px ${FONT_FAMILY}`;
@@ -255,7 +215,7 @@ export class FieldLayer {
       const pilot = store.players.get(unit.owner)?.name ?? '';
       const name = battery ? (unit.owner === store.you ? 'Your battery' : `${pilot}'s battery`) : unit.owner === store.you ? 'You' : pilot;
       // A battery's goes below, clear of the ships that fight over it.
-      const y = at.y + (battery ? 28 : -16);
+      const y = at.y + (battery ? Math.max(28, r + 12) : -Math.max(16, r * 0.9 + 6));
       ctx.strokeText(name, at.x, y);
       ctx.fillStyle = color;
       ctx.fillText(name, at.x, y);
@@ -263,27 +223,27 @@ export class FieldLayer {
     ctx.textAlign = 'left';
   }
 
-  /** Structures this player has found: a sign, a name, and how far along they are with using it. */
-  private drawSites(sites: readonly Site[], project: Project): void {
+  /** Structures this player has found: a name, and how far along they are with using it. */
+  private drawSites(sites: readonly Site[], project: Project, solid: FieldScene): void {
     const { ctx } = this;
     for (const site of sites) {
-      const p = project(site.x, site.y);
-      drawSite(ctx, site.kind, p.x, p.y, 12, site.spent);
+      const p = project(site.x, site.y, solid.height(`d${site.id}`));
+      const r = Math.max(14, solid.reach(`d${site.id}`));
       ctx.globalAlpha = site.spent ? 0.5 : 1;
       ctx.font = `500 11px ${FONT_FAMILY}`;
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
       const name = `${SITE_INFO[site.kind].name}${site.spent ? (site.kind === 'den' ? ', destroyed' : ', stripped') : ''}`;
-      ctx.strokeText(name, p.x, p.y + 28);
+      ctx.strokeText(name, p.x, p.y + r + 12);
       ctx.fillStyle = SITE_COLOR[site.kind];
-      ctx.fillText(name, p.x, p.y + 28);
+      ctx.fillText(name, p.x, p.y + r + 12);
       ctx.globalAlpha = 1;
-      if (site.hull !== null && !site.spent) this.drawHull(p.x, p.y + 17, { hull: site.hull, max: DEN_HULL }, RAIDER_COLOR);
+      if (site.hull !== null && !site.spent) this.drawHull(p.x, p.y + r, { hull: site.hull, max: DEN_HULL }, RAIDER_COLOR);
       if (site.progress > 0) {
         ctx.strokeStyle = SITE_COLOR[site.kind];
         ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 20, -Math.PI / 2, -Math.PI / 2 + site.progress * Math.PI * 2);
+        ctx.arc(p.x, p.y, r + 4, -Math.PI / 2, -Math.PI / 2 + site.progress * Math.PI * 2);
         ctx.stroke();
       }
     }
@@ -311,34 +271,17 @@ export class FieldLayer {
   }
 
   /** Four corners round a ship that orders go to. */
-  private drawChosen(x: number, y: number): void {
+  private drawChosen(x: number, y: number, r: number): void {
     const { ctx } = this;
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.25;
     ctx.beginPath();
     for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
-      ctx.moveTo(x + sx * 15, y + sy * 9);
-      ctx.lineTo(x + sx * 15, y + sy * 15);
-      ctx.lineTo(x + sx * 9, y + sy * 15);
+      ctx.moveTo(x + sx * r, y + sy * r * 0.6);
+      ctx.lineTo(x + sx * r, y + sy * r);
+      ctx.lineTo(x + sx * r * 0.6, y + sy * r);
     }
     ctx.stroke();
-  }
-
-  /** The engine burning: a short flame behind the ship. Without it, the ship is coasting. */
-  private drawBurn(x: number, y: number, heading: number, time: number): void {
-    const { ctx } = this;
-    const length = 8 + (this.animate ? ((time * 11) % 1) * 5 : 3);
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(heading);
-    ctx.strokeStyle = '#ffd9a0';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(-8, -2.5);
-    ctx.lineTo(-8 - length, 0);
-    ctx.lineTo(-8, 2.5);
-    ctx.stroke();
-    ctx.restore();
   }
 
   /** A short bar under a unit: how much of its hull is left. Hidden while it is whole. */

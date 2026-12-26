@@ -74,7 +74,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     if (options.page && !health) return servePage(options.page, request, response);
     // Anyone who opens the address in a browser gets a plain answer rather than an error.
     response.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
-    response.end(health ? 'ok\n' : 'Galaxy Atlas game server. It is running; open the map to play.\n');
+    response.end(health ? 'ok\n' : 'The Long Tide game server. It is running; open the map to play.\n');
   });
 
   const wss = new WebSocketServer({
@@ -211,6 +211,8 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
             return world.attack(playerId, message.at);
           case 'rename':
             return world.rename(playerId, message.name);
+          case 'paint':
+            return world.paint(playerId, message.livery);
         }
       })();
       if (!outcome.ok) refuse(socket, outcome.code, outcome.message);

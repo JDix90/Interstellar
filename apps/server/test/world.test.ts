@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_LIVERY,
   FITS,
   REFIT_COST,
   ANVIL_SHIPS,
@@ -205,6 +206,26 @@ describe('World: movement', () => {
     wait(CLAIM_MS);
     expect(holder(target)).toBe(playerId);
     expect(holder(start)).toBeUndefined();
+  });
+
+  it('paints a pilot\'s ships for everyone to see, keeps it, and holds back what is not earned', () => {
+    const store = new SqliteStore(':memory:');
+    const { world, clock } = setup(store);
+    const ada = world.join(undefined, 'Ada').playerId;
+    const bob = world.join(undefined, 'Bob').playerId;
+    const liveryOf = (of: World, id: string) => of.snapshot().players.find((p) => p.id === id)!.livery;
+    expect(liveryOf(world, ada)).toEqual(DEFAULT_LIVERY);
+    const seen: Delta[] = [];
+    world.onDelta = (delta) => seen.push(delta);
+    const livery = { hull: 'plum', trim: 'lime', mark: 'checks', fins: 'crest' };
+    expect(world.paint(ada, livery)).toEqual({ ok: true });
+    expect(seen.flatMap((delta) => delta.players ?? []).map((p) => [p.id, p.livery])).toEqual([[ada, livery]]);
+    expect(world.paint(ada, { ...livery, trim: 'tideglass' })).toMatchObject({ ok: false, code: 'not-earned' });
+    expect(world.paint('p_nobody', livery)).toMatchObject({ ok: false, code: 'not-joined' });
+    const again = new World(galaxy, store, () => clock.now, () => 0, 1, false);
+    expect(liveryOf(again, ada)).toEqual(livery);
+    expect(liveryOf(again, bob)).toEqual(DEFAULT_LIVERY);
+    store.close();
   });
 
   it('refuses bad orders', () => {

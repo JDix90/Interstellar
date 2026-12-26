@@ -1,0 +1,455 @@
+import * as THREE from 'three';
+import { isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
+import { Effects, tint } from './effects.ts';
+import { TIDE_COLOR } from './events.ts';
+import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
+import { buildCraft, darkLook, repaint, shipLook, type Craft, type CraftMesh, type Look } from './models.ts';
+import type { GameStore } from './store.ts';
+
+/** How many map units one unit of the field covers in the close-up. */
+export const FIELD_SCALE = 0.5;
+/** Things are drawn no smaller than this across, in pixels, however far off the camera is. */
+const MIN_PX = 27;
+/** How long an engine's trail hangs behind a ship, in seconds. */
+const TRAIL_S = 1.3;
+/** How long to wait, when a ship drops out of sight, for word of whether it was destroyed. */
+const MISSING_MS = 900;
+
+/** How large each thing is drawn: half its length, in map units. */
+const SIZE: Partial<Record<Craft, number>> = { bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9 };
+const sizeOf = (craft: Craft) => SIZE[craft] ?? 1;
+
+/** What something fires, for show: the damage is the server's business, dealt steadily while it has a target. */
+interface Gun {
+  shot: 'bolt' | 'beam' | 'arc';
+  /** Seconds between shots. */
+  every: number;
+  width: number;
+  /** Where shots leave it, from its middle: ahead, and to each side. */
+  ahead: number;
+  aside: number;
+}
+
+const GUNS: Partial<Record<Craft, Gun>> = {
+  cutter: { shot: 'bolt', every: 0.3, width: 0.1, ahead: 0.9, aside: 0.5 },
+  runner: { shot: 'bolt', every: 0.19, width: 0.07, ahead: 1.2, aside: 0.1 },
+  lance: { shot: 'beam', every: 1.15, width: 0.2, ahead: 1.7, aside: 0 },
+  bulwark: { shot: 'bolt', every: 0.55, width: 0.15, ahead: 0.7, aside: 0.3 },
+  tender: { shot: 'bolt', every: 0.8, width: 0.08, ahead: 1.2, aside: 0.2 },
+  raider: { shot: 'bolt', every: 0.28, width: 0.1, ahead: 0.9, aside: 0.2 },
+  breaker: { shot: 'arc', every: 0.45, width: 0.09, ahead: 0.8, aside: 0.4 },
+  battery: { shot: 'bolt', every: 0.42, width: 0.2, ahead: 1.4, aside: 0.2 },
+  'warden-sentry': { shot: 'bolt', every: 0.4, width: 0.1, ahead: 0, aside: 0 },
+  'warden-hulk': { shot: 'bolt', every: 0.8, width: 0.24, ahead: 0, aside: 0 },
+  'warden-skimmer': { shot: 'bolt', every: 0.22, width: 0.08, ahead: 0.7, aside: 0.1 },
+  'warden-longeye': { shot: 'beam', every: 1.4, width: 0.2, ahead: 1.8, aside: 0 },
+  'warden-lurker': { shot: 'arc', every: 0.4, width: 0.1, ahead: 1, aside: 0.5 },
+};
+
+/** Something in the field, as it is being drawn. */
+interface Actor {
+  craft: Craft;
+  look: string;
+  mesh: CraftMesh;
+  /** The ring under a pilot's ship that says whose it is. */
+  ring: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> | null;
+  color: string;
+  unit: FieldUnit;
+  x: number; y: number; z: number;
+  heading: number;
+  roll: number;
+  /** How bright the last hit still is on it, from 1 down to 0. */
+  hit: number;
+  burn: number;
+  nextShot: number;
+  side: 1 | -1;
+  trail: { x: number; y: number; z: number; at: number; burn: number }[];
+  /** Whether anything was firing on it when it was last seen. */
+  shotAt: boolean;
+  scale: number;
+  /** Radius on the screen. */
+  px: number;
+  missing: number | null;
+}
+
+interface Shot {
+  gun: Gun;
+  from: THREE.Vector3;
+  to: THREE.Vector3;
+  target: string;
+  color: string;
+  age: number;
+  life: number;
+}
+
+/** What the scene needs to know of the system it is in. */
+export interface Setting {
+  /** Where the main world, the middle of the field, is now. */
+  main: THREE.Vector3;
+  sunColor: string;
+  wardens: WardenKind;
+  stance: Stance;
+  /** How far something flying over a place must rise to clear the world or sun there. */
+  clearance(x: number, z: number): number;
+}
+
+/** Everything in the space round a system's main world, as solid things in the scene: see models.ts and effects.ts. */
+export class FieldScene {
+  readonly group = new THREE.Group();
+  readonly effects = new Effects();
+  private readonly actors = new Map<string, Actor>();
+  private readonly dust: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private readonly ringShape = new THREE.RingGeometry(1.22, 1.28, 44).rotateX(-Math.PI / 2);
+  private shots: Shot[] = [];
+  private system: string | null = null;
+  private readonly v = new THREE.Vector3();
+  private moving = true;
+
+  constructor() {
+    this.dust = buildDust();
+    this.group.add(this.effects.group, this.dust);
+  }
+
+  set animate(on: boolean) {
+    this.moving = on;
+    this.effects.animate = on;
+  }
+
+  /** How large something is on the screen, as a radius in pixels. */
+  reach(id: string): number {
+    return this.actors.get(id)?.px ?? MIN_PX / 2;
+  }
+
+  /** How far above the plane something is flying. */
+  height(id: string): number {
+    return this.actors.get(id)?.y ?? 0;
+  }
+
+  clear(): void {
+    for (const id of [...this.actors.keys()]) this.drop(id);
+    this.shots = [];
+    this.effects.clear();
+    this.system = null;
+  }
+
+  private drop(id: string): void {
+    const actor = this.actors.get(id);
+    if (!actor) return;
+    // Shapes are shared; only the paint is this one's own.
+    actor.mesh.material.dispose();
+    actor.ring?.material.dispose();
+    this.group.remove(actor.mesh);
+    if (actor.ring) this.group.remove(actor.ring);
+    this.actors.delete(id);
+  }
+
+  private craftOf(store: GameStore, unit: FieldUnit, setting: Setting): { craft: Craft; look: Look; fins: string } {
+    if (unit.id.startsWith('w')) return { craft: `warden-${setting.wardens}`, look: darkLook(STANCE_COLOR[setting.stance]), fins: 'none' };
+    if (isBreaker(unit.id)) return { craft: 'breaker', look: darkLook(TIDE_COLOR, 0.4), fins: 'none' };
+    if (unit.owner === null) return { craft: 'raider', look: darkLook(RAIDER_COLOR), fins: 'none' };
+    const owner = store.players.get(unit.owner);
+    const look = shipLook(owner?.livery, owner?.color ?? '#ffffff');
+    if (isBattery(unit.id)) return { craft: 'battery', look, fins: 'none' };
+    const fit: Fit = store.ships.get(unit.id)?.fit ?? 'cutter';
+    return { craft: fit, look, fins: owner?.livery.fins ?? 'none' };
+  }
+
+  /** The thing standing for a unit or structure, made or repainted if need be. */
+  private actor(id: string, unit: FieldUnit, craft: Craft, look: Look, fins: string, own: boolean): Actor {
+    const key = `${craft}|${fins}|${Object.values(look).join()}`;
+    let actor = this.actors.get(id);
+    if (actor && actor.look !== key) {
+      if (actor.craft === craft && actor.look.startsWith(`${craft}|${fins}|`)) {
+        repaint(actor.mesh, look);
+        actor.look = key;
+        actor.color = look.pilot;
+        actor.ring?.material.color.set(look.pilot);
+      } else {
+        this.drop(id);
+        actor = undefined;
+      }
+    }
+    if (!actor) {
+      const mesh = buildCraft(craft, look, fins);
+      let ring: Actor['ring'] = null;
+      if (unit.owner !== null && craft !== 'battery') {
+        ring = new THREE.Mesh(this.ringShape, new THREE.MeshBasicMaterial({ color: look.pilot, transparent: true, opacity: own ? 0.42 : 0.2, side: THREE.DoubleSide, depthWrite: false }));
+        this.group.add(ring);
+      }
+      this.group.add(mesh);
+      actor = { craft, look: key, mesh, ring, color: look.pilot, unit, x: unit.x * FIELD_SCALE, y: 0, z: unit.y * FIELD_SCALE, heading: unit.heading, roll: 0, hit: 0, burn: 0, nextShot: Math.random() * 0.4, side: 1, trail: [], shotAt: false, scale: 1, px: MIN_PX / 2, missing: null };
+      this.actors.set(id, actor);
+    }
+    return actor;
+  }
+
+  /**
+   * Draws one frame. `units` are where everything is now (see unitsNow); null
+   * while there is nothing to show of the field.
+   */
+  update(store: GameStore, system: string, units: readonly FieldUnit[] | null, setting: Setting, camera: THREE.PerspectiveCamera, focusDist: number, time: number, dt: number, width: number, height: number, dpr: number): void {
+    if (this.system !== system) this.clear();
+    this.system = system;
+    this.group.position.copy(setting.main);
+    const { effects } = this;
+    effects.begin();
+    const pxPerUnit = height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+    const sites = units ? store.field!.sites : [];
+    const seen = new Set<string>();
+    for (const unit of units ?? []) {
+      seen.add(unit.id);
+      const { craft, look, fins } = this.craftOf(store, unit, setting);
+      const actor = this.actor(unit.id, unit, craft, look, fins, unit.owner === store.you);
+      this.place(actor, unit, setting, camera, pxPerUnit, time, dt);
+      this.trail(actor, time);
+    }
+    for (const site of sites) this.placeSite(site, seen, setting, camera, pxPerUnit, time);
+
+    if (units) {
+      for (const actor of this.actors.values()) actor.shotAt = false;
+      for (const unit of units) {
+        const target = unit.aim ? this.actors.get(unit.aim) : undefined;
+        if (target) target.shotAt = true;
+        const actor = this.actors.get(unit.id)!;
+        if (target && (actor.nextShot -= dt) <= 0) this.fire(actor, unit.aim!, target);
+        if (unit.mends) this.mend(actor, this.actors.get(unit.mends), time);
+      }
+    }
+    this.vanish(store, seen, units !== null);
+    this.fly(dt);
+
+    this.dust.visible = this.moving && focusDist < 150;
+    this.dust.material.uniforms.uHome!.value.copy(camera.position).sub(setting.main).addScaledVector(camera.getWorldDirection(this.v), focusDist);
+    this.dust.material.uniforms.uPxScale!.value = pxPerUnit * dpr;
+    this.dust.material.uniforms.uAlpha!.value = THREE.MathUtils.clamp((150 - focusDist) / 70, 0, 1) * 0.5;
+    effects.end(dt, camera, width, height, dpr);
+  }
+
+  private light(mesh: CraftMesh, setting: Setting): void {
+    mesh.material.uniforms.uSunColor!.value.copy(tint(setting.sunColor)).lerp(tint('#ffffff'), 0.55);
+  }
+
+  private scaleFor(actor: Actor, setting: Setting, camera: THREE.PerspectiveCamera, pxPerUnit: number): void {
+    const off = Math.max(0.5, this.v.set(actor.x, actor.y, actor.z).add(setting.main).distanceTo(camera.position));
+    const size = sizeOf(actor.craft);
+    const least = MIN_PX * Math.min(1.35, size);
+    actor.scale = size * Math.max(1, least / ((2 * size * pxPerUnit) / off));
+    actor.px = (actor.scale * pxPerUnit) / off;
+  }
+
+  private place(actor: Actor, unit: FieldUnit, setting: Setting, camera: THREE.PerspectiveCamera, pxPerUnit: number, time: number, dt: number): void {
+    const { mesh, ring } = actor;
+    actor.unit = unit;
+    actor.missing = null;
+    actor.x = unit.x * FIELD_SCALE;
+    actor.z = unit.y * FIELD_SCALE;
+    actor.y = setting.clearance(actor.x + setting.main.x, actor.z + setting.main.z);
+    this.scaleFor(actor, setting, camera, pxPerUnit);
+    // It leans into its turns.
+    const turned = Math.atan2(Math.sin(unit.heading - actor.heading), Math.cos(unit.heading - actor.heading));
+    actor.heading = unit.heading;
+    const stands = actor.craft === 'battery' || actor.craft === 'warden-sentry' || actor.craft === 'warden-hulk';
+    const lean = stands || !this.moving || dt <= 0 ? 0 : THREE.MathUtils.clamp((turned / dt) * 0.42, -0.85, 0.85);
+    actor.roll += (lean - actor.roll) * Math.min(1, dt * 5);
+    actor.burn += ((unit.burn ? 1 : 0) - actor.burn) * Math.min(1, dt * 8);
+    actor.hit = Math.max(0, actor.hit - dt * 7);
+    mesh.position.set(actor.x, actor.y, actor.z);
+    mesh.scale.setScalar(actor.scale);
+    const spin = actor.craft === 'warden-sentry' ? time * (unit.aim ? 2.6 : 0.5) : actor.craft === 'warden-hulk' ? time * 0.2 : null;
+    mesh.rotation.set(actor.roll, spin === null || !this.moving ? -unit.heading : spin, 0, 'YXZ');
+    const { uniforms } = mesh.material;
+    this.light(mesh, setting);
+    uniforms.uBurn!.value = actor.burn * (this.moving ? 0.88 + 0.12 * Math.sin(time * 40 + actor.x) : 1);
+    uniforms.uHit!.value = actor.hit;
+    // Badly hurt, its lights fail.
+    const hurt = unit.hull / unit.max < 0.35;
+    uniforms.uLit!.value = !hurt || !this.moving ? 1 : Math.sin(time * 23 + actor.x * 3) > 0.1 ? 0.9 : 0.25;
+    if (hurt && this.moving && Math.random() < dt * 7) this.effects.burst(mesh.position, '#ff8a3d', 2, 2.2, 0.16, 0.6);
+    if (ring) {
+      ring.position.set(actor.x, actor.y - 0.35 * actor.scale, actor.z);
+      ring.scale.setScalar(actor.scale);
+    }
+  }
+
+  private placeSite(site: Site, seen: Set<string>, setting: Setting, camera: THREE.PerspectiveCamera, pxPerUnit: number, time: number): void {
+    const id = `d${site.id}`;
+    seen.add(id);
+    const unit: FieldUnit = { id, owner: null, x: site.x, y: site.y, hull: site.hull ?? 1, max: 1, aim: null, heading: site.id * 1.7, burn: false, mends: null };
+    const craft: Craft = `site-${site.kind}`;
+    const actor = this.actor(id, unit, craft, darkLook(SITE_COLOR[site.kind]), 'none', false);
+    if (unit.hull < actor.unit.hull) actor.hit = Math.max(actor.hit, 0.35);
+    actor.hit *= 0.86;
+    actor.unit = unit;
+    actor.x = site.x * FIELD_SCALE;
+    actor.z = site.y * FIELD_SCALE;
+    actor.y = setting.clearance(actor.x + setting.main.x, actor.z + setting.main.z);
+    this.scaleFor(actor, setting, camera, pxPerUnit);
+    actor.mesh.position.set(actor.x, actor.y, actor.z);
+    actor.mesh.scale.setScalar(actor.scale);
+    const drift = this.moving ? time * 0.05 : 0;
+    actor.mesh.rotation.set(site.kind === 'derelict' || site.kind === 'wreck' ? 0.25 : 0, unit.heading + (site.kind === 'drydock' ? 0 : drift), 0, 'YXZ');
+    this.light(actor.mesh, setting);
+    actor.mesh.material.uniforms.uHit!.value = actor.hit;
+    // Once there is no more to be had from it, its lights are out. A beacon blinks.
+    actor.mesh.material.uniforms.uLit!.value = site.spent ? 0.12 : site.kind === 'beacon' && this.moving ? 0.5 + 0.7 * Math.max(0, Math.sin(time * 3)) : 0.9;
+  }
+
+  /** The light an engine leaves behind it, which shows how a ship has been sliding. */
+  private trail(actor: Actor, time: number): void {
+    const { trail, unit } = actor;
+    if (!this.moving || actor.craft === 'battery' || actor.craft.startsWith('warden-') && actor.craft !== 'warden-skimmer') return;
+    const back = 0.85 * actor.scale;
+    const at = { x: actor.x - Math.cos(unit.heading) * back, y: actor.y, z: actor.z - Math.sin(unit.heading) * back, at: time, burn: actor.burn };
+    const last = trail.at(-1);
+    if (last && Math.hypot(last.x - at.x, last.z - at.z) > 6) trail.length = 0;
+    if (!last || time - last.at > 0.05) trail.push(at);
+    while (trail.length > 0 && time - trail[0]!.at > TRAIL_S) trail.shift();
+    const color = tint(actor.color);
+    const wide = 0.24 * actor.scale;
+    const strength = (point: typeof at) => Math.max(0, 1 - (time - point.at) / TRAIL_S);
+    for (let i = 0; i < trail.length; i++) {
+      const [a, b] = [trail[i]!, trail[i + 1] ?? at];
+      const [sa, sb] = [strength(a), strength(b)];
+      if (a.burn + b.burn > 0.05) this.effects.streak(a.x, a.y, a.z, b.x, b.y, b.z, wide * (0.25 + 0.75 * sa), color, 0.95 * sa * sa * a.burn, 0.95 * sb * sb * b.burn, 0.4 * sb, wide * (0.25 + 0.75 * sb));
+    }
+    if (actor.burn > 0.05) this.effects.glow(at.x, at.y, at.z, 1.1 * actor.scale, color, 0.95 * actor.burn);
+  }
+
+  /** Where a shot leaves something, given which side it fires from. */
+  private muzzle(actor: Actor, gun: Gun): THREE.Vector3 {
+    const [sin, cos] = [Math.sin(actor.unit.heading), Math.cos(actor.unit.heading)];
+    const [ahead, aside] = [gun.ahead * actor.scale, gun.aside * actor.side * actor.scale];
+    return new THREE.Vector3(actor.x + cos * ahead - sin * aside, actor.y + 0.08 * actor.scale, actor.z + sin * ahead + cos * aside);
+  }
+
+  private fire(actor: Actor, targetId: string, target: Actor): void {
+    const gun = GUNS[actor.craft];
+    if (!gun) return;
+    actor.nextShot = gun.every * (0.85 + Math.random() * 0.3);
+    actor.side = actor.side === 1 ? -1 : 1;
+    const from = this.muzzle(actor, gun);
+    const spread = target.scale * 0.35;
+    const to = new THREE.Vector3(target.x + (Math.random() - 0.5) * spread, target.y + 0.1, target.z + (Math.random() - 0.5) * spread);
+    const life = gun.shot === 'bolt' ? THREE.MathUtils.clamp(from.distanceTo(to) / 26, 0.1, 0.4) : gun.shot === 'beam' ? 0.5 : 0.26;
+    this.shots.push({ gun, from, to, target: targetId, color: actor.color, age: 0, life });
+    this.effects.burst(from, actor.color, 1, 0, (gun.shot === 'beam' ? 1.5 : 0.75) * actor.scale * 0.8, 0.13);
+    if (gun.shot !== 'bolt') this.land(targetId, to, actor.color, gun);
+  }
+
+  /** A shot striking home. */
+  private land(targetId: string, at: THREE.Vector3, color: string, gun: Gun): void {
+    const target = this.actors.get(targetId);
+    if (target) target.hit = Math.max(target.hit, gun.shot === 'beam' ? 0.9 : 0.4);
+    this.effects.burst(at, color, 1, 0, gun.shot === 'beam' ? 2.2 : 1.1, 0.16);
+    this.effects.burst(at, '#ffd9a0', gun.shot === 'beam' ? 9 : 3, 4.5, 0.13, 0.4);
+  }
+
+  private fly(dt: number): void {
+    const { effects } = this;
+    this.shots = this.shots.filter((shot) => {
+      shot.age += dt;
+      if (shot.age < shot.life) return true;
+      if (shot.gun.shot === 'bolt') this.land(shot.target, shot.to, shot.color, shot.gun);
+      return false;
+    });
+    for (const { gun, from, to, age, life, color } of this.shots) {
+      const t = age / life;
+      const tone = tint(color);
+      if (gun.shot === 'bolt' && this.moving) {
+        const tail = Math.max(0, t - 0.34);
+        const at = (k: number) => [from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k, from.z + (to.z - from.z) * k] as const;
+        const [a, b] = [at(tail), at(t)];
+        effects.streak(...a, ...b, gun.width, tone, 0.2, 1, 1, gun.width * 2.6);
+        effects.glow(...b, gun.width * 7, tone, 0.9);
+      } else if (gun.shot === 'arc' && this.moving) {
+        // It jumps about as it goes.
+        const steps = 7;
+        let [px, py, pz] = [from.x, from.y, from.z];
+        const wild = from.distanceTo(to) * 0.09;
+        for (let i = 1; i <= steps; i++) {
+          const k = i / steps;
+          const off = i === steps ? 0 : wild;
+          const [x, y, z] = [from.x + (to.x - from.x) * k + (Math.random() - 0.5) * off * 2, from.y + (to.y - from.y) * k + (Math.random() - 0.5) * off, from.z + (to.z - from.z) * k + (Math.random() - 0.5) * off * 2];
+          effects.streak(px, py, pz, x, y, z, gun.width * 1.3, tone, 1 - t, 1 - t, 0.9);
+          [px, py, pz] = [x, y, z];
+        }
+      } else {
+        const fade = (1 - t) ** 1.5;
+        effects.streak(from.x, from.y, from.z, to.x, to.y, to.z, gun.width * (0.7 + 1.1 * fade), tone, Math.min(1, fade * 1.5), Math.min(1, fade * 1.5), 1);
+        if (gun.shot === 'beam') effects.streak(from.x, from.y, from.z, to.x, to.y, to.z, gun.width * 6 * fade, tone, 0.6 * fade);
+      }
+    }
+  }
+
+  /** A tender at work: a soft green line to the ship it is mending. */
+  private mend(actor: Actor, patient: Actor | undefined, time: number): void {
+    if (!patient) return;
+    const color = tint(SITE_COLOR.drydock);
+    const from = this.muzzle(actor, { shot: 'beam', every: 1, width: 0, ahead: 1.2, aside: 0 });
+    const beat = this.moving ? 0.7 + 0.3 * Math.sin(time * 7) : 0.85;
+    this.effects.streak(from.x, from.y, from.z, patient.x, patient.y, patient.z, 0.16, color, 0.8 * beat, 0.5 * beat, 0.6);
+    this.effects.streak(from.x, from.y, from.z, patient.x, patient.y, patient.z, 0.5, color, 0.2 * beat, 0.25 * beat);
+    this.effects.glow(patient.x, patient.y, patient.z, 1.7 * patient.scale, color, 0.35 * beat);
+  }
+
+  /** Deals with whatever is no longer in sight: destroyed, or only gone from view. */
+  private vanish(store: GameStore, seen: ReadonlySet<string>, showing: boolean): void {
+    const now = Date.now();
+    for (const [id, actor] of this.actors) {
+      if (seen.has(id)) continue;
+      if (!showing || actor.craft.startsWith('site-') || actor.craft === 'battery' && !actor.shotAt) {
+        this.drop(id);
+        continue;
+      }
+      actor.missing ??= now;
+      const pilots = actor.unit.owner !== null && actor.craft !== 'battery';
+      // Word that a ship is lost can come a moment after the last sight of it.
+      const lost = pilots ? !store.ships.has(id) : actor.shotAt && actor.unit.hull < actor.unit.max * 0.5;
+      if (lost) {
+        const [cos, sin] = [Math.cos(actor.heading), Math.sin(actor.heading)];
+        const slide = actor.burn * 2;
+        this.effects.blast(actor.mesh.position, actor.color, Math.min(1.6, actor.scale), { x: cos * slide, z: sin * slide });
+        this.drop(id);
+      } else if (!pilots || !store.ships.has(id) || store.ships.get(id)!.journey || now - actor.missing > MISSING_MS) this.drop(id);
+    }
+  }
+}
+
+/** Motes that hang in space round whatever the camera follows, so that flying can be seen even where there is nothing else. */
+function buildDust(): FieldScene['dust'] {
+  const count = 420;
+  const at = new Float32Array(count * 3).map(() => Math.random());
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(at, 3));
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: { uHome: { value: new THREE.Vector3() }, uPxScale: { value: 1 }, uAlpha: { value: 0 } },
+    vertexShader: /* glsl */ `
+      uniform vec3 uHome;
+      uniform float uPxScale;
+      varying float vAlpha;
+      const vec3 BOX = vec3(120.0, 26.0, 120.0);
+      void main() {
+        // Each mote keeps its place in space; those that fall behind come round again ahead.
+        vec3 off = mod(position * BOX - uHome, BOX) - BOX * 0.5;
+        vec4 mv = modelViewMatrix * vec4(off + uHome, 1.0);
+        gl_Position = projectionMatrix * mv;
+        gl_PointSize = clamp((0.05 + 0.07 * fract(position.x * 97.0)) * uPxScale / -mv.z, 1.0, 5.0);
+        vAlpha = 1.0 - smoothstep(0.32, 0.5, length(off.xz) / BOX.x);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uAlpha;
+      varying float vAlpha;
+      void main() {
+        float d = length(gl_PointCoord * 2.0 - 1.0);
+        gl_FragColor = vec4(vec3(0.7, 0.8, 1.0), uAlpha * vAlpha * (1.0 - smoothstep(0.4, 1.0, d)));
+      }
+    `,
+  });
+  const dust = new THREE.Points(geometry, material);
+  dust.frustumCulled = false;
+  return dust;
+}

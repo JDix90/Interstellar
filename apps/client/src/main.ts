@@ -56,7 +56,9 @@ import { ShipLayer } from './ships.ts';
 import { setupStick } from './stick.ts';
 import { GameStore } from './store.ts';
 import { buildSystemView, type SystemView } from './systemView.ts';
-import { FieldLayer } from './field.ts';
+import { FieldLayer, unitsNow } from './field.ts';
+import { FIELD_SCALE, FieldScene } from './fieldScene.ts';
+import { setupPaint } from './paint.ts';
 import { setupTutorial } from './tutorial.ts';
 import { setupChronicle, setupFleet, setupGate, setupLayers, setupPanel, setupRoutePlanner, setupSearch, setupSystemPanel } from './ui.ts';
 
@@ -194,6 +196,8 @@ function start(data: GalaxyData): void {
   const events = new EventLayer(labelCanvas, routeGraph, galaxy.positions, galaxy.overlays.hopPoints);
   const fieldLayer = new FieldLayer(labelCanvas);
   fieldLayer.animate = !reducedMotion;
+  const fieldScene = new FieldScene();
+  fieldScene.animate = !reducedMotion;
   ships.animate = events.animate = !reducedMotion;
   // ?profile=<name> keeps a separate pilot, for trying two players in one browser.
   const profile = (new URLSearchParams(location.search).get('profile') ?? '').replace(/[^a-z0-9]/gi, '').slice(0, 16);
@@ -496,6 +500,9 @@ function start(data: GalaxyData): void {
 
   setupTutorial(store, () => (state.selected >= 0 ? data.systems[state.selected]!.id : null), profile ? `atlas.tutorial.${profile}` : 'atlas.tutorial');
 
+  const paint = setupPaint(store, (livery) => game.paint(livery));
+  for (const id of ['fleetPaint', 'sysPaint']) el(id).addEventListener('click', () => paint.open(store.ships.get(closeUp ? chosenShips()[0] ?? '' : selectedShip ?? '')?.fit));
+
   setupFleet(data, store, {
     onRename: (name) => game.rename(name),
     selectedShip: () => selectedShip,
@@ -717,8 +724,11 @@ function start(data: GalaxyData): void {
     // Dive towards the system while the screen fades.
     rig.flyTo(galaxy.positions[index]!, 8);
     crossFade(() => {
+      fieldScene.group.removeFromParent();
       closeUp?.view.dispose();
       const view = buildSystemView(detail, { animate: !reducedMotion });
+      fieldScene.clear();
+      view.scene.add(fieldScene.group);
       closeUp = { view, index, focus: -1, hover: -1 };
       rig.enabled = false;
       systemRig.enabled = true;
@@ -747,6 +757,8 @@ function start(data: GalaxyData): void {
     if (!closeUp) return;
     const { index } = closeUp;
     crossFade(() => {
+      fieldScene.group.removeFromParent();
+      fieldScene.clear();
       closeUp?.view.dispose();
       closeUp = null;
       flyKeys.clear();
@@ -764,9 +776,6 @@ function start(data: GalaxyData): void {
     });
   }
 
-  /** How many map units one unit of the field covers in the close-up. */
-  const FIELD_SCALE = 0.5;
-
   /** Frames the space round the main world, where ships are flown, and follows it. */
   function commandView(): void {
     if (!closeUp) return;
@@ -775,8 +784,9 @@ function start(data: GalaxyData): void {
     systemPanel.setFocus(main);
     const position = closeUp.view.bodyPosition(main);
     systemRig.lookFrom(Math.atan2(-position.x, -position.z) + 0.75, 0.75);
-    const narrow = Math.min(1, systemCamera.aspect);
-    systemRig.flyTo(position, (HAVEN_RADIUS * FIELD_SCALE * 2) / narrow, ...clearOfSystemPanel());
+    // Near enough to see the ships for what they are. The view keeps up with them, so it need not take in the whole haven.
+    const narrow = Math.sqrt(Math.min(1, systemCamera.aspect));
+    systemRig.flyTo(position, (HAVEN_RADIUS * FIELD_SCALE * 1.55) / narrow, ...clearOfSystemPanel());
   }
 
   // The thumb control sits above the sheet at the bottom of a phone, however tall that is.
@@ -1221,14 +1231,14 @@ function start(data: GalaxyData): void {
   el('zoomOut').addEventListener('click', () => activeRig().zoomBy(1 / 0.6));
   el('resetBtn').addEventListener('click', () => (closeUp ? focusBody(-1) : rig.reset()));
   window.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || document.activeElement instanceof HTMLInputElement) return;
+    if (e.key !== 'Escape' || document.activeElement instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
     if (!closeUp) select(-1);
     else if (closeUp.focus >= 0) focusBody(-1);
     else exitSystem();
   });
 
   window.addEventListener('keydown', (e) => {
-    if (!closeUp || e.ctrlKey || e.metaKey || e.altKey || document.activeElement instanceof HTMLInputElement) return;
+    if (!closeUp || e.ctrlKey || e.metaKey || e.altKey || document.activeElement instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
     const here = shipsHere();
     if (here.length === 0) return;
     if (e.code in FLY_KEYS) {
@@ -1293,6 +1303,8 @@ function start(data: GalaxyData): void {
     timer.update(timestamp);
     const dt = Math.min(timer.getDelta(), 0.1);
     const time = timer.getElapsed();
+    // The map stands still behind the paint shop, which has a ship of its own to draw.
+    if (paint.showing) return;
 
     if (closeUp) {
       const { view, focus: followed } = closeUp;
@@ -1302,15 +1314,28 @@ function start(data: GalaxyData): void {
       // its orbit so the lit side stays in view.
       if (before) systemRig.follow(before, view.bodyPosition(followed));
       systemRig.update(dt);
+      const here = data.systems[closeUp.index]!;
+      const field = store.link === 'online' && store.field?.system === here.id ? store.field : null;
+      const units = field && unitsNow(field);
+      const kind = wardenKindOf(here);
+      const setting = {
+        main: view.bodyPosition(view.mainIndex),
+        sunColor: view.sunColor,
+        wardens: kind,
+        // Wardens wear what they are to this player: enemies if roused, whatever their people think.
+        stance: field?.roused ? 'enemy' as const : store.peopleAt(here.id)?.stance ?? 'enemy' as const,
+        clearance: view.clearance,
+      };
+      fieldScene.update(store, here.id, units, setting, systemCamera, systemRig.distance, time, dt, innerWidth, innerHeight, dpr);
       renderer.render(view.scene, systemCamera);
       view.drawLabels(labelCanvas, systemCamera, dpr, closeUp);
       // The game's ships and holder are shown round the system's main world.
       const world = view.mainWorld();
-      const here = data.systems[closeUp.index]!;
       if (world) ships.drawCloseUp(store, here.id, world, time, dpr);
-      const main = view.bodyPosition(view.mainIndex);
-      fieldLayer.draw(store, data.seed, here.id, wardenKindOf(here), (x, y) => {
-        fieldPoint.set(main.x + x * FIELD_SCALE, 0, main.z + y * FIELD_SCALE).project(systemCamera);
+      const { main } = setting;
+      if (!units) fieldLayer.rest();
+      else fieldLayer.draw(store, fieldScene, units, data.seed, here.id, kind, (x, y, up = 0) => {
+        fieldPoint.set(main.x + x * FIELD_SCALE, up, main.z + y * FIELD_SCALE).project(systemCamera);
         return { x: (fieldPoint.x * 0.5 + 0.5) * innerWidth, y: (-fieldPoint.y * 0.5 + 0.5) * innerHeight };
       }, time, dpr);
       flyByHand(Date.now());

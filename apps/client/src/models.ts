@@ -1,0 +1,475 @@
+import * as THREE from 'three';
+import { DEFAULT_LIVERY, HULL_PAINTS, MARKS, TRIM_PAINTS, type Fit, type Livery, type SiteKind, type WardenKind } from '@galaxy/shared';
+
+// Everything that flies or stands in a system, built from simple solids:
+// matte hulls with lit trim, in the manner of Pyxis. Shapes are made in code
+// and shared by everything of a kind, so there are no model files to load.
+//
+// A model points along +x with +y up, and is about 2 units long.
+
+/** What a face of a model is made of, which decides how it is coloured and lit. */
+const HULL = 0; // the owner's paint
+const PLATE = 1; // the same, darker
+const TRIM = 2; // lit, in the trim's colour
+const PILOT = 3; // lit, in the colour of whoever owns it
+const ENGINE = 4; // lit as hard as the engine burns, in that colour
+const METAL = 5; // bare dark metal
+const GLASS = 6;
+type Part = typeof HULL | typeof PLATE | typeof TRIM | typeof PILOT | typeof ENGINE | typeof METAL | typeof GLASS;
+
+type V3 = readonly [number, number, number];
+/** One cross-section of a hull: how far along it is, its half width, and how far it goes up and down. */
+type Section = readonly [x: number, w: number, top: number, bottom: number];
+
+class Kit {
+  private readonly at: number[] = [];
+  private readonly part: number[] = [];
+
+  tri(a: V3, b: V3, c: V3, part: Part): this {
+    this.at.push(...a, ...b, ...c);
+    this.part.push(part, part, part);
+    return this;
+  }
+
+  quad(a: V3, b: V3, c: V3, d: V3, part: Part): this {
+    return this.tri(a, b, c, part).tri(a, c, d, part);
+  }
+
+  /** A hull through a row of six-sided cross-sections. `shoulder` is how wide its top and bottom are, as a share of its width. */
+  loft(sections: readonly Section[], part: Part, shoulder = 0.5, z = 0, y = 0): this {
+    const rings = sections.map(([x, w, top, bottom]): V3[] => [
+      [x, y, z + w], [x, y + top, z + w * shoulder], [x, y + top, z - w * shoulder],
+      [x, y, z - w], [x, y - bottom, z - w * shoulder], [x, y - bottom, z + w * shoulder],
+    ]);
+    for (let i = 1; i < rings.length; i++) {
+      const [p, q] = [rings[i - 1]!, rings[i]!];
+      for (let j = 0; j < 6; j++) this.quad(p[j]!, q[j]!, q[(j + 1) % 6]!, p[(j + 1) % 6]!, part);
+    }
+    for (const ring of [rings[0]!, rings.at(-1)!]) for (let j = 1; j < 5; j++) this.tri(ring[0]!, ring[j]!, ring[j + 1]!, part);
+    return this;
+  }
+
+  /** A flat plate: an outline seen from above, whose corners must all be in sight of the first. `lean` raises it with distance from the middle. */
+  plate(outline: readonly (readonly [x: number, z: number])[], y: number, thick: number, part: Part, lean = 0): this {
+    const up = outline.map(([x, z]): V3 => [x, y + thick / 2 + Math.abs(z) * lean, z]);
+    const down = outline.map(([x, z]): V3 => [x, y - thick / 2 + Math.abs(z) * lean, z]);
+    for (let i = 1; i < outline.length - 1; i++) this.tri(up[0]!, up[i]!, up[i + 1]!, part).tri(down[0]!, down[i]!, down[i + 1]!, part);
+    outline.forEach((_, i) => {
+      const j = (i + 1) % outline.length;
+      this.quad(up[i]!, up[j]!, down[j]!, down[i]!, part);
+    });
+    return this;
+  }
+
+  /** The same plate on both sides. */
+  wings(outline: readonly (readonly [number, number])[], y: number, thick: number, part: Part, lean = 0): this {
+    return this.plate(outline, y, thick, part, lean).plate(outline.map(([x, z]) => [x, -z] as const), y, thick, part, lean);
+  }
+
+  /** A box round a middle, turned by `yaw` about the vertical and `roll` about its length. */
+  box([x, y, z]: V3, [sx, sy, sz]: V3, part: Part, yaw = 0, roll = 0): this {
+    const corner = (a: number, b: number, c: number): V3 => {
+      const [px, py0, pz0] = [(a * sx) / 2, (b * sy) / 2, (c * sz) / 2];
+      const [py, pz] = [py0 * Math.cos(roll) - pz0 * Math.sin(roll), py0 * Math.sin(roll) + pz0 * Math.cos(roll)];
+      return [x + px * Math.cos(yaw) - pz * Math.sin(yaw), y + py, z + px * Math.sin(yaw) + pz * Math.cos(yaw)];
+    };
+    const c = [corner(-1, -1, -1), corner(1, -1, -1), corner(1, 1, -1), corner(-1, 1, -1), corner(-1, -1, 1), corner(1, -1, 1), corner(1, 1, 1), corner(-1, 1, 1)];
+    for (const [i, j, k, l] of [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [3, 2, 6, 7], [0, 3, 7, 4], [1, 2, 6, 5]] as const) this.quad(c[i]!, c[j]!, c[k]!, c[l]!, part);
+    return this;
+  }
+
+  /** The same box on both sides. */
+  pair([x, y, z]: V3, size: V3, part: Part, yaw = 0, roll = 0): this {
+    return this.box([x, y, z], size, part, yaw, roll).box([x, y, -z], size, part, -yaw, -roll);
+  }
+
+  /** A round bar along x, or upright. Its two ends can differ in radius. */
+  tube([x, y, z]: V3, length: number, r0: number, r1: number, part: Part, upright = false, sides = 8): this {
+    const point = (end: number, i: number): V3 => {
+      const a = (i / sides) * Math.PI * 2;
+      const [r, l] = [end ? r1 : r0, (end - 0.5) * length];
+      return upright ? [x + Math.cos(a) * r, y + l, z + Math.sin(a) * r] : [x + l, y + Math.cos(a) * r, z + Math.sin(a) * r];
+    };
+    for (let i = 0; i < sides; i++) {
+      this.quad(point(0, i), point(1, i), point(1, i + 1), point(0, i + 1), part);
+      for (const end of [0, 1]) this.tri(point(end, 0), point(end, i), point(end, i + 1), part);
+    }
+    return this;
+  }
+
+  /** A faceted ball, stretched to its half sizes. `rough` moves its corners about, for rocks. */
+  ball([x, y, z]: V3, [rx, ry, rz]: V3, part: Part, around = 8, rough = 0): this {
+    const rows = Math.max(3, around >> 1);
+    const point = (row: number, i: number): V3 => {
+      const [v, a] = [(row / rows) * Math.PI, ((i % around) / around) * Math.PI * 2];
+      const k = 1 + rough * Math.sin(row * 12.9 + (i % around) * 78.2 * (row % rows ? 1 : 0));
+      return [x + Math.sin(v) * Math.cos(a) * rx * k, y + Math.cos(v) * ry * k, z + Math.sin(v) * Math.sin(a) * rz * k];
+    };
+    for (let row = 0; row < rows; row++) for (let i = 0; i < around; i++) this.quad(point(row, i), point(row, i + 1), point(row + 1, i + 1), point(row + 1, i), part);
+    return this;
+  }
+
+  /** A ring lying flat. */
+  ring([x, y, z]: V3, radius: number, thick: number, part: Part, around = 20, from = 0, to = Math.PI * 2): this {
+    const corner = (i: number, r: number, up: number): V3 => {
+      const a = from + (i / around) * (to - from);
+      return [x + Math.cos(a) * (radius + r * thick), y + up * thick, z + Math.sin(a) * (radius + r * thick)];
+    };
+    const square = [[-1, 0], [0, 1], [1, 0], [0, -1]] as const;
+    for (let i = 0; i < around; i++) {
+      square.forEach(([r, up], j) => {
+        const [r2, up2] = square[(j + 1) % 4]!;
+        this.quad(corner(i, r, up), corner(i + 1, r, up), corner(i + 1, r2, up2), corner(i, r2, up2), part);
+      });
+    }
+    return this;
+  }
+
+  done(): THREE.BufferGeometry {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.at, 3));
+    geometry.setAttribute('aPart', new THREE.Float32BufferAttribute(this.part, 1));
+    return geometry;
+  }
+}
+
+// --- Pilots' ships -----------------------------------------------------------
+// Each kind can be told from its outline alone, whatever it is painted: a dart
+// with two prongs, a needle with swept wings, one long rail, a slab behind
+// shields, and a round hull in a ring.
+
+/** Where fins go on each kind: how far back, how high, how far out, and how big. */
+const FIN_SPOT: Record<Fit, readonly [x: number, y: number, z: number, size: number]> = {
+  cutter: [-0.55, 0.12, 0.2, 1],
+  runner: [-0.7, 0.1, 0.16, 0.9],
+  lance: [-0.7, 0.15, 0.24, 1],
+  bulwark: [-0.7, 0.26, 0.5, 1.15],
+  tender: [-0.6, 0.24, 0.28, 0.95],
+};
+
+const SHIPS: Record<Fit, (kit: Kit) => void> = {
+  cutter: (k) => {
+    k.loft([[1.12, 0.03, 0.02, 0.02], [0.55, 0.19, 0.1, 0.07], [0, 0.3, 0.17, 0.1], [-0.62, 0.27, 0.15, 0.09], [-0.84, 0.18, 0.1, 0.06]], HULL);
+    k.wings([[0.2, 0.22], [-0.36, 0.8], [-0.78, 0.86], [-0.62, 0.2]], 0, 0.06, HULL, -0.06);
+    k.wings([[-0.42, 0.8], [-0.84, 0.92], [-0.84, 0.84], [-0.52, 0.76]], 0.02, 0.09, PILOT, -0.06);
+    k.loft([[0.62, 0.05, 0.02, 0], [0.38, 0.11, 0.09, 0], [0.05, 0.08, 0.05, 0]], GLASS, 0.5, 0, 0.1);
+    k.box([-0.32, 0.17, 0], [0.62, 0.04, 0.08], TRIM);
+    k.pair([0.28, 0, 0.5], [0.95, 0.09, 0.1], PLATE).pair([-0.12, 0, 0.4], [0.24, 0.07, 0.24], PLATE).pair([0.8, 0, 0.5], [0.14, 0.1, 0.09], TRIM);
+    k.box([-0.88, 0.02, 0], [0.12, 0.12, 0.3], ENGINE);
+  },
+  runner: (k) => {
+    k.loft([[1.4, 0.02, 0.01, 0.01], [0.6, 0.12, 0.08, 0.05], [-0.2, 0.17, 0.12, 0.07], [-0.85, 0.12, 0.09, 0.05]], HULL);
+    k.wings([[0.12, 0.12], [-0.78, 0.94], [-1.02, 0.98], [-0.66, 0.12]], 0, 0.045, HULL, 0.08);
+    k.wings([[-0.74, 0.92], [-1.12, 1.06], [-1.06, 0.92]], 0, 0.07, PILOT, 0.08);
+    k.loft([[0.78, 0.03, 0.02, 0], [0.5, 0.075, 0.07, 0], [0.16, 0.05, 0.03, 0]], GLASS, 0.5, 0, 0.07);
+    k.wings([[0, 0.25], [-0.62, 0.8], [-0.7, 0.78], [-0.16, 0.25]], 0.035, 0.03, TRIM, 0.08);
+    k.tube([-0.62, 0, 0.27], 0.72, 0.1, 0.12, PLATE).tube([-0.62, 0, -0.27], 0.72, 0.1, 0.12, PLATE);
+    k.tube([-1, 0, 0.27], 0.08, 0.1, 0.1, ENGINE).tube([-1, 0, -0.27], 0.08, 0.1, 0.1, ENGINE);
+    // The dish it sees far with.
+    k.box([-0.32, 0.17, 0], [0.05, 0.14, 0.05], METAL).ball([-0.32, 0.28, 0], [0.09, 0.06, 0.09], TRIM);
+  },
+  lance: (k) => {
+    k.box([0.55, 0.02, 0], [2, 0.13, 0.13], PLATE).box([1.62, 0.02, 0], [0.2, 0.1, 0.1], TRIM);
+    k.wings([[1.4, 0.07], [1.1, 0.15], [0.2, 0.15], [0.2, 0.07]], 0.02, 0.05, METAL);
+    for (const x of [0.2, 0.62, 1.04]) k.box([x, 0.02, 0], [0.1, 0.22, 0.26], TRIM);
+    k.loft([[0.28, 0.14, 0.1, 0.08], [-0.1, 0.33, 0.2, 0.12], [-0.7, 0.36, 0.2, 0.13], [-0.96, 0.22, 0.13, 0.09]], HULL);
+    k.wings([[-0.08, 0.3], [-0.42, 0.66], [-1, 0.66], [-0.8, 0.28]], 0, 0.09, HULL);
+    k.pair([-0.68, 0, 0.7], [0.76, 0.16, 0.12], PLATE).pair([-0.68, 0.09, 0.7], [0.6, 0.03, 0.06], PILOT);
+    k.loft([[-0.02, 0.08, 0.03, 0], [-0.24, 0.13, 0.08, 0], [-0.5, 0.1, 0.05, 0]], GLASS, 0.5, 0, 0.17);
+    k.tube([-1, 0.02, 0], 0.12, 0.17, 0.15, ENGINE);
+  },
+  bulwark: (k) => {
+    k.loft([[0.72, 0.36, 0.14, 0.12], [0.35, 0.62, 0.26, 0.2], [-0.6, 0.66, 0.28, 0.22], [-0.95, 0.46, 0.2, 0.15]], HULL, 0.66);
+    // Shields across its bows, and one on each shoulder.
+    k.box([0.98, 0.04, 0], [0.1, 0.42, 0.72], PLATE).box([1.04, 0.04, 0], [0.03, 0.3, 0.56], TRIM);
+    k.pair([0.78, 0.04, 0.62], [0.1, 0.42, 0.62], PLATE, 0.62).pair([0.83, 0.04, 0.66], [0.03, 0.28, 0.46], TRIM, 0.62);
+    k.pair([-0.18, 0.04, 0.78], [1, 0.34, 0.12], PLATE).pair([-0.18, 0.04, 0.85], [0.7, 0.1, 0.03], PILOT);
+    k.pair([0.1, 0.32, 0.3], [0.34, 0.14, 0.26], PLATE).pair([0.42, 0.34, 0.3], [0.42, 0.06, 0.07], METAL);
+    k.box([-0.46, 0.34, 0], [0.42, 0.16, 0.36], PLATE).box([-0.28, 0.38, 0], [0.1, 0.07, 0.3], GLASS);
+    for (const z of [0.36, 0.13, -0.13, -0.36]) k.tube([-0.98, 0, z], 0.12, 0.11, 0.09, ENGINE);
+  },
+  tender: (k) => {
+    k.loft([[0.82, 0.14, 0.12, 0.1], [0.5, 0.32, 0.24, 0.18], [-0.35, 0.36, 0.26, 0.2], [-0.8, 0.22, 0.16, 0.12]], HULL, 0.62);
+    k.ring([-0.02, 0, 0], 0.84, 0.07, PLATE, 24).ring([-0.02, 0.055, 0], 0.84, 0.035, TRIM, 24);
+    k.box([-0.02, 0, 0], [0.12, 0.08, 1.6], PLATE);
+    // Two arms it works with, and lamps to work by.
+    k.pair([0.86, -0.02, 0.24], [0.62, 0.07, 0.07], METAL, -0.12).pair([1.18, -0.02, 0.2], [0.12, 0.1, 0.1], TRIM);
+    k.box([0.12, 0.27, 0], [0.44, 0.03, 0.12], PILOT).box([0.12, 0.27, 0], [0.13, 0.035, 0.42], PILOT);
+    k.loft([[0.76, 0.08, 0.05, 0], [0.54, 0.15, 0.1, 0], [0.38, 0.12, 0.03, 0]], GLASS, 0.6, 0, 0.16);
+    k.pair([-0.5, 0, 0.42], [0.5, 0.2, 0.18], PLATE);
+    k.tube([-0.82, 0, 0.42], 0.12, 0.09, 0.08, ENGINE).tube([-0.82, 0, -0.42], 0.12, 0.09, 0.08, ENGINE);
+  },
+};
+
+/** Fins, of one of the kinds there are, fixed to the back of a ship. */
+function addFins(k: Kit, fit: Fit, fins: string): void {
+  const [x, y, z, s] = FIN_SPOT[fit];
+  const upright = (z0: number, z1: number) => {
+    // An upright blade: from its foot at z0 to its tip at z1.
+    const at = (dx: number, dy: number, dz: number): V3 => [x + dx * s, y + dy * s, dz];
+    for (const t of [-0.025, 0.025]) k.quad(at(0.28, 0, z0 + t), at(-0.18, 0.46, z1 + t), at(-0.36, 0.46, z1 + t), at(-0.2, 0, z0 + t), HULL);
+    k.quad(at(0.28, 0, z0 - 0.025), at(-0.18, 0.46, z1 - 0.025), at(-0.18, 0.46, z1 + 0.025), at(0.28, 0, z0 + 0.025), HULL);
+    k.quad(at(-0.14, 0.4, z1 - 0.03), at(-0.18, 0.48, z1 - 0.03), at(-0.4, 0.48, z1 + 0.03), at(-0.36, 0.4, z1 + 0.03), TRIM);
+  };
+  if (fins === 'twin') {
+    upright(z, z + 0.34 * s);
+    upright(-z, -z - 0.34 * s);
+  } else if (fins === 'crest') {
+    // Topped with a bar, so that it shows from above.
+    upright(0, 0);
+    k.wings([[x - 0.14 * s, 0], [x - 0.36 * s, 0.4 * s], [x - 0.5 * s, 0.4 * s], [x - 0.38 * s, 0]], y + 0.47 * s, 0.05, HULL);
+    k.wings([[x - 0.33 * s, 0.36 * s], [x - 0.38 * s, 0.48 * s], [x - 0.54 * s, 0.48 * s], [x - 0.5 * s, 0.36 * s]], y + 0.47 * s, 0.07, TRIM);
+  }
+  else if (fins === 'blades') {
+    k.wings([[x + 0.12 * s, z], [x - 0.5 * s, z + 0.42 * s], [x - 0.62 * s, z + 0.4 * s], [x - 0.24 * s, z]], y - 0.06, 0.05, HULL, 0.3);
+    k.wings([[x - 0.4 * s, z + 0.35 * s], [x - 0.7 * s, z + 0.48 * s], [x - 0.6 * s, z + 0.36 * s]], y - 0.05, 0.06, TRIM, 0.3);
+  }
+}
+
+// --- Everything else -----------------------------------------------------------
+
+const spokes = (count: number, build: (angle: number) => void) => {
+  for (let i = 0; i < count; i++) build((i / count) * Math.PI * 2);
+};
+
+const WARDEN: Record<WardenKind, (kit: Kit) => void> = {
+  // A rotor of dark vanes round a lit core.
+  sentry: (k) => {
+    k.ball([0, 0, 0], [0.34, 0.34, 0.34], TRIM, 10);
+    spokes(5, (a) => {
+      k.box([Math.cos(a) * 0.74, 0, Math.sin(a) * 0.74], [0.95, 0.16, 0.2], HULL, a);
+      k.box([Math.cos(a) * 1.2, 0, Math.sin(a) * 1.2], [0.1, 0.12, 0.12], TRIM, a);
+    });
+    k.ring([0, 0, 0], 0.56, 0.06, PLATE, 15);
+  },
+  // An armoured drum.
+  hulk: (k) => {
+    k.tube([0, 0, 0], 0.5, 1.15, 1.15, HULL, true, 6).tube([0, 0.32, 0], 0.18, 0.9, 0.6, PLATE, true, 6).tube([0, 0.44, 0], 0.08, 0.36, 0.3, TRIM, true, 6);
+    spokes(6, (a) => k.box([Math.cos(a + Math.PI / 6) * 1.06, 0, Math.sin(a + Math.PI / 6) * 1.06], [0.16, 0.62, 0.7], PLATE, a + Math.PI / 6));
+    spokes(6, (a) => k.box([Math.cos(a + Math.PI / 6) * 1.16, 0, Math.sin(a + Math.PI / 6) * 1.16], [0.04, 0.08, 0.5], TRIM, a + Math.PI / 6));
+  },
+  // A ray, all wing.
+  skimmer: (k) => {
+    k.loft([[1.1, 0.04, 0.03, 0.03], [0.4, 0.26, 0.14, 0.08], [-0.3, 0.2, 0.12, 0.07], [-1.3, 0.02, 0.02, 0.02]], HULL);
+    k.wings([[0.6, 0.15], [-0.3, 1.06], [-0.86, 1.2], [-0.35, 0.18]], 0, 0.06, HULL, -0.14);
+    k.wings([[0.44, 0.34], [-0.3, 1.08], [-0.38, 1.02], [0.24, 0.36]], 0.035, 0.03, TRIM, -0.14);
+    k.pair([0.62, 0.08, 0.1], [0.2, 0.05, 0.05], TRIM);
+  },
+  // An eye behind a very long barrel.
+  longeye: (k) => {
+    k.ball([-0.3, 0, 0], [0.6, 0.5, 0.6], HULL, 10).ring([-0.3, 0, 0], 0.72, 0.07, PLATE, 18);
+    k.box([0.85, 0, 0], [1.7, 0.13, 0.13], PLATE).box([1.74, 0, 0], [0.12, 0.16, 0.16], TRIM);
+    k.box([1.1, 0, 0], [0.08, 0.1, 0.62], METAL).ball([0.2, 0, 0], [0.2, 0.24, 0.24], TRIM);
+    k.box([-0.95, 0, 0], [0.4, 0.5, 0.05], PLATE).box([-0.95, 0, 0], [0.4, 0.05, 0.5], PLATE);
+  },
+  // A claw, open towards its prey.
+  lurker: (k) => {
+    k.loft([[0.15, 0.3, 0.2, 0.14], [-0.4, 0.46, 0.26, 0.18], [-0.95, 0.16, 0.1, 0.08]], HULL);
+    k.wings([[-0.5, 0.35], [0.05, 0.88], [1.12, 0.62], [0.42, 0.56], [0.1, 0.25]], 0, 0.14, HULL).wings([[0.5, 0.61], [1.14, 0.62], [0.55, 0.52]], 0.02, 0.1, TRIM);
+    k.wings([[-0.5, 0.4], [-0.9, 0.95], [-1.05, 0.9], [-0.75, 0.3]], 0, 0.08, PLATE);
+    k.ball([0.18, 0.05, 0], [0.12, 0.12, 0.2], TRIM);
+  },
+};
+
+const OTHERS = {
+  // A dart with hooks for wings, flown by nobody respectable.
+  raider: (k: Kit) => {
+    k.loft([[1.05, 0.04, 0.03, 0.03], [0.1, 0.26, 0.15, 0.1], [-0.7, 0.18, 0.11, 0.08]], HULL);
+    k.wings([[0.05, 0.2], [0.24, 0.98], [0.02, 1.02], [-0.82, 0.5], [-0.5, 0.15]], 0, 0.07, HULL, 0.12);
+    k.wings([[0.16, 0.8], [0.46, 1.06], [0.02, 1.04]], 0, 0.09, TRIM, 0.12);
+    k.ball([0.42, 0.1, 0], [0.16, 0.07, 0.09], TRIM).box([-0.2, 0.18, 0.06], [0.5, 0.1, 0.12], METAL).box([-0.74, 0, 0], [0.12, 0.12, 0.26], ENGINE);
+  },
+  // One of the Tide's: a cresting wave of splinters.
+  breaker: (k: Kit) => {
+    for (let i = -4; i <= 4; i++) {
+      const [z, back] = [i * 0.24, Math.abs(i) * Math.abs(i) * 0.055];
+      const size = 1 - Math.abs(i) * 0.13;
+      k.loft([[0.95 * size - back, 0.02, 0.02, 0.02], [0.2 - back, 0.14 * size, 0.34 * size, 0.1], [-0.55 - back, 0.05, 0.1 * size, 0.04]], i % 2 ? HULL : PLATE, 0.3, z);
+      if (i % 2 === 0) k.loft([[0.98 * size - back, 0.02, 0.03, 0], [0.24 - back, 0.05, 0.12, 0], [-0.3 - back, 0.02, 0.02, 0]], TRIM, 0.3, z, 0.24 * size);
+    }
+    k.ball([-0.25, 0, 0], [0.32, 0.16, 0.22], ENGINE);
+  },
+  battery: (k: Kit) => {
+    k.ring([0, -0.16, 0], 1, 0.1, PLATE, 8).ring([0, -0.08, 0], 1, 0.05, PILOT, 8).tube([0, -0.14, 0], 0.24, 0.86, 0.7, HULL, true);
+    k.tube([0, 0.12, 0], 0.3, 0.46, 0.34, HULL, true).box([-0.3, 0.14, 0], [0.44, 0.3, 0.5], PLATE);
+    k.pair([0.78, 0.14, 0.2], [1.16, 0.13, 0.13], METAL).pair([1.36, 0.14, 0.2], [0.1, 0.18, 0.18], TRIM).box([0.12, 0.3, 0], [0.24, 0.06, 0.3], TRIM);
+  },
+};
+
+const SITE: Record<SiteKind, (kit: Kit) => void> = {
+  // A long hull broken in two, with a few of its windows still lit.
+  derelict: (k) => {
+    k.loft([[1.5, 0.1, 0.1, 0.08], [0.9, 0.26, 0.2, 0.18], [0.25, 0.3, 0.24, 0.2], [0.12, 0.16, 0.1, 0.18]], HULL);
+    k.box([0.72, 0.28, 0.04], [0.4, 0.22, 0.24], PLATE).box([0.5, 0, 0.5], [0.6, 0.08, 0.4], PLATE, 0.3);
+    k.loft([[-0.2, 0.2, 0.2, 0.08], [-0.45, 0.32, 0.22, 0.2], [-1.2, 0.28, 0.2, 0.18]], HULL, 0.5, 0.26, -0.12).box([-0.85, 0.06, 0.62], [0.5, 0.06, 0.5], PLATE, -0.4, 0.4);
+    for (const x of [0.4, 0.62, 1.02]) k.box([x, 0.06, 0.25], [0.08, 0.05, 0.05], TRIM).box([x, 0.21, 0], [0.06, 0.05, 0.16], TRIM);
+    k.box([-0.04, 0, 0.1], [0.3, 0.04, 0.04], METAL, 0.5).box([0, 0.1, -0.05], [0.24, 0.03, 0.03], METAL, -0.7);
+  },
+  beacon: (k) => {
+    k.tube([0, -0.1, 0], 1.5, 0.12, 0.05, HULL, true, 6).tube([0, -0.7, 0], 0.2, 0.44, 0.3, PLATE, true, 6).ball([0, 0.78, 0], [0.17, 0.17, 0.17], TRIM);
+    spokes(3, (a) => k.box([Math.cos(a) * 0.52, 0.02, Math.sin(a) * 0.52], [0.86, 0.04, 0.36], PLATE, a).box([Math.cos(a) * 0.52, 0.05, Math.sin(a) * 0.52], [0.7, 0.02, 0.05], TRIM, a));
+    k.ring([0, 0.42, 0], 0.36, 0.04, HULL, 14);
+  },
+  // Two arms, open between them.
+  drydock: (k) => {
+    k.pair([0, 0, 0.92], [2.1, 0.24, 0.2], HULL).pair([0, 0.14, 0.92], [1.8, 0.04, 0.06], TRIM);
+    for (const x of [-0.95, -0.35]) k.box([x, -0.2, 0], [0.14, 0.12, 1.9], PLATE);
+    for (const x of [0.75, 0.1, -0.5]) k.pair([x, 0.12, 0.66], [0.09, 0.08, 0.46], METAL).pair([x, 0.12, 0.42], [0.1, 0.1, 0.06], TRIM);
+    k.box([-1.05, 0.05, 0], [0.3, 0.4, 0.6], PLATE).box([-0.88, 0.1, 0], [0.04, 0.1, 0.4], TRIM);
+  },
+  // A hollowed rock, lit from inside.
+  den: (k) => {
+    k.ball([0, 0, 0], [1.2, 0.85, 1.05], HULL, 9, 0.16).box([1, 0, 0], [0.4, 0.34, 0.6], TRIM);
+    k.box([1.1, 0.24, 0], [0.34, 0.1, 0.8], METAL).box([1.1, -0.24, 0], [0.34, 0.1, 0.8], METAL);
+    k.tube([-0.3, 0.95, 0.2], 0.8, 0.07, 0.03, METAL, true).tube([0.3, 0.8, -0.5], 0.5, 0.06, 0.03, METAL, true);
+    for (const at of [[-0.6, 0.55, 0.5], [0.2, 0.62, 0.62], [-0.3, 0.3, -0.84]] as const) k.box(at, [0.12, 0.12, 0.12], TRIM);
+  },
+  // What the Tide carried off, tangled in splinters of itself.
+  wreck: (k) => {
+    k.box([0, 0, 0], [0.8, 0.55, 0.6], HULL, 0.4, 0.3).box([0, 0, 0], [0.84, 0.1, 0.64], TRIM, 0.4, 0.3).box([-0.6, -0.2, 0.5], [0.4, 0.3, 0.3], PLATE, 1, 0.5);
+    spokes(7, (a) => k.box([Math.cos(a) * 0.9, Math.sin(a * 3) * 0.14, Math.sin(a) * 0.9], [0.16, 0.1, 0.8], a > 3 ? TRIM : PLATE, a + 0.35, 0.5));
+  },
+};
+
+// --- Geometry and paint --------------------------------------------------------
+
+export type Craft = Fit | 'raider' | 'breaker' | 'battery' | `warden-${WardenKind}` | `site-${SiteKind}`;
+
+const made = new Map<string, THREE.BufferGeometry>();
+
+/** The shape of something, made the first time it is asked for. */
+export function shapeOf(craft: Craft, fins = 'none'): THREE.BufferGeometry {
+  const key = `${craft}|${fins}`;
+  let geometry = made.get(key);
+  if (!geometry) {
+    const kit = new Kit();
+    if (craft in SHIPS) {
+      SHIPS[craft as Fit](kit);
+      addFins(kit, craft as Fit, fins);
+    } else if (craft.startsWith('warden-')) WARDEN[craft.slice(7) as WardenKind](kit);
+    else if (craft.startsWith('site-')) SITE[craft.slice(5) as SiteKind](kit);
+    else OTHERS[craft as keyof typeof OTHERS](kit);
+    made.set(key, (geometry = kit.done()));
+  }
+  return geometry;
+}
+
+const VERTEX = /* glsl */ `
+  attribute float aPart;
+  varying vec3 vObject;
+  varying vec3 vWorld;
+  flat varying float vPart;
+  void main() {
+    vObject = position;
+    vPart = aPart;
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    vWorld = world.xyz;
+    gl_Position = projectionMatrix * viewMatrix * world;
+  }
+`;
+
+const FRAGMENT = /* glsl */ `
+  uniform vec3 uHull;
+  uniform vec3 uTrim;
+  uniform vec3 uPilot;
+  uniform vec3 uSun;
+  uniform vec3 uSunColor;
+  uniform float uMark;
+  uniform float uLit;
+  uniform float uBurn;
+  uniform float uHit;
+  varying vec3 vObject;
+  varying vec3 vWorld;
+  flat varying float vPart;
+
+  bool marked(vec3 p) {
+    float side = abs(p.z);
+    if (uMark < 0.5) return false;
+    if (uMark < 1.5) return side < 0.07;
+    if (uMark < 2.5) return abs(side - 0.17) < 0.035;
+    if (uMark < 3.5) return abs(p.x + 0.28) < 0.06 || abs(p.x + 0.52) < 0.06;
+    if (uMark < 4.5) return p.x > 0.58 || side > 0.62;
+    return p.x < -0.18 && mod(floor(p.x * 7.0) + floor(p.z * 7.0 + 0.5), 2.0) < 0.5;
+  }
+
+  void main() {
+    vec3 toCamera = normalize(cameraPosition - vWorld);
+    // Facets, from the slope of the surface itself.
+    vec3 normal = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+    if (dot(normal, toCamera) < 0.0) normal = -normal;
+    vec3 color;
+    if (vPart > 1.5 && vPart < 4.5) {
+      vec3 light = vPart < 2.5 ? uTrim : uPilot;
+      float power = vPart > 3.5 ? 0.35 + uBurn * 1.3 : uLit;
+      color = light * power + vec3(max(0.0, power - 0.9)) * 0.5;
+    } else {
+      vec3 paint = vPart < 0.5 ? uHull : vPart < 1.5 ? uHull * 0.42 : vPart < 5.5 ? vec3(0.07, 0.08, 0.1) : vec3(0.02, 0.05, 0.09);
+      if (vPart < 0.5 && marked(vObject)) paint = uTrim * 0.7;
+      // Plating: panels that take the light a little differently.
+      vec3 panel = floor(vObject * vec3(5.0, 9.0, 6.0) + 0.01);
+      paint *= 0.94 + 0.12 * fract(sin(dot(panel, vec3(12.9, 78.2, 37.7))) * 43758.5);
+      float sun = max(dot(normal, normalize(uSun - vWorld)), 0.0);
+      float rim = pow(1.0 - max(dot(normal, toCamera), 0.0), 3.0);
+      // Lit by the sun, and a little from where it is seen, so that no side of it is lost against space.
+      color = paint * (0.2 + 0.42 * max(normal.y, 0.0) + 0.22 * max(dot(normal, toCamera), 0.0) + 1.25 * sun * uSunColor) + uPilot * rim * 0.3;
+      if (vPart > 5.5) color += vec3(0.25, 0.4, 0.5) * pow(max(dot(reflect(-toCamera, normal), normalize(vec3(0.3, 1.0, 0.2))), 0.0), 6.0);
+    }
+    color = mix(color, vec3(1.0, 0.96, 0.9), uHit * 0.75);
+    gl_FragColor = vec4(color, 1.0);
+    #include <colorspace_fragment>
+  }
+`;
+
+export interface Look {
+  hull: string;
+  trim: string;
+  /** The colour of whoever it belongs to: its running lights and engines. */
+  pilot: string;
+  /** Which of MARKS it wears. */
+  mark?: string;
+}
+
+/** How a pilot's ship looks, in their livery. */
+export function shipLook(livery: Livery = DEFAULT_LIVERY, pilot: string): Look {
+  return {
+    hull: (HULL_PAINTS.find((paint) => paint.id === livery.hull) ?? HULL_PAINTS[0]!).color,
+    trim: (TRIM_PAINTS.find((paint) => paint.id === livery.trim) ?? TRIM_PAINTS[0]!).color,
+    pilot,
+    mark: livery.mark,
+  };
+}
+
+/** Something that belongs to nobody: dark, with a cast of the colour that says what it is, and lit in it. */
+export const darkLook = (color: string, cast = 0.13): Look => ({ hull: `#${new THREE.Color('#33323f').lerp(new THREE.Color(color), cast).getHexString()}`, trim: color, pilot: color });
+
+export type CraftMesh = THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+
+export function buildCraft(craft: Craft, look: Look, fins = 'none'): CraftMesh {
+  const material = new THREE.ShaderMaterial({
+    vertexShader: VERTEX,
+    fragmentShader: FRAGMENT,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uHull: { value: new THREE.Color() },
+      uTrim: { value: new THREE.Color() },
+      uPilot: { value: new THREE.Color() },
+      uSun: { value: new THREE.Vector3() },
+      uSunColor: { value: new THREE.Color('#ffffff') },
+      uMark: { value: 0 },
+      uLit: { value: 1 },
+      uBurn: { value: 0 },
+      uHit: { value: 0 },
+    },
+  });
+  const mesh = new THREE.Mesh(shapeOf(craft, fins), material);
+  repaint(mesh, look);
+  return mesh;
+}
+
+export function repaint(mesh: CraftMesh, look: Look): void {
+  const { uniforms } = mesh.material;
+  uniforms.uHull!.value.set(look.hull);
+  uniforms.uTrim!.value.set(look.trim);
+  uniforms.uPilot!.value.set(look.pilot);
+  uniforms.uMark!.value = Math.max(0, MARKS.findIndex((mark) => mark.id === look.mark));
+}

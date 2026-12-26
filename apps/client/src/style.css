@@ -820,6 +820,11 @@ body.in-system #helpBtn {
   overflow-wrap: anywhere;
 }
 
+.fleet-me span {
+  display: flex;
+  gap: 6px;
+}
+
 .fleet-me button {
   padding: 2px 8px;
   font-size: 12px;
@@ -1203,6 +1208,170 @@ body.barred .tutorial-spot {
 
 .gate .gate-why[hidden] {
   display: none;
+}
+
+.paint {
+  width: min(440px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  color: var(--text);
+  font-size: 14px;
+  background: #0b1120;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overscroll-behavior: contain;
+}
+
+.paint::backdrop {
+  background: rgba(3, 5, 10, 0.6);
+}
+
+.paint-card {
+  position: relative;
+  padding: 16px 18px 6px;
+}
+
+.paint h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.paint .icon {
+  position: absolute;
+  z-index: 2;
+  top: 10px;
+  right: 10px;
+}
+
+/* The ship and the way to save stay in sight while the choices between them scroll. */
+.paint canvas {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: block;
+  background: #0b1120;
+  width: 100%;
+  height: 210px;
+  touch-action: pan-y;
+  cursor: grab;
+}
+
+.paint-fits,
+.paint fieldset > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* All of a row's colours on one line, however narrow the screen. */
+.paint fieldset > div:has(.swatch) {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 36px));
+}
+
+.paint-fits {
+  justify-content: center;
+}
+
+.paint fieldset {
+  margin: 14px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.paint legend {
+  margin-bottom: 6px;
+  padding: 0;
+  color: var(--muted);
+}
+
+.paint-fits button,
+.paint fieldset button {
+  padding: 5px 10px;
+  font-size: 13px;
+}
+
+.paint button[aria-pressed='true'] {
+  border-color: var(--route);
+  color: var(--route);
+}
+
+.paint fieldset .swatch {
+  width: 100%;
+  height: 34px;
+  padding: 0;
+  background: var(--paint);
+  border: 2px solid var(--border);
+  border-radius: 8px;
+}
+
+.paint .swatch[aria-pressed='true'] {
+  border-color: var(--surface);
+  outline: 2px solid var(--text);
+}
+
+/* Not earned yet: struck through, but it can be tried on. */
+.paint .swatch.locked {
+  background: linear-gradient(135deg, var(--paint) 46%, var(--bg) 46% 54%, var(--paint) 54%);
+}
+
+.paint-why {
+  margin: 12px 0 0;
+  color: var(--warm);
+}
+
+.paint-why:empty {
+  display: none;
+}
+
+.paint-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  position: sticky;
+  bottom: 0;
+  margin-top: 6px;
+  padding: 10px 0;
+  background: #0b1120;
+}
+
+.paint-actions p {
+  flex: 1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.paint-actions .primary {
+  padding: 8px 20px;
+  color: var(--route);
+  border-color: var(--route);
+}
+
+.paint-actions .primary:disabled {
+  opacity: 0.45;
+}
+
+#sysPaint {
+  margin-top: 8px;
+  padding: 5px 10px;
+  font-size: 13px;
+}
+
+@media (pointer: coarse) {
+  .paint fieldset .swatch {
+    height: 40px;
+  }
+
+  .paint canvas {
+    height: 170px;
+  }
+
+  .paint-fits button,
+  .paint fieldset button {
+    min-height: 40px;
+  }
 }
 
 .standoff[hidden],
@@ -1765,6 +1934,7 @@ body.in-system #chronicleBtn {
   body.commanding:not(.system-open) #sysField,
   body.commanding:not(.system-open) #sysAutoText,
   body.commanding:not(.system-open) #sysPeople,
+  body.commanding:not(.system-open) #sysPaint,
   body.commanding:not(.system-open) .system-flight p {
     display: none;
   }

@@ -115,6 +115,9 @@ import {
   type Player,
   type Relic,
   type RelicPower,
+  type Livery,
+  DEFAULT_LIVERY,
+  liveryBar,
   type Rift,
   type Strike,
   type Tide,
@@ -592,6 +595,7 @@ export class World {
         id: newId('p'),
         name: cleanName(name) ?? `Pilot ${1000 + Math.floor(this.random() * 9000)}`,
         color: PLAYER_COLORS[this.accounts.size % PLAYER_COLORS.length]!,
+        livery: { ...DEFAULT_LIVERY },
         tokenHash: hashToken(issued),
         createdAt: now,
         seenAt: now,
@@ -635,6 +639,19 @@ export class World {
     this.viewing.delete(playerId);
     this.touched.players.add(playerId);
     this.flush();
+  }
+
+  /** Paints a player's ships, those they have and those they will build. It costs nothing and changes nothing but how they look. */
+  paint(playerId: string, livery: Livery): Outcome {
+    const account = this.accounts.get(playerId);
+    if (!account) return fail('not-joined', 'Join before painting your ships.');
+    const bar = liveryBar(livery, account);
+    if (bar) return fail('not-earned', `That trim has to be earned. ${bar}.`);
+    account.livery = { ...livery };
+    this.store.saveAccount(account);
+    this.touched.players.add(playerId);
+    this.flush();
+    return { ok: true };
   }
 
   rename(playerId: string, rawName: string): Outcome {
@@ -2703,6 +2720,7 @@ export class World {
       id: account.id,
       name: account.name,
       color: account.color,
+      livery: { ...account.livery },
       online: this.connections.has(account.id),
       credits: account.credits,
       income: this.income.get(account.id) ?? 0,
