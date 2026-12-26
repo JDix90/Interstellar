@@ -1934,6 +1934,7 @@ body.in-system #chronicleBtn {
   body.commanding:not(.system-open) #sysField,
   body.commanding:not(.system-open) #sysAutoText,
   body.commanding:not(.system-open) #sysPeople,
+  body.commanding:not(.system-open) #sysPaint,
   body.commanding:not(.system-open) .system-flight p {
     display: none;
   }

@@ -210,6 +210,7 @@ function nebula(seed: number): THREE.Mesh {
     return (row(0, 0) * (1 - v) + row(1, 0) * v) * (1 - w) + (row(0, 1) * (1 - v) + row(1, 1) * v) * w;
   };
   const cloud = (x: number, y: number, z: number) => noise(x, y, z) * 0.5 + noise(x * 2.1, y * 2.1, z * 2.1) * 0.27 + noise(x * 4.3, y * 4.3, z * 4.3) * 0.15 + noise(x * 8.7, y * 8.7, z * 8.7) * 0.08;
+  const mixed = new THREE.Color();
   const pixels = new Uint16Array(width * height * 4);
   for (let row = 0; row < height; row++) {
     for (let col = 0; col < width; col++) {
@@ -217,9 +218,10 @@ function nebula(seed: number): THREE.Mesh {
       const [x, y, z] = [Math.cos(up) * Math.cos(a) * 1.7 + 5, Math.sin(up) * 1.7 + 5, Math.cos(up) * Math.sin(a) * 1.7 + 5];
       const bright = Math.min(1, Math.max(0, (cloud(x, y, z) - 0.44) / 0.34)) ** 1.6 * 0.24;
       const shade = soft(Math.min(1, Math.max(0, (noise(x * 1.3 + 7, y * 1.3, z * 1.3) - 0.25) * 2)));
-      [near.r + (far.r - near.r) * shade, near.g + (far.g - near.g) * shade, near.b + (far.b - near.b) * shade, 1].forEach((value, i) => {
-        pixels[(row * width + col) * 4 + i] = THREE.DataUtils.toHalfFloat(i === 3 ? 1 : value * bright);
-      });
+      // Kept as the screen wants it, so that nothing is left to work out for every pixel of every frame.
+      mixed.copy(near).lerp(far, shade).multiplyScalar(bright);
+      mixed.setRGB(mixed.r + 0.0012, mixed.g + 0.0016, mixed.b + 0.004).convertLinearToSRGB();
+      [mixed.r, mixed.g, mixed.b, 1].forEach((value, i) => (pixels[(row * width + col) * 4 + i] = THREE.DataUtils.toHalfFloat(value)));
     }
   }
   const map = new THREE.DataTexture(pixels, width, height, THREE.RGBAFormat, THREE.HalfFloatType);
@@ -243,9 +245,8 @@ function nebula(seed: number): THREE.Mesh {
       uniform sampler2D map;
       varying vec2 vUv;
       void main() {
-        gl_FragColor = vec4(texture2D(map, vUv).rgb + vec3(0.0012, 0.0016, 0.004), 1.0);
-        #include <colorspace_fragment>
-        gl_FragColor.rgb += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+        float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        gl_FragColor = vec4(texture2D(map, vUv).rgb + (grain - 0.5) / 255.0, 1.0);
       }
     `,
   });
