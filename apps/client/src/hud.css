@@ -1020,7 +1020,18 @@ body:has(#tutorial:not([hidden])) .hint {
   cursor: pointer;
 }
 
-.queue button:hover {
+.queue button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.queue-note {
+  margin: 0 0 8px;
+  color: var(--warm);
+  font-size: 12px;
+}
+
+.queue button:not(:disabled):hover {
   border-color: var(--muted);
   color: var(--text);
 }
@@ -1281,6 +1292,11 @@ body.barred :is(.tutorial, .standoff, .dock) {
 
   body:has(#panel:not([hidden])) .tutorial {
     max-height: calc(48dvh - 130px);
+  }
+
+  /* The card asking what to do about enemies needs the room, and its close button must be in reach. */
+  body:not(.in-system):has(#standoff:not([hidden])) .tools {
+    display: none;
   }
 
   /* Fingers pinch to zoom, so only sound and the way back to the whole map stay. */

@@ -463,14 +463,52 @@ describe('World: population and building', () => {
     wait(arrival - 1000);
     for (let i = 0; i < 3; i++) world.build(ada, adaHome);
     wait(each * 1.5);
-    const [held, , last] = world.snapshot().builds;
-    // Behind one that is held, cancelling the last changes nothing for the others.
-    expect(world.cancel(ada, last!.id)).toEqual({ ok: true });
+    const [held] = world.snapshot().builds;
     expect(world.cancel(ada, held!.id)).toEqual({ ok: true });
-    expect(world.snapshot().builds.map((b) => [b.startedAt, b.doneAt])).toEqual([[clock.now, clock.now + each]]);
+    expect(world.snapshot().builds.map((b) => [b.startedAt - clock.now, b.doneAt - clock.now])).toEqual([[0, each], [each, each * 2]]);
     world.move(bob, ship(bob).id, bobHome);
     wait(each);
     expect(ships(ada)).toHaveLength(2);
+  });
+
+  it('lets only one ship be cancelled while enemies are at the system, until they have gone', () => {
+    const store = new SqliteStore(':memory:');
+    const { world, clock, ship, deltas, wait, ada, bob, adaHome, bobHome } = twoPlayers(store);
+    fund(world, ada, 3000);
+    world.move(ada, ship(ada).id, elsewhere(150, adaHome));
+    const visit = () => {
+      const arrival = travelMs(ship(bob), adaHome);
+      world.move(bob, ship(bob).id, adaHome);
+      wait(arrival - 1000);
+      while (world.snapshot().builds.length < 4) expect(world.build(ada, adaHome)).toEqual({ ok: true });
+      return () => wait(1000);
+    };
+    const ids = () => world.snapshot().builds.map((b) => b.id);
+    const locks = () => world.snapshot().builds.map((b) => b.locked);
+    const arrive = visit();
+    // Before he is there, as many as she likes.
+    expect(world.cancel(ada, ids()[3]!)).toEqual({ ok: true });
+    expect(locks()).toEqual([false, false, false]);
+    arrive();
+    deltas.length = 0;
+    expect(world.cancel(ada, ids()[1]!)).toEqual({ ok: true });
+    expect(locks()).toEqual([true, true]);
+    expect(deltas.at(-1)!.builds!.map((b) => b.locked)).toEqual([true, true]);
+    for (const id of ids()) expect(world.cancel(ada, id)).toMatchObject({ ok: false, code: 'locked' });
+    // A restart does not give her another.
+    const later = new World(galaxy, store, () => clock.now, () => 0, 1, false);
+    expect(later.cancel(ada, ids()[0]!)).toMatchObject({ ok: false, code: 'locked' });
+
+    // Once he goes she can again, and the next visit allows one more.
+    world.move(bob, ship(bob).id, bobHome);
+    expect(locks().every((locked) => !locked)).toBe(true);
+    expect(world.cancel(ada, ids()[0]!)).toEqual({ ok: true });
+    wait(ship(bob).journey!.stops.at(-1)!.at - clock.now);
+    for (const s of world.snapshot().ships) if (s.owner === ada) world.move(ada, s.id, elsewhere(150, adaHome));
+    visit()();
+    expect(world.cancel(ada, ids()[0]!)).toEqual({ ok: true });
+    expect(world.cancel(ada, ids()[0]!)).toMatchObject({ ok: false, code: 'locked' });
+    store.close();
   });
 
   it('loses an unfinished ship with the system it is being built at', () => {
@@ -2002,6 +2040,13 @@ describe('World: wardens and flying a system by hand', () => {
     raise(ada, home);
     expect(ships(ada)).toHaveLength(2);
     expect(world.fortify(ada, home)).toEqual({ ok: true });
+    // They are at the system all the same, so she can cancel one ship and no more, also of those ordered since.
+    fund(world, ada);
+    for (let i = 0; i < 3; i++) expect(world.build(ada, home)).toEqual({ ok: true });
+    const [first, second] = world.snapshot().builds;
+    expect(world.cancel(ada, first!.id)).toEqual({ ok: true });
+    expect(world.build(ada, home)).toEqual({ ok: true });
+    for (const { id } of [second!, world.snapshot().builds.at(-1)!]) expect(world.cancel(ada, id)).toMatchObject({ ok: false, code: 'locked' });
   });
 
   it('lets a pilot fly in and take the batteries one at a time, after which the siege begins', () => {

@@ -904,8 +904,9 @@ export class World {
       const cost = shipPrice(fleet, yard.builders?.craft ?? null, yard.goods);
       if (!this.pay(account, cost, now)) return fail('too-poor', `Your next ship costs ${cost} credits.`);
       // A yard works on one ship of each pilot's at a time: this one starts when the last of theirs there is done.
-      const startedAt = Math.max(now, ...this.queueOf(playerId, at).map((build) => build.doneAt));
-      const build: Build = { id: newShipId(now), owner: playerId, at, fit, paid: cost, startedAt, doneAt: startedAt + paced(this.population.get(at)!.buildMs, this.pace) };
+      const queue = this.queueOf(playerId, at);
+      const startedAt = Math.max(now, ...queue.map((build) => build.doneAt));
+      const build: Build = { id: newShipId(now), owner: playerId, at, fit, paid: cost, locked: queue.some((other) => other.locked), startedAt, doneAt: startedAt + paced(this.population.get(at)!.buildMs, this.pace) };
       this.builds.set(build.id, build);
       this.store.saveBuild(build);
       this.touched.builds.add(build.id);
@@ -915,7 +916,10 @@ export class World {
     return outcome;
   }
 
-  /** Cancels a ship that has not been delivered yet, for part of its price. Those queued behind it move up. */
+  /**
+   * Cancels a ship that has not been delivered yet, for part of its price. Those queued behind it move up.
+   * While enemies are there only one can be, so that a long queue is a risk and a short one is not.
+   */
   cancel(playerId: string, id: string): Outcome {
     const now = this.now();
     this.advance(now);
@@ -923,17 +927,23 @@ export class World {
       if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before cancelling a ship.');
       const build = this.builds.get(id);
       if (!build || build.owner !== playerId) return fail('unknown-build', 'That ship is no longer being built.');
+      if (build.locked) return fail('locked', 'You can cancel only one ship there until the enemy ships have gone.');
+      const attacked = this.enemiesAt(playerId, build.at, now);
       const queue = this.queueOf(playerId, build.at);
       const place = queue.indexOf(build);
       this.dropBuild(build);
       // The next takes its place in the queue, or starts now if this one was at the front.
       let from = place === 0 ? now : build.startedAt;
-      for (const next of queue.slice(place + 1)) {
-        next.doneAt = from + next.doneAt - next.startedAt;
-        next.startedAt = from;
-        from = next.doneAt;
-        this.store.saveBuild(next);
-        this.touched.builds.add(next.id);
+      for (const [i, other] of queue.entries()) {
+        if (i === place || (i < place && !attacked)) continue;
+        other.locked = attacked;
+        if (i > place) {
+          other.doneAt = from + other.doneAt - other.startedAt;
+          other.startedAt = from;
+          from = other.doneAt;
+        }
+        this.store.saveBuild(other);
+        this.touched.builds.add(other.id);
       }
       this.earn(playerId, cancelRefund(build), now);
       return { ok: true };
@@ -2144,6 +2154,13 @@ export class World {
 
   /** Ships being built are lost with the system: when it is taken, or its holder or people are no longer friends of their owner. */
   private settleBuilds(t: number): void {
+    // Once the enemy has gone, ships can be cancelled freely again.
+    for (const build of this.builds.values()) {
+      if (!build.locked || this.enemiesAt(build.owner, build.at, t)) continue;
+      build.locked = false;
+      this.store.saveBuild(build);
+      this.touched.builds.add(build.id);
+    }
     for (const { id, owner, at } of [...this.builds.values()]) {
       const holder = this.holdings.get(at);
       if (!this.builds.has(id) || (holder !== undefined ? !this.hostile(holder, owner, at, t) : this.stance(owner, at) === 'ally')) continue;
@@ -2181,6 +2198,11 @@ export class World {
   /** Whether a docked ship is out in its system's outskirts, where it neither holds the system nor takes it. */
   private roaming(ship: Ship): boolean {
     return this.fields.get(ship.at)?.outside(ship.id) ?? false;
+  }
+
+  /** Whether a ship hostile to a player is at a system, whatever it is doing there: also one held off by batteries, or out in the outskirts. */
+  private enemiesAt(playerId: string, system: string, t = this.clock): boolean {
+    return this.dockedAt(system).some((ship) => this.hostile(ship.owner, playerId, system, t));
   }
 
   /** Whether a ship hostile to a player is docked at a system, and neither off in its outskirts nor held off by its batteries. */

@@ -187,7 +187,8 @@ export interface Ship {
  * orders at one system are built one after another. A finished one waits, and
  * those behind it with it, while enemy ships are docked there or the system is
  * dark. All are lost if their owner can no longer build there. Until it is
- * delivered, its owner can cancel it for part of what it cost.
+ * delivered, its owner can cancel it for part of what it cost, though while
+ * enemy ships are there only one of those ordered at a system.
  */
 export interface Build {
   /** The id the ship will have. */
@@ -197,6 +198,8 @@ export interface Build {
   fit: Fit;
   /** What its owner paid for it. */
   paid: number;
+  /** Its owner has cancelled another here since enemies came, so this one cannot be cancelled until they have gone. */
+  locked: boolean;
   startedAt: number;
   doneAt: number;
 }

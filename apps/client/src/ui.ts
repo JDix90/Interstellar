@@ -177,8 +177,8 @@ export interface Panel {
   setSend(state: { label: string; enabled: boolean } | null): void;
   /** Says what the system's population means in the game, under that fact. */
   setPopulation(text: string): void;
-  /** Lists the ships this player has ordered here, with how each is getting on and what cancelling it gives back. */
-  setQueue(ordered: readonly { id: string; fit: Fit; text: string; refund: number }[]): void;
+  /** Lists the ships this player has ordered here, with how each is getting on and what cancelling it gives back, and says anything that stands in the way of that. */
+  setQueue(ordered: readonly { id: string; fit: Fit; text: string; refund: number; locked: boolean }[], note: string | null): void;
   /** Sets the "build a ship" button, or hides it with null where this player cannot build. */
   setBuild(state: { label: string; enabled: boolean } | null): void;
   /**
@@ -236,6 +236,7 @@ export function setupPanel(
   const build = el<HTMLButtonElement>('pBuild');
   build.addEventListener('click', () => current && handlers.onBuild(current));
   const queue = el('pQueue');
+  const queueNote = el('pQueueNote');
   const refit = el<HTMLButtonElement>('pRefit');
   refit.addEventListener('click', handlers.onRefit);
   const fits = el('pFits');
@@ -325,8 +326,10 @@ export function setupPanel(
       panel.hidden = true;
     },
     setSend: (state) => setButton(send, state),
-    setQueue(ordered) {
+    setQueue(ordered, note) {
       queue.hidden = ordered.length === 0;
+      queueNote.hidden = note === null;
+      if (note !== null && queueNote.textContent !== note) queueNote.textContent = note;
       const key = ordered.map(({ id }) => id).join();
       if (queue.dataset.key !== key) {
         queue.dataset.key = key;
@@ -347,7 +350,8 @@ export function setupPanel(
           }),
         );
       }
-      ordered.forEach(({ text }, i) => {
+      ordered.forEach(({ text, locked }, i) => {
+        queue.children[i]!.querySelector('button')!.disabled = locked;
         const small = queue.children[i]!.querySelector('small')!;
         if (small.textContent !== text) small.textContent = text;
       });

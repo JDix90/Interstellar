@@ -321,7 +321,7 @@ function start(data: GalaxyData): void {
     if (!me || !selected) {
       panel.setOwner(null);
       panel.setSend(null);
-      panel.setQueue([]);
+      panel.setQueue([], null);
       panel.setBuild(null);
       panel.setFits(null);
       panel.setRefit(null);
@@ -424,8 +424,8 @@ function start(data: GalaxyData): void {
     }
     panel.setQueue(ordered.map((build) => {
       const { left, held } = store.buildState(build);
-      return { id: build.id, fit: build.fit, refund: cancelRefund(build), text: held === 'dark' ? 'finished, held until supplied' : held === 'enemy' ? 'finished, held while enemies are here' : `ready in ${formatCountdown(left)}` };
-    }));
+      return { id: build.id, fit: build.fit, refund: cancelRefund(build), locked: build.locked, text: held === 'dark' ? 'finished, held until supplied' : held === 'enemy' ? 'finished, held while enemies are here' : `ready in ${formatCountdown(left)}` };
+    }), ordered.some((build) => build.locked) ? 'You have cancelled one ship. The rest cannot be cancelled until the enemy ships leave.' : ordered.length > 1 && store.enemiesAt(selected) ? 'Enemy ships are here, so you can cancel only one of these until they leave.' : null);
     if (!yard) panel.setBuild(null);
     else if (full) panel.setBuild({ label: 'Fleet is full', enabled: false });
     else {

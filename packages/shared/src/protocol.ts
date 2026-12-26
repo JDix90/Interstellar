@@ -106,6 +106,8 @@ export type ErrorCode =
   | 'unknown-system'
   | 'unknown-ship'
   | 'unknown-build'
+  /** Under attack, and one ship ordered there has been cancelled already. */
+  | 'locked'
   | 'already-there'
   | 'not-yours'
   | 'contested'

@@ -466,6 +466,7 @@ export class SqliteStore implements Store {
     this.db.exec('CREATE TABLE IF NOT EXISTS surveys (player TEXT NOT NULL, system TEXT NOT NULL, bodies TEXT NOT NULL, PRIMARY KEY (player, system));');
     // Nothing says what ships ordered before this was kept cost, so cancelling them gives nothing back.
     this.addColumn('builds', 'paid', 'INTEGER NOT NULL DEFAULT 0');
+    this.addColumn('builds', 'locked', 'INTEGER NOT NULL DEFAULT 0');
     this.addColumn('outskirts', 'crew', 'INTEGER');
     this.addColumn('outskirts', 'sorties', "TEXT NOT NULL DEFAULT '[]'");
   }
@@ -534,7 +535,7 @@ export class SqliteStore implements Store {
         fit: isFit(row.fit) ? row.fit : 'cutter',
       }));
     const builds = this.db
-      .prepare('SELECT id, owner, at_system, fit, paid, started_at, done_at FROM builds ORDER BY done_at')
+      .prepare('SELECT id, owner, at_system, fit, paid, locked, started_at, done_at FROM builds ORDER BY done_at')
       .all()
       .map((row) => ({
         id: String(row.id),
@@ -542,6 +543,7 @@ export class SqliteStore implements Store {
         at: String(row.at_system),
         fit: isFit(row.fit) ? row.fit : ('cutter' as const),
         paid: Number(row.paid),
+        locked: Number(row.locked) !== 0,
         startedAt: Number(row.started_at),
         doneAt: Number(row.done_at),
       }));
@@ -656,8 +658,8 @@ export class SqliteStore implements Store {
     this.write('DELETE FROM ships WHERE id = ?', id);
   }
 
-  saveBuild({ id, owner, at, fit, paid, startedAt, doneAt }: Build): void {
-    this.write('INSERT OR REPLACE INTO builds (id, owner, at_system, fit, paid, started_at, done_at) VALUES (?, ?, ?, ?, ?, ?, ?)', id, owner, at, fit, paid, Math.round(startedAt), Math.round(doneAt));
+  saveBuild({ id, owner, at, fit, paid, locked, startedAt, doneAt }: Build): void {
+    this.write('INSERT OR REPLACE INTO builds (id, owner, at_system, fit, paid, locked, started_at, done_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', id, owner, at, fit, paid, Number(locked), Math.round(startedAt), Math.round(doneAt));
   }
 
   deleteBuild(id: string): void {
