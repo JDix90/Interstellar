@@ -63,7 +63,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Fight by hand',
-    body: () => 'Your ships fire by themselves on whatever comes in range. Click an enemy, or press T for the nearest, and the ships chosen go after it and fire on it first; only a Bulwark can draw their fire away. Each kind of ship also has a special, set off with Space or the button at the foot of the screen: a Cutter fires twice as hard for a while, a Runner surges ahead, a Lance pierces, a Bulwark braces, and a Tender mends all beside it at once. A red circle is where a heavy shot is about to land. Move out of it.',
+    body: () => 'Your ships fire by themselves on whatever comes in range. Click an enemy, or press T for the nearest, and the ships chosen go after it and fire on it first; only a Bulwark can draw their fire away. Each kind of ship also has a special, set off with Space or the button at the foot of the screen: a Cutter fires twice as hard for a while, a Runner surges ahead, a Lance pierces, a Bulwark braces, and a Tender mends all beside it at once. A red circle is where a heavy shot is about to land. Move out of it: two quick notes, sounded twice, mean one is coming down on you.',
   },
   {
     title: 'Win them over',

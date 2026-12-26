@@ -5,6 +5,8 @@ import { TIDE_COLOR } from './events.ts';
 import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
 import { RENDER_DELAY_MS } from './field.ts';
 import { buildCraft, darkLook, repaint, shipLook, type Craft, type CraftMesh, type Look } from './models.ts';
+import type { Ear, Playing } from './sound.ts';
+import { heardFrom, type SoundName } from './sounds.ts';
 import type { GameStore } from './store.ts';
 
 /** How many map units one unit of the field covers in the close-up. */
@@ -46,6 +48,15 @@ const GUNS: Partial<Record<Craft, Gun>> = {
   'warden-longeye': { shot: 'beam', every: 1.4, width: 0.2, ahead: 1.8, aside: 0 },
   'warden-lurker': { shot: 'arc', every: 0.4, width: 0.1, ahead: 1, aside: 0.5 },
 };
+
+/** What each kind of shot sounds like. The bigger the gun, the lower. */
+const voice = ({ shot, every }: Gun): { gain: number; rate: number } => (shot === 'bolt' ? { gain: 0.3 + every * 0.35, rate: 1.35 / (0.75 + every) } : { gain: 0.75, rate: 1 });
+/** Other things' guns are kept under the player's own. */
+const OTHERS_GAIN = 0.6;
+/** A heavy shot this close to one of the player's ships is one to warn of, in map units. */
+const WARN_RADIUS = SHELL_RADIUS * FIELD_SCALE * 1.15;
+/** How long the sound of a heavy shot coming down lasts, in seconds. */
+const INCOMING_S = 2;
 
 /** Something in the field, as it is being drawn. */
 interface Actor {
@@ -105,14 +116,19 @@ export class FieldScene {
   private readonly ringShape = new THREE.RingGeometry(1.22, 1.28, 44).rotateX(-Math.PI / 2);
   private shots: Shot[] = [];
   /** Heavy shots on their way down, by id: where each will land, and when. */
-  private readonly shells = new Map<number, { x: number; z: number; y: number; at: number }>();
+  private readonly shells = new Map<number, { x: number; z: number; y: number; at: number; warned: boolean }>();
   /** How hard the camera is being shaken, from 0 to 1. It dies away by itself. */
   jolt = 0;
   private system: string | null = null;
   private readonly v = new THREE.Vector3();
   private moving = true;
+  private readonly ear: Ear | null;
+  /** Where things are heard from: set afresh each frame. */
+  private hearing: { camera: THREE.PerspectiveCamera; main: THREE.Vector3; distance: number; you: string | null } | null = null;
 
-  constructor() {
+  /** `ear` is told of everything here that makes a noise. */
+  constructor(ear: Ear | null = null) {
+    this.ear = ear;
     this.dust = buildDust();
     this.group.add(this.effects.group, this.dust);
   }
@@ -139,6 +155,26 @@ export class FieldScene {
     this.jolt = 0;
     this.effects.clear();
     this.system = null;
+    this.ear?.engine(0, 1);
+  }
+
+  /** Has something heard from a place in the field. */
+  private sound(name: SoundName, at: { x: number; y: number; z: number }, gain: number, how: Playing = {}): void {
+    if (!this.ear || !this.hearing) return;
+    const { camera, main, distance } = this.hearing;
+    const p = this.v.set(at.x, at.y, at.z).add(main).project(camera);
+    const heard = heardFrom(p.x, p.y, p.z > 1, distance);
+    this.ear.play(name, { ...how, pan: heard.pan, gain: gain * heard.gain });
+  }
+
+  /** The player's own engines, all as one hum: louder the more of them burn, and higher in a surge. */
+  private engines(): void {
+    if (!this.ear) return;
+    const own = [...this.actors.values()].filter((actor) => actor.ring && actor.unit.owner === this.hearing!.you);
+    const burning = own.reduce((sum, actor) => sum + actor.burn, 0);
+    const surging = own.some((actor) => actor.craft === 'runner' && actor.usedAt !== null);
+    const near = heardFrom(0, 0, false, this.hearing!.distance).gain;
+    this.ear.engine(own.length > 0 ? near * Math.sqrt(burning / own.length) * Math.min(1, 0.55 + own.length * 0.08) : 0, 0.9 + 0.3 * (burning / (own.length || 1)) + (surging ? 0.45 : 0));
   }
 
   private drop(id: string): void {
@@ -200,6 +236,7 @@ export class FieldScene {
     if (this.system !== system) this.clear();
     this.system = system;
     this.group.position.copy(setting.main);
+    this.hearing = { camera, main: setting.main, distance: focusDist, you: store.you };
     const { effects } = this;
     effects.begin();
     const pxPerUnit = height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
@@ -230,6 +267,7 @@ export class FieldScene {
     this.vanish(store, seen, units !== null);
     this.fly(dt);
     this.bombard(units ? store.field! : null, setting);
+    this.engines();
     this.jolt = Math.max(0, this.jolt - dt * 2.4);
 
     this.dust.visible = this.moving && focusDist < 150;
@@ -348,6 +386,9 @@ export class FieldScene {
     const life = gun.shot === 'bolt' ? THREE.MathUtils.clamp(from.distanceTo(to) / 26, 0.1, 0.4) : gun.shot === 'beam' ? 0.5 : 0.26;
     this.shots.push({ gun: charged ? { ...gun, width: gun.width * 1.7 } : gun, from, to, target: targetId, color: actor.color, age: 0, life });
     this.effects.burst(from, actor.color, 1, 0, (gun.shot === 'beam' ? 1.5 : 0.75) * actor.scale * 0.8, 0.13);
+    const own = actor.unit.owner !== null && actor.unit.owner === this.hearing?.you;
+    const { gain, rate } = voice(gun);
+    this.sound(gun.shot, from, gain * (own ? 1 : OTHERS_GAIN) * (charged ? 1.25 : 1), { rate: rate * (0.94 + Math.random() * 0.12) * (charged ? 1.2 : 1) });
     if (gun.shot !== 'bolt') this.land(targetId, to, actor.color, gun);
   }
 
@@ -357,6 +398,7 @@ export class FieldScene {
     if (target) target.hit = Math.max(target.hit, gun.shot === 'beam' ? 0.9 : 0.4);
     this.effects.burst(at, color, 1, 0, gun.shot === 'beam' ? 2.2 : 1.1, 0.16);
     this.effects.burst(at, '#ffd9a0', gun.shot === 'beam' ? 9 : 3, 4.5, 0.13, 0.4);
+    this.sound('hit', at, target?.unit.owner === this.hearing?.you ? 0.4 : 0.22, { rate: 0.85 + Math.random() * 0.3 });
   }
 
   private fly(dt: number): void {
@@ -417,11 +459,17 @@ export class FieldScene {
     const beat = this.moving ? 0.8 + 0.2 * Math.sin(time * 18) : 0.9;
     switch (actor.craft) {
       case 'cutter':
-        if (fresh) effects.shockwave(at, '#ffd27a', 2.6 * actor.scale, 0.35);
+        if (fresh) {
+          effects.shockwave(at, '#ffd27a', 2.6 * actor.scale, 0.35);
+          this.sound('overcharge', at, 0.8);
+        }
         effects.glow(at.x, at.y, at.z, 2.4 * actor.scale, tint('#ffb84d'), 0.5 * beat);
         return;
       case 'runner':
-        if (fresh) effects.shockwave(at, actor.color, 3.4 * actor.scale, 0.4);
+        if (fresh) {
+          effects.shockwave(at, actor.color, 3.4 * actor.scale, 0.4);
+          this.sound('surge', at, 0.9);
+        }
         for (const side of [-0.55, 0, 0.55]) {
           const [cos, sin] = [Math.cos(actor.heading), Math.sin(actor.heading)];
           const [x, z] = [at.x - sin * side * actor.scale - cos * actor.scale, at.z + cos * side * actor.scale - sin * actor.scale];
@@ -440,11 +488,15 @@ export class FieldScene {
         if (fresh) {
           effects.burst({ x: target.x, y: target.y, z: target.z }, '#ffd9a0', 22, 8, 0.2, 0.7);
           this.jolt = Math.max(this.jolt, 0.3);
+          this.sound('pierce', at, 1);
         }
         return;
       }
       case 'bulwark':
-        if (fresh) effects.shockwave(at, '#9fe8ff', 2.4 * actor.scale, 0.35);
+        if (fresh) {
+          effects.shockwave(at, '#9fe8ff', 2.4 * actor.scale, 0.35);
+          this.sound('brace', at, 0.9);
+        }
         // Plates of light, one above another, closing it in.
         for (const [up, wide] of [[-0.35, 1.25], [0.1, 1.45], [0.55, 1.2]] as const) effects.hoop({ ...at, y: at.y + up * actor.scale }, wide * actor.scale, 0.12 * actor.scale, tint('#9fe8ff'), 0.75 * beat, 0.4);
         effects.glow(at.x, at.y, at.z, 3 * actor.scale, tint('#5ec8ff'), 0.4 * beat);
@@ -452,6 +504,7 @@ export class FieldScene {
       case 'tender':
         if (!fresh) return;
         effects.shockwave(at, SITE_COLOR.drydock, TENDER_RANGE * FIELD_SCALE, 0.8);
+        this.sound('restore', at, 0.9);
         for (const other of this.actors.values()) {
           if (other.unit.owner === actor.unit.owner && !isBattery(other.unit.id) && Math.hypot(other.x - at.x, other.z - at.z) <= TENDER_RANGE * FIELD_SCALE) effects.burst(other.mesh.position, SITE_COLOR.drydock, 12, 2.4, 0.26, 0.9);
         }
@@ -466,12 +519,19 @@ export class FieldScene {
     for (const { id, x, y, in: left } of field?.shells ?? []) {
       if (this.shells.has(id)) continue;
       const [px, pz] = [x * FIELD_SCALE, y * FIELD_SCALE];
-      this.shells.set(id, { x: px, z: pz, y: setting.clearance(px + setting.main.x, pz + setting.main.z), at: field!.at + left + RENDER_DELAY_MS });
+      const shell = { x: px, z: pz, y: setting.clearance(px + setting.main.x, pz + setting.main.z), at: field!.at + left + RENDER_DELAY_MS, warned: false };
+      this.shells.set(id, shell);
+      // It is timed to end as the shot lands, however late this heard of it.
+      this.sound('incoming', shell, 0.7, { skip: INCOMING_S - (shell.at - now) / 1000 });
     }
     const color = tint('#ff7a4d');
     for (const [id, shell] of this.shells) {
       const k = Math.max(0, (shell.at - now) / SHELL_MS);
       if (k > 0) {
+        if (!shell.warned && [...this.actors.values()].some((actor) => actor.ring && actor.unit.owner === this.hearing!.you && Math.hypot(actor.x - shell.x, actor.z - shell.z) < WARN_RADIUS)) {
+          shell.warned = true;
+          this.ear?.play('warn', { gain: 0.6 });
+        }
         // It drops in out of the distance, and is bright enough to see coming.
         const rise = k * 34;
         const lean = k * 12;
@@ -485,6 +545,7 @@ export class FieldScene {
       this.effects.burst(at, '#ff8a3d', 22, 7, 0.3, 0.7);
       this.effects.shockwave(at, '#ff7a4d', SHELL_RADIUS * FIELD_SCALE, 0.45);
       this.jolt = Math.max(this.jolt, 0.4);
+      this.sound('boom', at, 0.9);
     }
   }
 
@@ -505,7 +566,10 @@ export class FieldScene {
         const [cos, sin] = [Math.cos(actor.heading), Math.sin(actor.heading)];
         const slide = actor.burn * 2;
         this.effects.blast(actor.mesh.position, actor.color, Math.min(1.6, actor.scale), { x: cos * slide, z: sin * slide });
-        this.jolt = Math.max(this.jolt, actor.unit.owner === store.you ? 0.8 : 0.35);
+        const own = actor.unit.owner !== null && actor.unit.owner === store.you;
+        this.jolt = Math.max(this.jolt, own ? 0.8 : 0.35);
+        this.sound('blast', actor.mesh.position, 1, { rate: 1.12 - Math.min(0.35, sizeOf(actor.craft) * 0.12) });
+        if (own) this.ear?.play('lost', { gain: 0.7, skip: -0.35 });
         this.drop(id);
       } else if (!pilots || !store.ships.has(id) || store.ships.get(id)!.journey || now - actor.missing > MISSING_MS) this.drop(id);
     }
