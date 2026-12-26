@@ -59,6 +59,7 @@ import { GameStore } from './store.ts';
 import { buildSystemView, type SystemView } from './systemView.ts';
 import { FieldLayer, unitsNow } from './field.ts';
 import { FIELD_SCALE, FieldScene } from './fieldScene.ts';
+import { SoundBoard } from './sound.ts';
 import { setupPaint } from './paint.ts';
 import { setupTutorial } from './tutorial.ts';
 import { setupChronicle, setupFleet, setupGate, setupLayers, setupPanel, setupRoutePlanner, setupSearch, setupSystemPanel } from './ui.ts';
@@ -197,7 +198,8 @@ function start(data: GalaxyData): void {
   const events = new EventLayer(labelCanvas, routeGraph, galaxy.positions, galaxy.overlays.hopPoints);
   const fieldLayer = new FieldLayer(labelCanvas);
   fieldLayer.animate = !reducedMotion;
-  const fieldScene = new FieldScene();
+  const sound = new SoundBoard();
+  const fieldScene = new FieldScene(sound);
   fieldScene.animate = !reducedMotion;
   ships.animate = events.animate = !reducedMotion;
   // ?profile=<name> keeps a separate pilot, for trying two players in one browser.
@@ -976,6 +978,7 @@ function start(data: GalaxyData): void {
     if (!closeUp) return;
     fieldLayer.goal = null;
     lookToFly();
+    sound.play('target');
     game.target(data.systems[closeUp.index]!.id, id, chosenShips());
   }
 
@@ -1277,6 +1280,21 @@ function start(data: GalaxyData): void {
   const activeRig = () => (closeUp ? systemRig : rig);
   el('zoomIn').addEventListener('click', () => activeRig().zoomBy(0.6));
   el('zoomOut').addEventListener('click', () => activeRig().zoomBy(1 / 0.6));
+  const showSound = () => {
+    const button = el('soundBtn');
+    button.setAttribute('aria-pressed', String(sound.on));
+    button.title = `Sound ${sound.on ? 'on' : 'off'} (M)`;
+  };
+  const switchSound = () => {
+    sound.on = !sound.on;
+    showSound();
+  };
+  showSound();
+  el('soundBtn').addEventListener('click', switchSound);
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'KeyM' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || document.activeElement instanceof HTMLInputElement) return;
+    switchSound();
+  });
   el('resetBtn').addEventListener('click', () => (closeUp ? focusBody(-1) : rig.reset()));
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || document.activeElement instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
@@ -1310,7 +1328,7 @@ function start(data: GalaxyData): void {
   });
   window.addEventListener('keyup', (e) => flyKeys.delete(e.code));
   // A button pressed with the pointer lets go of the keyboard, so that Space goes to the ships and not to it again.
-  for (const id of ['systemPanel', 'special']) {
+  for (const id of ['systemPanel', 'special', 'soundBtn']) {
     el(id).addEventListener('click', (e) => {
       if (e.detail > 0 && document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
     });
@@ -1354,7 +1372,7 @@ function start(data: GalaxyData): void {
         const v = new THREE.Vector3(main.x + x * FIELD_SCALE, 0, main.z + y * FIELD_SCALE).project(systemCamera);
         return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight };
       },
-      __atlas: { data, rig, systemRig, state, select, planner, currentRoute, routeGraph, enterSystem, exitSystem, focusBody, closeUp: () => closeUp, store, game, ships, events, selectedShip: () => selectedShip },
+      __atlas: { data, rig, systemRig, state, select, planner, currentRoute, routeGraph, enterSystem, exitSystem, focusBody, closeUp: () => closeUp, store, game, ships, events, sound, selectedShip: () => selectedShip },
     });
   }
 

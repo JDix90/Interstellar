@@ -191,7 +191,7 @@ button:hover {
   right: 16px;
   width: min(340px, calc(100vw - 32px));
   /* Stops short of the map controls in the corner below it. */
-  max-height: calc(100vh - 288px);
+  max-height: calc(100vh - 340px);
   overflow-y: auto;
   padding: 18px;
   background: var(--surface);
@@ -1666,6 +1666,15 @@ body.in-system #chronicleBtn {
   min-width: 44px;
   min-height: 44px;
   backdrop-filter: blur(8px);
+}
+
+#soundBtn[aria-pressed='false'] {
+  color: var(--muted);
+}
+
+#soundBtn[aria-pressed='true'] .sound-off,
+#soundBtn[aria-pressed='false'] .sound-on {
+  display: none;
 }
 
 .hint,
