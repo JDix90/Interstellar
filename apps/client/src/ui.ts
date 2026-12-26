@@ -459,81 +459,79 @@ export interface SystemPanel {
   hide(): void;
   /** Marks the followed world in the list, or none with -1. */
   setFocus(body: number): void;
+  /** A word or two beside each world: its colony, or that it has been scanned. */
+  setMarks(marks: readonly { text: string; good: boolean }[]): void;
 }
 
-/** Side panel for the star-system close-up: its suns and a list of worlds. */
-export function setupSystemPanel(
-  data: GalaxyData,
-  handlers: { onBack(): void; onFocus(body: number): void },
-): SystemPanel {
+/** The list of a system's worlds, and its name and the way back in the bar along the top. */
+export function setupSystemPanel(handlers: { onBack(): void; onFocus(body: number): void }): SystemPanel {
   const panel = el<HTMLElement>('systemPanel');
   const list = el('sysBodies');
-  const regionName = new Map(data.regions.map((r) => [r.id, r.name]));
   let buttons: HTMLButtonElement[] = [];
-  let focused = -1;
 
   el('sysBack').addEventListener('click', handlers.onBack);
-  const more = el('sysMore');
-  /** On a phone, whether everything about the system is shown while flying there, or only what matters now. */
-  const setMore = (open: boolean) => {
-    document.body.classList.toggle('system-open', open);
-    more.setAttribute('aria-expanded', String(open));
-    more.textContent = open ? 'Less' : 'More';
-    if (!open) panel.scrollTop = 0;
+  // Where there is no room for the list beside the ships, it is there when asked for.
+  const toggle = el('worldsBtn');
+  const setOpen = (open: boolean) => {
+    document.body.classList.toggle('worlds-open', open);
+    toggle.setAttribute('aria-expanded', String(open));
   };
-  more.addEventListener('click', () => setMore(!document.body.classList.contains('system-open')));
+  toggle.addEventListener('click', () => setOpen(!document.body.classList.contains('worlds-open')));
 
   const setFocus = (body: number) => {
-    focused = body;
     buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === body)));
   };
 
   return {
     show(system, detail) {
-      el('sysName').textContent = `${system.name} system`;
-      el('sysMeta').textContent = `${regionName.get(system.region) ?? system.region} · Grid ${gridLabel(system.gx, system.gy)}`;
+      el('sysName').textContent = system.name;
       const kinds = detail.stars.map((star) => star.kind.toLowerCase());
-      el('sysStars').textContent =
-        detail.stars.length === 1 ? `One sun: ${/^[aeiou]/.test(kinds[0]!) ? 'an' : 'a'} ${kinds[0]}.` : `${detail.stars.length} suns: ${kinds.join(', ')}.`;
-
+      el('sysMeta').textContent = kinds[0]!.replace(/^./, (c) => c.toUpperCase()) + kinds.slice(1).map((kind) => `, ${kind}`).join('');
       list.replaceChildren();
       buttons = detail.bodies.map((body, i) => {
         const button = document.createElement('button');
         button.type = 'button';
         const swatch = document.createElement('i');
         swatch.style.background = bodyColor(body);
+        // They all share the system's name, so what tells them apart comes first.
         const name = document.createElement('b');
-        name.textContent = body.name;
+        name.textContent = body.main ? 'Main' : body.name.startsWith(`${system.name} `) ? body.name.slice(system.name.length + 1) : body.name;
         if (body.main) name.className = 'main';
-        const meta = document.createElement('small');
-        const parts = [BODY_LABEL[body.kind], `${body.orbit} AU`];
-        if (body.moons) parts.push(`${body.moons} ${body.moons === 1 ? 'moon' : 'moons'}`);
-        if (body.rings) parts.push('rings');
-        meta.textContent = parts.join(' · ');
-        button.append(swatch, name, meta);
-        // Clicking the followed world again returns to the overview.
-        button.addEventListener('click', () => handlers.onFocus(focused === i ? -1 : i));
+        const kind = document.createElement('span');
+        kind.textContent = BODY_LABEL[body.kind];
+        button.title = body.name;
+        button.append(swatch, name, kind, document.createElement('small'));
+        button.addEventListener('click', () => handlers.onFocus(i));
         const item = document.createElement('li');
         item.append(button);
         list.append(item);
+        if (i === detail.beltAfter) {
+          const belt = document.createElement('li');
+          belt.className = 'belt';
+          belt.textContent = 'Asteroid belt';
+          belt.title = 'Its rocks wear down ships that fly through it, all but Bulwarks';
+          list.append(belt);
+        }
         return button;
       });
-      if (detail.beltAfter !== null) {
-        const note = document.createElement('li');
-        const small = document.createElement('small');
-        small.textContent = `Asteroid belt beyond ${detail.bodies[detail.beltAfter]!.name}. Its rocks wear down ships that fly through it, all but Bulwarks.`;
-        note.append(small);
-        note.style.padding = '6px 8px';
-        list.append(note);
-      }
       setFocus(-1);
-      setMore(false);
+      setOpen(false);
+      el<HTMLDetailsElement>('missionMore').open = false;
       panel.hidden = false;
     },
     hide() {
+      setOpen(false);
       panel.hidden = true;
     },
     setFocus,
+    setMarks(marks) {
+      buttons.forEach((button, i) => {
+        const small = button.querySelector('small')!;
+        const { text, good } = marks[i] ?? { text: '', good: false };
+        if (small.textContent !== text) small.textContent = text;
+        small.classList.toggle('good', good);
+      });
+    },
   };
 }
 
