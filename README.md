@@ -68,21 +68,21 @@ Each browser gets a pilot and one ship the first time it connects. To try two pl
 The game:
 
 - **Claim.** A ship that docks at a system you do not hold starts claiming it. A free system takes 8 seconds; one held by another player is taken by siege (below). Leaving early gives the claim up.
-- **Earn.** Each system you hold pays credits every second, more the more people live there (below). Credits stop at 1,000.
+- **Earn.** Each system you hold pays credits all the time, more the more people live there (below), but slowly. Going out for them pays better: what is in the outskirts of a typical system, its raiders, their den and its derelicts, comes to about 180 credits, as much as ten systems earn in a minute. Credits stop at 5,000.
 - **Population.** How many live at a system (`packages/shared/src/population.ts`) decides what it pays, how many wardens guard it while it is free, and how long a ship takes to build there:
 
-  | Population | Pays | Wardens | Builds a ship in |
+  | Population | Pays a minute | Wardens | Builds a ship in |
   |---|---|---|---|
-  | A few outposts | 0.25 | 1 | 40 s |
-  | Thousands | 0.5 | 1 | 32 s |
-  | Hundreds of thousands | 0.75 | 2 | 25 s |
-  | Millions | 1 | 2 | 20 s |
-  | Tens of millions | 1.5 | 3 | 16 s |
-  | Hundreds of millions | 2 | 3 | 12 s |
-  | Billions | 4 | 4 | 8 s |
-  | Tens of billions | 6 | 5 | 6 s |
+  | A few outposts | 3.75 | 1 | 40 s |
+  | Thousands | 7.5 | 1 | 32 s |
+  | Hundreds of thousands | 11.25 | 2 | 25 s |
+  | Millions | 15 | 2 | 20 s |
+  | Tens of millions | 22.5 | 3 | 16 s |
+  | Hundreds of millions | 30 | 3 | 12 s |
+  | Billions | 60 | 4 | 8 s |
+  | Tens of billions | 90 | 5 | 6 s |
 
-- **Build.** Select a system you hold and pick a fit (below) and press "Build". The first extra ship costs 50 credits and each one after costs 50 more, up to 10 ships, whatever their fits. A ship is paid for at once and counts towards the 10 while it is being built; each pilot can have one under way at a time at each system. Once done it docks there, but it waits while enemy ships are at the system or it is dark. If the system is taken, or its holder or people stop being your allies, the unfinished ship is lost.
+- **Build.** Select a system you hold and pick a fit (below) and press "Build". The first extra ship costs 50 credits and each one after costs 50 more, up to 10 ships, whatever their fits. A ship is paid for at once and counts towards the 10 while it is being built; a system works on one ship of each pilot's at a time, and any others ordered there queue behind it, each paid for when it is ordered. Once done it docks there, but it waits, and those behind it with it, while enemy ships are at the system or it is dark. If you lose the system, everything ordered there is lost with it. If the system is taken, or its holder or people stop being your allies, the unfinished ship is lost.
 - **Fits.** What a ship is equipped for (`packages/shared/src/fits.ts`). All cost the same, because each gives something up for what it is good at. A *Cutter* is good at everything and best at nothing; every ship from before fits existed is one, and so is the first ship of a new pilot. A *Runner* is quick, makes journeys in 70% of the time and sees 70 units into the outskirts instead of 45, but is lightly built. A *Lance* hits hardest and from furthest off, and breaks easily. A *Bulwark* has twice a cutter's hull, and every enemy that has it in range fires on it before anything else, but it is slow, lightly armed and takes a quarter longer over journeys. A *Tender* mends the worst-hurt friendly ship within 16 units by 6 hull a second, even under fire, and doubles what a derelict pays, but is barely armed. Three of any one fit lose to a bulwark with two lances behind it. Ships ordered about together go at the pace of the slowest. A ship docked anywhere you could build one can be refitted for 25 credits; it is as damaged after as before. Fits count just as much when convoys meet on the way.
 - **Siege.** Taking a supplied system from its holder lasts until the holder's next watch is over. A watch comes round every 144 seconds and lasts 12; each pilot chooses when theirs starts ("Start now" in the panel that opens from the credits in the top bar), and a siege keeps the end it was given. A siege that begins during a watch waits for the next one. The holder stops it by getting a ship there, and it starts afresh if that ship is destroyed or leaves. A dark system falls as fast as a free one, even mid-siege.
 - **Standing orders.** Each ship has one, set in the dock for all the ships chosen. *Guard*: stay put. *Relieve*: fly to any siege of your systems or an ally's that does not already have enough help on the way. *Patrol*: fly back and forth between two systems until it finds something to claim or is given a destination by hand.
@@ -141,7 +141,7 @@ A tutorial opens on a player's first visit and from the "?" button afterwards. I
 
 **Pace.** All the times above are for the quick game. Set `GALAXY_PACE` on the server to stretch them: at pace N every duration is N times longer and income N times slower, while prices stay the same. At 600 a claim takes 80 minutes, reserves last 3.3 hours and crossing the galaxy takes hours. The map words times and rates to suit.
 
-`npm run sim -- [bots] [minutes] [seed] [careless] [raiders] [reserve]` plays the game with simple bots on a fake clock and prints how fast they expand, earn and fight. The current numbers came from two rounds of it. Bots give orders every half second without fail, so they expand much faster than people will: four of them hold all 800 systems after about twelve minutes. They do not plan round the Tide, so nearly everything it strikes falls (65 of 68 systems over twenty minutes at the quick pace), but that leaves the rest of the map as it was. Past about 50 systems income still outruns anything there is to buy.
+`npm run sim -- [bots] [minutes] [seed] [careless] [raiders] [reserve]` plays the game with simple bots on a fake clock and prints how fast they expand, earn and fight. The current numbers came from two rounds of it. Bots give orders every half second without fail, so they expand much faster than people will: four of them hold about 550 of the 800 systems after eight minutes, each with a full fleet or nearly. They never fly out for credits, so that is what waiting alone brings in. They do not plan round the Tide, so nearly everything it strikes falls (65 of 68 systems over twenty minutes at the quick pace), but that leaves the rest of the map as it was.
 
 How it fits together:
 

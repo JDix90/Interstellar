@@ -31,4 +31,4 @@ export const MAX_STAYING = 3;
 export const RECOVER_MS = 6000;
 
 /** Credits in what the Tide carried off: more from a system that pays more, and that had more batteries. */
-export const wreckWorth = (pays: number, batteries: number): number => 40 + Math.round(15 * pays) + 25 * Math.min(MAX_DEFENCE, batteries);
+export const wreckWorth = (pays: number, batteries: number): number => 40 + Math.round(60 * pays) + 25 * Math.min(MAX_DEFENCE, batteries);

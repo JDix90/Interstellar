@@ -454,9 +454,11 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
       });
       group.builds.forEach((build, n) => {
         const ghost = row.children[group.ships.length + n] as HTMLElement;
-        const { left, held } = store.buildState(build);
-        say(ghost.querySelector('small')!, held ? 'held' : formatCountdown(left));
-        ghost.title = `${FITS[build.fit].name} being built${held === 'dark' ? ': finished, but held until this system is supplied' : held === 'enemy' ? ': finished, but held while enemies are here' : ''}`;
+        const { left, held, queued } = store.buildState(build);
+        // Of those waiting their turn, the shape is enough.
+        say(ghost.querySelector('small')!, queued ? '' : held ? 'held' : formatCountdown(left));
+        ghost.classList.toggle('queued', queued);
+        ghost.title = queued ? `${FITS[build.fit].name} queued, ready in ${formatCountdown(left)}` : `${FITS[build.fit].name} being built${held === 'dark' ? ': finished, but held until this system is supplied' : held === 'enemy' ? ': finished, but held while enemies are here' : ''}`;
       });
     });
 

@@ -964,6 +964,49 @@ body:has(#tutorial:not([hidden])) .hint {
   opacity: 0.5;
 }
 
+.dock-build.queued {
+  padding: 0 2px;
+  border-color: transparent;
+}
+
+.dock-build.queued canvas {
+  opacity: 0.3;
+}
+
+/* What has been ordered at a system, in the order it is built. */
+.queue {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.queue li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--muted);
+}
+
+.queue li:first-child {
+  color: var(--text);
+}
+
+.queue canvas {
+  position: static;
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+
+.queue small {
+  margin-left: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
 .dock-build small {
   color: var(--muted);
   font-variant-numeric: tabular-nums;

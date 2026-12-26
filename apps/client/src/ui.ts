@@ -177,6 +177,8 @@ export interface Panel {
   setSend(state: { label: string; enabled: boolean } | null): void;
   /** Says what the system's population means in the game, under that fact. */
   setPopulation(text: string): void;
+  /** Lists the ships this player has ordered here, with how each is getting on. */
+  setQueue(ordered: readonly { id: string; fit: Fit; text: string }[]): void;
   /** Sets the "build a ship" button, or hides it with null where this player cannot build. */
   setBuild(state: { label: string; enabled: boolean } | null): void;
   /**
@@ -232,6 +234,7 @@ export function setupPanel(
   send.addEventListener('click', () => current && handlers.onSend(current));
   const build = el<HTMLButtonElement>('pBuild');
   build.addEventListener('click', () => current && handlers.onBuild(current));
+  const queue = el('pQueue');
   const refit = el<HTMLButtonElement>('pRefit');
   refit.addEventListener('click', handlers.onRefit);
   const fits = el('pFits');
@@ -263,7 +266,7 @@ export function setupPanel(
   };
   /** Shows a part of the panel only while there is something in it. */
   const tidy = () => {
-    el('pYard').hidden = fits.hidden && build.hidden && refit.hidden;
+    el('pYard').hidden = fits.hidden && build.hidden && refit.hidden && queue.hidden;
     el('pWorks').hidden = [repair, fortify, capital, relicMove].every((button) => button.hidden);
   };
   let told = '';
@@ -321,6 +324,27 @@ export function setupPanel(
       panel.hidden = true;
     },
     setSend: (state) => setButton(send, state),
+    setQueue(ordered) {
+      queue.hidden = ordered.length === 0;
+      const key = ordered.map(({ id }) => id).join();
+      if (queue.dataset.key !== key) {
+        queue.dataset.key = key;
+        queue.replaceChildren(
+          ...ordered.map(({ fit }) => {
+            const item = document.createElement('li');
+            const name = document.createElement('span');
+            name.textContent = FITS[fit].name;
+            item.append(fitIcon(fit), name, document.createElement('small'));
+            return item;
+          }),
+        );
+      }
+      ordered.forEach(({ text }, i) => {
+        const small = queue.children[i]!.lastElementChild!;
+        if (small.textContent !== text) small.textContent = text;
+      });
+      tidy();
+    },
     setBuild(state) {
       setButton(build, state);
       tidy();

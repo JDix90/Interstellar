@@ -532,7 +532,7 @@ export class SqliteStore implements Store {
         fit: isFit(row.fit) ? row.fit : 'cutter',
       }));
     const builds = this.db
-      .prepare('SELECT id, owner, at_system, fit, started_at, done_at FROM builds')
+      .prepare('SELECT id, owner, at_system, fit, started_at, done_at FROM builds ORDER BY done_at')
       .all()
       .map((row) => ({
         id: String(row.id),

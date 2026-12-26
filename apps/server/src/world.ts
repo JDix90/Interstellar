@@ -886,8 +886,8 @@ export class World {
 
   /**
    * Starts building a ship at a system the player or one of their allies
-   * holds. It is paid for at once, and takes as long as there are people
-   * there to build it.
+   * holds, or queues it behind those of theirs already ordered there. It is
+   * paid for at once, and takes as long as there are people there to build it.
    */
   build(playerId: string, at: string, fit: Fit = 'cutter'): Outcome {
     const now = this.now();
@@ -897,13 +897,14 @@ export class World {
       if (!account) return fail('not-joined', 'Join before building.');
       const yard = this.yard(playerId, at, fit, now);
       if ('refused' in yard) return yard.refused;
-      if (this.buildsOf(playerId).some((build) => build.at === at)) return fail('busy', 'A ship of yours is already being built there.');
       const fleet = this.fleetOf(playerId).length + this.buildsOf(playerId).length;
       const most = MAX_FLEET + (this.wields(playerId, 'anvil') ? ANVIL_SHIPS : 0);
       if (fleet >= most) return fail('fleet-full', `Your fleet can have at most ${most} ships.`);
       const cost = shipPrice(fleet, yard.builders?.craft ?? null, yard.goods);
       if (!this.pay(account, cost, now)) return fail('too-poor', `Your next ship costs ${cost} credits.`);
-      const build: Build = { id: newShipId(now), owner: playerId, at, fit, startedAt: now, doneAt: now + paced(this.population.get(at)!.buildMs, this.pace) };
+      // A yard works on one ship of each pilot's at a time: this one starts when the last of theirs there is done.
+      const startedAt = Math.max(now, ...this.queueOf(playerId, at).map((build) => build.doneAt));
+      const build: Build = { id: newShipId(now), owner: playerId, at, fit, startedAt, doneAt: startedAt + paced(this.population.get(at)!.buildMs, this.pace) };
       this.builds.set(build.id, build);
       this.store.saveBuild(build);
       this.touched.builds.add(build.id);
@@ -2044,6 +2045,8 @@ export class World {
       for (const build of this.builds.values()) {
         // One that has had to wait is finished the moment nothing stops it.
         const at = Math.max(build.doneAt, this.clock);
+        // Those queued behind it come after it, however late it is.
+        if (this.queueOf(build.owner, build.at)[0] !== build) continue;
         if (at > now || at >= dueAt || this.dark.has(build.at) || this.contested(build.owner, build.at)) continue;
         dueAt = at;
         run = () => this.completeBuild(build);
@@ -2092,6 +2095,14 @@ export class World {
   private completeBuild(build: Build): void {
     this.dropBuild(build);
     const { id, owner, at, fit } = build;
+    // One that was held up kept those behind it waiting.
+    const late = this.clock - build.doneAt;
+    for (const next of late > 0 ? this.queueOf(owner, at) : []) {
+      next.startedAt += late;
+      next.doneAt += late;
+      this.store.saveBuild(next);
+      this.touched.builds.add(next.id);
+    }
     this.changed({ id, owner, at, journey: null, claim: null, order: { kind: 'guard' }, fit });
     this.onNews(owner, `Your new ${FITS[fit].name} is ready at ${this.placeName(at)}.`);
   }
@@ -2105,12 +2116,13 @@ export class World {
 
   /** Ships being built are lost with the system: when it is taken, or its holder or people are no longer friends of their owner. */
   private settleBuilds(t: number): void {
-    for (const build of [...this.builds.values()]) {
-      const holder = this.holdings.get(build.at);
-      if (holder !== undefined ? !this.hostile(holder, build.owner, build.at, t) : this.stance(build.owner, build.at) === 'ally') continue;
-      this.dropBuild(build);
-      this.onNews(build.owner, `You can no longer build at ${this.placeName(build.at)}. The ${FITS[build.fit].name} being built there is lost.`);
-      this.relaunch(t, build.owner);
+    for (const { id, owner, at } of [...this.builds.values()]) {
+      const holder = this.holdings.get(at);
+      if (!this.builds.has(id) || (holder !== undefined ? !this.hostile(holder, owner, at, t) : this.stance(owner, at) === 'ally')) continue;
+      const lost = this.queueOf(owner, at);
+      for (const build of lost) this.dropBuild(build);
+      this.onNews(owner, `You can no longer build at ${this.placeName(at)}. ${lost.length === 1 ? `The ${FITS[lost[0]!.fit].name} being built there is lost.` : `The ${lost.length} ships ordered there are lost.`}`);
+      this.relaunch(t, owner);
     }
   }
 
@@ -3070,6 +3082,11 @@ export class World {
 
   private fleetOf(owner: string): Ship[] {
     return [...this.ships.values()].filter((s) => s.owner === owner);
+  }
+
+  /** The ships a player has ordered at a system, the one being built first. */
+  private queueOf(owner: string, at: string): Build[] {
+    return this.buildsOf(owner).filter((build) => build.at === at).sort((a, b) => a.doneAt - b.doneAt);
   }
 
   private buildsOf(owner: string): Build[] {

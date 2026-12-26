@@ -71,7 +71,7 @@ export function nextWatch(watch: number, now: number, pace: number): number {
   return siegeEndsAt(watch, now, pace) - paced(WATCH_WINDOW_MS, pace);
 }
 /** Credits stop piling up here, so long absences do not buy an armada. */
-export const CREDIT_CAP = 1000;
+export const CREDIT_CAP = 5000;
 export const MAX_FLEET = 10;
 /** Price of a player's next ship, given how many they have. Each one costs more. */
 export const shipCost = (fleetSize: number): number => 50 * Math.max(1, fleetSize);

@@ -241,6 +241,7 @@ export class ShipLayer {
     // Ships being built, below the system they are being built at.
     const yards = new Map<string, number>();
     for (const build of store.builds.values()) {
+      if (store.buildState(build).queued) continue;
       const index = this.indexById.get(build.at);
       const p = index === undefined ? null : this.project(this.positions[index]!, camera, width, height);
       if (!p) continue;
@@ -415,7 +416,7 @@ export class ShipLayer {
       ctx.fillText(name, sx, sy + 17);
     });
 
-    [...store.builds.values()].filter((build) => build.at === system).forEach((build, i) => this.drawBuild(build, x - reach - 26 - i * 34, y + reach * 0.7, 10, store, now));
+    [...store.builds.values()].filter((build) => build.at === system && !store.buildState(build).queued).forEach((build, i) => this.drawBuild(build, x - reach - 26 - i * 34, y + reach * 0.7, 10, store, now));
 
     const relic = store.relicAt(system);
     if (relic) {

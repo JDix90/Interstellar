@@ -12,7 +12,7 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 26;
+export const PROTOCOL_VERSION = 27;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -109,7 +109,6 @@ export type ErrorCode =
   | 'cut-off'
   | 'no-industry'
   | 'fleet-full'
-  | 'busy'
   | 'max-defence'
   | 'no-damage'
   | 'no-enemy'
