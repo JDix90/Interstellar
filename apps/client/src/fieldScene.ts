@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
+import { FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
 import { Effects, tint } from './effects.ts';
 import { TIDE_COLOR } from './events.ts';
 import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
@@ -10,7 +10,6 @@ import { heardFrom, type SoundName } from './sounds.ts';
 import type { GameStore } from './store.ts';
 
 /** How many map units one unit of the field covers in the close-up. */
-export const FIELD_SCALE = 0.5;
 /** Things are drawn no smaller than this across, in pixels, however far off the camera is. */
 const MIN_PX = 27;
 /** How long an engine's trail hangs behind a ship, in seconds. */
@@ -104,6 +103,8 @@ export interface Setting {
   sunColor: string;
   wardens: WardenKind;
   stance: Stance;
+  /** The asteroid belt that runs through the system, if it has one. */
+  belt: Belt | null;
   /** How far something flying over a place must rise to clear the world or sun there. */
   clearance(x: number, z: number): number;
 }
@@ -124,6 +125,8 @@ export class FieldScene {
   private readonly v = new THREE.Vector3();
   private moving = true;
   private readonly ear: Ear | null;
+  /** Things to happen a moment from now, in seconds. */
+  private later: { in: number; run: () => void }[] = [];
   /** Where things are heard from: set afresh each frame. */
   private hearing: { camera: THREE.PerspectiveCamera; main: THREE.Vector3; distance: number; you: string | null } | null = null;
 
@@ -153,6 +156,7 @@ export class FieldScene {
     for (const id of [...this.actors.keys()]) this.drop(id);
     this.shots = [];
     this.shells.clear();
+    this.later = [];
     this.jolt = 0;
     this.effects.clear();
     this.system = null;
@@ -171,7 +175,7 @@ export class FieldScene {
   /** The player's own engines, all as one hum: louder the more of them burn, and higher in a surge. */
   private engines(): void {
     if (!this.ear) return;
-    const own = [...this.actors.values()].filter((actor) => actor.ring && actor.unit.owner === this.hearing!.you);
+    const own = [...this.actors.values()].filter((actor) => actor.ring && !isGuard(actor.unit.id) && actor.unit.owner === this.hearing!.you);
     const burning = own.reduce((sum, actor) => sum + actor.burn, 0);
     const surging = own.some((actor) => actor.craft === 'runner' && actor.usedAt !== null);
     const near = heardFrom(0, 0, false, this.hearing!.distance).gain;
@@ -196,6 +200,7 @@ export class FieldScene {
     const owner = store.players.get(unit.owner);
     const look = shipLook(owner?.livery, owner?.color ?? '#ffffff');
     if (isBattery(unit.id)) return { craft: 'battery', look, fins: 'none' };
+    if (isGuard(unit.id)) return { craft: `warden-${setting.wardens}`, look, fins: 'none' };
     const fit: Fit = store.ships.get(unit.id)?.fit ?? 'cutter';
     return { craft: fit, look, fins: owner?.livery.fins ?? 'none' };
   }
@@ -250,6 +255,7 @@ export class FieldScene {
       const actor = this.actor(unit.id, unit, craft, look, fins, unit.owner === store.you);
       this.place(actor, unit, setting, camera, pxPerUnit, time, dt);
       this.trail(actor, time);
+      this.scrape(actor, setting.belt, store.field!, dt);
       if (fresh) this.sortie(actor, sites);
     }
     for (const site of sites) this.placeSite(site, seen, setting, camera, pxPerUnit, time);
@@ -273,6 +279,9 @@ export class FieldScene {
       }
     }
     this.vanish(store, seen, units !== null);
+    const due = this.later.filter((event) => (event.in -= dt) <= 0);
+    this.later = this.later.filter((event) => event.in > 0);
+    for (const { run } of due) run();
     this.fly(dt);
     this.bombard(units ? store.field! : null, setting);
     this.engines();
@@ -303,6 +312,51 @@ export class FieldScene {
     const least = MIN_PX * Math.min(1.35, size);
     actor.scale = size * Math.max(1, least / ((2 * size * pxPerUnit) / off));
     actor.px = (actor.scale * pxPerUnit) / off;
+  }
+
+  /** Rocks striking a ship that flies through a belt. */
+  private scrape(actor: Actor, belt: Belt | null, field: NonNullable<GameStore['field']>, dt: number): void {
+    const { unit } = actor;
+    if (!belt || unit.owner === null || isPost(unit.id) || !inBelt(belt, unit)) return;
+    const [before, after] = [field.prev.get(unit.id), field.units.get(unit.id)];
+    const speed = before && after ? Math.hypot(after.x - before.x, after.y - before.y) / (Math.max(50, field.at - field.prevAt) / 1000) : 0;
+    if (speed <= ROCK_SPEED || Math.random() > dt * speed * 0.55) return;
+    const side = Math.random() * Math.PI * 2;
+    const at = { x: actor.x + Math.cos(side) * 0.6 * actor.scale, y: actor.y + 0.1, z: actor.z + Math.sin(side) * 0.6 * actor.scale };
+    const harm = ROCK_DAMAGE[actor.craft as Fit] ?? 0;
+    this.effects.burst(at, '#b8a88c', 5, 3, 0.15, 0.5);
+    if (harm > 0) {
+      this.effects.burst(at, '#ffd9a0', 4, 4.5, 0.12, 0.3);
+      actor.hit = Math.max(actor.hit, 0.35);
+    }
+    if (unit.owner === this.hearing?.you) this.sound('hit', at, harm > 0 ? 0.3 : 0.12, { rate: 0.5 + Math.random() * 0.2 });
+  }
+
+  /** A den going up: one blast after another across it, and then all of it at once. */
+  private burstDen(actor: Actor): void {
+    const { x, y, z, scale, color } = actor;
+    const size = Math.max(1.4, scale);
+    const pop = (after: number, out: number, big: number) => {
+      const angle = Math.random() * Math.PI * 2;
+      const at = { x: x + Math.cos(angle) * out * size, y, z: z + Math.sin(angle) * out * size };
+      this.later.push({ in: after, run: () => {
+        this.effects.blast(at, color, big * size);
+        this.sound('blast', at, 0.8, { rate: 0.8 + Math.random() * 0.2 });
+        this.jolt = Math.max(this.jolt, 0.45);
+      } });
+    };
+    pop(0, 0.7, 0.55);
+    if (this.moving) for (const after of [0.18, 0.34, 0.47]) pop(after, 0.9, 0.6);
+    this.later.push({ in: this.moving ? 0.62 : 0, run: () => {
+      const at = { x, y, z };
+      this.effects.blast(at, color, 1.9 * size);
+      this.effects.burst(at, '#fff3dc', 40, 13 * size, 0.24 * size, 1.4);
+      this.effects.burst(at, '#6f655c', 46, 5.5 * size, 0.34 * size, 2.6);
+      this.effects.shockwave(at, '#ffb45c', 13 * size, 1.1);
+      this.sound('boom', at, 1, { rate: 0.7 });
+      this.sound('blast', at, 1, { rate: 0.62 });
+      this.jolt = 1;
+    } });
   }
 
   private place(actor: Actor, unit: FieldUnit, setting: Setting, camera: THREE.PerspectiveCamera, pxPerUnit: number, time: number, dt: number): void {
@@ -344,8 +398,16 @@ export class FieldScene {
     seen.add(id);
     const drift = this.moving ? time * 0.05 : 0;
     const unit: FieldUnit = { id, owner: null, x: site.x, y: site.y, hull: site.hull ?? 1, max: 1, aim: site.aim, heading: -site.id * 1.7 - (site.kind === 'drydock' ? 0 : drift), burn: false, mends: null, special: false, wait: 0, target: null };
-    const craft: Craft = `site-${site.kind}`;
-    const actor = this.actor(id, unit, craft, darkLook(SITE_COLOR[site.kind]), 'none', false);
+    // What is left of a den once it has blown up is wreckage. It stands until the last of the blast.
+    const going = site.kind === 'den' && site.spent ? this.actors.get(id) : undefined;
+    if (going?.craft === 'site-den' && going.usedAt === null) {
+      this.burstDen(going);
+      going.usedAt = time;
+    }
+    const standing = going?.craft === 'site-den' && time - going.usedAt! < (this.moving ? 0.62 : 0);
+    const ruined = site.kind === 'den' && site.spent && !standing;
+    const craft: Craft = ruined ? 'site-wreck' : `site-${site.kind}`;
+    const actor = this.actor(id, unit, craft, darkLook(ruined ? '#6b5f58' : SITE_COLOR[site.kind]), 'none', false);
     if (unit.hull < actor.unit.hull) actor.hit = Math.max(actor.hit, 0.35);
     actor.hit *= 0.86;
     actor.unit = unit;
@@ -359,7 +421,7 @@ export class FieldScene {
     this.light(actor.mesh, setting);
     actor.mesh.material.uniforms.uHit!.value = actor.hit * 0.4;
     // Once there is no more to be had from it, its lights are out. A beacon blinks.
-    actor.mesh.material.uniforms.uLit!.value = site.spent ? 0.12 : site.kind === 'beacon' && this.moving ? 0.5 + 0.7 * Math.max(0, Math.sin(time * 3)) : 0.9;
+    actor.mesh.material.uniforms.uLit!.value = standing ? 1.4 : site.spent ? 0.12 : site.kind === 'beacon' && this.moving ? 0.5 + 0.7 * Math.max(0, Math.sin(time * 3)) : 0.9;
   }
 
   /** The light an engine leaves behind it, which shows how a ship has been sliding. */
@@ -575,7 +637,7 @@ export class FieldScene {
         continue;
       }
       actor.missing ??= now;
-      const pilots = actor.unit.owner !== null && actor.craft !== 'battery';
+      const pilots = actor.unit.owner !== null && !isPost(id);
       // Word that a ship is lost can come a moment after the last sight of it.
       const lost = pilots ? !store.ships.has(id) : actor.shotAt && actor.unit.hull < actor.unit.max * 0.5;
       if (lost) {

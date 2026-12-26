@@ -11,7 +11,10 @@ import {
   SPACING,
   WARDENS,
   breakerMuster,
+  MAX_COLONY_GUARDS,
   isBattery,
+  isGuard,
+  isPost,
   isBreaker,
   strikeOn,
   wardenPosts,
@@ -153,7 +156,7 @@ export class FieldLayer {
     const placed = new Map(units.map((unit) => [unit.id, { unit, at: project(unit.x, unit.y, solid.height(unit.id)) }]));
     const fitOf = (unit: FieldUnit): Fit => store.ships.get(unit.id)?.fit ?? 'cutter';
     const wardens = units.filter((unit) => unit.id.startsWith('w'));
-    const mine = units.filter((unit) => unit.owner === store.you && !isBattery(unit.id));
+    const mine = units.filter((unit) => unit.owner === store.you && !isPost(unit.id));
     this.placed = mine.map((unit) => ({ id: unit.id, r: solid.reach(unit.id), ...placed.get(unit.id)!.at }));
     this.moving = mine.some((unit) => {
       const before = this.chosen.has(unit.id) ? field.prev.get(unit.id) : undefined;
@@ -202,6 +205,14 @@ export class FieldLayer {
         this.ring(project, post.x, post.y, aggro);
       });
     }
+    // The same for the wardens of an enemy's colonies.
+    wardenPosts(seed, `${system}|colonies`, MAX_COLONY_GUARDS).forEach((post, i) => {
+      const guard = units.find((unit) => unit.id === `c${i}`);
+      if (!guard || guard.owner === store.you || store.relation(guard.owner!) === 'ally') return;
+      ctx.strokeStyle = 'rgba(255, 93, 93, 0.35)';
+      ctx.setLineDash([3, 6]);
+      this.ring(project, post.x, post.y, WARDENS[kind].aggro);
+    });
     // How far batteries reach: a warning round an enemy's, and just a mark round a friend's.
     for (const battery of units.filter((unit) => isBattery(unit.id))) {
       const friend = battery.owner === store.you || store.relation(battery.owner!) === 'ally';
@@ -294,19 +305,21 @@ export class FieldLayer {
     const named = new Set<string>();
     for (const { unit, at } of placed.values()) {
       const battery = isBattery(unit.id);
+      const guard = isGuard(unit.id);
+      const what = battery ? 'battery' : guard ? 'guard' : 'ship';
       const color = isBreaker(unit.id) ? TIDE_COLOR : unit.id.startsWith('w') ? wardenColor : unit.id.startsWith('r') ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
       const r = solid.reach(unit.id);
       if (this.box ? boxed.has(unit.id) : this.chosen.has(unit.id) && this.chosen.size < mine.length) this.drawChosen(at.x, at.y, Math.max(15, r * 0.95));
       this.drawHull(at.x, at.y + Math.max(13, r * 0.8), unit, color);
-      if (unit.owner === null || named.has(`${unit.owner}|${battery}`)) continue;
-      named.add(`${unit.owner}|${battery}`);
+      if (unit.owner === null || named.has(`${unit.owner}|${what}`)) continue;
+      named.add(`${unit.owner}|${what}`);
       ctx.font = `500 11px ${FONT_FAMILY}`;
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
       const pilot = store.players.get(unit.owner)?.name ?? '';
-      const name = battery ? (unit.owner === store.you ? 'Your battery' : `${pilot}'s battery`) : unit.owner === store.you ? 'You' : pilot;
+      const name = guard ? (unit.owner === store.you ? "Your colony's warden" : `${pilot}'s colony warden`) : battery ? (unit.owner === store.you ? 'Your battery' : `${pilot}'s battery`) : unit.owner === store.you ? 'You' : pilot;
       // A battery's goes below, clear of the ships that fight over it.
-      const y = at.y + (battery ? Math.max(28, r + 12) : -Math.max(16, r * 0.9 + 6));
+      const y = at.y + (battery || guard ? Math.max(28, r + 12) : -Math.max(16, r * 0.9 + 6));
       ctx.strokeText(name, at.x, y);
       ctx.fillStyle = color;
       ctx.fillText(name, at.x, y);

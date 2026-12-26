@@ -173,7 +173,7 @@
         <button id="sysPaint" type="button">Paint your ships</button>
       </div>
       <ol id="sysBodies"></ol>
-      <p class="route-help">Not to scale. Click a world to follow it.</p>
+      <p class="route-help">Not to scale. Click a world to learn about it.</p>
     </aside>
 
     <button id="special" class="special" type="button"><b id="specialName"></b><small id="specialState"></small><i></i></button>
@@ -199,6 +199,20 @@
       </form>
       <p id="gateWhy" class="gate-why" role="alert" hidden></p>
     </section>
+
+    <dialog id="world" class="world" aria-labelledby="worldName">
+      <button id="worldClose" class="icon" type="button" aria-label="Close">&times;</button>
+      <h2><i id="worldSwatch"></i><span id="worldName"></span></h2>
+      <p id="worldKind" class="region"></p>
+      <dl id="worldRows"></dl>
+      <p id="worldVerdict" class="world-verdict" role="status"></p>
+      <div id="worldProgress" class="world-progress" hidden><i></i></div>
+      <div class="world-actions">
+        <button id="worldScan" class="primary" type="button">Scan</button>
+        <button id="worldColonise" class="primary" type="button">Colonise</button>
+        <p id="worldWhy"></p>
+      </div>
+    </dialog>
 
     <dialog id="paint" class="paint" aria-labelledby="paintTitle">
       <div class="paint-card">

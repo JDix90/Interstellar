@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
-import { RELICS, isFit, readLivery, type Livery, type Build, type ChronicleEntry, type ChronicleKind, type Claim, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
+import { POPULATIONS, RELICS, isFit, readLivery, type Livery, type Build, type ChronicleEntry, type ChronicleKind, type Claim, type Colonies, type Colony, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
 
 /** A saved player. The token itself is never stored, only its hash. */
 export interface Account {
@@ -84,6 +84,13 @@ export interface SavedTide extends Tide {
   fights?: TideFight[];
 }
 
+/** The worlds of a system that a player's cutters have scanned. */
+export interface SavedSurvey {
+  player: string;
+  system: string;
+  bodies: number[];
+}
+
 export interface Saved {
   damage: Damage[];
   /** When a server last had this save open, or null if that is not known. */
@@ -91,6 +98,8 @@ export interface Saved {
   trust: SavedTrust[];
   outskirts: SavedOutskirts[];
   charts: Chart[];
+  colonies: Colonies[];
+  surveys: SavedSurvey[];
   tide: SavedTide | null;
   accounts: Account[];
   ships: Ship[];
@@ -134,6 +143,8 @@ export interface Store {
   deleteWild(system: string): void;
   saveOutskirts(outskirts: SavedOutskirts): void;
   saveChart(chart: Chart): void;
+  saveColonies(colonies: Colonies): void;
+  saveSurvey(survey: SavedSurvey): void;
   saveTrust(trust: SavedTrust): void;
   saveChronicle(entry: ChronicleEntry): void;
   /** Everything written so far belongs together and is to be kept. */
@@ -159,6 +170,8 @@ export class MemoryStore implements Store {
   readonly trust = new Map<string, SavedTrust>();
   readonly chronicle: ChronicleEntry[] = [];
   readonly damage = new Map<string, Damage>();
+  readonly colonies = new Map<string, Colonies>();
+  readonly surveys = new Map<string, SavedSurvey>();
   aliveAt: number | null = null;
   tide: SavedTide | null = null;
 
@@ -173,6 +186,8 @@ export class MemoryStore implements Store {
       wardens: [...this.wardens].map(([system, left]) => ({ system, left })),
       wild: [...this.wild.values()].map((wild) => ({ ...wild })),
       outskirts: [...this.outskirts.values()].map((outskirts) => structuredClone(outskirts)),
+      colonies: [...this.colonies.values()].map((colonies) => structuredClone(colonies)),
+      surveys: [...this.surveys.values()].map((survey) => structuredClone(survey)),
       charts: [...this.charts.values()].map((chart) => structuredClone(chart)),
       trust: [...this.trust.values()].map((trust) => ({ ...trust })),
       chronicle: this.chronicle.slice(-CHRONICLE_KEPT).map((entry) => ({ ...entry })),
@@ -188,7 +203,7 @@ export class MemoryStore implements Store {
 
   deleteAccount(id: string): void {
     this.accounts.delete(id);
-    for (const map of [this.trust, this.charts]) for (const [key, { player }] of map) if (player === id) map.delete(key);
+    for (const map of [this.trust, this.charts, this.surveys]) for (const [key, { player }] of map) if (player === id) map.delete(key);
   }
 
   saveAlive(at: number): void {
@@ -264,6 +279,14 @@ export class MemoryStore implements Store {
     this.charts.set(`${chart.player}|${chart.system}`, structuredClone(chart));
   }
 
+  saveColonies(colonies: Colonies): void {
+    this.colonies.set(colonies.system, structuredClone(colonies));
+  }
+
+  saveSurvey(survey: SavedSurvey): void {
+    this.surveys.set(`${survey.player}|${survey.system}`, structuredClone(survey));
+  }
+
   saveTrust(trust: SavedTrust): void {
     this.trust.set(`${trust.player}|${trust.system}`, { ...trust });
   }
@@ -275,6 +298,15 @@ export class MemoryStore implements Store {
   commit(): void {}
 
   close(): void {}
+}
+
+function parseColonies(text: unknown): Colony[] {
+  try {
+    const worlds = JSON.parse(String(text)) as Colony[];
+    return Array.isArray(worlds) ? worlds.filter((world) => Number.isInteger(world.body) && POPULATIONS[world.size] !== undefined && (world.growsAt === null || typeof world.growsAt === 'number')) : [];
+  } catch {
+    return [];
+  }
 }
 
 function parseClaim(text: unknown): Claim | null {
@@ -430,6 +462,8 @@ export class SqliteStore implements Store {
     this.db.exec('CREATE TABLE IF NOT EXISTS trust (player TEXT NOT NULL, system TEXT NOT NULL, trust INTEGER NOT NULL, PRIMARY KEY (player, system));');
     this.db.exec('CREATE TABLE IF NOT EXISTS damage (ship TEXT PRIMARY KEY, hull REAL, at INTEGER NOT NULL, shaken INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS chronicle (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, system TEXT, who TEXT);');
+    this.db.exec('CREATE TABLE IF NOT EXISTS colonies (system TEXT PRIMARY KEY, worlds TEXT NOT NULL, guards INTEGER NOT NULL, returns_at INTEGER);');
+    this.db.exec('CREATE TABLE IF NOT EXISTS surveys (player TEXT NOT NULL, system TEXT NOT NULL, bodies TEXT NOT NULL, PRIMARY KEY (player, system));');
     this.addColumn('outskirts', 'crew', 'INTEGER');
     this.addColumn('outskirts', 'sorties', "TEXT NOT NULL DEFAULT '[]'");
   }
@@ -563,6 +597,14 @@ export class SqliteStore implements Store {
       .prepare('SELECT player, system, found FROM charts')
       .all()
       .map((row) => ({ player: String(row.player), system: String(row.system), found: parseNumbers(row.found) }));
+    const colonies = this.db
+      .prepare('SELECT system, worlds, guards, returns_at FROM colonies')
+      .all()
+      .map((row) => ({ system: String(row.system), worlds: parseColonies(row.worlds), guards: Number(row.guards), returnsAt: row.returns_at === null ? null : Number(row.returns_at) }));
+    const surveys = this.db
+      .prepare('SELECT player, system, bodies FROM surveys')
+      .all()
+      .map((row) => ({ player: String(row.player), system: String(row.system), bodies: parseNumbers(row.bodies) }));
     const trust = this.db
       .prepare('SELECT player, system, trust FROM trust')
       .all()
@@ -572,7 +614,7 @@ export class SqliteStore implements Store {
       .all()
       .map((row) => ({ ship: String(row.ship), hull: row.hull === null ? null : Number(row.hull), at: Number(row.at), shaken: Number(row.shaken) }));
     const alive = this.db.prepare('SELECT at FROM alive WHERE id = 1').get();
-    return { aliveAt: alive ? Number(alive.at) : null, damage, accounts, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, outskirts, charts, trust };
+    return { aliveAt: alive ? Number(alive.at) : null, damage, accounts, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, outskirts, charts, colonies, surveys, trust };
   }
 
   saveAccount(account: Account): void {
@@ -590,6 +632,7 @@ export class SqliteStore implements Store {
   deleteAccount(id: string): void {
     this.write('DELETE FROM trust WHERE player = ?', id);
     this.write('DELETE FROM charts WHERE player = ?', id);
+    this.write('DELETE FROM surveys WHERE player = ?', id);
     this.write('DELETE FROM accounts WHERE id = ?', id);
   }
 
@@ -676,6 +719,14 @@ export class SqliteStore implements Store {
 
   saveChart({ player, system, found }: Chart): void {
     this.write('INSERT INTO charts (player, system, found) VALUES (?, ?, ?) ON CONFLICT (player, system) DO UPDATE SET found = excluded.found', player, system, JSON.stringify(found));
+  }
+
+  saveColonies({ system, worlds, guards, returnsAt }: Colonies): void {
+    this.write('INSERT OR REPLACE INTO colonies (system, worlds, guards, returns_at) VALUES (?, ?, ?, ?)', system, JSON.stringify(worlds), guards, returnsAt === null ? null : Math.round(returnsAt));
+  }
+
+  saveSurvey({ player, system, bodies }: SavedSurvey): void {
+    this.write('INSERT OR REPLACE INTO surveys (player, system, bodies) VALUES (?, ?, ?)', player, system, JSON.stringify(bodies));
   }
 
   saveTrust({ player, system, trust }: SavedTrust): void {

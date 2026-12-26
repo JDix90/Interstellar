@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Fit, Player, ServerMessage, Ship } from '@galaxy/shared';
+import type { FieldUnit, Fit, Player, ServerMessage, Ship } from '@galaxy/shared';
 import { ALLY_TRUST, DEFAULT_LIVERY, peopleOf } from '@galaxy/shared';
 import { tideStatus, wildNote, wreckText } from '../src/tide.ts';
 import { GameStore } from '../src/store.ts';
@@ -8,7 +8,7 @@ const ada: Player = { id: 'p1', name: 'Ada', color: '#fff', livery: { ...DEFAULT
 const bob: Player = { id: 'p2', name: 'Bob', color: '#000', livery: { ...DEFAULT_LIVERY }, online: true, credits: 0, income: 0, asOf: 0, capital: null, watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] };
 const adaShip: Ship = { id: 's1', owner: 'p1', at: 'alpha', journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' };
 const bobShip: Ship = { id: 's2', owner: 'p2', at: 'beta', journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' };
-const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], builds: [], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, strikes: [], last: null } };
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], builds: [], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, colonies: [], scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, strikes: [], last: null } };
 
 describe('GameStore', () => {
   it('takes the whole state from a welcome and tells listeners', () => {
@@ -361,5 +361,37 @@ describe('GameStore', () => {
     store.apply({ type: 'delta', now: 1, wardens: [{ system: wary, left: 0 }] });
     expect(store.peopleAt(wary)).toBeNull();
     expect(store.alliedPeoples).toEqual([]);
+  });
+});
+
+describe('GameStore: worlds, colonies and what is out of sight', () => {
+  const unit = (id: string, owner: string | null) => ({ id, owner, x: 0, y: 0, heading: 0, hull: 50, max: 100, aim: 's2', special: false }) as unknown as FieldUnit;
+  const frame = (units: FieldUnit[]): ServerMessage => ({ type: 'field', system: 'alpha', units, shells: [], roused: true, sites: [], hidden: 2, echo: null }) as unknown as ServerMessage;
+
+  it('keeps a last look without its lost ships, in which nobody fires, and then takes the next frame as usual', () => {
+    const store = new GameStore();
+    store.apply(welcome, 0);
+    store.apply(frame([unit('s1', 'p1'), unit('c0', 'p1'), unit('r0', null)]), 100);
+    store.apply({ type: 'unseen', system: 'beta' }, 200);
+    expect(store.field).toMatchObject({ over: null });
+    store.apply({ type: 'unseen', system: 'alpha' }, 300);
+    expect([...store.field!.units.keys()]).toEqual(['c0', 'r0']);
+    expect(store.field).toMatchObject({ over: 300, roused: false, shells: [] });
+    expect([...store.field!.units.values()].every((u) => u.aim === null)).toBe(true);
+    store.apply(frame([unit('s1', 'p1')]), 5000);
+    expect(store.field).toMatchObject({ over: null });
+    expect(store.field!.units.has('s1')).toBe(true);
+  });
+
+  it('knows of colonies and their wardens, which hold off a siege even where the batteries are down', () => {
+    const store = new GameStore();
+    store.apply({ ...welcome, natives: true, colonies: [{ system: 'alpha', worlds: [{ body: 1, size: 0, growsAt: 9 }], guards: 1, returnsAt: null }], scans: [{ system: 'alpha', bodies: [1], scanning: null }] }, 0);
+    expect([store.guardsAt('alpha'), store.coloniesOf('p1'), store.coloniesOf('p2'), store.heldOff('p2', 'alpha'), store.heldOff('p1', 'alpha')]).toEqual([1, 1, 0, true, false]);
+    store.apply({ type: 'delta', now: 0, holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: 1 }] }, 0);
+    expect(store.heldOff('p2', 'alpha')).toBe(true);
+    store.apply({ type: 'delta', now: 0, colonies: [{ system: 'alpha', worlds: [{ body: 1, size: 0, growsAt: 9 }], guards: 0, returnsAt: 5 }] }, 0);
+    expect(store.heldOff('p2', 'alpha')).toBe(false);
+    store.apply({ type: 'scans', system: 'alpha', bodies: [1], scanning: { body: 2, doneAt: 50 } }, 0);
+    expect(store.scans.get('alpha')).toEqual({ system: 'alpha', bodies: [1], scanning: { body: 2, doneAt: 50 } });
   });
 });

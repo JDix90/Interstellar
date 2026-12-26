@@ -18,7 +18,14 @@ import {
   repairCost,
   fleetText,
   inWords,
-  isBattery,
+  isPost,
+  FIELD_SCALE,
+  MAX_COLONIES,
+  SCAN_MS,
+  beltOf,
+  canSettle,
+  colonyPays,
+  hasSettlers,
   gridLabel,
   FIELD_RADIUS,
   HAVEN_RADIUS,
@@ -46,6 +53,7 @@ import {
   travelHoursFrom,
   validateGalaxy,
   worldToGrid,
+  type Belt,
   type Combatant,
   type Fit,
   type Formation,
@@ -57,6 +65,7 @@ import {
 } from '@galaxy/shared';
 import { OrbitRig } from './camera.ts';
 import { RAIDER_COLOR } from './glyphs.ts';
+import { setupWorldCard } from './world.ts';
 import { breakersText, defendersText, threatNote, threatTo, tideStatus, wildNote, wreckText, type Threat } from './tide.ts';
 import { EventLayer, RIFT_COLOR, type Front } from './events.ts';
 import { LabelLayer, type LabelState } from './labels.ts';
@@ -69,7 +78,7 @@ import { setupStick } from './stick.ts';
 import { GameStore } from './store.ts';
 import { buildSystemView, type SystemView } from './systemView.ts';
 import { FieldLayer, unitsNow } from './field.ts';
-import { FIELD_SCALE, FieldScene } from './fieldScene.ts';
+import { FieldScene } from './fieldScene.ts';
 import { SoundBoard } from './sound.ts';
 import { setupPaint } from './paint.ts';
 import { setupTutorial } from './tutorial.ts';
@@ -82,6 +91,8 @@ const FOV = 45;
 const FOCUS_DIST = [0, 60, 44, 34, 26];
 /** Length of the fade between the galaxy and a star system, in milliseconds. */
 const FADE_MS = 320;
+/** How long a system stays in view after the last of this player's ships there is lost: long enough to see it go. */
+const LAST_LOOK_MS = 2600;
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -207,6 +218,7 @@ function start(data: GalaxyData): void {
   const populations = new Map(data.systems.map((system) => [system.id, populationOf(system)]));
   const nowhere = store.populationAt;
   store.populationAt = (system) => populations.get(system) ?? nowhere(system);
+  store.wardenKindAt = (system) => wardenKindOf(data.systems[indexById.get(system)!]!);
   const ships = new ShipLayer(labelCanvas, data, galaxy.positions, galaxy.overlays.hopPoints);
   const events = new EventLayer(labelCanvas, routeGraph, galaxy.positions, galaxy.overlays.hopPoints);
   const fieldLayer = new FieldLayer(labelCanvas);
@@ -301,6 +313,8 @@ function start(data: GalaxyData): void {
     else if (!holder && (raiders.left > 0 || raiders.den)) notes.push(`${fleetText(store.raiderForce(selected)).toLowerCase()} in its outskirts`);
     if (holder?.capital === selected) notes.push(holder.id === me.id ? 'your capital' : 'their capital');
     if (level > 0) notes.push(supply === 'dark' ? `defences ${level} of ${MAX_DEFENCE}, down` : `defences ${level} of ${MAX_DEFENCE}${store.batteryHulls.has(selected) ? ', damaged' : ''}`);
+    const colonies = store.colonies.get(selected)?.worlds ?? [];
+    if (colonies.length > 0) notes.push(`${colonies.length === 1 ? 'a colony' : `${colonies.length} colonies`}${holder ? ` paying ${formatPay(colonyPays(colonies), store.pace)}, with ${store.guardsAt(selected) || 'no'} ${store.guardsAt(selected) === 1 ? 'warden' : 'wardens'} up` : ''}`);
     if (supply === 'cut') notes.push(`cut off, reserves last ${formatCountdown(store.darkAt.get(selected)! - store.now())}`);
     if (supply === 'dark') notes.push('gone dark');
     const threat = threatTo(store, selected, friendly);
@@ -588,7 +602,7 @@ function start(data: GalaxyData): void {
   // --- Star-system close-up ------------------------------------------------
 
   /** Set while the close-up is showing. */
-  let closeUp: { view: SystemView; index: number; focus: number; hover: number } | null = null;
+  let closeUp: { view: SystemView; index: number; focus: number; hover: number; belt: Belt | null; scan?: { body: number; share: number } | null } | null = null;
   const fade = el('fade');
 
   /** Runs `swap` behind a fade to black, or at once with reduced motion. */
@@ -603,7 +617,11 @@ function start(data: GalaxyData): void {
 
   const systemPanel = setupSystemPanel(data, {
     onBack: () => exitSystem(),
-    onFocus: (body) => focusBody(body),
+    onFocus: (body) => {
+      focusBody(body);
+      if (body >= 0) openWorld(body);
+      else worldCard.close();
+    },
   });
 
   /** Whether panels are sheets along the bottom, as on a phone held upright, and not at the sides. As in the styles. */
@@ -628,12 +646,14 @@ function start(data: GalaxyData): void {
   // --- Ships that have reached an enemy ---------------------------------------
 
   /** Whatever is hostile to this player at a system, side by side with their ships: in words, and as ids. Null if nothing is. */
-  function foesAt(system: string): { text: string; ids: string[]; batteries: number } | null {
+  function foesAt(system: string): { text: string; ids: string[]; batteries: number; guards: number } | null {
     const fleets = new Map<string, Combatant[]>();
     const ids: string[] = [];
     const holder = store.holdings.get(system);
-    const batteries = holder !== undefined && !friendly(holder, system) && store.you !== null && store.heldOff(store.you, system) ? store.defences.get(system)! : 0;
-    if (batteries > 0) fleets.set(holder!, Array<Combatant>(batteries).fill('battery'));
+    const held = holder !== undefined && !friendly(holder, system) && store.you !== null && store.heldOff(store.you, system);
+    const batteries = held && store.supplyOf(system) !== 'dark' ? store.defences.get(system) ?? 0 : 0;
+    const guards = held ? store.guardsAt(system) : 0;
+    if (batteries + guards > 0) fleets.set(holder!, [...Array<Combatant>(batteries).fill('battery'), ...Array<Combatant>(guards).fill(store.wardenKindAt(system))]);
     for (const ship of store.ships.values()) {
       if (ship.journey || ship.at !== system || friendly(ship.owner, system)) continue;
       fleets.set(ship.owner, [...(fleets.get(ship.owner) ?? []), ship.fit]);
@@ -646,7 +666,7 @@ function start(data: GalaxyData): void {
       parts.push(`${guards} ${wild ? 'wild' : 'hostile'} ${wardenNames(wardenKindOf(data.systems[indexById.get(system)!]!), guards)}`);
     }
     if (store.raidersHold(system)) parts.push(fleetText(store.raiderForce(system)));
-    return parts.length === 0 ? null : { text: inWords(parts), ids, batteries };
+    return parts.length === 0 ? null : { text: inWords(parts), ids, batteries, guards };
   }
 
   /** A warning, for a free system still guarded, of the raiders who will come for it once its wardens are gone. */
@@ -758,13 +778,15 @@ function start(data: GalaxyData): void {
       const view = buildSystemView(detail, { animate: !reducedMotion });
       fieldScene.clear();
       view.scene.add(fieldScene.group);
-      closeUp = { view, index, focus: -1, hover: -1 };
+      closeUp = { view, index, focus: -1, hover: -1, belt: beltOf(detail) };
       rig.enabled = false;
       systemRig.enabled = true;
       // Keys held to move the map do not go on to fly the ships.
       flyKeys.clear();
       document.body.classList.add('in-system');
+      worldCard.close();
       systemPanel.show(system, detail);
+      updateSettled();
       systemOverview();
       store.clearField();
       fieldLayer.goal = null;
@@ -792,6 +814,7 @@ function start(data: GalaxyData): void {
       fieldScene.clear();
       closeUp?.view.dispose();
       closeUp = null;
+      worldCard.close();
       flyKeys.clear();
       turnKeys.clear();
       systemRig.dropBox();
@@ -1190,10 +1213,14 @@ function start(data: GalaxyData): void {
     const kind = wardenKindOf(system);
     const seen = [...(store.field?.system === system.id ? store.field.units.values() : [])].filter((unit) => unit.id.startsWith('w')).length;
     const unseen = store.field?.system === system.id && WARDENS[kind].hides !== null ? guards - seen : 0;
-    const known = `${guards === 1 ? `It is a ${wardenNames(kind, 1)}` : `They are ${wardenNames(kind, guards)}`}: ${WARDENS[kind].text}${mine > 0 && unseen > 0 ? ` ${guards === 1 ? 'It has not been spotted yet.' : seen === 0 ? 'None has been spotted yet.' : `${unseen} not spotted yet.`}` : ''}`;
+    const known = `${(guards || store.guardsAt(system.id)) === 1 ? `It is a ${wardenNames(kind, 1)}` : `They are ${wardenNames(kind, 2)}`}: ${WARDENS[kind].text}${mine > 0 && guards > 0 && unseen > 0 ? ` ${guards === 1 ? 'It has not been spotted yet.' : seen === 0 ? 'None has been spotted yet.' : `${unseen} not spotted yet.`}` : ''}`;
     const foe = mine > 0 ? foesAt(system.id) : null;
     el('sysAuto').hidden = foe === null;
     el('sysAutoText').textContent = `Would rather not fly? Without you, ${autoText(mine)}`;
+    // What can be done with its other worlds, once it is this player's.
+    const worlds = store.colonies.get(system.id)?.worlds.length ?? 0;
+    const room = holder?.id === store.you && hasSettlers(system) && worlds < MAX_COLONIES && systemDetail(data.seed, system).bodies.filter((_, i) => canSettle(data.seed, system, i)).length > worlds;
+    const settling = room ? ` It has enough people to settle ${worlds > 0 ? 'another' : 'one'} of its worlds: ${tap.toLowerCase()} one, and have a Cutter scan it.` : '';
     let text: string;
     const { left: raiders, den } = store.raidersOf(system.id);
     const raided = store.raidersHold(system.id);
@@ -1205,7 +1232,8 @@ function start(data: GalaxyData): void {
     const threat = threatTo(store, system.id, friendly);
     const struck = threat !== null && threat.stage !== 'coming' && (holder?.id === store.you || (mine > 0 && friendly(holder!.id, system.id)));
     if (struck) text = strikeText(threat, mine, `${tap} where ${ships} should fly.`);
-    else if (foe && foe.batteries > 0) text = `${holder!.name} holds this system with ${foe.batteries} ${foe.batteries === 1 ? 'battery' : 'batteries'}${enemies.length > 0 ? ` and ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly; firing is automatic. A battery fires on whatever comes inside its red ring, so ${foe.batteries === 1 ? 'together you do better than alone' : 'come in from one side and take them one at a time'}. Until ${foe.batteries === 1 ? 'it is' : 'all are'} gone you cannot besiege the system. Lost ships are gone for good.`;
+    else if (foe && foe.batteries > 0) text = `${holder!.name} holds this system with ${foe.batteries} ${foe.batteries === 1 ? 'battery' : 'batteries'}${foe.guards > 0 ? `, ${foe.guards} ${foe.guards === 1 ? 'warden' : 'wardens'} of its colonies` : ''}${enemies.length > 0 ? ` and ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly; firing is automatic. A battery fires on whatever comes inside its red ring, so ${foe.batteries === 1 ? 'together you do better than alone' : 'come in from one side and take them one at a time'}. Until ${foe.batteries === 1 ? 'it is' : 'all are'} gone you cannot besiege the system. Lost ships are gone for good.`;
+    else if (foe && foe.guards > 0) text = `${holder!.name} holds this system, and ${foe.guards === 1 ? 'a warden of its colonies defends' : `${foe.guards} wardens of its colonies defend`} it${enemies.length > 0 ? `, with ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${known} ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly; firing is automatic. Until ${foe.guards === 1 ? 'it is' : 'they are'} gone you cannot besiege the system. Whoever takes it gains its colonies. Lost ships are gone for good.`;
     else if (fighting && siding) text = `${foes} ${foes.includes(' and ') ? 'are' : 'is'} here, and the wardens have taken their side as allies: come inside a red ring and its warden wakes. ${tap} where ${ships} should fly. A ship that is destroyed is gone for good.`;
     else if (fighting) text = `${foes} ${enemies.length === 1 ? 'has a ship' : `${new Set(enemies.map((ship) => ship.owner)).size === 1 ? 'has' : 'have'} ${enemies.length} ships`} here. ${tap} where ${ships} should fly; both sides fire by themselves at whatever comes in range. Nobody can take this system while enemies share it. A ship that is destroyed is gone for good.`;
     else if (mine > 0 && siding) text = `The wardens here have taken the side of an enemy of yours who is their ally. ${tap} where ${ships} should fly. Come inside a red ring and its warden wakes. Destroying one makes an enemy of its people.`;
@@ -1213,8 +1241,8 @@ function start(data: GalaxyData): void {
     else if (wild && guards > 0) text = `The Tide took this system, and ${guards === 1 ? 'the warden left here has' : `the ${guards} wardens left here have`} turned: twice as tough, hitting harder, and past talking to. ${known} ${mine > 0 ? `${tap} where ${ships} should fly; firing is automatic. ${unseen > 0 ? 'Come close and they wake' : 'Come inside a red ring and its warden wakes'}. ${toTake}${wreck}` : `Send ships here to win it back.${wreck}`}`;
     else if (raided && mine > 0) text = `${raiders === 0 ? 'Only a raider den stands between you and this system.' : `${raiders === 1 ? 'A raider wants' : `${raiders} raiders want`} this system, now that nobody guards it.`} ${tap} where ${ships} should fly; firing is automatic. Destroy ${raiders === 0 ? 'the den' : `${raiders === 1 ? 'it' : 'them all'}${den ? `, and ${raiders === 1 ? 'its' : 'their'} den in the outskirts,` : ''}`} and the system is yours.${denText} Leave or lose, and it is theirs. Lost ships are gone for good.${wreck}`;
     else if (raided) text = `${raiders === 0 ? 'Raiders have a den here, and they are' : raiders === 1 ? 'A raider holds this system, and is' : `${raiders} raiders hold this system, and are`} hostile to everyone. Send ships here to destroy ${raiders === 0 ? 'it' : `${raiders === 1 ? 'it' : 'them'}${den ? ` and ${raiders === 1 ? 'its' : 'their'} den` : ''}`} and take the system. Those destroyed are replaced after a while.${wreck}`;
-    else if (mine > 0) text = `${tap} to fly ${ships} round ${holder?.id === store.you ? 'your system' : 'this system'}.${wreck}`;
-    else if (holder?.id === store.you) text = `You hold this system. None of your ships are here.${wreck}`;
+    else if (mine > 0) text = `${tap} to fly ${ships} round ${holder?.id === store.you ? 'your system' : 'this system'}.${settling}${wreck}`;
+    else if (holder?.id === store.you) text = `You hold this system. None of your ships are here.${settling}${wreck}`;
     else if (holder) text = `${holder.name} holds this system.`;
     else if (people?.stance === 'ally') text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} your allies here. ${known} None of your ships are here.`;
     else if (guards > 0) text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system. ${known} Send ships here to deal with its people, or to take it.`;
@@ -1235,7 +1263,7 @@ function start(data: GalaxyData): void {
             : wildThings?.worth
               ? `Tidewreck: ${wildThings.worth} credits${wildThings.breakers > 0 ? `, ${breakersText(wildThings.breakers)}` : ''}`
               : 'Drag the control, or tap where to fly';
-    note.classList.toggle('danger', struck || (foe?.batteries ?? 0) > 0 || fighting || siding || (mine > 0 && (raided || people?.stance === 'enemy' || (wild && guards > 0))));
+    note.classList.toggle('danger', struck || (foe?.batteries ?? 0) + (foe?.guards ?? 0) > 0 || fighting || siding || (mine > 0 && (raided || people?.stance === 'enemy' || (wild && guards > 0))));
     updatePeople(system.name, people, mine > 0);
     // On a phone the list of worlds gives way to the field while ships are being flown.
     document.body.classList.toggle('commanding', mine > 0);
@@ -1256,13 +1284,30 @@ function start(data: GalaxyData): void {
     const choose = mine === 1 ? '' : !touch ? ' Drag a box round ships to choose them, or click one or press 1 to 9, with Shift to add more; 0 chooses all. F brings them back into formation. Turn the view with Q and E, or by dragging with the right button.' : ' To choose which ones go, tap a number or a ship, or hold a finger down and then drag a box round them. Form up brings them back together.';
     el('sysHelm').textContent = keys + choose;
     const field = store.field?.system === system.id ? store.field : null;
+    const rocks = beltOf(systemDetail(data.seed, system)) ? ' Rocks in the asteroid belt wear down ships that fly through it, runners and lances most; bulwarks take no harm.' : '';
     const found = field?.sites.map((site) => `${SITE_INFO[site.kind].name.toLowerCase()}${site.spent ? ' (spent)' : ''}`) ?? [];
     const left = field?.hidden ?? 0;
     el('sysOut').textContent = `Beyond the dotted ring are the outskirts, where raiders rove and you see only what is near your ships. ${
       left > 0 ? `${left} ${left === 1 ? 'structure' : 'structures'} still to find; ripples off a ship point roughly towards one.` : 'You have found everything here.'
-    }${found.length > 0 ? ` Found: ${found.join(', ')}.` : ''}`;
+    }${found.length > 0 ? ` Found: ${found.join(', ')}.` : ''}${rocks}`;
   }
   store.subscribe(updateField);
+
+  const worldCard = setupWorldCard(store, data.seed, { onScan: (at, body) => game.scan(at, body), onColonise: (at, body) => game.colonise(at, body) });
+
+  /** Shows what is known of a world, and what can be done about it. */
+  function openWorld(body: number): void {
+    if (!closeUp) return;
+    const system = data.systems[closeUp.index]!;
+    worldCard.open(system, systemDetail(data.seed, system), body);
+  }
+
+  /** The lights of colonies on the worlds in view. */
+  function updateSettled(): void {
+    if (!closeUp) return;
+    for (const { body, size } of store.colonies.get(data.systems[closeUp.index]!.id)?.worlds ?? []) closeUp.view.settle(body, 0.3 + size * 0.2);
+  }
+  store.subscribe(updateSettled);
 
   /** Follows one world with the camera, or returns to the overview with -1. */
   function focusBody(body: number): void {
@@ -1371,7 +1416,13 @@ function start(data: GalaxyData): void {
       if (clicked && shipsHere().length > 1) return pickShip(clicked, e.shiftKey);
       const enemy = field && shipsHere().length > 0 ? fieldLayer.pickEnemy(e.clientX, e.clientY, e.pointerType === 'touch' ? 26 : undefined) : null;
       if (enemy) return goFor(enemy);
-      const ground = field && [...field.units.values()].some((unit) => unit.owner === store.you && !isBattery(unit.id)) ? systemRig.groundAt(e.clientX, e.clientY) : null;
+      const world = closeUp.view.pick(e.clientX, e.clientY, shipsHere().length > 0);
+      if (world >= 0) {
+        // While ships are flown the camera stays with them.
+        if (shipsHere().length === 0) focusBody(world);
+        return openWorld(world);
+      }
+      const ground = field && [...field.units.values()].some((unit) => unit.owner === store.you && !isPost(unit.id)) ? systemRig.groundAt(e.clientX, e.clientY) : null;
       if (ground) {
         const main = closeUp.view.bodyPosition(closeUp.view.mainIndex);
         const [x, y] = [(ground.x - main.x) / FIELD_SCALE, (ground.z - main.z) / FIELD_SCALE];
@@ -1382,8 +1433,6 @@ function start(data: GalaxyData): void {
         game.steer(system, x * k, y * k, ships, formation);
         return;
       }
-      const body = closeUp.view.pick(e.clientX, e.clientY);
-      if (body >= 0) focusBody(body);
       return;
     }
     if (rig.dragged) return;
@@ -1433,15 +1482,16 @@ function start(data: GalaxyData): void {
   });
   el('resetBtn').addEventListener('click', () => (closeUp ? focusBody(-1) : rig.reset()));
   window.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || document.activeElement instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
+    if (e.key !== 'Escape' || document.activeElement instanceof HTMLInputElement || document.querySelector('dialog:modal')) return;
     if (systemRig.dropBox()) return;
+    if (worldCard.showing) return worldCard.close();
     if (!closeUp) select(-1);
     else if (closeUp.focus >= 0) focusBody(-1);
     else exitSystem();
   });
 
   window.addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || document.activeElement instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || document.activeElement instanceof HTMLInputElement || document.querySelector('dialog:modal')) return;
     // These move and turn the view of the galaxy, and of a system with no ships to fly.
     const here = shipsHere();
     if (e.code in FLY_KEYS) {
@@ -1475,7 +1525,7 @@ function start(data: GalaxyData): void {
     turnKeys.delete(e.code);
   });
   // A button pressed with the pointer lets go of the keyboard, so that Space goes to the ships and not to it again.
-  for (const id of ['systemPanel', 'special', 'soundBtn']) {
+  for (const id of ['systemPanel', 'special', 'soundBtn', 'world']) {
     el(id).addEventListener('click', (e) => {
       if (e.detail > 0 && document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
     });
@@ -1534,7 +1584,7 @@ function start(data: GalaxyData): void {
     if (paint.showing) return;
 
     if (closeUp) {
-      const { view, focus: followed } = closeUp;
+      const { view, focus: followed, belt } = closeUp;
       const before = followed >= 0 ? view.bodyPosition(followed) : null;
       view.update(time);
       // Carry the camera along with the world it is following, turning with
@@ -1545,7 +1595,11 @@ function start(data: GalaxyData): void {
       moveView(dt);
       systemRig.update(dt);
       const here = data.systems[closeUp.index]!;
+      // The last look at a place where every ship is lost stays only long enough to see them go.
+      if (store.field?.over && Date.now() - store.field.over > LAST_LOOK_MS) store.clearField();
       const field = store.link === 'online' && store.field?.system === here.id ? store.field : null;
+      const scanning = store.scans.get(here.id)?.scanning;
+      closeUp.scan = scanning ? { body: scanning.body, share: Math.min(1, Math.max(0, 1 - (scanning.doneAt - store.now()) / SCAN_MS)) } : null;
       const units = field && unitsNow(field);
       const kind = wardenKindOf(here);
       const setting = {
@@ -1555,6 +1609,7 @@ function start(data: GalaxyData): void {
         // Wardens wear what they are to this player: enemies if roused, whatever their people think.
         stance: field?.roused ? 'enemy' as const : store.peopleAt(here.id)?.stance ?? 'enemy' as const,
         clearance: view.clearance,
+        belt,
       };
       fieldScene.update(store, here.id, units, setting, systemCamera, systemRig.distance, time, dt, innerWidth, innerHeight, dpr);
       // A blast is felt as well as seen, by those who do not mind things moving.

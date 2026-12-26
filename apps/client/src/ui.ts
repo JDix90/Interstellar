@@ -585,7 +585,7 @@ export function setupSystemPanel(
       if (detail.beltAfter !== null) {
         const note = document.createElement('li');
         const small = document.createElement('small');
-        small.textContent = `Asteroid belt beyond ${detail.bodies[detail.beltAfter]!.name}`;
+        small.textContent = `Asteroid belt beyond ${detail.bodies[detail.beltAfter]!.name}. Its rocks wear down ships that fly through it, all but Bulwarks.`;
         note.append(small);
         note.style.padding = '6px 8px';
         list.append(note);

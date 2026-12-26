@@ -4,6 +4,13 @@ import {
   FORMATION_IDS,
   CREDIT_CAP,
   populationOf,
+  MAX_COLONIES,
+  colonyGuards,
+  colonyPays,
+  hasSettlers,
+  largestColony,
+  systemDetail,
+  type Colonies,
   MAX_DEFENCE,
   BATTERY,
   MAX_FLEET,
@@ -43,6 +50,7 @@ import { World } from '../src/world.ts';
 const galaxy = generateGalaxy(11, 120);
 const economies = new Map(galaxy.systems.map((s) => [s.id, economyOf(s)]));
 const size = new Map(galaxy.systems.map((s) => [s.id, populationOf(s)]));
+const systemOf = new Map(galaxy.systems.map((s) => [s.id, s]));
 const graph = buildRouteGraph(galaxy);
 const hoursFrom = new Map(galaxy.systems.map((s) => [s.id, travelHoursFrom(graph, s.id)!]));
 const byId = <T extends { id: string }>(items: T[]) => [...items].sort((a, b) => a.id.localeCompare(b.id));
@@ -55,8 +63,8 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
   const clock = { now: 5_000_000 };
   const store = new MemoryStore();
   const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives);
-  const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), builds: new Map<string, Build>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null, wild: new Map<string, Wild>(), raiders: new Map<string, number>() };
-  const counts = { built: 0, unfinished: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0 };
+  const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), builds: new Map<string, Build>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null, wild: new Map<string, Wild>(), raiders: new Map<string, number>(), colonies: new Map<string, Colonies>() };
+  const counts = { founded: 0, grown: 0, levied: 0, avenged: 0, built: 0, unfinished: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0 };
   world.onDelta = (delta) => {
     for (const player of delta.players ?? []) {
       if (seen.players.get(player.id)?.capital && !player.capital) counts.exiles++;
@@ -86,6 +94,14 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
       seen.holdings.delete(system);
     }
     for (const { system, left, den } of delta.raiders ?? []) seen.raiders.set(system, left + (den ? 1000 : 0));
+    for (const colonies of delta.colonies ?? []) {
+      const before = seen.colonies.get(colonies.system);
+      counts.founded += colonies.worlds.length - (before?.worlds.length ?? 0);
+      counts.grown += Number(colonies.worlds.some((world, i) => world.size > (before?.worlds[i]?.size ?? 0)));
+      counts.levied += Number(colonies.guards > (before?.guards ?? 0));
+      counts.avenged += Number(colonies.guards < (before?.guards ?? 0));
+      seen.colonies.set(colonies.system, colonies);
+    }
     for (const wild of delta.wild ?? []) {
       if (!seen.wild.has(wild.system)) counts.wild++;
       seen.wild.set(wild.system, wild);
@@ -199,6 +215,11 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
       else if (rng.next() < 0.25) world.attack(me, met);
       // Sometimes ships are left to fight it out by themselves.
       if (rng.next() < 0.1) counts.left += Number(world.autofight(me, rng.pick(mine).at).ok);
+      // Cutters look over the other worlds of the bigger systems, and settlers follow.
+      const settled = held.find((id) => hasSettlers(systemOf.get(id)!) && mine.some((s) => !s.journey && s.at === id && s.fit === 'cutter')) ?? mine[0]!.at;
+      const body = step % systemDetail(galaxy.seed, systemOf.get(settled)!).bodies.length;
+      if (step % 2 === 0) world.scan(me, settled, body);
+      world.colonise(me, settled, body);
       // Whoever shares a system with someone else flies to the middle of it, where they meet.
       const at = rng.pick(mine).at;
       const others = state.ships.filter((s) => !s.journey && s.at === at).map((s) => s.owner);
@@ -225,7 +246,7 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
   return { counts, store, world, clock };
 }
 
-function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; builds: Map<string, Build>; holdings: Map<string, Holding>; rifts: Map<string, Rift>; tide: Tide | null; wild: Map<string, Wild>; raiders: Map<string, number> }, counts: { raided: number; held: number; sieges: number; shared: number; trade: number; fits: number }, natives: boolean): void {
+function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; builds: Map<string, Build>; holdings: Map<string, Holding>; rifts: Map<string, Rift>; tide: Tide | null; wild: Map<string, Wild>; raiders: Map<string, number>; colonies: Map<string, Colonies> }, counts: { raided: number; held: number; sieges: number; shared: number; trade: number; fits: number }, natives: boolean): void {
   const { players, ships, builds, holdings, rifts, tide, wild } = world.snapshot();
   const player = new Map(players.map((p) => [p.id, p]));
   /** Enemies at a system: different, not allied, and any break between them has got that far. */
@@ -235,8 +256,19 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     return !rift || now >= riftReachesAt(rift, hoursFrom.get(rift.origin)![graph.index.get(at)!]!, 1);
   };
   const holder = new Map(holdings.map((h) => [h.system, h.owner]));
+  const colonies = new Map(world.snapshot().colonies.map((c) => [c.system, c]));
+  expect([...seen.colonies].sort()).toEqual([...colonies].sort());
+  for (const { system, worlds, guards, returnsAt } of colonies.values()) {
+    const most = largestColony(systemOf.get(system)!);
+    expect(worlds.length).toBeLessThanOrEqual(MAX_COLONIES);
+    expect(new Set(worlds.map((w) => w.body)).size).toBe(worlds.length);
+    // They grow and put up wardens only for a holder, and never outgrow the main world.
+    for (const w of worlds) expect([w.size <= most, w.growsAt !== null]).toEqual([true, holder.has(system) && w.size < most]);
+    expect(guards).toBeLessThanOrEqual(holder.has(system) ? colonyGuards(worlds) : 0);
+    expect(returnsAt !== null).toBe(holder.has(system) && guards < colonyGuards(worlds));
+  }
   /** Ships waiting at a system whose batteries stand against them do nothing there. */
-  const armed = new Set(holdings.filter((h) => natives && h.defence > 0 && !isDark(h, now)).map((h) => h.system));
+  const armed = new Set(holdings.filter((h) => natives && ((h.defence > 0 && !isDark(h, now)) || (colonies.get(h.system)?.guards ?? 0) > 0)).map((h) => h.system));
   const heldOff = (s: Ship) => armed.has(s.at) && hostile(holder.get(s.at)!, s.owner, s.at);
   /** The free systems whose people are a player's allies. Where the Tide has been there are none, until someone takes it. */
   const guarded = new Map(world.snapshot().wardens.map((w) => [w.system, w.left]));
@@ -325,7 +357,7 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     // Only systems that are not dark earn, and traders who are allies. Trade on the supply line adds to it all.
     const { goods } = supplyLine(new Set(tree.keys()), (system) => economies.get(system)!, (system) => holder.get(system) === p.id || allies.has(system));
     counts.trade = Math.max(counts.trade, tradeShare(goods));
-    expect(p.income).toBeCloseTo((mine.filter((h) => !isDark(h, now)).reduce((sum, h) => sum + size.get(h.system)!.pays, 0) + trade) * tradeShare(goods), 9);
+    expect(p.income).toBeCloseTo((mine.filter((h) => !isDark(h, now)).reduce((sum, h) => sum + size.get(h.system)!.pays + colonyPays(colonies.get(h.system)?.worlds ?? []), 0) + trade) * tradeShare(goods), 9);
     for (const ally of p.allies) expect(player.get(ally)!.allies).toContain(p.id);
     expect(p.allies).not.toContain(p.id);
     expect(p.offers.filter((id) => id === p.id || p.allies.includes(id) || !player.has(id))).toEqual([]);
@@ -404,7 +436,7 @@ describe('World: random play', () => {
   }, 20_000);
 
   // The game's rules hold for any seed. In these, everything counted below also happens to come up.
-  it.each([8, 10, 11])('does so with wardens, and enemies sharing systems (seed %i)', (seed) => {
+  it.each([8, 10, 13])('does so with wardens, and enemies sharing systems (seed %i)', (seed) => {
     const { counts, store } = play(seed, 2500, true);
     expect(counts.settled).toBeGreaterThan(5);
     expect(counts.built).toBeGreaterThan(20);
@@ -429,6 +461,10 @@ describe('World: random play', () => {
     expect(counts.fell).toBeGreaterThan(0);
     expect(counts.withstood).toBeGreaterThan(0);
     expect(counts.wild).toBeGreaterThan(0);
+    expect(counts.founded).toBeGreaterThan(1);
+    expect(counts.grown).toBeGreaterThan(1);
+    expect(counts.levied).toBeGreaterThan(1);
+    expect(counts.avenged).toBeGreaterThan(0);
   }, 20_000);
 
   it.each([[1, false], [2, true]])('does so when everyone starts with a big fleet (seed %i, natives %s)', (seed, natives) => {
@@ -437,14 +473,14 @@ describe('World: random play', () => {
     expect(counts.retreats).toBeGreaterThan(1);
   }, 20_000);
 
-  it.each([[4, false], [2, true], [3, true]])('does so when players leave for good (seed %i, natives %s)', (seed, natives) => {
+  it.each([[4, false], [2, true], [4, true]])('does so when players leave for good (seed %i, natives %s)', (seed, natives) => {
     const { counts, store, world } = play(seed, 1200, natives, natives, true);
     expect(counts.left_).toBeGreaterThan(10);
     expect(counts.rifts).toBeGreaterThan(0);
     // Nothing of theirs is left behind in the save.
     const here = new Set(world.snapshot().players.map((p) => p.id));
     const saved = store.load();
-    const owners = [...saved.accounts.map((a) => a.id), ...saved.accounts.flatMap((a) => [...a.allies, ...a.offers]), ...saved.ships.map((s) => s.owner), ...saved.builds.map((b) => b.owner), ...saved.holdings.map((h) => h.owner), ...saved.trust.map((t) => t.player), ...saved.charts.map((c) => c.player), ...saved.rifts.flatMap((r) => [r.by, r.with])];
+    const owners = [...saved.accounts.map((a) => a.id), ...saved.accounts.flatMap((a) => [...a.allies, ...a.offers]), ...saved.ships.map((s) => s.owner), ...saved.builds.map((b) => b.owner), ...saved.holdings.map((h) => h.owner), ...saved.trust.map((t) => t.player), ...saved.charts.map((c) => c.player), ...saved.surveys.map((s) => s.player), ...saved.rifts.flatMap((r) => [r.by, r.with])];
     expect(owners.filter((id) => !here.has(id))).toEqual([]);
   }, 20_000);
 

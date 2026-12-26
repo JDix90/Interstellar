@@ -66,7 +66,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Fly and explore',
-    body: () => 'In a system, W, A, S and D fly your ships by hand, or the round thumb control on a phone; let go and they glide to a stop. With several there, drag a box round some, click one, or use the numbered buttons, and only those chosen take orders; on a phone, hold a finger down before you drag. Form up, or F, brings them back together in the formation you pick. Inside the dotted ring your ships are safe from raiders, except at a system that nobody holds or guards. Beyond it lie the outskirts, where you see only what is near your ships: wrecks to strip for credits, beacons that show where everything is, drydocks that mend you, and raider dens worth a bounty. A den fires on ships inside its red ring, and once you hit it more raiders come out, a few at a time, so bring several ships. Ripples off a ship point roughly towards something you have not found. A ship out there does not hold or defend the system, and flies back in by itself if you leave it for long.',
+    body: () => 'In a system, W, A, S and D fly your ships by hand, or the round thumb control on a phone; let go and they glide to a stop. With several there, drag a box round some, click one, or use the numbered buttons, and only those chosen take orders; on a phone, hold a finger down before you drag. Form up, or F, brings them back together in the formation you pick. Inside the dotted ring your ships are safe from raiders, except at a system that nobody holds or guards. Beyond it lie the outskirts, where you see only what is near your ships: wrecks to strip for credits, beacons that show where everything is, drydocks that mend you, and raider dens worth a bounty. A den fires on ships inside its red ring, and once you hit it more raiders come out, a few at a time, so bring several ships. Ripples off a ship point roughly towards something you have not found. Rocks in an asteroid belt wear down whatever flies through them, except Bulwarks. A ship out there does not hold or defend the system, and flies back in by itself if you leave it for long.',
   },
   {
     title: 'Fight by hand',
@@ -75,6 +75,10 @@ export const STEPS: Step[] = [
   {
     title: 'Win them over',
     body: () => `You need not fight everyone. Open a neutral system where you have a ship and its panel shows how far its people trust you. Gifts of ${GIFT_COST} credits earn trust, and so does clearing raiders from their outskirts, which can even turn an enemy. At full trust they are your allies: they build ships for you, mend them, carry your supply, and their wardens fight beside you. Traders also pay you, shipwrights build for less, and wayfarers chart what is hidden near them. Their system is still theirs, and anyone else can attack it.`,
+  },
+  {
+    title: 'Settle other worlds',
+    body: () => 'Click any world in a system to see what is known of it. With a Cutter there you can scan it, which takes a few seconds and tells you whether people could live there. In a system you hold whose main world has millions of people or more, you can then found a colony on it. It starts as a few outposts and grows by itself, pays you, and puts up wardens that help defend the system. A system can have two.',
   },
   {
     title: 'Supply lines',
