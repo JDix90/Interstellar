@@ -13,6 +13,16 @@ export interface RigHome {
   azimuth: number;
 }
 
+/** A box dragged out on the screen, from one corner to the other. */
+export interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** How long a finger rests before it starts a box and not a move of the map. */
+const HOLD_MS = 350;
 const MIN_POLAR = 0.12;
 const MAX_POLAR = 1.42;
 
@@ -36,6 +46,10 @@ export class OrbitRig {
   instant = false;
   /** Several rigs can share one canvas; only an enabled one reacts to input. */
   enabled = true;
+  /** Whether dragging draws a box, to choose things with, and does not move the view. A mouse then turns it with the right button, or with Alt or Ctrl held. */
+  boxes: () => boolean = () => false;
+  /** Told of a box as it is drawn, and when it is `done`; `null` if it is given up. `add` is whether Shift is held. */
+  onBox: (box: Box | null, done: boolean, add: boolean) => void = () => {};
   /** The view that reset() returns to. */
   home: RigHome;
 
@@ -45,6 +59,9 @@ export class OrbitRig {
   private readonly goal: View;
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private downAt = { x: 0, y: 0 };
+  /** Whether what is held down is drawing a box. */
+  private boxing = false;
+  private holding: ReturnType<typeof setTimeout> | undefined;
   private pinch = 0;
   /** With two fingers down: the angle of the line between them and the height of its middle, as last seen. */
   private twist = 0;
@@ -117,10 +134,10 @@ export class OrbitRig {
   /**
    * Keeps pace with something circling the origin that moved from `before` to
    * `after`: the whole view turns with it, at once, so it holds its place on
-   * screen and is seen from the same side.
+   * screen and is seen from the same side. Without `turning`, it only moves along.
    */
-  follow(before: THREE.Vector3, after: THREE.Vector3): void {
-    const angle = Math.atan2(after.z, after.x) - Math.atan2(before.z, before.x);
+  follow(before: THREE.Vector3, after: THREE.Vector3, turning = true): void {
+    const angle = turning ? Math.atan2(after.z, after.x) - Math.atan2(before.z, before.x) : 0;
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
     for (const view of [this.view, this.goal]) {
@@ -139,6 +156,17 @@ export class OrbitRig {
     this.goal.azimuth = this.view.azimuth + delta;
     this.goal.polar = polar;
     this.clampGoal();
+  }
+
+  /** Moves the view for `dt` seconds towards a side of the screen, as fast on the screen however far out it is. */
+  glide(right: number, up: number, dt: number): void {
+    const step = (this.dom.clientHeight * 0.9 * dt) / (Math.hypot(right, up) || 1);
+    this.pan(-right * step, up * step);
+  }
+
+  /** Swings the view round by an angle, in radians. */
+  turnBy(angle: number): void {
+    this.goal.azimuth += angle;
   }
 
   zoomBy(factor: number): void {
@@ -215,7 +243,15 @@ export class OrbitRig {
     if (this.pointers.size === 1) {
       this.downAt = { x: e.clientX, y: e.clientY };
       this.dragged = false;
+      this.boxing = e.pointerType !== 'touch' && e.button === 0 && !e.altKey && !e.ctrlKey && this.boxes();
+      if (e.pointerType === 'touch' && this.boxes()) {
+        this.holding = setTimeout(() => {
+          this.boxing = this.dragged = true;
+          this.onBox(this.boxTo(this.downAt), false, false);
+        }, HOLD_MS);
+      }
     } else {
+      this.dropBox();
       this.dragged = true;
       this.grip();
     }
@@ -232,9 +268,12 @@ export class OrbitRig {
     if (this.pointers.size === 1) {
       if (!this.dragged && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 5) return;
       this.dragged = true;
+      clearTimeout(this.holding);
+      if (this.boxing) return this.onBox(this.boxTo(last), false, e.shiftKey);
       this.dom.classList.add('dragging');
       // A finger moves the map, as on any touch map; a mouse turns it, and pans with shift or the right button.
-      if (e.pointerType === 'touch' || e.shiftKey || e.buttons === 2) {
+      // Where the left button draws boxes, the right one turns the view.
+      if (e.pointerType === 'touch' || e.shiftKey || (e.buttons === 2 && !this.boxes())) {
         this.pan(dx, dy);
       } else {
         this.goal.azimuth -= dx * 0.005;
@@ -254,10 +293,29 @@ export class OrbitRig {
   };
 
   private onUp = (e: PointerEvent): void => {
+    clearTimeout(this.holding);
+    if (this.boxing && this.dragged && this.pointers.has(e.pointerId) && e.type === 'pointerup') {
+      this.boxing = false;
+      this.onBox(this.boxTo({ x: e.clientX, y: e.clientY }), true, e.shiftKey);
+    }
+    this.dropBox();
     this.pointers.delete(e.pointerId);
     if (this.pointers.size === 0) this.dom.classList.remove('dragging');
     this.grip();
   };
+
+  private boxTo({ x, y }: { x: number; y: number }): Box {
+    return { x0: Math.min(this.downAt.x, x), y0: Math.min(this.downAt.y, y), x1: Math.max(this.downAt.x, x), y1: Math.max(this.downAt.y, y) };
+  }
+
+  /** Gives up a box that is being drawn, or a finger's wait to start one. Returns whether there was one. */
+  dropBox(): boolean {
+    clearTimeout(this.holding);
+    const had = this.boxing;
+    this.boxing = false;
+    if (had) this.onBox(null, true, false);
+    return had;
+  }
 
   private onWheel = (e: WheelEvent): void => {
     if (!this.enabled) return;

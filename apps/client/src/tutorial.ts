@@ -39,7 +39,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Pick a destination',
-    body: () => 'Every system you hold pays credits, and the more people live there, the more it pays: the details panel says how much. To grow, choose another system close to one you hold: select it on the map, or look one up in the search box. Drag to move the map and pinch or scroll to zoom.',
+    body: () => 'Every system you hold pays credits, and the more people live there, the more it pays: the details panel says how much. To grow, choose another system close to one you hold: select it on the map, or look one up in the search box. Move round the map with W, A, S and D, turn it with Q and E or by dragging, and scroll to zoom; on a phone, drag and pinch.',
     task: 'Select a system you do not hold.',
     done: (now) => now.lookingElsewhere,
     spot: '#search',
@@ -59,7 +59,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Fly and explore',
-    body: () => 'In a system, W, A, S and D fly your ships by hand, or the round thumb control on a phone; let go and they glide to a stop. With several there, click one to choose it alone, or use the numbered buttons, and only those chosen take orders. Inside the dotted ring your ships are safe from raiders. Beyond it lie the outskirts, where you see only what is near your ships: wrecks to strip for credits, beacons that show where everything is, drydocks that mend you, and raider dens worth a bounty. Ripples off a ship point roughly towards something you have not found. A ship out there does not hold or defend the system, and flies back in by itself if you leave it for long.',
+    body: () => 'In a system, W, A, S and D fly your ships by hand, or the round thumb control on a phone; let go and they glide to a stop. With several there, drag a box round some, click one, or use the numbered buttons, and only those chosen take orders; on a phone, hold a finger down before you drag. Form up, or F, brings them back together in the formation you pick. Inside the dotted ring your ships are safe from raiders. Beyond it lie the outskirts, where you see only what is near your ships: wrecks to strip for credits, beacons that show where everything is, drydocks that mend you, and raider dens worth a bounty. Ripples off a ship point roughly towards something you have not found. A ship out there does not hold or defend the system, and flies back in by itself if you leave it for long.',
   },
   {
     title: 'Fight by hand',

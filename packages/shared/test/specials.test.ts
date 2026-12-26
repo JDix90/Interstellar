@@ -186,9 +186,9 @@ describe('heavy shots', () => {
   it('are shown where they will land, hit everything there, and spare friends of the wardens', () => {
     const { field, put, now } = arena('hulk', [{ x: 0, y: 0 }]);
     put('s1', 'ada', 'bulwark', 9, 0);
-    put('s2', 'ada', 'bulwark', 9, SHELL_RADIUS - 2);
+    put('s2', 'dan', 'bulwark', 9, SHELL_RADIUS - 2);
     put('s3', 'cat', 'bulwark', 9, -(SHELL_RADIUS - 2));
-    const stance = (player: string) => (player === 'ada' ? ('enemy' as const) : ('neutral' as const));
+    const stance = (player: string) => (player === 'cat' ? ('neutral' as const) : ('enemy' as const));
     let t = now();
     const before = () => ['s1', 's2', 's3'].map((id) => field.hullOf(id)!);
     while (field.view('ada', []).shells.length === 0) field.step((t += FIELD_STEP_MS), () => false, stance);

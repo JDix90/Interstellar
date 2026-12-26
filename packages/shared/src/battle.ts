@@ -17,8 +17,8 @@ import { wildWarden } from './wild.ts';
 // on its own has nothing left to save, and fights on until one side is gone.
 
 /** How far apart two convoys are when they sight each other, and how fast they close, a second. */
-const SIGHT = 25;
-const CLOSING = 2;
+const SIGHT = 40;
+const CLOSING = 3.2;
 /** A battle nobody has won after this many seconds is broken off by both sides. */
 const LONGEST = 300;
 

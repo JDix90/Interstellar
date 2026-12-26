@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 import {
   SPECIALS,
+  SPACING,
+  FORMATIONS,
+  formUp,
+  formationOf,
+  formationsFor,
+  isFormation,
+  placesIn,
   populationOf,
   GRID,
   MAX_DEFENCE,
@@ -40,6 +47,8 @@ import {
   worldToGrid,
   type Combatant,
   type Fit,
+  type Formation,
+  type Point,
   type GalaxyData,
   type Route,
   type StarSystem,
@@ -64,6 +73,8 @@ import { setupPaint } from './paint.ts';
 import { setupTutorial } from './tutorial.ts';
 import { setupChronicle, setupFleet, setupGate, setupLayers, setupPanel, setupRoutePlanner, setupSearch, setupSystemPanel } from './ui.ts';
 
+/** Where the formation last chosen is remembered. */
+const FORMATION_KEY = 'atlas.formation';
 const FOV = 45;
 /** Camera distance when flying to a system, by tier. */
 const FOCUS_DIST = [0, 60, 44, 34, 26];
@@ -735,6 +746,8 @@ function start(data: GalaxyData): void {
       closeUp = { view, index, focus: -1, hover: -1 };
       rig.enabled = false;
       systemRig.enabled = true;
+      // Keys held to move the map do not go on to fly the ships.
+      flyKeys.clear();
       document.body.classList.add('in-system');
       systemPanel.show(system, detail);
       systemOverview();
@@ -765,6 +778,8 @@ function start(data: GalaxyData): void {
       closeUp?.view.dispose();
       closeUp = null;
       flyKeys.clear();
+      turnKeys.clear();
+      systemRig.dropBox();
       stick.release();
       helm = { x: 0, y: 0, at: 0, ships: [] };
       game.view(null);
@@ -816,6 +831,9 @@ function start(data: GalaxyData): void {
   /** A thumb is never still, so its smaller changes wait longer. */
   const STICK_GAP_MS = 220;
   const HELM_REPEAT_MS = 500;
+  /** Keys that turn the view, for those without a second mouse button, and which way. */
+  const TURN_KEYS: Record<string, number> = { KeyQ: -1, KeyE: 1 };
+  const turnKeys = new Set<string>();
   const FLY_KEYS: Record<string, [right: number, up: number]> = { KeyW: [0, 1], KeyS: [0, -1], KeyA: [-1, 0], KeyD: [1, 0] };
 
   /** This player's ships at the system in view, oldest first. */
@@ -826,6 +844,85 @@ function start(data: GalaxyData): void {
     const here = shipsHere();
     const some = here.filter((id) => picked.has(id));
     return some.length > 0 ? some : here;
+  }
+
+  /** The formation this player's ships fly in, when there are enough of them for it. */
+  let formation: Formation = 'wedge';
+  try {
+    const saved = localStorage.getItem(FORMATION_KEY);
+    if (isFormation(saved)) formation = saved;
+  } catch {
+    // Not remembered, then.
+  }
+
+  /** Gathers the ships chosen into formation, in another shape if one is given. */
+  function formShips(shape: Formation = formation): void {
+    const ships = chosenShips();
+    if (!closeUp || ships.length < 2) return;
+    formation = shape;
+    try {
+      localStorage.setItem(FORMATION_KEY, shape);
+    } catch {
+      // Not remembered, then.
+    }
+    lookToFly();
+    fieldLayer.goal = null;
+    game.form(data.systems[closeUp.index]!.id, shape, ships);
+    updateForms();
+  }
+
+  /** The buttons that gather the ships chosen: one to form up, and one for each shape there are enough of them for. */
+  function updateForms(): void {
+    const count = chosenShips().length;
+    const row = el('sysForms');
+    row.hidden = count < 2;
+    if (row.hidden) return;
+    if (row.dataset.count !== String(count)) {
+      row.dataset.count = String(count);
+      row.querySelectorAll('button[data-form]').forEach((button) => button.remove());
+      for (const id of formationsFor(count)) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.form = id;
+        button.title = `${FORMATIONS[id].name}: ${FORMATIONS[id].text}`;
+        // Drawn from the places themselves, the front of it at the top.
+        const places = placesIn(id, count);
+        const reach = Math.max(SPACING, ...places.map(({ ahead, side }) => Math.max(Math.abs(ahead), Math.abs(side)))) + 3;
+        const dots = places.map(({ ahead, side }) => `<circle cx="${side.toFixed(1)}" cy="${(-ahead).toFixed(1)}" r="${(reach * 0.13).toFixed(1)}"/>`).join('');
+        button.innerHTML = `<svg viewBox="${-reach} ${-reach} ${reach * 2} ${reach * 2}" aria-hidden="true">${dots}</svg><span>${FORMATIONS[id].name}</span>`;
+        button.setAttribute('aria-label', FORMATIONS[id].name);
+        button.addEventListener('click', () => formShips(id));
+        row.append(button);
+      }
+    }
+    const flying = formationOf(formation, count);
+    for (const button of row.querySelectorAll<HTMLElement>('button[data-form]')) button.setAttribute('aria-pressed', String(button.dataset.form === flying));
+  }
+  el('sysForm').addEventListener('click', () => formShips());
+
+  // Dragging draws a box round the ships to choose, when there is more than one to choose from.
+  systemRig.boxes = () => closeUp !== null && closeUp.focus === closeUp.view.mainIndex && shipsHere().length > 1;
+  systemRig.onBox = (box, done, add) => {
+    fieldLayer.box = done ? null : box;
+    // A finger that rested and was lifted again has drawn nothing.
+    if (!done || !box || Math.max(box.x1 - box.x0, box.y1 - box.y0) < 5) return;
+    const inside = fieldLayer.within(box);
+    if (!add) picked.clear();
+    for (const id of inside) picked.add(id);
+    // All of them is the same as none in particular, and takes in any that arrive.
+    if (shipsHere().every((id) => picked.has(id))) picked.clear();
+    updateField();
+  };
+
+  /** Where ships sent to a point will stand round it, or nothing if they are too near it to tell which way they will face. */
+  function placesAt(ids: readonly string[], x: number, y: number): Point[] {
+    const ships = ids.flatMap((id) => {
+      const unit = store.field?.units.get(id);
+      return unit ? [{ x: unit.x, y: unit.y, fit: store.ships.get(id)?.fit ?? ('cutter' as const) }] : [];
+    });
+    if (ships.length < 2) return [];
+    const [dx, dy] = [x - ships.reduce((sum, ship) => sum + ship.x, 0) / ships.length, y - ships.reduce((sum, ship) => sum + ship.y, 0) / ships.length];
+    return Math.hypot(dx, dy) > SPACING * 1.5 ? [...formUp(ships, formation, Math.atan2(dy, dx)).values()] : [];
   }
 
   /** Picks one ship alone, or with `add` puts it in or takes it out of those picked. Picking the only one picked goes back to all. */
@@ -842,14 +939,28 @@ function start(data: GalaxyData): void {
     updateField();
   }
 
-  /** Sends the direction held on the keyboard or the thumb control to the ships chosen, when it has changed or is due again. */
-  function flyByHand(now: number): void {
-    if (!closeUp) return;
+  /** Which way the movement keys held down point, on the screen. */
+  function keysHeld(): [right: number, up: number] {
     let [right, up] = [0, 0];
     for (const key of flyKeys) {
       right += FLY_KEYS[key]![0];
       up += FLY_KEYS[key]![1];
     }
+    return [right, up];
+  }
+
+  /** Moves the view by the keys held down: they always turn it, and move it along where there are no ships for them to fly. */
+  function moveView(dt: number): void {
+    const view = closeUp ? systemRig : rig;
+    for (const key of turnKeys) view.turnBy(TURN_KEYS[key]! * dt * 1.6);
+    const [right, up] = keysHeld();
+    if ((right !== 0 || up !== 0) && shipsHere().length === 0) view.glide(right, up, dt);
+  }
+
+  /** Sends the direction held on the keyboard or the thumb control to the ships chosen, when it has changed or is due again. */
+  function flyByHand(now: number): void {
+    if (!closeUp) return;
+    let [right, up] = keysHeld();
     const byStick = right === 0 && up === 0;
     // Keys go at full speed; the thumb control as fast as it is pushed.
     const length = byStick ? 1 : Math.hypot(right, up);
@@ -1117,9 +1228,10 @@ function start(data: GalaxyData): void {
     fieldLayer.chosen = new Set(chosenShips());
     if (mine === 0) return;
     updateShipButtons();
+    updateForms();
     const touch = matchMedia('(pointer: coarse)').matches;
     const keys = touch ? 'Drag the round control to fly by hand: the further, the faster. Tap an enemy to go for it. Move out of red circles: a heavy shot is about to land there.' : 'Fly by hand with W A S D. Click an enemy, or press T, to go for it. Space uses your ships\' specials. Move out of red circles: a heavy shot is about to land there.';
-    const choose = mine === 1 ? '' : !touch ? ' Press 1 to 9 or click a ship to choose it, with Shift to add more; 0 chooses all.' : ' Tap a number, or a ship, to choose which ones go.';
+    const choose = mine === 1 ? '' : !touch ? ' Drag a box round ships to choose them, or click one or press 1 to 9, with Shift to add more; 0 chooses all. F brings them back into formation. Turn the view with Q and E, or by dragging with the right button.' : ' To choose which ones go, tap a number or a ship, or hold a finger down and then drag a box round them. Form up brings them back together.';
     el('sysHelm').textContent = keys + choose;
     const field = store.field?.system === system.id ? store.field : null;
     const found = field?.sites.map((site) => `${SITE_INFO[site.kind].name.toLowerCase()}${site.spent ? ' (spent)' : ''}`) ?? [];
@@ -1243,8 +1355,9 @@ function start(data: GalaxyData): void {
         const [x, y] = [(ground.x - main.x) / FIELD_SCALE, (ground.z - main.z) / FIELD_SCALE];
         const out = Math.hypot(x, y);
         const k = out > FIELD_RADIUS ? FIELD_RADIUS / out : 1;
-        fieldLayer.goal = { x: x * k, y: y * k, at: Date.now() };
-        game.steer(system, x * k, y * k, chosenShips());
+        const ships = chosenShips();
+        fieldLayer.goal = { x: x * k, y: y * k, at: Date.now(), places: placesAt(ships, x * k, y * k) };
+        game.steer(system, x * k, y * k, ships, formation);
         return;
       }
       const body = closeUp.view.pick(e.clientX, e.clientY);
@@ -1277,6 +1390,7 @@ function start(data: GalaxyData): void {
 
   // --- Toolbar and keyboard ------------------------------------------------
 
+  const hint = el('hint');
   const activeRig = () => (closeUp ? systemRig : rig);
   el('zoomIn').addEventListener('click', () => activeRig().zoomBy(0.6));
   el('zoomOut').addEventListener('click', () => activeRig().zoomBy(1 / 0.6));
@@ -1298,22 +1412,30 @@ function start(data: GalaxyData): void {
   el('resetBtn').addEventListener('click', () => (closeUp ? focusBody(-1) : rig.reset()));
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || document.activeElement instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
+    if (systemRig.dropBox()) return;
     if (!closeUp) select(-1);
     else if (closeUp.focus >= 0) focusBody(-1);
     else exitSystem();
   });
 
   window.addEventListener('keydown', (e) => {
-    if (!closeUp || e.ctrlKey || e.metaKey || e.altKey || document.activeElement instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || document.activeElement instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
+    // These move and turn the view of the galaxy, and of a system with no ships to fly.
     const here = shipsHere();
-    if (here.length === 0) return;
     if (e.code in FLY_KEYS) {
       e.preventDefault();
       flyKeys.add(e.code);
-      lookToFly();
-    } else if (e.code === 'Space' && !(document.activeElement instanceof HTMLButtonElement)) {
+      hint.classList.add('gone');
+      if (here.length > 0) lookToFly();
+      return;
+    }
+    if (e.code in TURN_KEYS) return void turnKeys.add(e.code);
+    if (here.length === 0) return;
+    if (e.code === 'Space' && !(document.activeElement instanceof HTMLButtonElement)) {
       e.preventDefault();
       if (!e.repeat) useSpecials();
+    } else if (e.code === 'KeyF' && !e.repeat) {
+      formShips();
     } else if (e.code === 'KeyT' && !e.repeat) {
       const chosen = chosenShips();
       const enemy = fieldLayer.nextEnemy(store.field?.units.get(chosen[0] ?? '')?.target ?? null);
@@ -1326,7 +1448,10 @@ function start(data: GalaxyData): void {
       } else if (here[n - 1]) pickShip(here[n - 1]!, e.shiftKey);
     }
   });
-  window.addEventListener('keyup', (e) => flyKeys.delete(e.code));
+  window.addEventListener('keyup', (e) => {
+    flyKeys.delete(e.code);
+    turnKeys.delete(e.code);
+  });
   // A button pressed with the pointer lets go of the keyboard, so that Space goes to the ships and not to it again.
   for (const id of ['systemPanel', 'special', 'soundBtn']) {
     el(id).addEventListener('click', (e) => {
@@ -1336,12 +1461,13 @@ function start(data: GalaxyData): void {
   // A key let go of while another window has the keyboard is never heard of.
   const letGo = () => {
     flyKeys.clear();
+    turnKeys.clear();
+    systemRig.dropBox();
     stick.release();
   };
   window.addEventListener('blur', letGo);
   document.addEventListener('visibilitychange', letGo);
 
-  const hint = el('hint');
   if (matchMedia('(pointer: coarse)').matches) hint.textContent = 'Drag to move. Pinch to zoom. Twist to turn. Two fingers up or down to tilt.';
   sceneCanvas.addEventListener('pointerdown', () => hint.classList.add('gone'), { once: true });
   sceneCanvas.addEventListener('wheel', () => hint.classList.add('gone'), { once: true, passive: true });
@@ -1372,7 +1498,7 @@ function start(data: GalaxyData): void {
         const v = new THREE.Vector3(main.x + x * FIELD_SCALE, 0, main.z + y * FIELD_SCALE).project(systemCamera);
         return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight };
       },
-      __atlas: { data, rig, systemRig, state, select, planner, currentRoute, routeGraph, enterSystem, exitSystem, focusBody, closeUp: () => closeUp, store, game, ships, events, sound, selectedShip: () => selectedShip },
+      __atlas: { data, rig, systemRig, state, select, planner, currentRoute, routeGraph, enterSystem, exitSystem, focusBody, closeUp: () => closeUp, store, game, ships, events, sound, fieldLayer, selectedShip: () => selectedShip },
     });
   }
 
@@ -1391,7 +1517,10 @@ function start(data: GalaxyData): void {
       view.update(time);
       // Carry the camera along with the world it is following, turning with
       // its orbit so the lit side stays in view.
-      if (before) systemRig.follow(before, view.bodyPosition(followed));
+      // Where ships are flown it only moves along, or they would slide about the screen while they stand still.
+      const flying = followed === view.mainIndex && shipsHere().length > 0;
+      if (before) systemRig.follow(before, view.bodyPosition(followed), !flying);
+      moveView(dt);
       systemRig.update(dt);
       const here = data.systems[closeUp.index]!;
       const field = store.link === 'online' && store.field?.system === here.id ? store.field : null;
@@ -1429,6 +1558,7 @@ function start(data: GalaxyData): void {
       return;
     }
 
+    moveView(dt);
     rig.update(dt);
     galaxy.update(time, rig.distance);
     renderer.render(galaxy.scene, camera);

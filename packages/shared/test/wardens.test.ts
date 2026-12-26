@@ -45,18 +45,20 @@ describe('kinds of warden', () => {
   });
 
   it('lets a cutter outrun a hulk, but not a skimmer', () => {
-    /** Hull left after waking a warden and turning straight back for the edge of the haven. */
-    const flee = (kind: WardenKind, fit: Fit) => {
+    /** Hull left after waking a warden and turning straight back, as far as the edge of the haven or further. */
+    const flee = (kind: WardenKind, fit: Fit, to = 78) => {
       const { field, run, ship } = facing(kind, fit);
-      field.steer('ada', 44, 0);
-      while (ship()!.x > 48) run(FIELD_STEP_MS);
-      field.steer('ada', 78, 0);
+      field.steer('ada', 50, 0);
+      while (ship()!.x > 54) run(FIELD_STEP_MS);
+      field.steer('ada', to, 0);
       run(12_000);
       return (ship()?.hull ?? 0) / FITS[fit].hull;
     };
     expect(flee('hulk', 'cutter')).toBe(1);
     expect(flee('skimmer', 'cutter')).toBeLessThan(0.8);
-    expect(flee('skimmer', 'runner')).toBeGreaterThan(flee('skimmer', 'cutter'));
+    // It follows all the way there. Further out it can still catch a cutter, but never a runner.
+    expect(flee('skimmer', 'cutter', 200)).toBeLessThan(1);
+    expect(flee('skimmer', 'runner', 200)).toBe(1);
   });
 
   it('lets a lance flown with care destroy a hulk without a scratch', () => {
@@ -67,7 +69,7 @@ describe('kinds of warden', () => {
       const [x, y] = [s.x - w.x, s.y - w.y];
       const d = Math.hypot(x, y);
       // Backs off sideways, so as not to run out of room.
-      const way = d > 18 ? [-x, -y] : d < 16 ? [x - y, y + x] : [0, 0];
+      const way = d > 28 ? [-x, -y] : d < 25 ? [x - y, y + x] : [0, 0];
       field.helm('ada', way[0]! / d, way[1]! / d, now());
     });
     expect(warden()).toBeUndefined();

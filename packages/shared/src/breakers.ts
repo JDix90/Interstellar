@@ -12,12 +12,12 @@ export const BREAKER: { hull: number; damage: number; range: number; handling: H
   hull: 80,
   /** Damage dealt each second to whatever it is firing at. */
   damage: 8,
-  range: 14,
+  range: 22,
   handling: { speed: 11, engine: 6, thrusters: 4, turn: 2 },
   shells: { everyMs: 8000, share: 0.4 },
   /** While they gather they go for ships in the outskirts this close to them, and give up on one further off than `chase`. */
-  sight: 36,
-  chase: 60,
+  sight: 40,
+  chase: 66,
 };
 
 /** How far out they gather: well beyond the haven. */

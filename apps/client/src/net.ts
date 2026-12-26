@@ -1,4 +1,4 @@
-import { PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type Livery, type ServerMessage } from '@galaxy/shared';
+import { PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type Formation, type Livery, type ServerMessage } from '@galaxy/shared';
 import type { GameStore } from './store.ts';
 
 const RETRY_MIN_MS = 1000;
@@ -37,8 +37,10 @@ export interface GameLink {
   paint(livery: Livery): void;
   /** Starts watching the space round a system, or stops (null). Asked again by itself after a reconnection. */
   view(system: string | null): void;
-  /** Sends the ships listed, at a system, to a point in the space round it. */
-  steer(system: string, x: number, y: number, ships: string[]): void;
+  /** Sends the ships listed, at a system, to a point in the space round it, in formation. */
+  steer(system: string, x: number, y: number, ships: string[], formation: Formation): void;
+  /** Gathers the ships listed into a formation. */
+  form(system: string, formation: Formation, ships: string[]): void;
   /** Flies the ships listed by hand in a direction, at most 1 long; 0, 0 lets go. Says nothing if there is no connection. */
   helm(system: string, x: number, y: number, ships: string[]): void;
   target(system: string, target: string, ships: string[]): void;
@@ -182,7 +184,8 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
       viewing = system;
       if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'view', system } satisfies ClientMessage));
     },
-    steer: (system, x, y, ships) => send({ type: 'steer', system, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, ships }),
+    steer: (system, x, y, ships, formation) => send({ type: 'steer', system, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, ships, formation }),
+    form: (system, formation, ships) => send({ type: 'form', system, formation, ships }),
     target: (system, target, ships) => send({ type: 'target', system, target, ships }),
     special: (system, ships) => send({ type: 'special', system, ships }),
     helm: (system, x, y, ships) => {

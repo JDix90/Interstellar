@@ -731,6 +731,41 @@ body.commanding.in-system .special:not([hidden]) {
   background: #ff5d5d;
 }
 
+.system-forms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.system-forms[hidden] {
+  display: none;
+}
+
+.system-forms button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.system-forms button:first-child,
+.system-forms button[aria-pressed='true'] {
+  color: var(--text);
+}
+
+.system-forms button[aria-pressed='true'] {
+  border-color: var(--route);
+}
+
+.system-forms svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+
 .system-field.danger {
   border-left-color: #ff5d5d;
   background: rgba(255, 93, 93, 0.07);
@@ -2025,21 +2060,34 @@ body.in-system #chronicleBtn {
   }
 
   body.commanding .system-auto,
+  body.commanding .system-forms,
   body.commanding .system-ships {
     margin-top: 8px;
   }
 
   /* One row, however many ships there are. */
+  body.commanding .system-forms:not([hidden]),
   body.commanding .system-ships {
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
   }
 
+  body.commanding .system-forms button,
   body.commanding .system-ships button {
     flex: none;
     min-width: 44px;
     min-height: 40px;
+  }
+
+  /* All the shapes fit beside each other without their names. */
+  body.commanding:not(.system-open) .system-forms span {
+    display: none;
+  }
+
+  body.commanding:not(.system-open) .system-forms svg {
+    width: 22px;
+    height: 22px;
   }
 
   /* Under the other thumb. */

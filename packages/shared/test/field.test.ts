@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLEAR_ENTRY, ENTRY_RADIUS, FIELD_RADIUS, FIELD_STEP_MS, Field, REPAIR_DELAY_MS, SHIP_HANDLING, SHIP_HULL, WARDENS, wardenPosts } from '../src/index.ts';
+import { CLEAR_ENTRY, ENTRY_RADIUS, FIELD_RADIUS, FIELD_STEP_MS, Field, REPAIR_DELAY_MS, SHIP_HANDLING, SHIP_HULL, SPACING, WARDENS, wardenPosts } from '../src/index.ts';
 
 /** Plays a field for a while. Returns everything lost in that time. */
 function play(field: Field, from: number, ms: number) {
@@ -66,10 +66,10 @@ describe('Field', () => {
     expect(unit(field, 's2').x).toBeGreaterThan(0);
     field.steer('ada', 0, 0);
     play(field, 0, 10_000);
-    expect(unit(field, 's1')).toMatchObject({ x: 0, y: 0 });
-    const gap = Math.hypot(unit(field, 's2').x, unit(field, 's2').y);
-    expect(gap).toBeGreaterThan(2);
-    expect(gap).toBeLessThan(5);
+    // Side by side, with the point they were sent to between them.
+    const [one, two] = [unit(field, 's1'), unit(field, 's2')];
+    expect(Math.hypot(one.x - two.x, one.y - two.y)).toBeCloseTo(SPACING, 1);
+    expect(Math.hypot(one.x + two.x, one.y + two.y)).toBeCloseTo(0, 1);
     // Bob's ship was not ordered anywhere.
     expect(unit(field, 's3').x).toBeCloseTo(-ENTRY_RADIUS);
     expect(field.steer('cy', 0, 0)).toBe(false);

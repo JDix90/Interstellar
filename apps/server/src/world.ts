@@ -33,6 +33,7 @@ import {
   type FieldEvents,
   type Economy,
   type Fit,
+  type Formation,
   type Goods,
   type SupplyLine,
   type FieldView,
@@ -1217,8 +1218,13 @@ export class World {
   }
 
   /** Sends a player's ships at a system, or those of them listed, to a point in the space round it. */
-  steer(playerId: string, system: string, x: number, y: number, ships?: readonly string[]): Outcome {
-    return this.command(playerId, system, (field) => field.steer(playerId, x, y, ships));
+  steer(playerId: string, system: string, x: number, y: number, ships?: readonly string[], formation?: Formation): Outcome {
+    return this.command(playerId, system, (field) => field.steer(playerId, x, y, ships, formation));
+  }
+
+  /** Gathers a player's ships at a system, or those of them listed, into a formation; see Field.form(). */
+  form(playerId: string, system: string, formation: Formation, ships?: readonly string[]): Outcome {
+    return this.command(playerId, system, (field) => field.form(playerId, formation, ships));
   }
 
   /** Flies a player's ships at a system, or those of them listed, by hand, in a direction; see Field.helm(). */
