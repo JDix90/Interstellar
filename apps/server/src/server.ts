@@ -211,6 +211,8 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
             return world.attack(playerId, message.at);
           case 'rename':
             return world.rename(playerId, message.name);
+          case 'paint':
+            return world.paint(playerId, message.livery);
         }
       })();
       if (!outcome.ok) refuse(socket, outcome.code, outcome.message);

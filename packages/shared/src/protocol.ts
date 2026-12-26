@@ -2,6 +2,7 @@ import { type Build, NAME_MAX_LENGTH, type Battle, type Holding, type Player, ty
 import type { ChronicleEntry } from './chronicle.ts';
 import { FIELD_RADIUS, type FieldView } from './field.ts';
 import { isFit, type Fit } from './fits.ts';
+import { isLivery, readLivery, type Livery } from './livery.ts';
 import type { Trust } from './natives.ts';
 import type { Relic } from './relics.ts';
 import type { Tide } from './tide.ts';
@@ -9,7 +10,7 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 20;
+export const PROTOCOL_VERSION = 21;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -61,7 +62,9 @@ export type ClientMessage =
   /** Give credits to the people of a free system where I have a ship, or attack them. */
   | { type: 'gift'; at: string }
   | { type: 'attack'; at: string }
-  | { type: 'rename'; name: string };
+  | { type: 'rename'; name: string }
+  /** Paint all my ships, now and to come. */
+  | { type: 'paint'; livery: Livery };
 
 /** How many wardens a system has left, where that differs from what the map seeds it with. */
 export interface Wardens {
@@ -101,6 +104,7 @@ export type ErrorCode =
   | 'not-welcome'
   | 'too-poor'
   | 'bad-name'
+  | 'not-earned'
   | 'too-fast';
 
 export type ServerMessage =
@@ -192,6 +196,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     }
     case 'rename':
       return isShortString(message.name, NAME_MAX_LENGTH * 4) ? { type: 'rename', name: message.name } : null;
+    case 'paint':
+      return isLivery(message.livery) ? { type: 'paint', livery: readLivery(message.livery) } : null;
     default:
       return null;
   }

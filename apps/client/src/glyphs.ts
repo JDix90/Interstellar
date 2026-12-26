@@ -1,4 +1,4 @@
-import type { Fit, RelicPower, SiteKind, Stance, WardenKind } from '@galaxy/shared';
+import type { Fit, RelicPower, SiteKind, Stance } from '@galaxy/shared';
 
 // The small drawn signs of the star chart: one for a ship, one for each relic.
 // Everything is line-work on the 2D canvas, so it reads at any zoom and needs
@@ -53,77 +53,6 @@ export function drawShip(ctx: CanvasRenderingContext2D, x: number, y: number, an
     ctx.strokeStyle = OUTLINE;
     ctx.stroke();
   }
-  ctx.restore();
-}
-
-/**
- * A warden, dark inside with a bright outline so that it is never taken for a
- * ship. Each kind has its own shape: a barred diamond, a plated hexagon, a
- * swept chevron, a long barrel with a sight, and a claw. Those that turn to
- * face something point along `angle`; the others turn slowly as they stand.
- */
-export function drawWarden(ctx: CanvasRenderingContext2D, kind: WardenKind, x: number, y: number, angle: number, size: number, color: string, firing: boolean, spin: number): void {
-  const u = size;
-  const outline = (points: readonly (readonly [number, number])[]) => {
-    ctx.beginPath();
-    points.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px * u, py * u) : ctx.lineTo(px * u, py * u)));
-    ctx.closePath();
-  };
-  const hexagon = (r: number) => outline(Array.from({ length: 6 }, (_, i) => [Math.cos((i * Math.PI) / 3) * r, Math.sin((i * Math.PI) / 3) * r] as const));
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(kind === 'sentry' ? spin : kind === 'hulk' ? spin * 0.4 : angle);
-  ctx.strokeStyle = color;
-  ctx.fillStyle = firing ? 'rgba(255, 93, 93, 0.35)' : 'rgba(4, 6, 12, 0.8)';
-  ctx.lineWidth = kind === 'hulk' ? 2.4 : 1.6;
-  if (kind === 'sentry') outline([[0, -1], [1, 0], [0, 1], [-1, 0]]);
-  else if (kind === 'hulk') hexagon(1.2);
-  else if (kind === 'skimmer') outline([[1.2, 0], [-0.9, 0.95], [-0.35, 0], [-0.9, -0.95]]);
-  else if (kind === 'longeye') {
-    ctx.beginPath();
-    ctx.arc(-u * 0.25, 0, u * 0.75, 0, Math.PI * 2);
-  } else outline([[1.1, 0.75], [0.1, 1], [-0.9, 0.55], [-0.9, -0.55], [0.1, -1], [1.1, -0.75], [0.15, -0.3], [0.15, 0.3]]);
-  ctx.fill();
-  ctx.stroke();
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  if (kind === 'sentry') {
-    ctx.moveTo(-u * 0.5, 0);
-    ctx.lineTo(u * 0.5, 0);
-  } else if (kind === 'hulk') hexagon(0.6);
-  else if (kind === 'longeye') {
-    ctx.moveTo(-u * 0.25, 0);
-    ctx.lineTo(u * 1.6, 0);
-    ctx.moveTo(u * 1.15, -u * 0.3);
-    ctx.lineTo(u * 1.15, u * 0.3);
-  }
-  ctx.stroke();
-  ctx.restore();
-}
-
-/** A battery: a square mount that never moves, with twin barrels turned on what it is firing at. */
-export function drawBattery(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, size: number, color: string, firing: boolean): void {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.strokeStyle = color;
-  ctx.fillStyle = 'rgba(4, 6, 12, 0.85)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.rect(-size * 0.8, -size * 0.8, size * 1.6, size * 1.6);
-  ctx.fill();
-  ctx.stroke();
-  ctx.rotate(angle);
-  ctx.lineWidth = firing ? 2.4 : 1.8;
-  ctx.beginPath();
-  for (const side of [-0.28, 0.28]) {
-    ctx.moveTo(0, side * size);
-    ctx.lineTo(size * 1.5, side * size);
-  }
-  ctx.stroke();
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc(0, 0, size * 0.42, 0, Math.PI * 2);
-  ctx.fill();
   ctx.restore();
 }
 
@@ -219,51 +148,6 @@ export function drawRelic(ctx: CanvasRenderingContext2D, power: RelicPower, x: n
       ctx.stroke();
       break;
   }
-  ctx.restore();
-}
-
-/** One of the Tide's breakers: a crest with a wake behind it, pointing along `angle`. */
-export function drawBreaker(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, size: number, color: string): void {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(angle);
-  ctx.strokeStyle = color;
-  ctx.fillStyle = 'rgba(6, 34, 52, 0.95)';
-  ctx.lineWidth = 1.75;
-  ctx.beginPath();
-  ctx.moveTo(-size * 0.55, -size * 1.15);
-  ctx.quadraticCurveTo(size * 1.6, 0, -size * 0.55, size * 1.15);
-  ctx.quadraticCurveTo(size * 0.45, 0, -size * 0.55, -size * 1.15);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(-size * 1.05, -size * 0.6);
-  ctx.quadraticCurveTo(-size * 0.25, 0, -size * 1.05, size * 0.6);
-  ctx.stroke();
-  ctx.restore();
-}
-
-/** A raider: a swept hook, unlike any pilot's ship, pointing along `angle`. */
-export function drawRaider(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, size: number): void {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(angle);
-  ctx.beginPath();
-  ctx.moveTo(size, 0);
-  ctx.lineTo(-size * 0.2, size * 0.35);
-  ctx.lineTo(size * 0.1, size);
-  ctx.lineTo(-size, size * 0.4);
-  ctx.lineTo(-size * 0.5, 0);
-  ctx.lineTo(-size, -size * 0.4);
-  ctx.lineTo(size * 0.1, -size);
-  ctx.lineTo(-size * 0.2, -size * 0.35);
-  ctx.closePath();
-  ctx.fillStyle = 'rgba(60, 28, 6, 0.95)';
-  ctx.fill();
-  ctx.lineWidth = 1.5;
-  ctx.strokeStyle = RAIDER_COLOR;
-  ctx.stroke();
   ctx.restore();
 }
 

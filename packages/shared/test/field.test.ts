@@ -69,7 +69,7 @@ describe('Field', () => {
     expect(unit(field, 's1')).toMatchObject({ x: 0, y: 0 });
     const gap = Math.hypot(unit(field, 's2').x, unit(field, 's2').y);
     expect(gap).toBeGreaterThan(2);
-    expect(gap).toBeLessThan(4);
+    expect(gap).toBeLessThan(5);
     // Bob's ship was not ordered anywhere.
     expect(unit(field, 's3').x).toBeCloseTo(-ENTRY_RADIUS);
     expect(field.steer('cy', 0, 0)).toBe(false);

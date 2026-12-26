@@ -172,9 +172,8 @@ function glowSprite(color: string, size: number): THREE.Sprite {
   canvas.width = canvas.height = 128;
   const ctx = canvas.getContext('2d')!;
   const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
-  gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
-  gradient.addColorStop(0.2, 'rgba(255, 255, 255, 0.45)');
-  gradient.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  // Falls off fast and then slowly, as light does, with no edge to it.
+  for (let i = 0; i <= 16; i++) gradient.addColorStop(i / 16, `rgba(255, 255, 255, ${((1 - i / 16) ** 3.2).toFixed(4)})`);
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, 128, 128);
   const material = new THREE.SpriteMaterial({
@@ -187,6 +186,73 @@ function glowSprite(color: string, size: number): THREE.Sprite {
   const sprite = new THREE.Sprite(material);
   sprite.scale.setScalar(size);
   return sprite;
+}
+
+/** Colours of the clouds behind a system: most of it, and what it shades into. */
+const SKIES = [['#1b3fae', '#6a2bb8'], ['#7a2350', '#2b2f9e'], ['#0f6a80', '#1f3f9a'], ['#7a3f18', '#5a1f5f'], ['#4a2aa8', '#0f6f8a'], ['#1a6a4c', '#1b3f8a']] as const;
+
+/**
+ * Faint clouds of light far behind everything, different in every system.
+ * Worked out once, on a small image: they are soft, so it need not be a large
+ * one, and drawing them then costs next to nothing.
+ */
+function nebula(seed: number): THREE.Mesh {
+  const rng = createRng(seed);
+  const [width, height] = [192, 96];
+  const [near, far] = SKIES[rng.int(SKIES.length)]!.map((color) => new THREE.Color(color)) as [THREE.Color, THREE.Color];
+  const lattice = Float32Array.from({ length: 4096 }, () => rng.next());
+  const at = (x: number, y: number, z: number) => lattice[((x & 15) << 8) | ((y & 15) << 4) | (z & 15)]!;
+  const soft = (t: number) => t * t * (3 - 2 * t);
+  const noise = (x: number, y: number, z: number): number => {
+    const [i, j, k] = [Math.floor(x), Math.floor(y), Math.floor(z)];
+    const [u, v, w] = [soft(x - i), soft(y - j), soft(z - k)];
+    const row = (dj: number, dk: number) => at(i, j + dj, k + dk) * (1 - u) + at(i + 1, j + dj, k + dk) * u;
+    return (row(0, 0) * (1 - v) + row(1, 0) * v) * (1 - w) + (row(0, 1) * (1 - v) + row(1, 1) * v) * w;
+  };
+  const cloud = (x: number, y: number, z: number) => noise(x, y, z) * 0.5 + noise(x * 2.1, y * 2.1, z * 2.1) * 0.27 + noise(x * 4.3, y * 4.3, z * 4.3) * 0.15 + noise(x * 8.7, y * 8.7, z * 8.7) * 0.08;
+  const pixels = new Uint16Array(width * height * 4);
+  for (let row = 0; row < height; row++) {
+    for (let col = 0; col < width; col++) {
+      const [a, up] = [(col / width) * Math.PI * 2, ((row + 0.5) / height - 0.5) * Math.PI];
+      const [x, y, z] = [Math.cos(up) * Math.cos(a) * 1.7 + 5, Math.sin(up) * 1.7 + 5, Math.cos(up) * Math.sin(a) * 1.7 + 5];
+      const bright = Math.min(1, Math.max(0, (cloud(x, y, z) - 0.44) / 0.34)) ** 1.6 * 0.24;
+      const shade = soft(Math.min(1, Math.max(0, (noise(x * 1.3 + 7, y * 1.3, z * 1.3) - 0.25) * 2)));
+      [near.r + (far.r - near.r) * shade, near.g + (far.g - near.g) * shade, near.b + (far.b - near.b) * shade, 1].forEach((value, i) => {
+        pixels[(row * width + col) * 4 + i] = THREE.DataUtils.toHalfFloat(i === 3 ? 1 : value * bright);
+      });
+    }
+  }
+  const map = new THREE.DataTexture(pixels, width, height, THREE.RGBAFormat, THREE.HalfFloatType);
+  map.magFilter = map.minFilter = THREE.LinearFilter;
+  map.wrapS = THREE.RepeatWrapping;
+  map.needsUpdate = true;
+  const material = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    depthTest: false,
+    uniforms: { map: { value: map } },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    // A little noise, finer than one step of colour, keeps such dark shades from showing in bands.
+    fragmentShader: /* glsl */ `
+      uniform sampler2D map;
+      varying vec2 vUv;
+      void main() {
+        gl_FragColor = vec4(texture2D(map, vUv).rgb + vec3(0.0012, 0.0016, 0.004), 1.0);
+        #include <colorspace_fragment>
+        gl_FragColor.rgb += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+      }
+    `,
+  });
+  material.addEventListener('dispose', () => map.dispose());
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(3000, 32, 16), material);
+  sky.renderOrder = -1;
+  return sky;
 }
 
 function circle(radius: number, color: string, opacity: number): THREE.LineLoop {
@@ -234,6 +300,9 @@ export interface SystemView {
   mainIndex: number;
   /** Where the system's main world was last drawn on the canvas, and how big, or null if it is out of view. */
   mainWorld(): { x: number; y: number; r: number } | null;
+  /** How far above the plane something at a place must fly to clear the world or sun there. */
+  clearance(x: number, z: number): number;
+  sunColor: string;
   /** Moves everything along its orbit. `time` is in seconds. */
   update(time: number): void;
   drawLabels(canvas: HTMLCanvasElement, camera: THREE.PerspectiveCamera, dpr: number, state: SystemLabelState): void;
@@ -244,8 +313,7 @@ export interface SystemView {
 
 export function buildSystemView(detail: SystemDetail, options: { animate: boolean }): SystemView {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#03040a');
-  scene.add(buildBackdrop());
+  scene.add(nebula(detail.bodies[0]!.seed), buildBackdrop());
 
   const sphere = new THREE.SphereGeometry(1, 48, 24);
 
@@ -314,6 +382,19 @@ export function buildSystemView(detail: SystemDetail, options: { animate: boolea
       const main = Math.max(0, detail.bodies.findIndex((body) => body.main));
       const p = projected[main];
       return p?.visible ? { x: p.x, y: p.y, r: p.r } : null;
+    },
+
+    sunColor: detail.stars[0]!.color,
+    clearance(x, z) {
+      let up = 0;
+      const over = (at: THREE.Vector3, radius: number) => {
+        const near = 1 - (Math.hypot(at.x - x, at.z - z) / (radius * 1.6)) ** 2;
+        // Rises gently over the edge, and stays outside the ball all the way across.
+        if (near > 0) up = Math.max(up, radius * 1.15 * near * near);
+      };
+      for (const { position, radius } of bodies) over(position, radius + 1.2);
+      for (const { mesh, radius } of starMeshes) over(mesh.position, radius + 2);
+      return up;
     },
 
     update(time) {

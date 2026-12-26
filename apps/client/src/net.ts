@@ -1,4 +1,4 @@
-import { PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type ServerMessage } from '@galaxy/shared';
+import { PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type Livery, type ServerMessage } from '@galaxy/shared';
 import type { GameStore } from './store.ts';
 
 const RETRY_MIN_MS = 1000;
@@ -33,6 +33,8 @@ export interface GameLink {
   /** Mends the batteries of a system this player holds. */
   repair(at: string): void;
   rename(name: string): void;
+  /** Paints all this player's ships. */
+  paint(livery: Livery): void;
   /** Starts watching the space round a system, or stops (null). Asked again by itself after a reconnection. */
   view(system: string | null): void;
   /** Sends the ships listed, at a system, to a point in the space round it. */
@@ -173,6 +175,7 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
     autofight: (at) => send({ type: 'autofight', at }),
     repair: (at) => send({ type: 'repair', at }),
     rename: (name) => send({ type: 'rename', name }),
+    paint: (livery) => send({ type: 'paint', livery }),
     view: (system) => {
       viewing = system;
       if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'view', system } satisfies ClientMessage));

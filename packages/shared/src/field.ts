@@ -266,7 +266,7 @@ function fly(body: Body, to: Point, handling: Handling, dt: number): void {
 
 /** Where the nth ship of a group sits relative to the point the group was sent to. */
 function slot(n: number): Point {
-  const radius = 3.8 * Math.sqrt(n);
+  const radius = 4.8 * Math.sqrt(n);
   const angle = n * 2.4;
   return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
 }
