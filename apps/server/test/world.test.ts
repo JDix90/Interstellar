@@ -1144,6 +1144,31 @@ describe('World: wardens and flying a system by hand', () => {
     expect(holder(target)).toBe(ada);
   });
 
+  it('sends ships after a warden by name, and sets off their specials when told', () => {
+    const { world, frames, run, ships, holder, fly, ada, free } = guarded();
+    const target = free(4);
+    const shipId = ships(ada)[0]!.id;
+    expect(world.target(ada, target, 'w0')).toMatchObject({ ok: false, code: 'no-ships' });
+    expect(world.special(ada, target)).toMatchObject({ ok: false, code: 'no-ships' });
+    fly(ada, shipId, target);
+    world.view(ada, target);
+    run(200);
+    const mine = () => frames.at(-1)!.units.find((u) => u.id === shipId)!;
+    // What is not there is let pass: it may only just have been destroyed.
+    expect(world.target(ada, target, 'w9')).toEqual({ ok: true });
+    expect(world.target(ada, target, 'w0', [shipId])).toEqual({ ok: true });
+    for (let i = 0; i < 200 && !mine()?.aim; i++) run(100);
+    expect(mine()).toMatchObject({ aim: 'w0', target: 'w0', special: false, wait: 0 });
+    expect(world.special(ada, target)).toEqual({ ok: true });
+    run(200);
+    expect(mine().special).toBe(true);
+    expect(mine().wait).toBeGreaterThan(19);
+    run(20_000);
+    expect(holder(target)).toBe(ada);
+    expect(mine().target).toBeNull();
+    expect(world.target('p_nobody', target, 'w0')).toMatchObject({ ok: false, code: 'not-joined' });
+  });
+
   it('takes a system at once when its wardens are destroyed', () => {
     const { world, deltas, frames, run, ships, holder, left, fly, ada, free } = guarded();
     const target = free(4);

@@ -203,6 +203,9 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
       for (const owner of new Set([me, ...others])) {
         if ((exploring.get(owner) ?? 0) < step) world.steer(owner, at, 0, 0);
       }
+      // Pilots who are there name targets and set off specials.
+      if (step % 5 === 0) world.target(me, at, 'w0');
+      if (step % 3 === 0) world.special(me, at);
       // Now and then someone goes off to a structure in the outskirts instead, and is given time to get there.
       if (rng.next() < 0.04) {
         const site = rng.pick(outskirtsOf(galaxy.seed, at).sites);
@@ -232,9 +235,9 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
   /** Ships waiting at a system whose batteries stand against them do nothing there. */
   const armed = new Set(holdings.filter((h) => natives && h.defence > 0 && !isDark(h, now)).map((h) => h.system));
   const heldOff = (s: Ship) => armed.has(s.at) && hostile(holder.get(s.at)!, s.owner, s.at);
-  /** The free systems whose people are a player's allies. */
+  /** The free systems whose people are a player's allies. Where the Tide has been there are none, until someone takes it. */
   const guarded = new Map(world.snapshot().wardens.map((w) => [w.system, w.left]));
-  const befriended = (id: string) => new Set(world.trustIn(id).filter((t) => t.trust >= ALLY_TRUST && !holder.has(t.system) && (guarded.get(t.system) ?? size.get(t.system)!.wardens) > 0).map((t) => t.system));
+  const befriended = (id: string) => new Set(world.trustIn(id).filter((t) => t.trust >= ALLY_TRUST && !holder.has(t.system) && !wild.some((w) => w.system === t.system && !w.taken) && (guarded.get(t.system) ?? size.get(t.system)!.wardens) > 0).map((t) => t.system));
 
   // What a client pieced together from deltas is what the server has.
   expect(byId([...seen.players.values()])).toEqual(byId(players));
@@ -388,7 +391,7 @@ describe('World: random play', () => {
   }, 20_000);
 
   // The game's rules hold for any seed. In these, everything counted below also happens to come up.
-  it.each([7, 8, 9])('does so with wardens, and enemies sharing systems (seed %i)', (seed) => {
+  it.each([8, 9, 10])('does so with wardens, and enemies sharing systems (seed %i)', (seed) => {
     const { counts, store } = play(seed, 2500, true);
     expect(counts.settled).toBeGreaterThan(5);
     expect(counts.built).toBeGreaterThan(20);

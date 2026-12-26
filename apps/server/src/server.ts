@@ -199,6 +199,10 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
             return world.view(playerId, message.system);
           case 'steer':
             return world.steer(playerId, message.system, message.x, message.y, message.ships);
+          case 'target':
+            return world.target(playerId, message.system, message.target, message.ships);
+          case 'special':
+            return world.special(playerId, message.system, message.ships);
           case 'helm':
             return world.helm(playerId, message.system, message.x, message.y, message.ships);
           case 'repair':

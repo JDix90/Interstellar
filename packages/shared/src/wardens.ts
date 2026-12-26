@@ -6,6 +6,21 @@ import { TERRAIN_KIND, type BodyKind } from './system.ts';
 // the world they come from, so its terrain says what a pilot will meet there
 // and which ships to bring. One cutter beats any one warden, and loses to two.
 
+/**
+ * How something fires heavy shots. Each falls on a marked place a moment after
+ * it is fired, on everything there, so ships that keep moving can be gone by
+ * then. They are part of the damage a gun does, not more of it: a `share` of
+ * it, saved up and sent once `everyMs`. Against one ship that sits still it
+ * comes to the same.
+ */
+export interface Shelling {
+  everyMs: number;
+  share: number;
+}
+/** How long a heavy shot is on its way, with the place it will fall marked, and how far from there it reaches. */
+export const SHELL_MS = 2000;
+export const SHELL_RADIUS = 6;
+
 export type WardenKind = 'sentry' | 'hulk' | 'skimmer' | 'longeye' | 'lurker';
 
 export interface WardenInfo {
@@ -18,6 +33,8 @@ export interface WardenInfo {
   damage: number;
   range: number;
   handling: Handling;
+  /** Whether some of its damage comes as heavy shots, which can be dodged. */
+  shells: Shelling | null;
   /** It wakes when an enemy comes this close to its post. */
   aggro: number;
   /** Once awake, it gives up on a ship further than this from its post. */
@@ -34,17 +51,19 @@ export const WARDENS: Record<WardenKind, WardenInfo> = {
     damage: 7,
     range: 14,
     handling: { speed: 8, engine: 5, thrusters: 3.5, turn: 1.8 },
+    shells: null,
     aggro: 30,
     leash: 48,
     hides: null,
   },
   hulk: {
     name: 'Hulk',
-    text: 'thickly plated, but slow. Outrun them, or shoot from beyond their reach.',
+    text: 'thickly plated, but slow, with heavy shots. Keep moving, or shoot from beyond their reach.',
     hull: 125,
     damage: 5,
     range: 12,
     handling: { speed: 5, engine: 3, thrusters: 3, turn: 1.2 },
+    shells: { everyMs: 7000, share: 0.6 },
     aggro: 30,
     leash: 48,
     hides: null,
@@ -56,17 +75,19 @@ export const WARDENS: Record<WardenKind, WardenInfo> = {
     damage: 9,
     range: 13,
     handling: { speed: 16, engine: 9, thrusters: 5, turn: 2.8 },
+    shells: null,
     aggro: 30,
     leash: 60,
     hides: null,
   },
   longeye: {
     name: 'Longeye',
-    text: 'fragile, but they fire from further off than any ship can. Close in fast, or send a Bulwark ahead.',
+    text: 'fragile, but they fire from further off than any ship can, heavy shots among them. Close in fast, or send a Bulwark ahead.',
     hull: 45,
     damage: 8.5,
     range: 22,
     handling: { speed: 6, engine: 4, thrusters: 3, turn: 1.6 },
+    shells: { everyMs: 6000, share: 0.5 },
     aggro: 30,
     leash: 48,
     hides: null,
@@ -78,6 +99,7 @@ export const WARDENS: Record<WardenKind, WardenInfo> = {
     damage: 9,
     range: 13,
     handling: { speed: 9, engine: 6, thrusters: 4, turn: 2 },
+    shells: null,
     aggro: 20,
     leash: 40,
     hides: 0.4,

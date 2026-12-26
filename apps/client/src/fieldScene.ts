@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
+import { SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
 import { Effects, tint } from './effects.ts';
 import { TIDE_COLOR } from './events.ts';
 import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
+import { RENDER_DELAY_MS } from './field.ts';
 import { buildCraft, darkLook, repaint, shipLook, type Craft, type CraftMesh, type Look } from './models.ts';
 import type { GameStore } from './store.ts';
 
@@ -70,6 +71,8 @@ interface Actor {
   /** Radius on the screen. */
   px: number;
   missing: number | null;
+  /** When its special was set off, while it goes on. */
+  usedAt: number | null;
 }
 
 interface Shot {
@@ -101,6 +104,10 @@ export class FieldScene {
   private readonly dust: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly ringShape = new THREE.RingGeometry(1.22, 1.28, 44).rotateX(-Math.PI / 2);
   private shots: Shot[] = [];
+  /** Heavy shots on their way down, by id: where each will land, and when. */
+  private readonly shells = new Map<number, { x: number; z: number; y: number; at: number }>();
+  /** How hard the camera is being shaken, from 0 to 1. It dies away by itself. */
+  jolt = 0;
   private system: string | null = null;
   private readonly v = new THREE.Vector3();
   private moving = true;
@@ -128,6 +135,8 @@ export class FieldScene {
   clear(): void {
     for (const id of [...this.actors.keys()]) this.drop(id);
     this.shots = [];
+    this.shells.clear();
+    this.jolt = 0;
     this.effects.clear();
     this.system = null;
   }
@@ -177,7 +186,7 @@ export class FieldScene {
         this.group.add(ring);
       }
       this.group.add(mesh);
-      actor = { craft, look: key, mesh, ring, color: look.pilot, unit, x: unit.x * FIELD_SCALE, y: 0, z: unit.y * FIELD_SCALE, heading: unit.heading, roll: 0, hit: 0, burn: 0, nextShot: Math.random() * 0.4, side: 1, trail: [], shotAt: false, scale: 1, px: MIN_PX / 2, missing: null };
+      actor = { craft, look: key, mesh, ring, color: look.pilot, unit, x: unit.x * FIELD_SCALE, y: 0, z: unit.y * FIELD_SCALE, heading: unit.heading, roll: 0, hit: 0, burn: 0, nextShot: Math.random() * 0.4, side: 1, trail: [], shotAt: false, scale: 1, px: MIN_PX / 2, missing: null, usedAt: null };
       this.actors.set(id, actor);
     }
     return actor;
@@ -211,12 +220,17 @@ export class FieldScene {
         const target = unit.aim ? this.actors.get(unit.aim) : undefined;
         if (target) target.shotAt = true;
         const actor = this.actors.get(unit.id)!;
-        if (target && (actor.nextShot -= dt) <= 0) this.fire(actor, unit.aim!, target);
+        if (unit.special) this.special(actor, target, time);
+        else actor.usedAt = null;
+        const beam = unit.special && actor.craft === 'lance';
+        if (target && !beam && (actor.nextShot -= dt) <= 0) this.fire(actor, unit.aim!, target);
         if (unit.mends) this.mend(actor, this.actors.get(unit.mends), time);
       }
     }
     this.vanish(store, seen, units !== null);
     this.fly(dt);
+    this.bombard(units ? store.field! : null, setting);
+    this.jolt = Math.max(0, this.jolt - dt * 2.4);
 
     this.dust.visible = this.moving && focusDist < 150;
     this.dust.material.uniforms.uHome!.value.copy(camera.position).sub(setting.main).addScaledVector(camera.getWorldDirection(this.v), focusDist);
@@ -274,7 +288,7 @@ export class FieldScene {
   private placeSite(site: Site, seen: Set<string>, setting: Setting, camera: THREE.PerspectiveCamera, pxPerUnit: number, time: number): void {
     const id = `d${site.id}`;
     seen.add(id);
-    const unit: FieldUnit = { id, owner: null, x: site.x, y: site.y, hull: site.hull ?? 1, max: 1, aim: null, heading: site.id * 1.7, burn: false, mends: null };
+    const unit: FieldUnit = { id, owner: null, x: site.x, y: site.y, hull: site.hull ?? 1, max: 1, aim: null, heading: site.id * 1.7, burn: false, mends: null, special: false, wait: 0, target: null };
     const craft: Craft = `site-${site.kind}`;
     const actor = this.actor(id, unit, craft, darkLook(SITE_COLOR[site.kind]), 'none', false);
     if (unit.hull < actor.unit.hull) actor.hit = Math.max(actor.hit, 0.35);
@@ -325,13 +339,14 @@ export class FieldScene {
   private fire(actor: Actor, targetId: string, target: Actor): void {
     const gun = GUNS[actor.craft];
     if (!gun) return;
-    actor.nextShot = gun.every * (0.85 + Math.random() * 0.3);
+    const charged = actor.unit.special && actor.craft === 'cutter';
+    actor.nextShot = gun.every * (0.85 + Math.random() * 0.3) * (charged ? 0.5 : 1);
     actor.side = actor.side === 1 ? -1 : 1;
     const from = this.muzzle(actor, gun);
     const spread = target.scale * 0.35;
     const to = new THREE.Vector3(target.x + (Math.random() - 0.5) * spread, target.y + 0.1, target.z + (Math.random() - 0.5) * spread);
     const life = gun.shot === 'bolt' ? THREE.MathUtils.clamp(from.distanceTo(to) / 26, 0.1, 0.4) : gun.shot === 'beam' ? 0.5 : 0.26;
-    this.shots.push({ gun, from, to, target: targetId, color: actor.color, age: 0, life });
+    this.shots.push({ gun: charged ? { ...gun, width: gun.width * 1.7 } : gun, from, to, target: targetId, color: actor.color, age: 0, life });
     this.effects.burst(from, actor.color, 1, 0, (gun.shot === 'beam' ? 1.5 : 0.75) * actor.scale * 0.8, 0.13);
     if (gun.shot !== 'bolt') this.land(targetId, to, actor.color, gun);
   }
@@ -392,6 +407,87 @@ export class FieldScene {
     this.effects.glow(patient.x, patient.y, patient.z, 1.7 * patient.scale, color, 0.35 * beat);
   }
 
+  /** Shows a ship using its special: see specials.ts in the shared rules. */
+  private special(actor: Actor, target: Actor | undefined, time: number): void {
+    const { effects } = this;
+    const fresh = actor.usedAt === null;
+    actor.usedAt ??= time;
+    const color = tint(actor.color);
+    const at = { x: actor.x, y: actor.y, z: actor.z };
+    const beat = this.moving ? 0.8 + 0.2 * Math.sin(time * 18) : 0.9;
+    switch (actor.craft) {
+      case 'cutter':
+        if (fresh) effects.shockwave(at, '#ffd27a', 2.6 * actor.scale, 0.35);
+        effects.glow(at.x, at.y, at.z, 2.4 * actor.scale, tint('#ffb84d'), 0.5 * beat);
+        return;
+      case 'runner':
+        if (fresh) effects.shockwave(at, actor.color, 3.4 * actor.scale, 0.4);
+        for (const side of [-0.55, 0, 0.55]) {
+          const [cos, sin] = [Math.cos(actor.heading), Math.sin(actor.heading)];
+          const [x, z] = [at.x - sin * side * actor.scale - cos * actor.scale, at.z + cos * side * actor.scale - sin * actor.scale];
+          effects.streak(x, at.y, z, x - cos * 3.4 * actor.scale, at.y, z - sin * 3.4 * actor.scale, 0.14 * actor.scale, color, 0.9 * beat, 0, 0.8);
+        }
+        return;
+      case 'lance': {
+        if (!target) return;
+        const from = this.muzzle(actor, GUNS.lance!);
+        const fade = Math.max(0, 1 - (time - actor.usedAt) / 0.7);
+        effects.streak(from.x, from.y, from.z, target.x, target.y, target.z, 0.5 * (0.4 + fade), color, 1, 1, 1);
+        effects.streak(from.x, from.y, from.z, target.x, target.y, target.z, 2.2 * (0.3 + fade), color, 0.45 * beat);
+        effects.glow(from.x, from.y, from.z, 3 * actor.scale, color, 0.9);
+        effects.glow(target.x, target.y, target.z, 3.4 * target.scale, tint('#fff3dc'), 0.7 * beat);
+        target.hit = Math.max(target.hit, 0.7);
+        if (fresh) {
+          effects.burst({ x: target.x, y: target.y, z: target.z }, '#ffd9a0', 22, 8, 0.2, 0.7);
+          this.jolt = Math.max(this.jolt, 0.3);
+        }
+        return;
+      }
+      case 'bulwark':
+        if (fresh) effects.shockwave(at, '#9fe8ff', 2.4 * actor.scale, 0.35);
+        // Plates of light, one above another, closing it in.
+        for (const [up, wide] of [[-0.35, 1.25], [0.1, 1.45], [0.55, 1.2]] as const) effects.hoop({ ...at, y: at.y + up * actor.scale }, wide * actor.scale, 0.12 * actor.scale, tint('#9fe8ff'), 0.75 * beat, 0.4);
+        effects.glow(at.x, at.y, at.z, 3 * actor.scale, tint('#5ec8ff'), 0.4 * beat);
+        return;
+      case 'tender':
+        if (!fresh) return;
+        effects.shockwave(at, SITE_COLOR.drydock, TENDER_RANGE * FIELD_SCALE, 0.8);
+        for (const other of this.actors.values()) {
+          if (other.unit.owner === actor.unit.owner && !isBattery(other.unit.id) && Math.hypot(other.x - at.x, other.z - at.z) <= TENDER_RANGE * FIELD_SCALE) effects.burst(other.mesh.position, SITE_COLOR.drydock, 12, 2.4, 0.26, 0.9);
+        }
+        return;
+      default:
+    }
+  }
+
+  /** Heavy shots coming down on the places marked for them. */
+  private bombard(field: GameStore['field'], setting: Setting): void {
+    const now = Date.now();
+    for (const { id, x, y, in: left } of field?.shells ?? []) {
+      if (this.shells.has(id)) continue;
+      const [px, pz] = [x * FIELD_SCALE, y * FIELD_SCALE];
+      this.shells.set(id, { x: px, z: pz, y: setting.clearance(px + setting.main.x, pz + setting.main.z), at: field!.at + left + RENDER_DELAY_MS });
+    }
+    const color = tint('#ff7a4d');
+    for (const [id, shell] of this.shells) {
+      const k = Math.max(0, (shell.at - now) / SHELL_MS);
+      if (k > 0) {
+        // It drops in out of the distance, and is bright enough to see coming.
+        const rise = k * 34;
+        const lean = k * 12;
+        if (this.moving) this.effects.streak(shell.x + lean * 1.25 + 0.8, shell.y + rise * 1.12 + 1.5, shell.z - lean, shell.x + lean, shell.y + rise, shell.z - lean, 0.16, color, 0, 0.9, 0.7, 0.42);
+        this.effects.glow(shell.x + lean, shell.y + rise, shell.z - lean, 1.8, color, 0.8);
+        continue;
+      }
+      this.shells.delete(id);
+      const at = { x: shell.x, y: shell.y, z: shell.z };
+      this.effects.burst(at, '#fff0d8', 1, 0, 4.6, 0.28);
+      this.effects.burst(at, '#ff8a3d', 22, 7, 0.3, 0.7);
+      this.effects.shockwave(at, '#ff7a4d', SHELL_RADIUS * FIELD_SCALE, 0.45);
+      this.jolt = Math.max(this.jolt, 0.4);
+    }
+  }
+
   /** Deals with whatever is no longer in sight: destroyed, or only gone from view. */
   private vanish(store: GameStore, seen: ReadonlySet<string>, showing: boolean): void {
     const now = Date.now();
@@ -409,6 +505,7 @@ export class FieldScene {
         const [cos, sin] = [Math.cos(actor.heading), Math.sin(actor.heading)];
         const slide = actor.burn * 2;
         this.effects.blast(actor.mesh.position, actor.color, Math.min(1.6, actor.scale), { x: cos * slide, z: sin * slide });
+        this.jolt = Math.max(this.jolt, actor.unit.owner === store.you ? 0.8 : 0.35);
         this.drop(id);
       } else if (!pilots || !store.ships.has(id) || store.ships.get(id)!.journey || now - actor.missing > MISSING_MS) this.drop(id);
     }

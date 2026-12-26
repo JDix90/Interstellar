@@ -215,6 +215,14 @@ export class Effects {
     this.shockwave(at, color, 5 * size, 0.6);
   }
 
+  /** A ring lying in the plane the ships fly in. */
+  hoop(at: { x: number; y: number; z: number }, radius: number, width: number, color: THREE.Color, alpha: number, hot = 0): void {
+    for (let i = 0; i < 32; i++) {
+      const [a, b] = [(i / 32) * Math.PI * 2, ((i + 1) / 32) * Math.PI * 2];
+      this.streak(at.x + Math.cos(a) * radius, at.y, at.z + Math.sin(a) * radius, at.x + Math.cos(b) * radius, at.y, at.z + Math.sin(b) * radius, width, color, alpha, alpha, hot);
+    }
+  }
+
   end(dt: number, camera: THREE.PerspectiveCamera, width: number, height: number, dpr: number): void {
     this.sparks = this.sparks.filter((spark) => (spark.age += dt) < spark.life);
     for (const spark of this.sparks) {
