@@ -1,0 +1,491 @@
+import {
+  FITS,
+  NAME_MAX_LENGTH,
+  WATCH_CYCLE_MS,
+  WATCH_WINDOW_MS,
+  colonyPays,
+  fleetText,
+  goodsText,
+  nextWatch,
+  paced,
+  relicKind,
+  type Build,
+  type GalaxyData,
+  type Ship,
+} from '@galaxy/shared';
+import { formatCountdown, formatRate } from './format.ts';
+import type { BattleReport, GameStore } from './store.ts';
+import { breakersText, defendersText, threatsToMe, type Friendly } from './tide.ts';
+import { fitIcon, keyedList, plural } from './ui.ts';
+
+// What surrounds the galaxy map: the bar along the top with what this pilot
+// has, the alerts on the left that come and go, and the dock along the bottom
+// with their ships. The details of a system, on the right, are in ui.ts.
+
+const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+/** Sets text only where it differs, so that nothing is read out or redrawn for no reason. */
+const say = (target: Element, text: string) => {
+  if (target.textContent !== text) target.textContent = text;
+};
+
+// --- What there is to show ------------------------------------------------------
+
+/** Ships that are in one place: docked at a system, or on one journey. */
+export interface Group {
+  key: string;
+  /** The system they are docked at, or null while they fly. */
+  at: string | null;
+  ships: Ship[];
+  builds: Build[];
+}
+
+/** This player's ships by where they are, always in the same order, with what is being built at each place. */
+export function groupsOf(store: GameStore): Group[] {
+  const groups = new Map<string, Group>();
+  const group = (key: string, at: string | null) => {
+    if (!groups.has(key)) groups.set(key, { key, at, ships: [], builds: [] });
+    return groups.get(key)!;
+  };
+  for (const ship of store.myShips) {
+    if (ship.journey) group(`to|${ship.journey.convoy ?? ship.id}`, null).ships.push(ship);
+    else group(`at|${ship.at}`, ship.at).ships.push(ship);
+  }
+  for (const build of store.myBuilds) group(`at|${build.at}`, build.at).builds.push(build);
+  return [...groups.values()];
+}
+
+/**
+ * The ships chosen after one in the dock is pressed. Where others of its group
+ * are chosen it joins them or leaves them; otherwise it is chosen by itself.
+ * `add` keeps the ships of other groups too. There is always one left.
+ */
+export function pickOne(chosen: ReadonlySet<string>, group: readonly string[], id: string, add: boolean): Set<string> {
+  if (!add && !group.some((other) => chosen.has(other))) return new Set([id]);
+  const next = new Set(chosen);
+  if (!next.delete(id)) next.add(id);
+  return next.size > 0 ? next : new Set([id]);
+}
+
+/** Something this player should know of now, and where it is or what can be answered. */
+export interface Alert {
+  key: string;
+  tone: 'danger' | 'warn' | 'info';
+  title: string;
+  text: string;
+  /** The system it is about. */
+  system?: string;
+  /** Who offers an alliance. */
+  from?: string;
+}
+
+/** Everything that needs this player's attention, the most pressing first. */
+export function alertsOf(store: GameStore, friendly: Friendly): Alert[] {
+  if (store.link === 'offline') return [{ key: 'offline', tone: 'warn', title: 'Game server not reachable', text: 'Your ships and systems are safe, and will reappear when it is back. Trying again…' }];
+  const me = store.me;
+  if (store.link !== 'online' || !me) return [];
+  const now = store.now();
+  const alerts: Alert[] = [];
+  for (const ship of store.ships.values()) {
+    if (ship.owner === me.id || !ship.claim || ship.journey || store.holdings.get(ship.at) !== me.id) continue;
+    alerts.push({ key: `siege|${ship.at}|${ship.owner}`, tone: 'danger', title: `${store.nameOfSystem(ship.at)} is under siege`, text: `${store.players.get(ship.owner)?.name ?? 'Another pilot'} takes it in ${formatCountdown(ship.claim.doneAt - now)} unless a ship of yours gets there.`, system: ship.at });
+  }
+  for (const threat of threatsToMe(store, friendly)) {
+    const { strike, stage, breakers, left, wouldHold } = threat;
+    const when = stage === 'coming' ? `${breakersText(breakers)} in ${formatCountdown(left)}` : stage === 'gathering' ? `${breakersText(breakers)} ${breakers === 1 ? 'attacks' : 'attack'} in ${formatCountdown(left)}` : `${breakersText(breakers)} attacking now`;
+    alerts.push({ key: `tide|${strike.system}`, tone: stage === 'coming' && wouldHold ? 'warn' : 'danger', title: `The Tide ${stage === 'coming' ? 'is coming for' : 'is at'} ${store.nameOfSystem(strike.system)}`, text: `${when}. ${defendersText(threat) === null ? 'Nothing defends it.' : wouldHold ? 'What is there would hold.' : 'What is there would not hold.'}`, system: strike.system });
+  }
+  if (me.capital === null && store.systemsOf(me.id) > 0) alerts.push({ key: 'capital', tone: 'danger', title: 'You have no capital', text: 'Nothing pays you until you do. Choose a system you hold, and plant a new one there.' });
+  const cut = [...store.darkAt].filter(([system]) => store.holdings.get(system) === me.id).sort((a, b) => a[1] - b[1]);
+  if (cut.length > 0 && me.capital !== null) {
+    const [system, darkAt] = cut.find(([, at]) => at > now) ?? cut[0]!;
+    const name = store.nameOfSystem(system);
+    alerts.push({ key: 'cut', tone: 'warn', title: cut.length === 1 ? `${name} is cut off` : `${cut.length} systems are cut off`, text: darkAt > now ? `${cut.length === 1 ? 'Its' : `${name}'s`} reserves last ${formatCountdown(darkAt - now)}. Link it back to your capital.` : `${name} has gone dark: it pays nothing until it is linked to your capital again.`, system });
+  }
+  for (const player of store.players.values()) {
+    if (store.relation(player.id) === 'invited') alerts.push({ key: `offer|${player.id}`, tone: 'info', title: `${player.name} offers an alliance`, text: 'Allies do not fight, and pass on each other\'s supply.', from: player.id });
+  }
+  return alerts;
+}
+
+/** The Tide in a few words for the bar along the top. */
+export function tideChip(store: GameStore, friendly: Friendly): string {
+  const { tide } = store;
+  if (!tide || tide.tremorAt >= Number.MAX_SAFE_INTEGER) return '';
+  if (tide.origin === null) return `Calm · ${formatCountdown(tide.tremorAt - store.now())}`;
+  const [first] = threatsToMe(store, friendly);
+  if (!first) return `Tide ${tide.n}: not for you`;
+  return first.stage === 'in' ? 'Tide attacking' : `Tide ${first.stage === 'coming' ? 'here' : 'attacks'} in ${formatCountdown(first.left)}`;
+}
+
+// --- Panels that open from the bar ------------------------------------------------
+
+/** Opens and closes the panels under the bar along the top, one at a time. A panel is sent `opened` when it is. */
+export function setupPopovers(): { close(): boolean } {
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>('#topbar button[data-pop]')];
+  const panelOf = (button: HTMLButtonElement) => el(button.dataset.pop!);
+  const set = (button: HTMLButtonElement, open: boolean) => {
+    const panel = panelOf(button);
+    if (panel.hidden === !open) return;
+    panel.hidden = !open;
+    button.setAttribute('aria-expanded', String(open));
+    if (open) panel.dispatchEvent(new Event('opened'));
+  };
+  const close = (): boolean => {
+    const open = buttons.filter((button) => !panelOf(button).hidden);
+    for (const button of open) set(button, false);
+    document.body.classList.remove('popped');
+    return open.length > 0;
+  };
+  for (const button of buttons) {
+    button.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-controls', button.dataset.pop!);
+    button.addEventListener('click', () => {
+      const opening = panelOf(button).hidden === true;
+      close();
+      set(button, opening);
+      document.body.classList.toggle('popped', opening);
+    });
+    panelOf(button).querySelector('.icon')?.addEventListener('click', () => {
+      close();
+      button.focus();
+    });
+  }
+  return { close };
+}
+
+// --- The whole of it ----------------------------------------------------------------
+
+export interface HudHandlers {
+  onRename(name: string): void;
+  /** Chooses the ships that orders go to; `go` also takes the map to them. */
+  onChoose(ships: ReadonlySet<string>, go: boolean): void;
+  chosen(): ReadonlySet<string>;
+  /** Shows a system: its details, and on the map. */
+  onGo(system: string): void;
+  onEnter(system: string): void;
+  /** A pilot in the standings was clicked. */
+  onFind(playerId: string): void;
+  onPact(playerId: string): void;
+  onDecline(playerId: string): void;
+  onOrder(order: 'guard' | 'relieve' | 'patrol'): void;
+  /** "Start now" beside the watch was clicked. */
+  onWatch(): void;
+  friendly: Friendly;
+  /** What the Tide means for this player now, in sentences. */
+  tideText(): string;
+  /** The system selected on the map, which a patrol would run to. */
+  selectedSystem(): string | null;
+}
+
+const PACT = {
+  none: { label: 'Ally', hint: 'Offer an alliance' },
+  invited: { label: 'Accept', hint: 'Accept their offer of an alliance' },
+  offered: { label: 'Withdraw', hint: 'Withdraw your offer of an alliance' },
+  ally: { label: 'Break', hint: 'Break your alliance. The break starts at the system you have selected if you hold it or have a ship there, otherwise where your chosen ships are docked or at your capital, and spreads from there at ship speed.' },
+};
+const PACT_NOTE = { none: '', invited: 'Offers an alliance · ', offered: 'Offer sent · ', ally: 'Ally · ' };
+const MAX_STANDINGS = 12;
+/** How long news stays up by itself. */
+const NEWS_MS = 14_000;
+
+export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandlers): void {
+  const systemName = new Map(data.systems.map((s) => [s.id, s.name]));
+  const nameOf = (id: string) => systemName.get(id) ?? 'an unknown system';
+  const touch = matchMedia('(pointer: coarse)').matches;
+
+  // --- The bar ---
+  const systems = keyedList(el('empireSystems'), handlers.onGo);
+  const standings = keyedList(el('pilotList'), handlers.onFind, handlers.onPact, handlers.onDecline);
+  const form = el<HTMLFormElement>('nameForm');
+  const input = el<HTMLInputElement>('nameInput');
+  input.maxLength = NAME_MAX_LENGTH;
+  el('renameBtn').addEventListener('click', () => {
+    form.hidden = !form.hidden;
+    if (form.hidden) return;
+    input.value = store.me?.name ?? '';
+    input.select();
+  });
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (input.value.trim()) handlers.onRename(input.value);
+    form.hidden = true;
+  });
+  el('watchSet').addEventListener('click', handlers.onWatch);
+
+  const renderBar = () => {
+    const me = store.link === 'online' ? store.me : null;
+    el('topbar').classList.toggle('playing', me !== null);
+    if (!me) return;
+    const now = store.now();
+    const held = store.systemsOf(me.id);
+    say(el('barCredits'), String(Math.floor(store.myCredits)));
+    say(el('barRate'), formatRate(me.income));
+    say(el('barSystems'), String(held));
+    say(el('barShips'), `${store.myShips.length}/${store.fleetCapOf(me.id)}`);
+    say(el('barRenown'), String(me.renown));
+    const chip = tideChip(store, handlers.friendly);
+    const threats = threatsToMe(store, handlers.friendly);
+    el('tideBtn').hidden = chip === '';
+    say(el('barTide'), chip);
+    el('tideBtn').classList.toggle('near', threats.length > 0);
+    say(el('tideText'), handlers.tideText());
+
+    if (!el('empire').hidden) {
+      say(el('empireName'), me.name);
+      const goods = goodsText(store.line.goods, (fit) => FITS[fit].name);
+      say(el('empireGoods'), goods.length === 0 ? '' : `Your supply line gives ${goods.join(', ')}.`);
+      const relics = store.relicsOf(me.id).map((r) => relicKind(r.id).name.replace(/^The/, 'the'));
+      say(el('empireRelics'), relics.length === 0 ? '' : `You wield ${relics.length === 1 ? relics[0] : `${relics.slice(0, -1).join(', ')} and ${relics.at(-1)}`}.`);
+      const next = nextWatch(me.watch, now, store.pace);
+      const open = next - paced(WATCH_CYCLE_MS, store.pace) + paced(WATCH_WINDOW_MS, store.pace) - now;
+      say(el('watchText'), open > 0 ? `On watch, ${formatCountdown(open)} left` : `Next watch in ${formatCountdown(next - now)}`);
+      const mine = [...store.holdings].filter(([, owner]) => owner === me.id).map(([system]) => system);
+      say(el('empireSystemsTitle'), mine.length === 0 ? 'You hold no systems yet' : `Your ${plural(mine.length, 'system')}`);
+      systems(
+        mine
+          .map((system) => ({ system, name: nameOf(system), capital: me.capital === system, supply: store.supplyOf(system), pays: store.populationAt(system).pays + colonyPays(store.colonies.get(system)?.worlds ?? []) }))
+          .sort((a, b) => Number(b.capital) - Number(a.capital) || Number(b.supply !== 'supplied') - Number(a.supply !== 'supplied') || b.pays - a.pays || a.name.localeCompare(b.name))
+          .map(({ system, name, capital, supply, pays }) => {
+            const level = store.defences.get(system) ?? 0;
+            const state = supply === 'dark' ? 'gone dark, pays nothing' : `${formatRate(pays / store.pace)}${supply === 'cut' ? ` · cut off, ${formatCountdown(store.darkAt.get(system)! - now)} left` : ''}`;
+            return { id: system, color: supply === 'supplied' ? me.color : '#e0a84a', title: name, detail: `${capital ? 'Capital · ' : ''}${state}${level > 0 ? ` · defences ${level}` : ''}`, dim: supply === 'dark' };
+          }),
+      );
+    }
+
+    if (!el('pilots').hidden) {
+      const online = [...store.players.values()].filter((p) => p.online).length;
+      say(el('pilotsOnline'), online <= 1 ? 'Only you are here so far.' : `${online} pilots are here now.`);
+      // Everyone who holds something, has banked Renown or is here now: most Renown first, then biggest holdings.
+      const ranked = [...store.players.values()]
+        .map((p) => ({ p, systems: store.systemsOf(p.id) }))
+        .filter(({ p, systems }) => systems > 0 || p.renown > 0 || p.online || store.relation(p.id) !== 'none')
+        .sort((a, b) => b.p.renown - a.p.renown || b.systems - a.systems || a.p.name.localeCompare(b.p.name))
+        .slice(0, MAX_STANDINGS);
+      standings(
+        ranked.map(({ p, systems }) => {
+          const relation = store.relation(p.id);
+          const breaking = store.riftWith(p.id) !== null;
+          const relics = store.relicsOf(p.id).length;
+          return {
+            id: p.id,
+            color: p.color,
+            title: p.id === me.id ? `${p.name} (you)` : p.name,
+            detail: `${breaking ? 'Alliance breaking · ' : PACT_NOTE[relation]}${p.renown} Renown · ${plural(systems, 'system')} · ${plural(store.shipsOf(p.id).length, 'ship')}${relics ? ` · ${plural(relics, 'relic')}` : ''}${p.online ? '' : ' · away'}`,
+            dim: !p.online,
+            // No new alliance can be made with someone while a break with them is still spreading.
+            action: p.id === me.id || breaking ? null : PACT[relation],
+            second: relation === 'invited' ? { label: 'Decline', hint: 'Turn down their offer of an alliance' } : null,
+          };
+        }),
+      );
+    }
+  };
+
+  // --- Alerts ---
+  let alertsBuilt = '';
+  const renderAlerts = () => {
+    const list = el('alerts');
+    const alerts = alertsOf(store, handlers.friendly);
+    const key = alerts.map((alert) => alert.key).join('\n');
+    if (key !== alertsBuilt) {
+      alertsBuilt = key;
+      list.replaceChildren(
+        ...alerts.map(({ system, from }) => {
+          const item = document.createElement('li');
+          item.append(document.createElement('b'), document.createElement('span'));
+          const button = (label: string, press: () => void) => {
+            const made = document.createElement('button');
+            made.type = 'button';
+            made.textContent = label;
+            made.addEventListener('click', press);
+            item.append(made);
+          };
+          if (system) button('Show', () => handlers.onGo(system));
+          if (from) {
+            button('Accept', () => handlers.onPact(from));
+            button('Decline', () => handlers.onDecline(from));
+          }
+          return item;
+        }),
+      );
+    }
+    alerts.forEach((alert, i) => {
+      const item = list.children[i]!;
+      if (item.className !== alert.tone) item.className = alert.tone;
+      say(item.children[0]!, alert.title);
+      say(item.children[1]!, alert.text);
+    });
+  };
+
+  // --- News, and how battles out of sight went ---
+  let news: string | null = null;
+  let newsUntil = 0;
+  el('newsClose').addEventListener('click', () => {
+    newsUntil = 0;
+    renderNews();
+  });
+  const report = el('battle');
+  let reported: BattleReport | null = null;
+  el('battleDismiss').addEventListener('click', () => store.dismissReport());
+  const renderNews = () => {
+    if (store.notice !== news) {
+      news = store.notice;
+      // An offer has an alert of its own, with the buttons to answer it.
+      newsUntil = news?.endsWith('offers you an alliance.') ? 0 : Date.now() + NEWS_MS;
+      say(el('newsText'), news ?? '');
+    }
+    el('news').hidden = !news || Date.now() > newsUntil;
+    const latest = store.reports.at(-1) ?? null;
+    if (latest === reported) return;
+    reported = latest;
+    report.hidden = latest === null;
+    if (!latest) return;
+    el('battleTitle').textContent = latest.title;
+    el('battleWhere').textContent = latest.where;
+    el('battleWhy').textContent = latest.why;
+    el('battleSides').replaceChildren(
+      ...latest.sides.flatMap(({ name, force }) => {
+        const who = document.createElement('dt');
+        who.textContent = name;
+        const what = document.createElement('dd');
+        const all = force.lost.length === force.ships.length;
+        const share = Math.max(1, Math.round((force.hullLeft / force.hull) * 100));
+        what.textContent = `${fleetText(force.ships)} · lost ${all ? (force.ships.length === 1 ? 'it' : 'them all') : force.lost.length === 0 ? 'none' : fleetText(force.lost)}${all ? '' : ` · ${share}% of its hull left`}`;
+        return [who, what];
+      }),
+    );
+  };
+
+  // --- The dock ---
+  const dock = el('dock');
+  const cards = el('dockGroups');
+  let dockBuilt = '';
+  const orderButtons = [...dock.querySelectorAll<HTMLButtonElement>('button[data-order]')];
+  for (const button of orderButtons) button.addEventListener('click', () => handlers.onOrder(button.dataset.order as 'guard' | 'relieve' | 'patrol'));
+  el('dockAll').addEventListener('click', () => handlers.onChoose(new Set(store.myShips.map((ship) => ship.id)), false));
+
+  const buildDock = (groups: Group[]) => {
+    cards.replaceChildren(
+      ...groups.map((group) => {
+        const card = document.createElement('li');
+        const head = document.createElement('button');
+        head.type = 'button';
+        head.className = 'dock-head';
+        head.append(document.createElement('b'), document.createElement('small'));
+        head.disabled = group.ships.length === 0;
+        head.addEventListener('click', (e) => {
+          const ids = group.ships.map((ship) => ship.id);
+          handlers.onChoose(new Set(e.shiftKey ? [...handlers.chosen(), ...ids] : ids), !e.shiftKey);
+        });
+        const row = document.createElement('div');
+        row.className = 'dock-ships';
+        for (const ship of group.ships) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.append(fitIcon(ship.fit, store.me?.color), document.createElement('i'));
+          button.addEventListener('click', (e) => handlers.onChoose(pickOne(handlers.chosen(), group.ships.map((s) => s.id), ship.id, e.shiftKey), false));
+          row.append(button);
+        }
+        for (const build of group.builds) {
+          const ghost = document.createElement('span');
+          ghost.className = 'dock-build';
+          ghost.append(fitIcon(build.fit), document.createElement('small'));
+          row.append(ghost);
+        }
+        if (group.at !== null && group.ships.length > 0) {
+          const enter = document.createElement('button');
+          enter.type = 'button';
+          enter.className = 'dock-enter';
+          enter.textContent = 'Enter';
+          enter.title = `Open the ${nameOf(group.at)} system, and fly these ships by hand`;
+          enter.addEventListener('click', () => handlers.onEnter(group.at!));
+          row.append(enter);
+        }
+        card.append(head, row);
+        return card;
+      }),
+    );
+  };
+
+  const renderDock = () => {
+    const playing = store.link === 'online' && store.me !== null;
+    dock.hidden = !playing;
+    if (!playing) return;
+    const now = store.now();
+    const groups = groupsOf(store);
+    const key = `${store.me!.color}\n${groups.map((g) => `${g.key}:${g.ships.map((s) => `${s.id}${s.fit}`).join()}:${g.builds.map((b) => b.id).join()}`).join('\n')}`;
+    if (key !== dockBuilt) {
+      dockBuilt = key;
+      buildDock(groups);
+    }
+    const chosen = handlers.chosen();
+    const fleet = store.myShips;
+    groups.forEach((group, i) => {
+      const card = cards.children[i]!;
+      const [head, row] = card.children as unknown as [HTMLElement, HTMLElement];
+      const lead = group.ships[0];
+      let state = 'Building';
+      let place = group.at === null ? '' : nameOf(group.at);
+      if (lead?.journey) {
+        const last = lead.journey.stops.at(-1)!;
+        place = `To ${nameOf(last.id)}`;
+        state = `Arrives in ${formatCountdown(last.at - now)}`;
+      } else if (lead) {
+        const claim = group.ships.find((ship) => ship.claim)?.claim;
+        const besieging = store.holdings.has(lead.at) && !store.darkAt.has(lead.at);
+        state = claim ? `${besieging ? 'Besieging' : 'Claiming'}, ${formatCountdown(claim.doneAt - now)}` : 'Docked';
+      }
+      say(head.children[0]!, place);
+      say(head.children[1]!, state);
+      card.classList.toggle('chosen', group.ships.some((ship) => chosen.has(ship.id)));
+      group.ships.forEach((ship, n) => {
+        const button = row.children[n] as HTMLButtonElement;
+        button.setAttribute('aria-pressed', String(chosen.has(ship.id)));
+        const cargo = store.cargoOf(ship.id);
+        const order = ship.order.kind === 'relieve' ? 'relieves sieges' : ship.order.kind === 'patrol' ? `patrols ${nameOf(ship.order.between[0])} to ${nameOf(ship.order.between[1])}` : 'on guard';
+        const label = `${FITS[ship.fit].name} ${fleet.indexOf(ship) + 1}, ${order}${cargo ? `, carrying ${relicKind(cargo.id).name.replace(/^The/, 'the')}` : ''}`;
+        if (button.title !== label) {
+          button.title = label;
+          button.setAttribute('aria-label', label);
+        }
+        say(button.querySelector('i')!, `${cargo ? '◆' : ''}${ship.order.kind === 'relieve' ? 'R' : ship.order.kind === 'patrol' ? 'P' : ''}`);
+      });
+      group.builds.forEach((build, n) => {
+        const ghost = row.children[group.ships.length + n] as HTMLElement;
+        const { left, held } = store.buildState(build);
+        say(ghost.querySelector('small')!, held ? 'held' : formatCountdown(left));
+        ghost.title = `${FITS[build.fit].name} being built${held === 'dark' ? ': finished, but held until this system is supplied' : held === 'enemy' ? ': finished, but held while enemies are here' : ''}`;
+      });
+    });
+
+    const picked = fleet.filter((ship) => chosen.has(ship.id));
+    el('dockBar').hidden = fleet.length === 0;
+    el('dockAll').hidden = fleet.length < 2 || picked.length === fleet.length;
+    say(el('dockChosen'), picked.length === 0 ? '' : fleetText(picked.map((ship) => ship.fit)).replace(/^./, (c) => c.toUpperCase()));
+    const target = handlers.selectedSystem();
+    const there = target !== null && picked.every((ship) => !ship.journey && ship.at === target);
+    say(el('dockHint'), touch ? 'Tap a system to send them' : 'Right-click a system to send them');
+    for (const button of orderButtons) {
+      const kind = button.dataset.order!;
+      button.setAttribute('aria-pressed', String(picked.length > 0 && picked.every((ship) => ship.order.kind === kind)));
+      if (kind !== 'patrol') continue;
+      button.disabled = target === null || there;
+      button.title = button.disabled ? 'Patrol: first select the system they should fly to and from' : `Fly back and forth between where they are and ${nameOf(target!)}`;
+    }
+  };
+
+  const render = () => {
+    renderBar();
+    renderAlerts();
+    renderNews();
+    renderDock();
+  };
+  store.subscribe(render);
+  for (const id of ['empire', 'pilots', 'tide']) el(id).addEventListener('opened', render);
+  // Countdowns and credits tick even when nothing arrives from the server.
+  setInterval(render, 500);
+  dock.addEventListener('refresh', render);
+  render();
+}

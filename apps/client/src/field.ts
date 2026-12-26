@@ -24,7 +24,7 @@ import {
   type Site,
   type WardenKind,
 } from '@galaxy/shared';
-import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
+import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR, drawBox } from './glyphs.ts';
 import type { Box } from './camera.ts';
 import { TIDE_COLOR } from './events.ts';
 import type { FieldScene } from './fieldScene.ts';
@@ -326,17 +326,7 @@ export class FieldLayer {
     }
     ctx.textAlign = 'left';
 
-    if (this.box) {
-      // Under a finger that has only just come to rest there is no box yet: show that one has been started.
-      const { x0, y0, x1, y1 } = this.box;
-      const grow = Math.max(x1 - x0, y1 - y0) < 6 ? 22 : 0;
-      const box = [x0 - grow, y0 - grow, x1 - x0 + grow * 2, y1 - y0 + grow * 2] as const;
-      ctx.fillStyle = 'rgba(127, 240, 220, 0.1)';
-      ctx.fillRect(...box);
-      ctx.strokeStyle = 'rgba(127, 240, 220, 0.85)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(...box);
-    }
+    if (this.box) drawBox(ctx, this.box);
   }
 
   /** Marks an enemy as the one to go for: four points closing in on it. */

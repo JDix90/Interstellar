@@ -39,28 +39,28 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Build a second ship',
-    body: (pace) => `Credits buy ships, at a system you or an ally holds. The first extra one costs ${shipCost(1)} and each one after costs more. Select a system you hold to see the button; it lights up when you can afford it. A ship takes time to build: ${formatSpan(POPULATIONS.at(-1)!.buildMs * pace)} where most people live, up to ${formatSpan(POPULATIONS[0]!.buildMs * pace)} at the smallest outposts, one at a time at each system. If the system is taken before it is done, it is lost. You will want one before you go anywhere: ships at the same system fly and fight there as one group, and two can take what one cannot. Where raiders have a den it takes four or more. Choose what it is fitted for: a Runner to explore, a Lance to hit hard, a Bulwark to draw fire away from the others, a Tender to mend them, or a Cutter for a bit of everything. A Cutter can be built anywhere, but the others each need the right system on your supply line, taken or befriended: gas or fuel for Runners, research for Lances, ore for Bulwarks, salvage for Tenders. The panel names the nearest one. All fits cost the same, and a docked ship can be refitted later for ${REFIT_COST} credits. Pick which ship takes orders in the Ships list, or by selecting it on the map.`,
+    body: (pace) => `Credits buy ships, at a system you hold. Your next one costs ${shipCost(1)}, and each after it more. It takes from ${formatSpan(POPULATIONS.at(-1)!.buildMs * pace)} where most people live to ${formatSpan(POPULATIONS[0]!.buildMs * pace)} at the smallest outposts. Two ships together can take what one cannot; where raiders have a den, bring four or more. A Cutter does a bit of everything and can be built anywhere. Runners explore, Lances hit hard, Bulwarks draw fire and Tenders mend, but each of those needs the right system on your supply line: the panel names the nearest. A docked ship can be refitted later for ${REFIT_COST} credits. New ships show up in the dock along the bottom, by where they are.`,
     task: 'Select a system you hold, choose a fit and press "Build".',
     done: (now, atStart) => now.ships > atStart.ships,
     spot: '#pBuild',
   },
   {
     title: 'Pick a destination',
-    body: () => 'Every system you hold pays credits, and the more people live there, the more it pays: the details panel says how much. It also says whether raiders have a den there; for your first, look for one where they do not. To grow, choose another system close to one you hold: select it on the map, or look one up in the search box. Move round the map with W, A, S and D, turn it with Q and E or by dragging, and scroll to zoom; on a phone, drag and pinch.',
+    body: () => 'Every system you hold pays credits, and the more people live there, the more it pays: the details panel says how much. It also says whether raiders have a den there; for your first, look for one where they do not. To grow, choose another system close to one you hold: select it on the map, or look one up in the search box. Move round the map with W, A, S and D, turn it with Q and E or by dragging with the right button, and scroll to zoom; on a phone, drag and pinch.',
     task: 'Select a system you do not hold.',
     done: (now) => now.lookingElsewhere,
     spot: '#search',
   },
   {
     title: 'Send your ships',
-    body: () => 'Press "Add" beside your other ship in the pilot card, and the two fly together. Ships follow the travel lanes where they can, because open space is slow. The dashed line shows the course. You can change your mind on the way: a ship turns at its next stop. Your pilot card counts down the journey; on a phone it is the strip along the bottom, and opens when pressed.',
-    task: 'Press "Send ship here" in the details panel.',
+    body: () => 'First choose who goes. In the dock along the bottom, press the name of a place for all the ships there, or a ship to add it or leave it out. On the map, click ships or drag a box round them (on a phone, hold a finger down before you drag). Ships that leave from the same place fly together. Then select where to send them: the button says how long they would take, and a line shows the way. A right-click on a system sends them straight there. Ships follow the travel lanes where they can, because open space is slow. You can change your mind on the way: a ship turns at its next stop. The dock counts down the journey.',
+    task: 'Choose your ships, select another system and press "Send".',
     done: (now, atStart) => now.moving || now.systems > atStart.systems,
     spot: '#pSend',
   },
   {
     title: 'Take it',
-    body: () => `Every other free system has a people, guarded by their own wardens: from ${POPULATIONS[0]!.wardens} where few live to ${POPULATIONS.at(-1)!.wardens} where most do. The details panel says how many, and whether they are hostile, neutral or your allies. When your ship has docked, press "View star system" and tap or click where it should fly: it has momentum, so it takes time to turn, speed up and stop. It fires by itself at enemies in range. A hostile warden wakes when you come inside its red ring, and gives up if you lead it far enough away. Neutral peoples leave you alone until you press "Attack them". Destroying every warden is only half of it: then the raiders in its outskirts come in for the system, usually four or five of them, a few at a time. Destroy those too, and their den if they have one, and it is yours at once. If you lose your ships or leave, the raiders keep it, hostile to everyone, until somebody beats them. Any you hunt down in the outskirts beforehand cannot come. What they fly depends on their world: Hulks on volcanic ones are tough and slow, Skimmers on ocean ones fast, Longeyes on icy ones shoot far, Lurkers in jungles hide until you are close, and the rest have plain Sentries. A ship that is destroyed is gone for good, so start with a system that has one warden, and bring two Cutters: one alone beats the warden, but seldom the raiders after it.`,
+    body: () => `Every other free system has a people, guarded by wardens: ${POPULATIONS[0]!.wardens} where few live, ${POPULATIONS.at(-1)!.wardens} where most do. When your ships have docked, press "Enter system" and click or tap where they should fly. They fire by themselves at enemies in range. A hostile warden wakes when you come inside its red ring; neutral peoples leave you alone until you press "Attack them". Destroying every warden is only half of it: then the raiders in its outskirts come in for the system, usually four or five of them, a few at a time. Destroy those too, and their den if they have one, and it is yours at once. If you lose your ships or leave, the raiders keep it until somebody beats them. A ship that is destroyed is gone for good, so start with a system that has one warden and no den, and bring two Cutters.`,
     task: 'Hold a second system.',
     done: (now, atStart) => now.systems >= 2 && (now.systems > atStart.systems || !now.moving),
   },
@@ -86,15 +86,15 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Standing orders',
-    body: () => 'This game runs while you are away, so every ship has a standing order. "Guard" stays where it is sent. "Relieve" flies by itself to break any siege of your systems or an ally\'s. "Patrol" shuttles between where the ship is and the system you have selected, fighting what it meets and stopping to claim anything free. The buttons are under the Ships list in your pilot card.',
-    task: 'Give one of your ships the "Relieve" or "Patrol" order.',
+    body: () => 'This game runs while you are away, so every ship has a standing order. "Guard" stays where it is sent. "Relieve" flies by itself to break any siege of your systems or an ally\'s. "Patrol" shuttles between where the ship is and the system you have selected, fighting what it meets and stopping to claim anything free. The buttons are in the dock, and go to all the ships you have chosen.',
+    task: 'Give any of your ships the "Relieve" or "Patrol" order.',
     done: (now, atStart) => now.standing > atStart.standing,
-    spot: '#fleetOrders',
+    spot: '#dockOrders',
   },
   {
     title: 'Sieges and your watch',
-    body: (pace) => `Another pilot's ship takes a supplied system from you by siege: on the map, a ring in their colour tightening round it. A siege lasts until your next watch is over. A watch comes round every ${formatSpan(WATCH_CYCLE_MS * pace)} and lasts ${formatSpan(WATCH_WINDOW_MS * pace)}; when it opens, the ring turns solid and reads "Watch open". That is your last chance to break the siege, by getting a ship there to fight the besieger. Set your watch for when you will be playing: "Start now" in your pilot card moves it to this hour. A system that has gone dark gets no such grace.`,
-    spot: '#fleetWatchSet',
+    body: (pace) => `Another pilot's ship takes a supplied system from you by siege: on the map, a ring in their colour tightening round it. A siege lasts until your next watch is over. A watch comes round every ${formatSpan(WATCH_CYCLE_MS * pace)} and lasts ${formatSpan(WATCH_WINDOW_MS * pace)}; when it opens, the ring turns solid and reads "Watch open". That is your last chance to break the siege, by getting a ship there to fight the besieger. Set your watch for when you will be playing: press your credits in the bar along the top, then "Start now". A system that has gone dark gets no such grace.`,
+    spot: '#empireBtn',
   },
   {
     title: 'Defend what you hold',
@@ -105,12 +105,12 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Fights and blockades',
-    body: () => 'When your ships reach a system held against them, you choose. "Take command" opens the system, where you fly them yourself, together or one by one, and can pick off its defenders singly. "Let them fight" settles it at once by numbers, fits and damage, against everything there together. Until you choose they wait out of reach. Both sides fire by themselves when in range, even if their pilot is away, and nobody can take the system until one side is gone. Ships that only meet on the way settle it at once: a docked ship blockades its system against ships flying through, and enemies that meet head-on in a lane fight too. Numbers, fits and damage decide it, so send ships together: "Add" beside a ship in your pilot card puts it in a convoy with the selected one. A convoy that loses half its ships turns back. A docked enemy also stops supply passing, unless a friendly ship is there as well: a barred ring marks one sitting on your chain, and everything beyond it is cut off. One ship in the right place can starve a whole region. If your capital falls, plant a new one at any system you still hold. Lost ships are not replaced: you build new ones. Only a pilot with no ships and nowhere to build is given one, so nobody is knocked out for good.',
+    body: () => 'When your ships reach a system held against them, you choose. "Take command" opens the system, where you fly them yourself. "Let them fight" settles it at once by numbers, fits and damage. Until you choose they wait out of reach. Enemies that meet on the way settle it at once too: a docked ship blockades its system against ships flying through, and ships that meet head-on in a lane fight. So send ships together; a group that loses half its ships turns back. A docked enemy also stops supply passing: a barred ring marks one sitting on your chain, and everything beyond it is cut off. If your capital falls, plant a new one at any system you still hold. Lost ships are not replaced: you build new ones. Only a pilot with no ships and nowhere to build is given one, so nobody is knocked out for good.',
   },
   {
     title: 'Allies, and breaking with them',
-    body: () => 'Standings lists the other pilots. Press "Ally" beside one to offer an alliance; it starts when they accept. Allies do not fight, block or take from each other, and supply runs through an ally\'s systems as if they were yours. Either side can break it, but not everywhere at once: the break starts at one system the breaker holds or has a ship at, and spreads from there at ship speed, as red points running down the lanes. Where it has not arrived, you are still allies. So a betrayal can be seen coming, and its first hours belong to whoever planned it.',
-    spot: '#fleetPilots',
+    body: () => 'Pilots, in the bar along the top, lists the others. Press "Ally" beside one to offer an alliance; it starts when they accept. Allies do not fight, block or take from each other, and supply runs through an ally\'s systems as if they were yours. Either side can break it, but not everywhere at once: the break starts at one system the breaker holds or has a ship at, and spreads from there at ship speed, as red points running down the lanes. Where it has not arrived, you are still allies. So a betrayal can be seen coming, and its first hours belong to whoever planned it.',
+    spot: '#pilotsBtn',
   },
   {
     title: 'Relics',
@@ -118,12 +118,12 @@ export const STEPS: Step[] = [
   },
   {
     title: 'The Tide',
-    body: () => 'Every so often a Tide comes for what pilots have built. A tremor gives it away well ahead: the map shows where it comes from and every system it will strike, which is never more than a third of what you hold. As it reaches each one its Breakers gather in the outskirts, more of them the more you hold, and after a while they come in. Move ships, build defences, call your allies, or decide what to give up. Fly out and fight them, or leave it to your ships and batteries: the pilot card says whether they would hold. A system that holds is kept just as it was and earns you Renown, which is never lost and is what the standings rank by. One that falls turns wild: its wardens are tougher than before, and what the Tide carried off lies in its outskirts, guarded by a few Breakers, for whoever flies in and recovers it. Helping an ally hold a system earns you half its Renown.',
-    spot: '#fleetTide',
+    body: () => 'Every so often a Tide comes for what pilots have built. A tremor gives it away well ahead: the map shows where it comes from and every system it will strike, which is never more than a third of what you hold. As it reaches each one its Breakers gather in the outskirts, more of them the more you hold, and after a while they come in. Move ships, build defences, call your allies, or decide what to give up. Fly out and fight them, or leave it to your ships and batteries: an alert on the left says whether they would hold. A system that holds is kept just as it was and earns you Renown, which is never lost and is what the standings rank by. One that falls turns wild: its wardens are tougher than before, and what the Tide carried off lies in its outskirts, guarded by a few Breakers, for whoever flies in and recovers it. Helping an ally hold a system earns you half its Renown.',
+    spot: '#tideBtn',
   },
   {
     title: 'The chronicle',
-    body: () => 'Everything that matters is written down: each Tide and who earned the most in it, capitals taken, alliances made and broken, and what becomes of the relics. The chronicle button among the map controls opens it, and shows a dot when there is something new, so you can see what happened while you were away. That is everything: go and take the galaxy.',
+    body: () => 'Everything that matters is written down: each Tide and who earned the most in it, capitals taken, alliances made and broken, and what becomes of the relics. Its button in the bar along the top opens it, and shows a dot when there is something new, so you can see what happened while you were away. That is everything: go and take the galaxy.',
     spot: '#chronicleBtn',
   },
 ];
@@ -146,7 +146,7 @@ const AUTO_ADVANCE_MS = 1400;
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 /**
- * The tutorial card. It opens by itself on a first visit and from the "?"
+ * The tutorial card. It opens by itself on a first visit and from the Help
  * button after that. It never blocks the game: every step can be skipped, and
  * steps with a task move on by themselves once the task is done.
  */

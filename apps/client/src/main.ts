@@ -9,11 +9,11 @@ import {
   isFormation,
   placesIn,
   populationOf,
-  GRID,
   MAX_DEFENCE,
   RELOCATE_COST,
   buildRouteGraph,
-  findRoute,
+  COMPASS_TIME,
+  planJourney,
   fortifyCost,
   repairCost,
   fleetText,
@@ -26,7 +26,6 @@ import {
   canSettle,
   colonyPays,
   hasSettlers,
-  gridLabel,
   FIELD_RADIUS,
   HAVEN_RADIUS,
   FITS,
@@ -41,7 +40,6 @@ import {
   CRAFT_GIFT,
   GIFT_COST,
   shipPrice,
-  regionAt,
   relicKind,
   riftReachesAt,
   supplyTree,
@@ -52,14 +50,12 @@ import {
   DEN_CREW,
   travelHoursFrom,
   validateGalaxy,
-  worldToGrid,
   type Belt,
   type Combatant,
   type Fit,
   type Formation,
   type Point,
   type GalaxyData,
-  type Route,
   type StarSystem,
   type Ship,
 } from '@galaxy/shared';
@@ -69,9 +65,8 @@ import { setupWorldCard } from './world.ts';
 import { breakersText, defendersText, threatNote, threatTo, tideStatus, wildNote, wreckText, type Threat } from './tide.ts';
 import { EventLayer, RIFT_COLOR, type Front } from './events.ts';
 import { LabelLayer, type LabelState } from './labels.ts';
-import { formatCountdown, formatPay, formatSpan } from './format.ts';
+import { formatRate, formatCountdown, formatPay, formatSpan } from './format.ts';
 import { connectGame } from './net.ts';
-import type { RouteHop } from './overlays.ts';
 import { buildGalaxyScene } from './scene.ts';
 import { ShipLayer } from './ships.ts';
 import { setupStick } from './stick.ts';
@@ -82,7 +77,8 @@ import { FieldScene } from './fieldScene.ts';
 import { SoundBoard } from './sound.ts';
 import { setupPaint } from './paint.ts';
 import { setupTutorial } from './tutorial.ts';
-import { setupChronicle, setupFleet, setupGate, setupLayers, setupPanel, setupRoutePlanner, setupSearch, setupSystemPanel } from './ui.ts';
+import { setupChronicle, setupGate, setupLayers, setupPanel, setupSearch, setupSystemPanel, type Stat, type Tag } from './ui.ts';
+import { setupHud, setupPopovers } from './hud.ts';
 
 /** Where the formation last chosen is remembered. */
 const FORMATION_KEY = 'atlas.formation';
@@ -163,10 +159,7 @@ function start(data: GalaxyData): void {
     onClose: () => select(-1),
     onCentre: () => state.selected >= 0 && focus(state.selected),
     onViewSystem: (system) => enterSystem(indexOf(system)),
-    onSend: (system) => {
-      const ships = [...convoy()];
-      if (ships.length > 0) game.move(ships, system.id);
-    },
+    onSend: (system) => sendTo(system),
     onBuild: (system) => game.build(system.id, chosenFit),
     onPickFit(fit) {
       chosenFit = fit;
@@ -180,11 +173,6 @@ function start(data: GalaxyData): void {
     onRelicMove(system) {
       const ship = store.myShips.find((s) => s.id === selectedShip);
       if (ship && !ship.journey && ship.at === system.id) game.relic(ship.id, store.cargoOf(ship.id) ? 'unload' : 'load');
-    },
-    onRouteTo: (system) => {
-      planner.open();
-      planner.set(currentRoute.from === system ? null : currentRoute.from, system);
-      if (!currentRoute.from) el<HTMLInputElement>('routeFrom').focus();
     },
     linkFor: (system) => `${pageUrl}?system=${system.id}`,
   });
@@ -260,18 +248,66 @@ function start(data: GalaxyData): void {
     return null;
   }
 
-  /** The ship that "Send ship here" commands. Chosen in the ship list or by clicking a ship on the map. */
+  /** The ships that orders go to, wherever they are: chosen in the dock, or with a click or a box on the map. */
+  let chosen: ReadonlySet<string> = new Set();
+  /** The first of them, which is the one refitted and loaded. */
   let selectedShip: string | null = null;
-  /** Ships to send along with the selected one, if they are still docked beside it. */
-  const joined = new Set<string>();
-  /** Every ship the next order goes to: the selected one and those beside it that were added, or the convoy it is flying with. */
-  const convoy = (): Set<string> => {
+
+  /** Chooses ships. There is always one chosen while there is any. */
+  function choose(ids: Iterable<string>): void {
     const fleet = store.myShips;
-    const lead = fleet.find((s) => s.id === selectedShip);
-    if (!lead) return new Set();
-    const along = (ship: Ship) => (lead.journey ? lead.journey.convoy !== undefined && ship.journey?.convoy === lead.journey.convoy : joined.has(ship.id) && !ship.journey && ship.at === lead.at);
-    return new Set([lead, ...fleet.filter(along)].map((ship) => ship.id));
-  };
+    const wanted = new Set(ids);
+    let some = fleet.filter((ship) => wanted.has(ship.id));
+    // To begin with, or when all those chosen are lost, the first ship and what is with it.
+    if (some.length === 0) some = fleet.length > 0 ? besides(fleet[0]!) : [];
+    chosen = new Set(some.map((ship) => ship.id));
+    selectedShip = some[0]?.id ?? null;
+  }
+
+  /** The ships of this player in the same place as one of theirs: docked beside it, or flying with it. Itself included. */
+  const besides = (ship: Ship): Ship[] =>
+    store.myShips.filter((other) => other === ship || (ship.journey ? ship.journey.convoy !== undefined && other.journey?.convoy === ship.journey.convoy : !other.journey && other.at === ship.at));
+
+  /** Has the choice show everywhere at once. */
+  function showChosen(): void {
+    updateOrders();
+    el('dock').dispatchEvent(new Event('refresh'));
+  }
+
+  /** Those chosen that would have to fly to be at a system. */
+  const leavingFor = (system: string): Ship[] => store.myShips.filter((ship) => chosen.has(ship.id) && (ship.journey ? ship.journey.stops.at(-1)!.id !== system : ship.at !== system));
+
+  function sendTo(system: StarSystem): void {
+    const ships = leavingFor(system.id);
+    if (ships.length > 0) game.move(ships.map((ship) => ship.id), system.id);
+  }
+
+  /** How long the ships chosen would take to a system, and the way the first of them would go. Null while any of them is under way, when it depends on where they turn. */
+  function courseTo(system: string): { ms: number; path: string[]; lanes: (string | null)[] } | null {
+    const going = leavingFor(system);
+    if (going.length === 0 || going.some((ship) => ship.journey)) return null;
+    const compass = store.relicsOf(store.you!).some((relic) => relic.id === 'compass') ? COMPASS_TIME : 1;
+    let ms = 0;
+    let first: { path: string[]; lanes: (string | null)[] } | null = null;
+    for (const at of new Set(going.map((ship) => ship.at))) {
+      const group = going.filter((ship) => ship.at === at);
+      const journey = planJourney(routeGraph, at, system, 0, undefined, store.pace * compass * Math.max(...group.map((ship) => FITS[ship.fit].travel)));
+      if (!journey) return null;
+      ms = Math.max(ms, journey.stops.at(-1)!.at);
+      first ??= { path: journey.stops.map((stop) => stop.id), lanes: journey.stops.map((stop) => stop.lane) };
+    }
+    return first && { ms, ...first };
+  }
+
+  /** Draws the way there on the map, while a system is selected that the ships chosen could be sent to. */
+  let courseShown = '';
+  function showCourse(course: { path: string[]; lanes: (string | null)[] } | null): void {
+    const key = course?.path.join('>') ?? '';
+    if (key === courseShown) return;
+    courseShown = key;
+    state.routeStops = course ? course.path.slice(1, -1).map((id) => indexById.get(id)!) : [];
+    galaxy.overlays.setRoute(course && course.path.slice(1).map((to, i) => ({ from: indexById.get(course.path[i]!)!, to: indexById.get(to)!, laneId: course.lanes[i + 1]! })));
+  }
 
   /** Brings the details panel's game lines up to date: who holds the system, and what this player can do there. */
 
@@ -289,6 +325,7 @@ function start(data: GalaxyData): void {
       panel.setCapital(null);
       panel.setRelic(null);
       panel.setRelicMove(null);
+      showCourse(null);
       return;
     }
 
@@ -299,27 +336,36 @@ function start(data: GalaxyData): void {
     const level = store.defences.get(selected) ?? 0;
     const raiders = store.raidersOf(selected);
     const raided = store.raidersHold(selected);
-    const who = raided ? 'Held by raiders' : !holder ? 'Unclaimed' : holder.id === me.id ? 'Held by you' : `Held by ${holder.name}${store.relation(holder.id) === 'ally' ? ', your ally' : ''}`;
+    const who = raided ? 'Held by raiders' : !holder ? 'Nobody holds it' : holder.id === me.id ? 'Held by you' : `Held by ${holder.name}${store.relation(holder.id) === 'ally' ? ', your ally' : ''}`;
     const supply = holder ? store.supplyOf(selected) : 'supplied';
-    const notes = [who];
     const guards = store.wardensAt(selected);
     const people = store.peopleAt(selected);
-    if (people) notes.push(`home to ${people.craft}, ${people.stance === 'ally' ? 'your allies' : people.stance === 'enemy' ? 'hostile to you' : 'neutral to you'}`);
+    const colonies = store.colonies.get(selected)?.worlds ?? [];
+    const kind = wardenKindOf(data.systems[state.selected]!);
+    const short = (perSecond: number) => formatRate(perSecond / store.pace);
+    const stats: Stat[] = [{ label: 'Pays', value: supply === 'dark' ? 'Nothing' : short(pays + (holder ? colonyPays(colonies) : 0)), note: supply === 'dark' ? 'gone dark' : 'to its holder' }];
+    if (holder) {
+      const posts = store.guardsAt(selected);
+      const enemy = holder.id !== me.id && !friendly(holder.id, selected);
+      stats.push({ label: 'Defences', value: `${level} of ${MAX_DEFENCE}`, note: level > 0 && supply === 'dark' ? 'down' : store.batteryHulls.has(selected) ? 'damaged' : level === 0 ? 'none built' : 'batteries', ...(enemy && level > 0 && supply !== 'dark' && { tone: 'danger' as const }) });
+      if (colonies.length > 0) stats.push({ label: colonies.length === 1 ? 'Colony' : 'Colonies', value: String(colonies.length), note: posts === 0 ? 'no wardens up' : `${posts} ${posts === 1 ? 'warden' : 'wardens'} up` });
+    } else if (store.natives) {
+      const hostile = store.isWild(selected) || people?.stance === 'enemy';
+      stats.push({ label: 'Wardens', value: guards === 0 ? 'None' : String(guards), note: guards === 0 ? 'left' : `${store.isWild(selected) ? 'wild ' : ''}${wardenNames(kind, guards)}`, ...(hostile && guards > 0 && { tone: 'danger' as const }) });
+      if (raiders.left > 0 || raiders.den) stats.push({ label: 'Raiders', value: `${raiders.left}${raiders.den ? ' + den' : ''}`, note: raided ? 'hold it' : 'in the outskirts', ...((raided || raiders.den) && { tone: 'danger' as const }) });
+    }
+    const tags: Tag[] = [];
+    if (holder?.capital === selected) tags.push({ text: holder.id === me.id ? 'your capital' : 'their capital', tone: 'good' });
+    if (people) tags.push({ text: `${people.craft}, ${people.stance === 'ally' ? 'your allies' : people.stance === 'enemy' ? 'hostile to you' : 'neutral'}`, ...(people.stance !== 'neutral' && { tone: people.stance === 'ally' ? ('good' as const) : ('danger' as const) }) });
+    if (supply === 'cut') tags.push({ text: `cut off, reserves last ${formatCountdown(store.darkAt.get(selected)! - store.now())}`, tone: 'warn' });
+    if (supply === 'dark') tags.push({ text: 'gone dark', tone: 'warn' });
+    if (!holder && colonies.length > 0) tags.push({ text: colonies.length === 1 ? 'has a colony' : `has ${colonies.length} colonies` });
     const wild = store.wild.get(selected);
     const wildness = wild ? wildNote(wild) : null;
-    if (wildness) notes.push(wildness);
-    if (guards > 0) notes.push(`${guards} ${store.isWild(selected) ? 'wild ' : ''}${guards === 1 ? 'warden' : 'wardens'}, ${guards === 1 ? 'a ' : ''}${wardenNames(wardenKindOf(data.systems[state.selected]!), guards)}`);
-    if (raided) notes.push(`${fleetText(store.raiderForce(selected))} to destroy`);
-    else if (!holder && (raiders.left > 0 || raiders.den)) notes.push(`${fleetText(store.raiderForce(selected)).toLowerCase()} in its outskirts`);
-    if (holder?.capital === selected) notes.push(holder.id === me.id ? 'your capital' : 'their capital');
-    if (level > 0) notes.push(supply === 'dark' ? `defences ${level} of ${MAX_DEFENCE}, down` : `defences ${level} of ${MAX_DEFENCE}${store.batteryHulls.has(selected) ? ', damaged' : ''}`);
-    const colonies = store.colonies.get(selected)?.worlds ?? [];
-    if (colonies.length > 0) notes.push(`${colonies.length === 1 ? 'a colony' : `${colonies.length} colonies`}${holder ? ` paying ${formatPay(colonyPays(colonies), store.pace)}, with ${store.guardsAt(selected) || 'no'} ${store.guardsAt(selected) === 1 ? 'warden' : 'wardens'} up` : ''}`);
-    if (supply === 'cut') notes.push(`cut off, reserves last ${formatCountdown(store.darkAt.get(selected)! - store.now())}`);
-    if (supply === 'dark') notes.push('gone dark');
+    if (wildness) tags.push({ text: wildness, tone: 'warn' });
     const threat = threatTo(store, selected, friendly);
-    if (threat) notes.push(threatNote(threat));
-    panel.setOwner({ text: notes.join(' · '), color: raided ? RAIDER_COLOR : holder?.color ?? null });
+    if (threat) tags.push({ text: threatNote(threat), tone: threat.wouldHold ? 'warn' : 'danger' });
+    panel.setOwner({ text: who, color: raided ? RAIDER_COLOR : holder?.color ?? null, stats, tags });
 
     const fleet = store.myShips;
     const ship = fleet.find((s) => s.id === selectedShip);
@@ -340,13 +386,12 @@ function start(data: GalaxyData): void {
     else if (dockedHere && resting) panel.setRelicMove(holder?.id === me.id ? { label: `Take ${the(relicKind(resting.id).name)} aboard`, enabled: true } : { label: `Hold this system to take ${the(relicKind(resting.id).name)}`, enabled: false });
     else panel.setRelicMove(null);
 
-    const together = convoy().size;
-    const label = together > 1 ? `Send convoy of ${together} here` : fleet.length > 1 && ship ? `Send ship ${fleet.indexOf(ship) + 1} here` : 'Send ship here';
-    const destination = ship?.journey?.stops[ship.journey.stops.length - 1]!.id;
-    if (!ship) panel.setSend(null);
-    else if (!ship.journey && ship.at === selected) panel.setSend({ label: fleet.length > 1 ? 'The selected ship is docked here' : 'Your ship is docked here', enabled: false });
-    else if (destination === selected) panel.setSend({ label: 'On its way here', enabled: false });
-    else panel.setSend({ label, enabled: true });
+    const going = leavingFor(selected);
+    const course = closeUp ? null : courseTo(selected);
+    showCourse(course);
+    if (fleet.length === 0) panel.setSend(null);
+    else if (going.length === 0) panel.setSend({ label: ship?.journey ? 'On the way' : 'Already here', enabled: false });
+    else panel.setSend({ label: `Send ${going.length === 1 ? 'ship' : `${going.length} ships`}${course ? ` · ${formatCountdown(course.ms)}` : ''}`, enabled: true });
 
     const credits = store.myCredits;
     // Ships can be built and refitted at an ally's system as well as your own, and by peoples who are allies.
@@ -382,12 +427,11 @@ function start(data: GalaxyData): void {
       const cost = shipPrice(size, builders?.craft ?? null, goods);
       panel.setBuild({ label: `Build a ${name} · ${cost} credits, ${formatSpan(populations.get(selected)!.buildMs * store.pace)}`, enabled: possible && credits >= cost });
     }
-    if (!refittable) panel.setRefit(null);
+    if (!refittable || ship.fit === chosenFit) panel.setRefit(null);
     else {
-      const which = fleet.length > 1 ? `Ship ${fleet.indexOf(ship) + 1}` : 'your ship';
+      const which = fleet.length > 1 ? `the ${FITS[ship.fit].name}` : 'your ship';
       const cost = refitPrice(builders?.craft ?? null, goods);
-      if (ship.fit === chosenFit) panel.setRefit({ label: `${which[0]!.toUpperCase()}${which.slice(1)} is a ${name}`, enabled: false });
-      else panel.setRefit({ label: `Refit ${which} as a ${name} · ${cost} credits`, enabled: possible && credits >= cost });
+      panel.setRefit({ label: `Refit ${which} as a ${name} · ${cost} credits`, enabled: possible && credits >= cost });
     }
     panel.setRepair(null);
     if (holder?.id !== me.id) {
@@ -504,9 +548,8 @@ function start(data: GalaxyData): void {
   }
 
   store.subscribe(() => {
-    // Keep a ship selected: the first one, if the old choice is gone.
-    const fleet = store.myShips;
-    if (!fleet.some((s) => s.id === selectedShip)) selectedShip = fleet[0]?.id ?? null;
+    // Keep ships chosen, whatever becomes of those that were.
+    choose(chosen);
     // Supply first: what can be built, and for how much, follows from it.
     updateSupply();
     updateOrders();
@@ -535,38 +578,28 @@ function start(data: GalaxyData): void {
   setupTutorial(store, () => (state.selected >= 0 ? data.systems[state.selected]!.id : null), profile ? `atlas.tutorial.${profile}` : 'atlas.tutorial');
 
   const paint = setupPaint(store, (livery) => game.paint(livery));
-  for (const id of ['fleetPaint', 'sysPaint']) el(id).addEventListener('click', () => paint.open(store.ships.get(closeUp ? chosenShips()[0] ?? '' : selectedShip ?? '')?.fit));
+  for (const id of ['paintBtn', 'sysPaint']) el(id).addEventListener('click', () => paint.open(store.ships.get(closeUp ? chosenShips()[0] ?? '' : selectedShip ?? '')?.fit));
 
-  setupFleet(data, store, {
+  const popovers = setupPopovers();
+  /** Shows a system on the map with its details, out from under the panel that led there if that covers the map. */
+  const go = (system: string) => {
+    if (sheetsBelow()) popovers.close();
+    select(indexById.get(system)!, true);
+  };
+  setupHud(data, store, {
     onRename: (name) => game.rename(name),
-    selectedShip: () => selectedShip,
-    convoy,
-    onJoinConvoy(shipId) {
-      if (!joined.delete(shipId)) joined.add(shipId);
-      updateOrders();
+    chosen: () => chosen,
+    onChoose(ids, fly) {
+      choose(ids);
+      showChosen();
+      if (fly) flyToShip(selectedShip ?? undefined);
     },
-    onWholeConvoy() {
-      const lead = store.myShips.find((s) => s.id === selectedShip);
-      if (!lead || lead.journey) return;
-      const beside = store.myShips.filter((s) => !s.journey && s.at === lead.at);
-      const all = beside.length === convoy().size;
-      for (const ship of beside) {
-        if (all) joined.delete(ship.id);
-        else joined.add(ship.id);
-      }
-      updateOrders();
-    },
-    onPickShip(shipId) {
-      // One still being built takes no orders, but can be looked for.
-      const build = store.builds.get(shipId);
-      if (build) return select(indexById.get(build.at)!, true);
-      selectedShip = shipId;
-      updateOrders();
-      flyToShip(shipId);
-    },
+    onGo: go,
+    onEnter: (system) => enterSystem(indexById.get(system)!),
+    friendly,
+    tideText: () => tideStatus(store, friendly).text,
     onFind: (playerId) => flyToShip(store.shipsOf(playerId)[0]?.id),
     selectedSystem: () => (state.selected >= 0 ? data.systems[state.selected]!.id : null),
-    tideStatus: () => tideStatus(store, friendly),
     onPact(playerId) {
       const relation = store.relation(playerId);
       if (relation === 'none' || relation === 'invited') game.ally(playerId);
@@ -584,8 +617,12 @@ function start(data: GalaxyData): void {
       }
     },
     onDecline: (playerId) => game.unally(playerId),
-    onOrder(shipId, order) {
-      game.order(shipId, order, order === 'patrol' && state.selected >= 0 ? data.systems[state.selected]!.id : undefined);
+    onOrder(order) {
+      const to = order === 'patrol' && state.selected >= 0 ? data.systems[state.selected]!.id : undefined;
+      for (const ship of store.myShips) {
+        // One that is already where a patrol would run to has nowhere to go from there.
+        if (chosen.has(ship.id) && !(to && !ship.journey && ship.at === to)) game.order(ship.id, order, to);
+      }
     },
     onWatch: () => game.watch(store.now()),
   });
@@ -593,7 +630,7 @@ function start(data: GalaxyData): void {
   setupChronicle(store, profile ? `atlas.chronicle.${profile}` : 'atlas.chronicle', (entry) => {
     // Go to where it happened, or failing that to whoever it was about.
     const index = entry.system ? indexById.get(entry.system) : undefined;
-    if (index !== undefined) select(index, true);
+    if (index !== undefined) go(entry.system!);
     else if (entry.who) flyToShip(store.shipsOf(entry.who)[0]?.id);
   });
 
@@ -779,6 +816,7 @@ function start(data: GalaxyData): void {
       fieldScene.clear();
       view.scene.add(fieldScene.group);
       closeUp = { view, index, focus: -1, hover: -1, belt: beltOf(detail) };
+      popovers.close();
       rig.enabled = false;
       systemRig.enabled = true;
       // Keys held to move the map do not go on to fly the ships.
@@ -1322,53 +1360,6 @@ function start(data: GalaxyData): void {
     systemRig.flyTo(position, closeUp.view.bodyRadius(body) * 7 + 8, ...clearOfSystemPanel());
   }
 
-  // --- Routes ------------------------------------------------------------
-
-  const currentRoute: { from: StarSystem | null; to: StarSystem | null; route: Route | null } = {
-    from: null,
-    to: null,
-    route: null,
-  };
-
-  /** Pulls the camera back far enough to see the whole route. */
-  function frameRoute(route: Route): void {
-    const box = new THREE.Box3();
-    for (const id of route.path) box.expandByPoint(galaxy.positions[indexById.get(id)!]!);
-    const size = box.getSize(new THREE.Vector3());
-    const span = Math.max(size.x, size.z * 1.3);
-    // On wide screens the planner covers the left edge, so frame the route beside it.
-    const plannerWidth = !sheetsBelow() ? el('routePanel').offsetWidth + 16 : 0;
-    const dist = THREE.MathUtils.clamp(span * (1.5 + plannerWidth / innerWidth) + 30, 45, 360);
-    rig.flyTo(box.getCenter(new THREE.Vector3()), dist, plannerWidth / 2);
-  }
-
-  const planner = setupRoutePlanner(data, {
-    onChange(from, to) {
-      const route = from && to ? findRoute(routeGraph, from.id, to.id) : null;
-      Object.assign(currentRoute, { from, to, route });
-      setParams({ from: from?.id ?? null, to: to?.id ?? null });
-      state.routeEnds = [from, to].filter((s) => s !== null).map(indexOf);
-
-      if (!route) {
-        state.routeStops = [];
-        galaxy.overlays.setRoute(null);
-        planner.show(null, from && to ? 'Pick two different systems.' : undefined);
-        return;
-      }
-      const hops: RouteHop[] = [];
-      for (const leg of route.legs) {
-        for (let i = 0; i + 1 < leg.path.length; i++) {
-          hops.push({ from: indexById.get(leg.path[i]!)!, to: indexById.get(leg.path[i + 1]!)!, laneId: leg.laneId });
-        }
-      }
-      galaxy.overlays.setRoute(hops);
-      state.routeStops = route.path.slice(1, -1).map((id) => indexById.get(id)!);
-      planner.show(route);
-      frameRoute(route);
-    },
-    linkFor: (from, to) => `${pageUrl}?from=${from.id}&to=${to.id}`,
-  });
-
   // --- Layers ------------------------------------------------------------
 
   setupLayers((layers) => {
@@ -1381,7 +1372,6 @@ function start(data: GalaxyData): void {
 
   // --- Pointer: hover feedback, click to select, double-click to fly ------
 
-  const status = el('status');
   sceneCanvas.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'touch') return;
     if (closeUp) {
@@ -1393,19 +1383,31 @@ function start(data: GalaxyData): void {
     }
     state.hover = rig.dragged && e.buttons ? -1 : labels.pick(e.clientX, e.clientY);
     sceneCanvas.classList.toggle('pointing', state.hover >= 0 || ships.pick(e.clientX, e.clientY) !== null);
-    const ground = rig.groundAt(e.clientX, e.clientY);
-    if (!ground) return;
-    const { gx, gy } = worldToGrid(ground.x, ground.z);
-    const inside = gx >= 0 && gx < GRID.cols && gy >= 0 && gy < GRID.rows;
-    const region = inside ? regionAt(data.regions, gx, gy) : null;
-    status.textContent = inside ? `Grid ${gridLabel(gx, gy)}${region ? ` · ${region.name}` : ''}` : '';
   });
   sceneCanvas.addEventListener('pointerleave', () => {
     state.hover = -1;
     if (closeUp) closeUp.hover = -1;
-    status.textContent = '';
   });
+  // Dragging over the map draws a box round ships to choose, as in a system. The right button, or Q and E, turns it.
+  rig.boxes = () => store.link === 'online' && store.myShips.length > 0;
+  rig.onBox = (box, done, add) => {
+    ships.box = done ? null : box;
+    if (!done || !box || Math.max(box.x1 - box.x0, box.y1 - box.y0) < 5) return;
+    const inside = ships.within(box, store);
+    if (inside.length === 0) return;
+    choose(add ? [...chosen, ...inside] : inside);
+    showChosen();
+  };
+  sceneCanvas.addEventListener('pointerdown', () => popovers.close());
   sceneCanvas.addEventListener('pointerup', (e) => {
+    // The right button sends the ships chosen, as does Ctrl and a click on a Mac.
+    if (!closeUp && !rig.dragged && (e.button === 2 || (e.button === 0 && e.ctrlKey))) {
+      const to = labels.pick(e.clientX, e.clientY);
+      if (to < 0) return;
+      select(to);
+      sendTo(data.systems[to]!);
+      return;
+    }
     if (e.button !== 0) return;
     if (closeUp) {
       if (systemRig.dragged) return;
@@ -1441,15 +1443,16 @@ function start(data: GalaxyData): void {
     const reach = e.pointerType === 'touch' ? 24 : undefined;
     const shipHit = ships.pick(e.clientX, e.clientY, reach);
     if (shipHit) {
-      selectedShip = shipHit;
-      updateOrders();
+      // All that are there with it; Shift takes them in with the others, or leaves them out if they are in.
+      const group = besides(store.ships.get(shipHit)!).map((ship) => ship.id);
+      const all = group.every((id) => chosen.has(id));
+      choose(!e.shiftKey ? group : all ? [...chosen].filter((id) => !group.includes(id)) : [...chosen, ...group]);
+      showChosen();
       return;
     }
     const hit = labels.pick(e.clientX, e.clientY, reach);
     if (hit < 0) return;
     select(hit);
-    // With the planner open, clicks on the map also fill in the route.
-    if (planner.isOpen) planner.fillEmpty(data.systems[hit]!);
   });
   sceneCanvas.addEventListener('dblclick', (e) => {
     if (closeUp) return;
@@ -1483,7 +1486,7 @@ function start(data: GalaxyData): void {
   el('resetBtn').addEventListener('click', () => (closeUp ? focusBody(-1) : rig.reset()));
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || document.activeElement instanceof HTMLInputElement || document.querySelector('dialog:modal')) return;
-    if (systemRig.dropBox()) return;
+    if (systemRig.dropBox() || rig.dropBox() || popovers.close()) return;
     if (worldCard.showing) return worldCard.close();
     if (!closeUp) select(-1);
     else if (closeUp.focus >= 0) focusBody(-1);
@@ -1525,7 +1528,7 @@ function start(data: GalaxyData): void {
     turnKeys.delete(e.code);
   });
   // A button pressed with the pointer lets go of the keyboard, so that Space goes to the ships and not to it again.
-  for (const id of ['systemPanel', 'special', 'soundBtn', 'world']) {
+  for (const id of ['systemPanel', 'special', 'soundBtn', 'world', 'hud']) {
     el(id).addEventListener('click', (e) => {
       if (e.detail > 0 && document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
     });
@@ -1535,27 +1538,19 @@ function start(data: GalaxyData): void {
     flyKeys.clear();
     turnKeys.clear();
     systemRig.dropBox();
+    rig.dropBox();
     stick.release();
   };
   window.addEventListener('blur', letGo);
   document.addEventListener('visibilitychange', letGo);
 
-  if (matchMedia('(pointer: coarse)').matches) hint.textContent = 'Drag to move. Pinch to zoom. Twist to turn. Two fingers up or down to tilt.';
+  if (matchMedia('(pointer: coarse)').matches) hint.textContent = 'Drag to move, pinch to zoom, twist to turn. Hold a finger down, then drag a box round ships to choose them.';
   sceneCanvas.addEventListener('pointerdown', () => hint.classList.add('gone'), { once: true });
   sceneCanvas.addEventListener('wheel', () => hint.classList.add('gone'), { once: true, passive: true });
 
-  // --- Deep links: ?system=<id>[&view=system] and ?from=<id>&to=<id> -------
+  // --- Deep links: ?system=<id>[&view=system] --------------------------------
 
   const query = new URLSearchParams(location.search);
-  const linkedFrom = indexById.get(query.get('from') ?? '');
-  const linkedTo = indexById.get(query.get('to') ?? '');
-  if (linkedFrom !== undefined || linkedTo !== undefined) {
-    planner.open();
-    planner.set(
-      linkedFrom === undefined ? null : data.systems[linkedFrom]!,
-      linkedTo === undefined ? null : data.systems[linkedTo]!,
-    );
-  }
   const linked = indexById.get(query.get('system') ?? '');
   if (linked !== undefined) {
     select(linked, true);
@@ -1570,7 +1565,7 @@ function start(data: GalaxyData): void {
         const v = new THREE.Vector3(main.x + x * FIELD_SCALE, 0, main.z + y * FIELD_SCALE).project(systemCamera);
         return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight };
       },
-      __atlas: { data, rig, systemRig, state, select, planner, currentRoute, routeGraph, enterSystem, exitSystem, focusBody, closeUp: () => closeUp, store, game, ships, events, sound, fieldLayer, selectedShip: () => selectedShip },
+      __atlas: { data, rig, systemRig, state, select, routeGraph, enterSystem, exitSystem, focusBody, closeUp: () => closeUp, store, game, ships, labels, events, sound, fieldLayer, chosen: () => chosen, choose, sendTo },
     });
   }
 
@@ -1641,7 +1636,7 @@ function start(data: GalaxyData): void {
     renderer.render(galaxy.scene, camera);
     labels.draw(camera, rig.distance, state);
     events.draw(camera, store, innerWidth, innerHeight, dpr);
-    ships.draw(camera, store, selectedShip, convoy(), innerWidth, innerHeight, dpr);
+    ships.draw(camera, store, selectedShip, chosen, innerWidth, innerHeight, dpr);
   });
 
   const loader = el('loader');

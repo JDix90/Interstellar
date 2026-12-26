@@ -1,5 +1,5 @@
 import { RIFT_COLOR, TIDE_COLOR } from './events.ts';
-import { formatAgo, formatCountdown, formatRate } from './format.ts';
+import { formatAgo } from './format.ts';
 import { RELIC_COLOR, drawShip } from './glyphs.ts';
 import {
   BODY_LABEL,
@@ -11,26 +11,16 @@ import {
   WARDENS,
   wardenKindOf,
   wardenNames,
-  goodsText,
-  fleetText,
-  LY_PER_SQUARE,
-  NAME_MAX_LENGTH,
-  WATCH_CYCLE_MS,
-  WATCH_WINDOW_MS,
   gridLabel,
-  nextWatch,
-  paced,
-  relicKind,
   searchSystems,
   type ChronicleEntry,
   type ChronicleKind,
   type Fit,
   type GalaxyData,
-  type Route,
   type StarSystem,
   type SystemDetail,
 } from '@galaxy/shared';
-import type { BattleReport, GameStore } from './store.ts';
+import type { GameStore } from './store.ts';
 import { bodyColor } from './systemView.ts';
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -149,14 +139,14 @@ async function copyLink(button: HTMLButtonElement, link: string): Promise<void> 
 }
 
 /** A small picture of a fit's shape, pointing up. */
-function fitIcon(fit: Fit): HTMLCanvasElement {
+export function fitIcon(fit: Fit, color = '#dfe7f5'): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   const px = Math.max(2, Math.ceil(devicePixelRatio));
   canvas.width = canvas.height = 24 * px;
   canvas.setAttribute('aria-hidden', 'true');
   const ctx = canvas.getContext('2d')!;
   ctx.scale(px, px);
-  drawShip(ctx, 12, 13, -Math.PI / 2, 8, '#dfe7f5', false, fit);
+  drawShip(ctx, 12, 13, -Math.PI / 2, 8, color, false, fit);
   return canvas;
 }
 
@@ -165,6 +155,19 @@ function fitFigures(fit: Fit): string {
   const { hull, damage, range, handling, travel } = FITS[fit];
   const journeys = travel === 1 ? '' : `, journeys take ${Math.round(Math.abs(travel - 1) * 100)}% ${travel < 1 ? 'less' : 'more'} time`;
   return `Hull ${hull}, guns ${damage} at range ${range}, speed ${handling.speed}${journeys}.`;
+}
+
+/** One figure about a system: what it is, how much, and more about it. */
+export interface Stat {
+  label: string;
+  value: string;
+  note?: string;
+  tone?: 'good' | 'danger';
+}
+
+export interface Tag {
+  text: string;
+  tone?: 'good' | 'warn' | 'danger';
 }
 
 export interface Panel {
@@ -190,8 +193,8 @@ export interface Panel {
   setRepair(state: { label: string; enabled: boolean } | null): void;
   /** The button that makes this system the player's capital. */
   setCapital(state: { label: string; enabled: boolean } | null): void;
-  /** Says who holds the system, or hides the line with null when not in a game. */
-  setOwner(owner: { text: string; color: string | null } | null): void;
+  /** Says who holds the system, what matters most about it in figures, and anything else in a few words each. Null hides it all when not in a game. */
+  setOwner(owner: { text: string; color: string | null; stats: Stat[]; tags: Tag[] } | null): void;
   /** Describes the relic resting at the system, or hides the box with null. */
   setRelic(relic: { name: string; text: string } | null): void;
   /** The button that takes a relic aboard the selected ship or sets it down. */
@@ -205,7 +208,6 @@ export function setupPanel(
     onClose(): void;
     onCentre(): void;
     onViewSystem(system: StarSystem): void;
-    onRouteTo(system: StarSystem): void;
     onSend(system: StarSystem): void;
     onBuild(system: StarSystem): void;
     onPickFit(fit: Fit): void;
@@ -226,7 +228,6 @@ export function setupPanel(
   el('panelClose').addEventListener('click', handlers.onClose);
   el('pCentre').addEventListener('click', handlers.onCentre);
   el('pSystem').addEventListener('click', () => current && handlers.onViewSystem(current));
-  el('pRoute').addEventListener('click', () => current && handlers.onRouteTo(current));
   const send = el<HTMLButtonElement>('pSend');
   send.addEventListener('click', () => current && handlers.onSend(current));
   const build = el<HTMLButtonElement>('pBuild');
@@ -260,6 +261,12 @@ export function setupPanel(
     if (button.textContent !== state.label) button.textContent = state.label;
     button.disabled = !state.enabled;
   };
+  /** Shows a part of the panel only while there is something in it. */
+  const tidy = () => {
+    el('pYard').hidden = fits.hidden && build.hidden && refit.hidden;
+    el('pWorks').hidden = [repair, fortify, capital, relicMove].every((button) => button.hidden);
+  };
+  let told = '';
   copy.addEventListener('click', () => current && copyLink(copy, handlers.linkFor(current)));
 
   let populationNote: HTMLElement | null = null;
@@ -272,8 +279,7 @@ export function setupPanel(
       el('pSwatch').style.background = region?.color ?? '#888';
       el('pRegion').textContent = region?.name ?? system.region;
       el('pName').textContent = system.name;
-      el('pGrid').textContent = `Grid ${gridLabel(system.gx, system.gy)}`;
-      el('pSector').textContent = system.sector;
+      el('pGrid').textContent = `${system.sector}, grid ${gridLabel(system.gx, system.gy)}`;
       el('pDesc').textContent = system.desc ?? '';
 
       const facts = el('pFacts');
@@ -315,13 +321,20 @@ export function setupPanel(
       panel.hidden = true;
     },
     setSend: (state) => setButton(send, state),
-    setBuild: (state) => setButton(build, state),
+    setBuild(state) {
+      setButton(build, state);
+      tidy();
+    },
     setPopulation(text) {
       if (populationNote && populationNote.textContent !== text) populationNote.textContent = text;
     },
-    setRefit: (state) => setButton(refit, state),
+    setRefit(state) {
+      setButton(refit, state);
+      tidy();
+    },
     setFits(state) {
       fits.hidden = state === null;
+      tidy();
       if (state === null) return;
       fitButtons.forEach((button, i) => {
         const fit = FIT_IDS[i]!;
@@ -337,10 +350,22 @@ export function setupPanel(
       if (state.need !== null && need.textContent !== state.need) need.textContent = state.need;
       setButton(fitSource, state.source === null ? null : { label: state.source, enabled: true });
     },
-    setFortify: (state) => setButton(fortify, state),
-    setRepair: (state) => setButton(repair, state),
-    setCapital: (state) => setButton(capital, state),
-    setRelicMove: (state) => setButton(relicMove, state),
+    setFortify(state) {
+      setButton(fortify, state);
+      tidy();
+    },
+    setRepair(state) {
+      setButton(repair, state);
+      tidy();
+    },
+    setCapital(state) {
+      setButton(capital, state);
+      tidy();
+    },
+    setRelicMove(state) {
+      setButton(relicMove, state);
+      tidy();
+    },
     setRelic(state) {
       relic.hidden = state === null;
       if (!state) return;
@@ -350,7 +375,37 @@ export function setupPanel(
     },
     setOwner(state) {
       owner.hidden = state === null;
+      const [stats, tags] = [el('pStats'), el('pTags')];
+      stats.hidden = !state?.stats.length;
+      tags.hidden = !state?.tags.length;
       if (!state) return;
+      const key = JSON.stringify([state.stats, state.tags]);
+      if (key !== told) {
+        told = key;
+        stats.replaceChildren(
+          ...state.stats.map(({ label, value, note, tone }) => {
+            const [box, dt, dd] = [document.createElement('div'), document.createElement('dt'), document.createElement('dd')];
+            if (tone) box.className = tone;
+            dt.textContent = label;
+            dd.textContent = value;
+            box.append(dt, dd);
+            if (note) {
+              const small = document.createElement('small');
+              small.textContent = note;
+              box.append(small);
+            }
+            return box;
+          }),
+        );
+        tags.replaceChildren(
+          ...state.tags.map(({ text, tone }) => {
+            const item = document.createElement('li');
+            if (tone) item.className = tone;
+            item.textContent = text[0]!.toUpperCase() + text.slice(1);
+            return item;
+          }),
+        );
+      }
       owner.querySelector('span')!.textContent = state.text;
       const swatch = owner.querySelector('i')!;
       swatch.style.background = state.color ?? 'transparent';
@@ -397,125 +452,6 @@ export function setupLayers(onChange: (layers: LayerState) => void): void {
     });
   }
   sync();
-}
-
-export function formatDistance(squares: number): string {
-  return `${(Math.round((squares * LY_PER_SQUARE) / 100) * 100).toLocaleString('en')} ly`;
-}
-
-export function formatHours(hours: number): string {
-  if (hours < 1) return `${Math.max(1, Math.round(hours * 60))} min`;
-  if (hours < 10) return `${hours.toFixed(1)} h`;
-  if (hours < 48) return `${Math.round(hours)} h`;
-  const days = Math.floor(hours / 24);
-  const rest = Math.round(hours - days * 24);
-  return rest ? `${days} d ${rest} h` : `${days} d`;
-}
-
-export interface RoutePlanner {
-  readonly isOpen: boolean;
-  open(): void;
-  /** Fills whichever end is empty (start first). Returns false if both are set. */
-  fillEmpty(system: StarSystem): boolean;
-  set(from: StarSystem | null, to: StarSystem | null): void;
-  /** Shows a computed route, or a message when there is none. */
-  show(route: Route | null, message?: string): void;
-}
-
-/** Route planner: two system pickers, a summary and a leg-by-leg breakdown. */
-export function setupRoutePlanner(
-  data: GalaxyData,
-  handlers: {
-    onChange(from: StarSystem | null, to: StarSystem | null): void;
-    linkFor(from: StarSystem, to: StarSystem): string;
-  },
-): RoutePlanner {
-  const toggle = el<HTMLButtonElement>('routeBtn');
-  const panel = el<HTMLElement>('routePanel');
-  const fromInput = el<HTMLInputElement>('routeFrom');
-  const toInput = el<HTMLInputElement>('routeTo');
-  const help = el('routeHelp');
-  const result = el('routeResult');
-  const copy = el<HTMLButtonElement>('routeCopy');
-  const nameById = new Map(data.systems.map((s) => [s.id, s.name]));
-  let from: StarSystem | null = null;
-  let to: StarSystem | null = null;
-
-  const setOpen = (open: boolean) => {
-    panel.hidden = !open;
-    toggle.setAttribute('aria-expanded', String(open));
-    document.body.classList.toggle('planning', open);
-  };
-
-  const apply = (nextFrom: StarSystem | null, nextTo: StarSystem | null) => {
-    from = nextFrom;
-    to = nextTo;
-    fromInput.value = from?.name ?? '';
-    toInput.value = to?.name ?? '';
-    handlers.onChange(from, to);
-  };
-
-  toggle.addEventListener('click', () => setOpen(Boolean(panel.hidden)));
-  attachAutocomplete(fromInput, el<HTMLUListElement>('routeFromList'), data, (s) => apply(s, to));
-  attachAutocomplete(toInput, el<HTMLUListElement>('routeToList'), data, (s) => apply(from, s));
-  // Clearing a field by hand clears that end of the route.
-  fromInput.addEventListener('input', () => {
-    if (!fromInput.value && from) apply(null, to);
-  });
-  toInput.addEventListener('input', () => {
-    if (!toInput.value && to) apply(from, null);
-  });
-
-  el('routeSwap').addEventListener('click', () => apply(to, from));
-  el('routeClear').addEventListener('click', () => apply(null, null));
-  copy.addEventListener('click', () => {
-    if (from && to) void copyLink(copy, handlers.linkFor(from, to));
-    else flashButton(copy, 'No route yet');
-  });
-
-  return {
-    get isOpen() {
-      return !panel.hidden;
-    },
-    open: () => setOpen(true),
-    fillEmpty(system) {
-      if (!from && system !== to) apply(system, to);
-      else if (!to && system !== from) apply(from, system);
-      else return false;
-      return true;
-    },
-    set(nextFrom, nextTo) {
-      apply(nextFrom, nextTo);
-    },
-    show(route, message) {
-      result.hidden = !route;
-      help.hidden = route !== null;
-      help.textContent = message ?? 'Search for two systems, or click them on the map.';
-      if (!route) return;
-
-      el('routeTime').textContent = formatHours(route.hours);
-      el('routeDist').textContent = formatDistance(route.distance);
-      el('routeJumps').textContent = String(route.jumps);
-
-      const legs = el('routeLegs');
-      legs.replaceChildren();
-      for (const leg of route.legs) {
-        const item = document.createElement('li');
-        const swatch = document.createElement('i');
-        swatch.style.background = leg.color ?? '#5d6b82';
-        const title = document.createElement('span');
-        const end = nameById.get(leg.path[leg.path.length - 1]!) ?? '';
-        const hops = leg.path.length - 1;
-        const label =
-          leg.kind === 'open' ? `Open space, ${hops} ${hops === 1 ? 'jump' : 'jumps'}` : leg.kind === 'minor' ? 'Minor lane' : leg.name;
-        title.textContent = `${label} to ${end}`;
-        const meta = document.createElement('small');
-        meta.textContent = `${formatDistance(leg.distance)} · ${formatHours(leg.hours)}`;
-        item.append(swatch, title, meta);
-        legs.append(item);
-      }
-    },
-  };
 }
 
 export interface SystemPanel {
@@ -601,14 +537,13 @@ export function setupSystemPanel(
   };
 }
 
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
-const MAX_STANDINGS = 6;
+export const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 /**
  * A list whose rows are rebuilt only when `key` changes, so buttons keep
  * their hover and focus while the text inside them is updated in place.
  */
-function keyedList(list: HTMLElement, onPick: (id: string) => void, onAction?: (id: string) => void, onSecond?: (id: string) => void) {
+export function keyedList(list: HTMLElement, onPick: (id: string) => void, onAction?: (id: string) => void, onSecond?: (id: string) => void) {
   let built = '';
   type Action = { label: string; hint: string } | null;
   /** `action` and `second` label small buttons beside the row; null hides one. */
@@ -665,11 +600,6 @@ function keyedList(list: HTMLElement, onPick: (id: string) => void, onAction?: (
   };
 }
 
-/**
- * The multiplayer card: connection state, this pilot's name, credits and
- * ships, and the standings. It only reads the store; orders go out through
- * `handlers`.
- */
 /** The card that asks for an invitation when the server will not let this player in without one. */
 export function setupGate(store: GameStore, onEnter: (invite: string) => void): void {
   const card = el('gate');
@@ -696,251 +626,6 @@ export function setupGate(store: GameStore, onEnter: (invite: string) => void): 
   });
 }
 
-export function setupFleet(
-  data: GalaxyData,
-  store: GameStore,
-  handlers: {
-    onRename(name: string): void;
-    /** A ship row was clicked. */
-    onPickShip(shipId: string): void;
-    /** A pilot in the standings was clicked. */
-    onFind(playerId: string): void;
-    /** The alliance button beside a pilot was clicked. */
-    onPact(playerId: string): void;
-    /** The button to turn down a pilot's offer was clicked. */
-    onDecline(playerId: string): void;
-    onOrder(shipId: string, order: 'guard' | 'relieve' | 'patrol'): void;
-    /** "Start now" beside the watch was clicked. */
-    onWatch(): void;
-    selectedShip(): string | null;
-    /** Every ship the next order to fly somewhere goes to: the selected one and those going with it. */
-    convoy(): ReadonlySet<string>;
-    /** Adds a ship docked beside the selected one to the convoy, or leaves it out again. */
-    onJoinConvoy(shipId: string): void;
-    /** Adds every ship docked beside the selected one, or leaves them all out again if they are in already. */
-    onWholeConvoy(): void;
-    /** What the Tide means for this player now: see tideStatus() in tide.ts. */
-    tideStatus(): { text: string; clock: string; near: boolean };
-    /** The system selected on the map, which a patrol would run to. */
-    selectedSystem(): string | null;
-  },
-): void {
-  const systemName = new Map(data.systems.map((s) => [s.id, s.name]));
-  const nameOf = (id: string) => systemName.get(id) ?? 'an unknown system';
-  const dot = el('fleetDot');
-  const link = el('fleetLink');
-  const body = el('fleetBody');
-  const form = el<HTMLFormElement>('fleetNameForm');
-  const input = el<HTMLInputElement>('fleetNameInput');
-  input.maxLength = NAME_MAX_LENGTH;
-  const shipList = keyedList(el('fleetShips'), handlers.onPickShip, (shipId) => {
-    handlers.onJoinConvoy(shipId);
-    render();
-  });
-  const report = el('fleetBattle');
-  let reported: BattleReport | null = null;
-  el('battleDismiss').addEventListener('click', () => store.dismissReport());
-  el('fleetConvoyAll').addEventListener('click', () => {
-    handlers.onWholeConvoy();
-    render();
-  });
-  const standings = keyedList(el('fleetPilots'), handlers.onFind, handlers.onPact, handlers.onDecline);
-  const pactButton = {
-    none: { label: 'Ally', hint: 'Offer an alliance' },
-    invited: { label: 'Accept', hint: 'Accept their offer of an alliance' },
-    offered: { label: 'Withdraw', hint: 'Withdraw your offer of an alliance' },
-    ally: { label: 'Break', hint: 'Break your alliance. The break starts at the system you have selected if you hold it or have a ship there, otherwise where your selected ship is docked or at your capital, and spreads from there at ship speed.' },
-  };
-  const orders = el('fleetOrders');
-  const orderButtons = [...orders.querySelectorAll<HTMLButtonElement>('button[data-order]')];
-  for (const button of orderButtons) {
-    button.addEventListener('click', () => {
-      const ship = handlers.selectedShip();
-      if (ship) handlers.onOrder(ship, button.dataset.order as 'guard' | 'relieve' | 'patrol');
-    });
-  }
-  el('fleetWatchSet').addEventListener('click', handlers.onWatch);
-  const toggle = el<HTMLButtonElement>('fleetToggle');
-  const summary = el('fleetSummary');
-  toggle.addEventListener('click', () => {
-    const open = !document.body.classList.contains('fleet-open');
-    document.body.classList.toggle('fleet-open', open);
-    toggle.setAttribute('aria-expanded', String(open));
-  });
-  const pactNote = { none: '', invited: 'Offers an alliance · ', offered: 'Offer sent · ', ally: 'Ally · ' };
-
-  const render = () => {
-    const online = store.link === 'online';
-    const me = store.me;
-    dot.classList.toggle('online', online);
-    el('fleet').classList.toggle('down', store.link === 'offline');
-    body.hidden = !online || !me;
-    if (!online || !me) {
-      link.textContent =
-        store.link === 'connecting'
-          ? 'Connecting…'
-          : store.link === 'barred'
-            ? 'Not in the game yet.'
-            : 'Game server not reachable. Your ships and systems are safe and will reappear when it is back. Retrying…';
-      summary.textContent = store.link === 'connecting' ? 'Connecting…' : 'Game server not reachable';
-      return;
-    }
-
-    const now = store.now();
-    const pilotsOnline = [...store.players.values()].filter((p) => p.online).length;
-    link.textContent = pilotsOnline <= 1 ? 'Online · only you so far' : `Online · ${pilotsOnline} pilots`;
-    el('fleetName').textContent = me.name;
-    const held = store.systemsOf(me.id);
-    const cutOff = store.cutOffOf(me.id);
-    const supply = held > 0 && me.capital === null ? ' · no capital' : cutOff > 0 ? ` · ${cutOff} cut off` : '';
-    el('fleetWealth').textContent = `${Math.floor(store.myCredits)} credits · ${formatRate(me.income)} · ${plural(held, 'system')}${supply} · ${me.renown} Renown`;
-    const gives = goodsText(store.line.goods, (fit) => FITS[fit].name);
-    const goodsLine = gives.length === 0 ? '' : `Supply line: ${gives.join(', ')}.`;
-    if (el('fleetGoods').textContent !== goodsLine) el('fleetGoods').textContent = goodsLine;
-    const wielded = store.relicsOf(me.id).map((r) => relicKind(r.id).name.replace(/^The/, 'the'));
-    const relicText = wielded.length === 0 ? '' : `You wield ${wielded.length === 1 ? wielded[0] : `${wielded.slice(0, -1).join(', ')} and ${wielded.at(-1)}`}.`;
-    if (el('fleetRelics').textContent !== relicText) el('fleetRelics').textContent = relicText;
-    const tideLine = el('fleetTide');
-    const { text: tideText, clock, near } = handlers.tideStatus();
-    if (tideLine.textContent !== tideText) tideLine.textContent = tideText;
-    // The strip a phone shows: what this pilot has, and the one clock that matters most.
-    const brief = `${Math.floor(store.myCredits)} cr · ${plural(held, 'system')} · ${plural(store.myShips.length, 'ship')}${clock}`;
-    if (summary.textContent !== brief) summary.textContent = brief;
-    toggle.classList.toggle('near', near);
-    tideLine.classList.toggle('near', near);
-    el('fleetNotice').textContent = store.notice ?? '';
-    const latest = store.reports.at(-1) ?? null;
-    if (latest !== reported) {
-      reported = latest;
-      report.hidden = latest === null;
-      if (latest) {
-        el('battleTitle').textContent = latest.title;
-        el('battleWhere').textContent = latest.where;
-        el('battleWhy').textContent = latest.why;
-        el('battleSides').replaceChildren(
-          ...latest.sides.flatMap(({ name, force }) => {
-            const who = document.createElement('dt');
-            who.textContent = name;
-            const what = document.createElement('dd');
-            const all = force.lost.length === force.ships.length;
-            const share = Math.max(1, Math.round((force.hullLeft / force.hull) * 100));
-            what.textContent = `${fleetText(force.ships)} · lost ${all ? (force.ships.length === 1 ? 'it' : 'them all') : force.lost.length === 0 ? 'none' : fleetText(force.lost)}${all ? '' : ` · ${share}% of its hull left`}`;
-            return [who, what];
-          }),
-        );
-      }
-    }
-    const cycle = paced(WATCH_CYCLE_MS, store.pace);
-    const next = nextWatch(me.watch, now, store.pace);
-    const open = next - cycle + paced(WATCH_WINDOW_MS, store.pace) - now;
-    el('fleetWatch').textContent = open > 0 ? `On watch · ${formatCountdown(open)} left` : `Next watch in ${formatCountdown(next - now)}`;
-
-    const ships = store.myShips;
-    el('fleetShipsTitle').textContent = `Ships · ${ships.length} of ${store.fleetCapOf(me.id)}${store.myBuilds.length > 0 ? ` · ${store.myBuilds.length} being built` : ''}`;
-    const selected = handlers.selectedShip();
-    const convoy = handlers.convoy();
-    const lead = ships.find((ship) => ship.id === selected);
-    shipList([
-      ...ships.map((ship, i) => {
-        let detail = `Docked at ${nameOf(ship.at)}`;
-        if (ship.journey) {
-          const last = ship.journey.stops[ship.journey.stops.length - 1]!;
-          detail = `To ${nameOf(last.id)} · ${formatCountdown(last.at - now)}`;
-        } else if (ship.claim) {
-          const besieging = store.holdings.has(ship.at) && !store.darkAt.has(ship.at);
-          detail = `${besieging ? 'Besieging' : 'Claiming'} ${nameOf(ship.at)} · ${formatCountdown(ship.claim.doneAt - now)}`;
-        }
-        if (ship.order.kind === 'relieve') detail += ' · relieves sieges';
-        else if (ship.order.kind === 'patrol') detail += ' · on patrol';
-        const cargo = store.cargoOf(ship.id);
-        if (cargo) detail += ` · carrying ${relicKind(cargo.id).name.replace(/^The/, 'the')}`;
-        return { id: ship.id, color: me.color, title: `Ship ${i + 1} · ${FITS[ship.fit].name}`, detail, pressed: ship.id === selected,
-          // Ships docked beside the selected one can be sent along with it.
-          action: !lead || lead.journey || ship.journey || ship === lead || ship.at !== lead.at ? null : convoy.has(ship.id) ? { label: 'Leave out', hint: 'Do not send this ship with the selected one' } : { label: 'Add', hint: 'Send this ship with the selected one, as a convoy' },
-        };
-      }),
-      ...store.myBuilds.map((build) => {
-        const { left, held } = store.buildState(build);
-        const wait = held === 'dark' ? 'finished, held until it is supplied' : held === 'enemy' ? 'finished, held while enemies are there' : `ready in ${formatCountdown(left)}`;
-        return { id: build.id, color: me.color, title: `${FITS[build.fit].name} being built`, detail: `At ${nameOf(build.at)} · ${wait}`, pressed: false };
-      }),
-    ]);
-    const chosen = ships.findIndex((ship) => ship.id === selected);
-    // The convoy the next order goes to, and a shortcut to everything docked beside the selected ship.
-    const beside = lead && !lead.journey ? ships.filter((ship) => !ship.journey && ship.at === lead.at) : [];
-    el('fleetConvoy').hidden = convoy.size < 2 && beside.length < 2;
-    if (!el('fleetConvoy').hidden) {
-      const members = ships.filter((ship) => convoy.has(ship.id));
-      const slowest = members.reduce((a, b) => (FITS[b.fit].travel > FITS[a.fit].travel ? b : a), members[0]!);
-      const mixed = members.some((ship) => FITS[ship.fit].travel !== FITS[slowest.fit].travel);
-      const pace = mixed ? `, at the pace of a ${FITS[slowest.fit].name}` : '';
-      const text = members.length < 2 ? 'Ships sent together fly and fight as a convoy.' : `Convoy of ${members.length}: ${fleetText(members.map((ship) => ship.fit))}${pace}`;
-      if (el('fleetConvoyText').textContent !== text) el('fleetConvoyText').textContent = text;
-      const all = el('fleetConvoyAll');
-      all.hidden = beside.length < 2;
-      const label = convoy.size === beside.length ? 'Just the selected ship' : `All ${beside.length} at ${nameOf(lead!.at)}`;
-      if (all.textContent !== label) all.textContent = label;
-    }
-    orders.hidden = chosen < 0;
-    if (chosen >= 0) {
-      const ship = ships[chosen]!;
-      const stops = ship.journey?.stops;
-      const base = stops ? stops[stops.length - 1]!.id : ship.at;
-      const target = handlers.selectedSystem();
-      const patrol = ship.order.kind === 'patrol' ? ship.order.between : null;
-      el('fleetOrdersFor').textContent = `Standing order for Ship ${chosen + 1}${patrol ? `: patrolling ${nameOf(patrol[0])} to ${nameOf(patrol[1])}` : ''}`;
-      for (const button of orderButtons) {
-        const kind = button.dataset.order!;
-        button.setAttribute('aria-pressed', String(ship.order.kind === kind));
-        if (kind !== 'patrol') continue;
-        button.disabled = !target || target === base;
-        const label = button.disabled ? 'Patrol: select a system' : `Patrol to ${nameOf(target!)}`;
-        if (button.textContent !== label) button.textContent = label;
-      }
-    }
-
-    // Everyone who holds something, has banked Renown or is here now: most Renown first, then biggest holdings.
-    const ranked = [...store.players.values()]
-      .map((p) => ({ p, systems: store.systemsOf(p.id) }))
-      .filter(({ p, systems }) => systems > 0 || p.renown > 0 || p.online || store.relation(p.id) !== 'none')
-      .sort((a, b) => b.p.renown - a.p.renown || b.systems - a.systems || a.p.name.localeCompare(b.p.name))
-      .slice(0, MAX_STANDINGS);
-    standings(
-      ranked.map(({ p, systems }) => {
-        const relation = store.relation(p.id);
-        const breaking = store.riftWith(p.id) !== null;
-        return {
-          id: p.id,
-          color: p.color,
-          title: p.id === me.id ? `${p.name} (you)` : p.name,
-          detail: `${breaking ? 'Alliance breaking · ' : pactNote[relation]}${p.renown} Renown · ${plural(systems, 'system')} · ${plural(store.shipsOf(p.id).length, 'ship')}${store.relicsOf(p.id).length ? ` · ${plural(store.relicsOf(p.id).length, 'relic')}` : ''}${p.online ? '' : ' · away'}`,
-          dim: !p.online,
-          // No new alliance can be made with someone while a break with them is still spreading.
-          action: p.id === me.id || breaking ? null : pactButton[relation],
-          second: relation === 'invited' ? { label: 'Decline', hint: 'Turn down their offer of an alliance' } : null,
-        };
-      }),
-    );
-  };
-
-  el('fleetRename').addEventListener('click', () => {
-    form.hidden = !form.hidden;
-    if (form.hidden) return;
-    input.value = store.me?.name ?? '';
-    input.select();
-  });
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    if (input.value.trim()) handlers.onRename(input.value);
-    form.hidden = true;
-  });
-
-  store.subscribe(render);
-  // Countdowns and credits tick even when nothing arrives from the server.
-  setInterval(render, 500);
-  render();
-}
-
 const CHRONICLE_LABEL: Record<ChronicleKind, string> = {
   arrival: 'Arrival',
   tide: 'The Tide',
@@ -955,7 +640,7 @@ const CHRONICLE_LABEL: Record<ChronicleKind, string> = {
 
 /**
  * The chronicle: the galaxy's history as the server wrote it, newest first.
- * It opens from its button among the map controls, which shows a dot while
+ * It opens from its button in the bar along the top, which shows a dot while
  * there is something this player has not read. `seenKey` is where this
  * browser remembers how far they have read.
  */
@@ -1022,14 +707,7 @@ export function setupChronicle(store: GameStore, seenKey: string, onGo: (entry: 
     });
   };
 
-  const setOpen = (open: boolean) => {
-    panel.hidden = !open;
-    button.setAttribute('aria-expanded', String(open));
-    document.body.classList.toggle('chronicling', open);
-    render();
-  };
-  button.addEventListener('click', () => setOpen(Boolean(panel.hidden)));
-  el('chronicleClose').addEventListener('click', () => setOpen(false));
+  panel.addEventListener('opened', render);
   store.subscribe(render);
   setInterval(render, 20_000);
   render();
