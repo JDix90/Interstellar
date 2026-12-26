@@ -1,4 +1,6 @@
-# Galaxy Atlas (prototype)
+# The Long Tide (prototype)
+
+The Long Tide is a working title; the project's codename is Interstellar. An earlier name, Galaxy Atlas, survives in the names of the save file and of what the browser stores, which must not change or pilots would be lost.
 
 An interactive 3D galaxy map built with TypeScript and Three.js, and a persistent multiplayer territory game played on it: supply lines, sieges, alliances that break slowly, relics, a Tide that comes for what you have built and can be fought off, and a chronicle of what happened. All code and map data are original; the galaxy is generated from a seed.
 
