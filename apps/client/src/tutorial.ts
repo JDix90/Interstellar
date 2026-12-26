@@ -38,6 +38,13 @@ export const STEPS: Step[] = [
     done: (now) => now.systems >= 1,
   },
   {
+    title: 'Build a second ship',
+    body: (pace) => `Credits buy ships, at a system you or an ally holds. The first extra one costs ${shipCost(1)} and each one after costs more. Select a system you hold to see the button; it lights up when you can afford it. A ship takes time to build: ${formatSpan(POPULATIONS.at(-1)!.buildMs * pace)} where most people live, up to ${formatSpan(POPULATIONS[0]!.buildMs * pace)} at the smallest outposts, one at a time at each system. If the system is taken before it is done, it is lost. You will want one before you go anywhere: ships at the same system fly and fight there as one group, and two can take what one cannot. Choose what it is fitted for: a Runner to explore, a Lance to hit hard, a Bulwark to draw fire away from the others, a Tender to mend them, or a Cutter for a bit of everything. A Cutter can be built anywhere, but the others each need the right system on your supply line, taken or befriended: gas or fuel for Runners, research for Lances, ore for Bulwarks, salvage for Tenders. The panel names the nearest one. All fits cost the same, and a docked ship can be refitted later for ${REFIT_COST} credits. Pick which ship takes orders in the Ships list, or by selecting it on the map.`,
+    task: 'Select a system you hold, choose a fit and press "Build".',
+    done: (now, atStart) => now.ships > atStart.ships,
+    spot: '#pBuild',
+  },
+  {
     title: 'Pick a destination',
     body: () => 'Every system you hold pays credits, and the more people live there, the more it pays: the details panel says how much. To grow, choose another system close to one you hold: select it on the map, or look one up in the search box. Move round the map with W, A, S and D, turn it with Q and E or by dragging, and scroll to zoom; on a phone, drag and pinch.',
     task: 'Select a system you do not hold.',
@@ -45,21 +52,21 @@ export const STEPS: Step[] = [
     spot: '#search',
   },
   {
-    title: 'Send your ship',
-    body: () => 'Ships follow the travel lanes where they can, because open space is slow. The dashed line shows the course. You can change your mind on the way: a ship turns at its next stop. Your pilot card counts down the journey; on a phone it is the strip along the bottom, and opens when pressed.',
+    title: 'Send your ships',
+    body: () => 'Press "Add" beside your other ship in the pilot card, and the two fly together. Ships follow the travel lanes where they can, because open space is slow. The dashed line shows the course. You can change your mind on the way: a ship turns at its next stop. Your pilot card counts down the journey; on a phone it is the strip along the bottom, and opens when pressed.',
     task: 'Press "Send ship here" in the details panel.',
     done: (now, atStart) => now.moving || now.systems > atStart.systems,
     spot: '#pSend',
   },
   {
     title: 'Take it',
-    body: () => `Every other free system has a people, guarded by their own wardens: from ${POPULATIONS[0]!.wardens} where few live to ${POPULATIONS.at(-1)!.wardens} where most do. The details panel says how many, and whether they are hostile, neutral or your allies. When your ship has docked, press "View star system" and tap or click where it should fly: it has momentum, so it takes time to turn, speed up and stop. It fires by itself at enemies in range. A hostile warden wakes when you come inside its red ring, and gives up if you lead it far enough away. Neutral peoples leave you alone until you press "Attack them". Destroy every warden and the system is yours at once. What they fly depends on their world: Hulks on volcanic ones are tough and slow, Skimmers on ocean ones fast, Longeyes on icy ones shoot far, Lurkers in jungles hide until you are close, and the rest have plain Sentries. One Cutter beats any one warden, not two, and a ship that is destroyed is gone for good: so start with a system that has one.`,
+    body: () => `Every other free system has a people, guarded by their own wardens: from ${POPULATIONS[0]!.wardens} where few live to ${POPULATIONS.at(-1)!.wardens} where most do. The details panel says how many, and whether they are hostile, neutral or your allies. When your ship has docked, press "View star system" and tap or click where it should fly: it has momentum, so it takes time to turn, speed up and stop. It fires by itself at enemies in range. A hostile warden wakes when you come inside its red ring, and gives up if you lead it far enough away. Neutral peoples leave you alone until you press "Attack them". Destroying every warden is only half of it: then the raiders in its outskirts come in for the system, usually four or five of them, a few at a time. Destroy those too and it is yours at once. If you lose your ships or leave, the raiders keep it, hostile to everyone, until somebody beats them. Any you hunt down in the outskirts beforehand cannot come. What they fly depends on their world: Hulks on volcanic ones are tough and slow, Skimmers on ocean ones fast, Longeyes on icy ones shoot far, Lurkers in jungles hide until you are close, and the rest have plain Sentries. A ship that is destroyed is gone for good, so start with a system that has one warden, and bring two Cutters: one alone beats the warden, but seldom the raiders after it.`,
     task: 'Hold a second system.',
     done: (now, atStart) => now.systems >= 2 && (now.systems > atStart.systems || !now.moving),
   },
   {
     title: 'Fly and explore',
-    body: () => 'In a system, W, A, S and D fly your ships by hand, or the round thumb control on a phone; let go and they glide to a stop. With several there, drag a box round some, click one, or use the numbered buttons, and only those chosen take orders; on a phone, hold a finger down before you drag. Form up, or F, brings them back together in the formation you pick. Inside the dotted ring your ships are safe from raiders. Beyond it lie the outskirts, where you see only what is near your ships: wrecks to strip for credits, beacons that show where everything is, drydocks that mend you, and raider dens worth a bounty. Ripples off a ship point roughly towards something you have not found. A ship out there does not hold or defend the system, and flies back in by itself if you leave it for long.',
+    body: () => 'In a system, W, A, S and D fly your ships by hand, or the round thumb control on a phone; let go and they glide to a stop. With several there, drag a box round some, click one, or use the numbered buttons, and only those chosen take orders; on a phone, hold a finger down before you drag. Form up, or F, brings them back together in the formation you pick. Inside the dotted ring your ships are safe from raiders, except at a system that nobody holds or guards. Beyond it lie the outskirts, where you see only what is near your ships: wrecks to strip for credits, beacons that show where everything is, drydocks that mend you, and raider dens worth a bounty. Ripples off a ship point roughly towards something you have not found. A ship out there does not hold or defend the system, and flies back in by itself if you leave it for long.',
   },
   {
     title: 'Fight by hand',
@@ -72,13 +79,6 @@ export const STEPS: Step[] = [
   {
     title: 'Supply lines',
     body: (pace) => `A system pays only while a chain of your systems links it to your capital, each one a lane or a short jump from the next. The dashes flowing out from your capital show the chain. A system off it has a broken ring: it runs on reserves for ${formatSpan(STOCKPILE_MS * pace)}, then goes dark. A dark system earns nothing, cannot build, loses its defences and is taken as fast as a free one. So grow outwards from what you hold. What each system lives by also works for the whole chain: shipyards make ships cheaper, trade hubs and banks raise what you earn, farms make reserves last longer. You can move your capital for ${RELOCATE_COST} credits.`,
-  },
-  {
-    title: 'Build a second ship',
-    body: (pace) => `Credits buy ships, at a system you or an ally holds. The first extra one costs ${shipCost(1)} and each one after costs more. Select a system you hold to see the button; it lights up when you can afford it. A ship takes time to build: ${formatSpan(POPULATIONS.at(-1)!.buildMs * pace)} where most people live, up to ${formatSpan(POPULATIONS[0]!.buildMs * pace)} at the smallest outposts, one at a time at each system. If the system is taken before it is done, it is lost. Ships you send to the same system fly and fight there as one group, so two ships can take what one cannot. Choose what it is fitted for: a Runner to explore, a Lance to hit hard, a Bulwark to draw fire away from the others, a Tender to mend them, or a Cutter for a bit of everything. A Cutter can be built anywhere, but the others each need the right system on your supply line, taken or befriended: gas or fuel for Runners, research for Lances, ore for Bulwarks, salvage for Tenders. The panel names the nearest one. All fits cost the same, and a docked ship can be refitted later for ${REFIT_COST} credits. Pick which ship takes orders in the Ships list, or by selecting it on the map.`,
-    task: 'Select a system you hold, choose a fit and press "Build".',
-    done: (now, atStart) => now.ships > atStart.ships,
-    spot: '#pBuild',
   },
   {
     title: 'Standing orders',

@@ -55,8 +55,8 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
   const clock = { now: 5_000_000 };
   const store = new MemoryStore();
   const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives);
-  const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), builds: new Map<string, Build>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null, wild: new Map<string, Wild>() };
-  const counts = { built: 0, unfinished: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0 };
+  const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), builds: new Map<string, Build>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null, wild: new Map<string, Wild>(), raiders: new Map<string, number>() };
+  const counts = { built: 0, unfinished: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0 };
   world.onDelta = (delta) => {
     for (const player of delta.players ?? []) {
       if (seen.players.get(player.id)?.capital && !player.capital) counts.exiles++;
@@ -85,6 +85,7 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
       counts.fell++;
       seen.holdings.delete(system);
     }
+    for (const { system, left } of delta.raiders ?? []) seen.raiders.set(system, left);
     for (const wild of delta.wild ?? []) {
       if (!seen.wild.has(wild.system)) counts.wild++;
       seen.wild.set(wild.system, wild);
@@ -224,7 +225,7 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
   return { counts, store, world, clock };
 }
 
-function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; builds: Map<string, Build>; holdings: Map<string, Holding>; rifts: Map<string, Rift>; tide: Tide | null; wild: Map<string, Wild> }, counts: { held: number; sieges: number; shared: number; trade: number; fits: number }, natives: boolean): void {
+function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; builds: Map<string, Build>; holdings: Map<string, Holding>; rifts: Map<string, Rift>; tide: Tide | null; wild: Map<string, Wild>; raiders: Map<string, number> }, counts: { raided: number; held: number; sieges: number; shared: number; trade: number; fits: number }, natives: boolean): void {
   const { players, ships, builds, holdings, rifts, tide, wild } = world.snapshot();
   const player = new Map(players.map((p) => [p.id, p]));
   /** Enemies at a system: different, not allied, and any break between them has got that far. */
@@ -245,6 +246,16 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
   expect(byId([...seen.players.values()])).toEqual(byId(players));
   expect(byId([...seen.rifts.values()])).toEqual(byId(rifts));
   expect([...seen.wild.values()].sort((a, b) => a.system.localeCompare(b.system))).toEqual(wild.sort((a, b) => a.system.localeCompare(b.system)));
+  // A client told of nothing takes a system to have all the raiders the map gives it.
+  const all = (system: string) => outskirtsOf(galaxy.seed, system).raiders.length;
+  const raiders = new Map(world.snapshot().raiders.map((r) => [r.system, r.left]));
+  for (const system of new Set([...raiders.keys(), ...seen.raiders.keys()])) expect(seen.raiders.get(system) ?? all(system)).toBe(raiders.get(system) ?? all(system));
+  // Nobody takes a system that raiders have come in for, however many ships are there.
+  for (const [system, left] of guarded) {
+    if (!natives || left > 0 || holder.has(system) || (raiders.get(system) ?? all(system)) === 0) continue;
+    counts.raided++;
+    expect(ships.some((s) => !s.journey && s.at === system && s.claim)).toBe(false);
+  }
   for (const { system, taken, worth, breakers } of wild) {
     // Nobody holds a system that is still wild, and nothing is kept of one with nothing wild about it.
     if (!taken) expect(holder.has(system)).toBe(false);
@@ -410,6 +421,7 @@ describe('World: random play', () => {
     expect(counts.guns).toBeGreaterThan(5);
     expect(counts.convoys).toBeGreaterThan(2);
     expect(counts.wardens).toBeGreaterThan(5);
+    expect(counts.raided).toBeGreaterThan(0);
     expect(store.charts.size).toBeGreaterThan(5);
     expect(store.outskirts.size).toBeGreaterThan(0);
     expect(counts.captures).toBeGreaterThan(0);

@@ -14,6 +14,7 @@ import {
   DOCK_RATE,
   ECHO_RANGE,
   HAVEN_RADIUS,
+  RAIDER,
   SALVAGE_MS,
   SITE_REACH,
   WRECK_SITE,
@@ -58,7 +59,8 @@ import {
 //
 // Beyond the haven lie the outskirts, where raiders rove and there are
 // structures to find: see outskirts.ts. There, players see only what is near
-// their ships.
+// their ships. When a system has neither a holder nor wardens left, its raiders
+// come in and hold the haven themselves.
 //
 // The server runs this; clients draw the frames it sends. Unlike everything
 // else in the game it happens in real time, whatever the server's pace.
@@ -77,13 +79,17 @@ export const FIELD_STEP_MS = 100;
 export const SHIP_HULL = FITS.cutter.hull;
 export const SHIP_HANDLING: Handling = FITS.cutter.handling;
 
-export const RAIDER_HULL = 45;
 export const RAIDER_HANDLING: Handling = { speed: 11, engine: 6, thrusters: 4, turn: 2.2 };
-export const RAIDER_RANGE = 21;
-export const RAIDER_DAMAGE = 6;
 /** A raider goes for a ship in the outskirts this close to it, and gives up on one further than RAIDER_CHASE. */
 export const RAIDER_SIGHT = 40;
 export const RAIDER_CHASE = 58;
+/**
+ * Raiders who have come in for a system nobody guards circle its main world
+ * this far out, and this fast, in radians a second. From there they do not see
+ * ships waiting at the edge.
+ */
+export const RAIDER_ORBIT = 22;
+const RAIDER_TURN = 0.3;
 
 /** A ship flown by hand carries on this long without hearing from its pilot, then lets go of the controls. */
 export const HELM_MS = 1500;
@@ -343,6 +349,8 @@ export class Field {
   /** When a battery was last hit. */
   private struckAt = -Infinity;
   private readonly raiders: Raider[];
+  /** Whether the raiders have come in for a system that nobody guards. */
+  private opened = false;
   private readonly breakers: BreakerBody[] = [];
   /** Breakers that have been here, to tell them apart. */
   private mustered = 0;
@@ -398,16 +406,37 @@ export class Field {
   }
 
   private raider(n: number, beat: Point[], leg: number): Raider {
-    return { ...this.body(`r${n}`, beat[leg]!, RAIDER_HULL), n, beat, leg: (leg + 1) % beat.length, prey: null };
+    return { ...this.body(`r${n}`, beat[leg]!, RAIDER.hull), n, beat, leg: (leg + 1) % beat.length, prey: null };
   }
 
-  /** Sends out raiders to replace those lost, from the den, if it stands. */
+  /** Sends raiders to replace those lost: from the den, if it stands, or else, if they hold the system, from where their beats begin. */
   restock(): void {
-    if (!this.denStands) return;
+    if (!this.denStands && !this.opened) return;
     this.plan.raiders.forEach((beat, n) => {
       if (this.raiders.some((raider) => raider.n === n)) return;
-      this.raiders.push({ ...this.raider(n, beat, 0), x: this.den!.x, y: this.den!.y });
+      this.raiders.push({ ...this.raider(n, beat, 0), ...(this.denStands && { x: this.den!.x, y: this.den!.y }) });
     });
+  }
+
+  /**
+   * Says whether the system stands open: with no holder and no wardens left,
+   * its raiders come in for it and hold the haven. With `settled` they have
+   * been there a while, and at that time are found in place.
+   */
+  open(open: boolean, settled: number | null = null): void {
+    this.opened = open;
+    if (open && settled !== null) for (const raider of this.raiders) Object.assign(raider, this.orbit(raider, settled));
+  }
+
+  /** Where a raider holding the haven should be: they keep evenly apart as they circle. */
+  private orbit({ n }: Raider, t: number): Point {
+    const angle = (n / this.plan.raiders.length) * Math.PI * 2 + ((t / 1000) * RAIDER_TURN) % (Math.PI * 2);
+    return { x: Math.cos(angle) * RAIDER_ORBIT, y: Math.sin(angle) * RAIDER_ORBIT };
+  }
+
+  /** The raiders there are, wherever they are, with the hull each has. */
+  get rovers(): { id: string; hull: number }[] {
+    return this.raiders.map(({ id, hull }) => ({ id, hull }));
   }
 
   get denStands(): boolean {
@@ -515,7 +544,7 @@ export class Field {
   }
 
   /** Leaves the batteries, or the wardens, with what a battle settled elsewhere has left them. Those not listed are gone. */
-  settle(which: 'batteries' | 'wardens', left: ReadonlyMap<string, number>): void {
+  settle(which: 'batteries' | 'wardens' | 'raiders', left: ReadonlyMap<string, number>): void {
     for (const body of this[which]) body.hull = left.get(body.id) ?? 0;
     cull<Body>(this[which]);
   }
@@ -804,11 +833,11 @@ export class Field {
       const within = warden.prey !== null ? leash : aggro;
       this.hunt(warden, targetOf(warden, ships.filter((ship) => this.foes.has(ship.owner!) && distance(ship, warden.post) <= within), range), warden.post, range, handling, dt);
     }
-    // Raiders do the same, but only in the outskirts, and between times they fly their beats.
+    // Raiders do the same, and between times they fly their beats. They keep to the outskirts, unless the system stands open.
     for (const raider of this.raiders) {
       if (distance(raider, raider.beat[raider.leg]!) < 6) raider.leg = (raider.leg + 1) % raider.beat.length;
       const within = raider.prey !== null ? RAIDER_CHASE : RAIDER_SIGHT;
-      this.hunt(raider, targetOf(raider, ships.filter((ship) => !inHaven(ship) && distance(ship, raider) <= within), RAIDER_RANGE), raider.beat[raider.leg]!, RAIDER_RANGE, RAIDER_HANDLING, dt);
+      this.hunt(raider, targetOf(raider, ships.filter((ship) => (this.opened || !inHaven(ship)) && distance(ship, raider) <= within), RAIDER.range), this.opened ? this.orbit(raider, t) : raider.beat[raider.leg]!, RAIDER.range, RAIDER_HANDLING, dt);
     }
 
     // Breakers go for ships near where they gather, and once they have come in, for everything in the haven.
@@ -839,7 +868,7 @@ export class Field {
       ship.aim = target?.id ?? null;
       if (target) hits.push({ on: target, damage: damage * dt, to: 'guns', by: ship.owner });
     }
-    for (const [hunters, range, damage, to, shells] of [[this.wardens, this.warden.range, this.warden.damage, 'wardens', this.warden.shells], [this.raiders, RAIDER_RANGE, RAIDER_DAMAGE, 'raiders', null], [this.breakers, BREAKER.range, BREAKER.damage, 'tide', BREAKER.shells]] as const) {
+    for (const [hunters, range, damage, to, shells] of [[this.wardens, this.warden.range, this.warden.damage, 'wardens', this.warden.shells], [this.raiders, RAIDER.range, RAIDER.damage, 'raiders', null], [this.breakers, BREAKER.range, BREAKER.damage, 'tide', BREAKER.shells]] as const) {
       for (const hunter of hunters) {
         const prey: Body | undefined = hunter.prey !== null ? this.ships.get(hunter.prey) ?? this.batteries.find((battery) => battery.id === hunter.prey) : undefined;
         const firing = prey !== undefined && distance(prey, hunter) <= range;

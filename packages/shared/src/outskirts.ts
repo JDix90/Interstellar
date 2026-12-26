@@ -6,7 +6,7 @@ import type { Point } from './field.ts';
 // out there is seeded from the map, so it costs nothing to keep: the server
 // saves only what players have changed, and what each of them has found.
 
-/** Inside this distance of the main world, raiders do not come and everyone present sees everything. */
+/** Inside this distance of the main world everyone present sees everything, and raiders do not come while anyone holds or guards the system. */
 export const HAVEN_RADIUS = 80;
 /** How far a ship sees in the outskirts. */
 export const SENSOR_RANGE = FITS.cutter.sensors;
@@ -21,11 +21,13 @@ export const BEACON_MS = 2500;
 export const DOCK_RATE = 20;
 export const DOCK_DELAY_MS = 2000;
 
+/** What a raider flies. */
+export const RAIDER = { hull: 45, damage: 6, range: 21 };
 export const DEN_HULL = 150;
 /** Credits for destroying a den, and for each raider. */
 export const DEN_BOUNTY = 60;
 export const RAIDER_BOUNTY = 8;
-/** While a system's den stands, raiders lost there are replaced this long after the last was destroyed. */
+/** While a system's den stands, or raiders hold the system, those lost there are replaced this long after the last was destroyed. */
 export const RAIDER_RETURN_MS = 5 * 60_000;
 
 /**
@@ -39,6 +41,14 @@ export type SiteKind = 'derelict' | 'beacon' | 'drydock' | 'den' | 'wreck';
 
 /** The number the wreck goes by, clear of those of seeded structures. */
 export const WRECK_SITE = 99;
+
+/**
+ * Raiders and who holds a system. They keep to its outskirts while it has a
+ * holder or wardens. Once its wardens are gone and nobody holds it, those left
+ * come in for it: whoever wants it has to destroy them too, and if nobody does,
+ * they hold it, hostile to everyone, until someone comes who can.
+ */
+export const raidersIn = (plan: Outskirts, downed: readonly number[]): number => plan.raiders.filter((_, n) => !downed.includes(n)).length;
 
 export const SITE_INFO: Record<SiteKind, { name: string; use: string }> = {
   derelict: { name: 'Derelict', use: 'Hold a ship beside it to strip it for credits.' },
