@@ -411,7 +411,11 @@ describe('World: random play', () => {
   it('comes back from a restart exactly as it was', () => {
     const { store, world, clock } = play(4, 800);
     const before = world.snapshot();
-    const after = new World(galaxy, store, () => clock.now).snapshot();
+    world.rest();
+    const again = new World(galaxy, store, () => clock.now);
+    const after = again.snapshot();
+    const hulls = (of: World) => Object.fromEntries(byId(of.snapshot().ships).map((ship) => [ship.id, Math.round((of as unknown as { hullAt(ship: unknown, t: number): number }).hullAt(ship, clock.now))]));
+    expect(hulls(again)).toEqual(hulls(world));
     expect(byId(after.ships)).toEqual(byId(before.ships));
     expect(byId(after.builds)).toEqual(byId(before.builds));
     expect(after.wild).toEqual(before.wild);

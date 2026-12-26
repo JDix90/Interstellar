@@ -121,7 +121,7 @@ import {
   type RouteGraph,
   type Ship,
 } from '@galaxy/shared';
-import { CHRONICLE_KEPT, type Account, type SavedOutskirts, type SavedRift, type Store } from './store.ts';
+import { CHRONICLE_KEPT, type Account, type Damage, type SavedOutskirts, type SavedRift, type Store, type TideFight } from './store.ts';
 
 export type Outcome = { ok: true } | { ok: false; code: ErrorCode; message: string };
 
@@ -169,6 +169,8 @@ const newId = (prefix: string) => `${prefix}_${randomBytes(6).toString('hex')}`;
 /** Ship ids start with the time they were made, so sorting by id lists a fleet oldest first. */
 /** How long a ship that has broken off a battle lets enemies fly past it, at pace 1. */
 const SHAKEN_MS = 20_000;
+/** How often what ships have been through is saved. A crash loses no more of it than this. */
+const DAMAGE_MS = 2000;
 /** How often the damage batteries are taking is saved and sent out. */
 const WEAR_MS = 1000;
 const newShipId = (t: number) => `s_${Math.floor(t).toString(36).padStart(9, '0')}${randomBytes(4).toString('hex')}`;
@@ -216,6 +218,9 @@ export class World {
   private readonly hulls = new Map<string, { hull: number; at: number }>();
   /** Ships that broke off a battle, and when they are fit to blockade again. */
   private readonly shaken = new Map<string, number>();
+  /** The state each ship is saved in, for ships that are not simply whole, and when that is next looked over. */
+  private readonly savedDamage = new Map<string, Omit<Damage, 'ship'>>();
+  private damageDue = 0;
   /** Convoys formed so far, to tell them apart. */
   private convoys = 0;
   /** The time fields have been played out to. */
@@ -271,6 +276,8 @@ export class World {
   private readonly tidePace: number;
   /** Systems where breakers have come in and are being fought by hand: when that is cut short, and the batteries there were before. */
   private readonly live = new Map<string, { until: number; stood: number[] }>();
+  /** The batteries that stood before a fight with the Tide which a restart cut short, by system. */
+  private readonly stoodBefore = new Map<string, number[]>();
   private tideChanged = false;
   /** The moment being played out: the time of the event in hand, or of the call. */
   private clock = 0;
@@ -361,6 +368,16 @@ export class World {
       const order: Order = ship.order?.kind === 'patrol' && !ship.order.between.every((id) => this.tierOf.has(id)) ? { kind: 'guard' } : ship.order ?? { kind: 'guard' };
       this.ships.set(ship.id, { ...ship, claim: ship.claim ?? null, order });
     }
+    for (const { ship: id, hull, at, shaken } of saved.damage) {
+      const ship = this.ships.get(id);
+      if (!ship) {
+        this.store.deleteDamage(id);
+        continue;
+      }
+      this.savedDamage.set(id, { hull, at, shaken });
+      if (hull !== null) this.hulls.set(id, { hull: Math.min(FITS[ship.fit].hull, Math.max(1, hull)), at });
+      if (shaken > 0) this.shaken.set(id, shaken);
+    }
     for (const build of saved.builds) {
       if (this.accounts.has(build.owner) && this.tierOf.has(build.at)) this.builds.set(build.id, build);
       else this.store.deleteBuild(build.id);
@@ -399,7 +416,12 @@ export class World {
       // A game without the Tide: the first one never comes.
       this.tide = { n: 1, origin: null, tremorAt: Number.MAX_SAFE_INTEGER, startAt: Number.MAX_SAFE_INTEGER, strikes: [], last: null };
     } else if (saved.tide && Array.isArray(saved.tide.strikes) && [saved.tide.origin, ...saved.tide.strikes.map((strike) => strike.system)].every((system) => system === null || this.tierOf.has(system))) {
-      this.tide = saved.tide;
+      const { fights, ...tide } = saved.tide;
+      this.tide = tide;
+      for (const { system, stood, fallen } of fights ?? []) {
+        if (stood) this.stoodBefore.set(system, stood);
+        if (fallen.length > 0) this.fallen.set(system, new Set(fallen));
+      }
       // It waits while the server is down, and gives everyone time to come back.
       const due = this.nextOfTide().at;
       if (due < t) this.delayTide(t - due + paced(GATHER_MS, this.tidePace));
@@ -417,6 +439,40 @@ export class World {
     }
     this.resupply(t);
     this.clearTouched();
+    this.store.commit();
+  }
+
+  /** Saves everything that is only saved now and then, for when the server is about to stop. */
+  rest(): void {
+    for (const system of [...this.wear.keys()]) this.recordWear(system);
+    this.keepDamage(this.now());
+    this.store.commit();
+  }
+
+  /** Brings the saved state of every ship up to date with what it has been through. */
+  private keepDamage(t: number): void {
+    this.damageDue = t + DAMAGE_MS;
+    for (const ship of this.ships.values()) {
+      const inField = ship.journey ? undefined : this.fields.get(ship.at)?.hullOf(ship.id);
+      const kept = inField === undefined ? this.hulls.get(ship.id) : { hull: inField, at: t };
+      const hurt = kept && this.hullAt(ship, t) < FITS[ship.fit].hull;
+      const until = this.shaken.get(ship.id) ?? 0;
+      const shaken = until > t ? until : 0;
+      const saved = this.savedDamage.get(ship.id);
+      if (!hurt && shaken === 0) {
+        if (saved) this.forgetDamage(ship.id);
+        continue;
+      }
+      const damage = { hull: hurt ? kept.hull : null, at: hurt ? kept.at : t, shaken };
+      // While it is being fought over or watched, only a change of hull is worth writing down.
+      if (saved && saved.hull === damage.hull && saved.shaken === shaken && (inField !== undefined || !hurt || saved.at === damage.at)) continue;
+      this.savedDamage.set(ship.id, damage);
+      this.store.saveDamage({ ship: ship.id, ...damage });
+    }
+  }
+
+  private forgetDamage(shipId: string): void {
+    if (this.savedDamage.delete(shipId)) this.store.deleteDamage(shipId);
   }
 
   /**
@@ -1017,6 +1073,7 @@ export class World {
       // Clearing a system's wardens lets the ships there claim it at once.
       this.advance(now);
     }
+    if (now >= this.damageDue) this.keepDamage(now);
     this.finish(now);
     if (this.natives) this.sendFields();
   }
@@ -1299,7 +1356,10 @@ export class World {
           const ship = this.ships.get(id);
           if (!ship) continue;
           this.touched.battles.push({ at: system, attacker: ship.owner, defender: by ?? '', by: to, passing: false });
-          if (to === 'tide') this.fallen.set(system, (this.fallen.get(system) ?? new Set()).add(ship.owner));
+          if (to === 'tide') {
+            this.fallen.set(system, (this.fallen.get(system) ?? new Set()).add(ship.owner));
+            this.saveTide();
+          }
           this.destroy(ship, system);
           losers.add(ship.owner);
         }
@@ -1355,7 +1415,9 @@ export class World {
     const holder = this.holdings.get(system)!;
     const left = this.fields.get(system)!.guns.map((gun) => gun.hull);
     // What the Tide destroys is put back if the system holds; what a pilot destroys is not.
-    this.live.get(system)?.stood.splice(0, by.filter((player) => player !== null).length);
+    const stood = this.live.get(system)?.stood ?? this.stoodBefore.get(system);
+    stood?.splice(0, by.filter((player) => player !== null).length);
+    if (stood) this.saveTide();
     this.setDefence(system, left);
     const rest = left.length === 0 ? 'None is left, so a siege can begin.' : `${left.length} ${left.length === 1 ? 'is' : 'are'} left.`;
     for (const player of new Set(by)) if (player !== null) this.onNews(player, `Battery destroyed at ${this.placeName(system)}. ${rest}`);
@@ -1645,8 +1707,27 @@ export class World {
   }
 
   private changeTide(): void {
-    this.store.saveTide(this.tide);
+    this.saveTide();
     this.tideChanged = true;
+  }
+
+  /** Saves the Tide, with what must be remembered of fights that a restart would cut short. */
+  private saveTide(): void {
+    const fights: TideFight[] = [];
+    for (const { system, outcome } of this.tide.strikes) {
+      const stood = this.live.get(system)?.stood ?? this.stoodBefore.get(system) ?? null;
+      const fallen = [...(this.fallen.get(system) ?? [])];
+      if (outcome === null && (stood || fallen.length > 0)) fights.push({ system, stood, fallen });
+    }
+    this.store.saveTide(fights.length > 0 ? { ...this.tide, fights } : this.tide);
+  }
+
+  /** The batteries to put back if a system holds: those there as a fight begins, and any lost to the Tide in a fight that a restart cut short. */
+  private standing(system: string, guns: readonly { hull: number }[]): number[] {
+    const now = guns.map((gun) => gun.hull);
+    const before = this.stoodBefore.get(system) ?? [];
+    this.stoodBefore.delete(system);
+    return Array.from({ length: Math.max(now.length, before.length) }, (_, i) => Math.max(now[i] ?? 0, before[i] ?? 0));
   }
 
   /** Puts off everything the Tide has yet to do, for when nobody could have been playing. */
@@ -1705,7 +1786,8 @@ export class World {
     const { system } = strike;
     if (!this.holdings.has(system)) return this.endStrike(strike, 'passed', t);
     if (!this.defended(system, t) || !this.attended(system, t)) return this.settleStrike(strike, t);
-    this.live.set(system, { until: t + LANDFALL_LIMIT_MS, stood: this.gunsAt(system).map((gun) => gun.hull) });
+    this.live.set(system, { until: t + LANDFALL_LIMIT_MS, stood: this.standing(system, this.gunsAt(system)) });
+    this.saveTide();
   }
 
   /** Whether a pilot who defends a system is there to fly. */
@@ -1732,7 +1814,7 @@ export class World {
     const defenders = [...ships.map((ship) => ({ id: ship.id, fit: ship.fit, hull: this.hullAt(ship, t) })), ...guns.map((gun) => ({ ...gun, fit: 'battery' as const }))];
     const { left, a, b, held } = holdAgainst(defenders, breakers.map((breaker) => ({ ...breaker, fit: 'breaker' as const })));
     this.touched.battles.push({ at: system, attacker: '', defender: holder, by: 'tide', passing: false, forces: { attacker: b, defender: a } });
-    if (!this.live.has(system)) this.live.set(system, { until: t, stood: guns.map((gun) => gun.hull) });
+    if (!this.live.has(system)) this.live.set(system, { until: t, stood: this.standing(system, guns) });
     for (const ship of ships) {
       const hull = left.get(ship.id);
       if (hull !== undefined) this.setHull(ship, hull, t);
@@ -1774,8 +1856,8 @@ export class World {
       this.endStrike(strike, 'passed', t);
       return earned;
     }
-    const stood = this.live.get(system)?.stood;
-    if (stood && stood.length > 0) {
+    const stood = this.live.get(system)?.stood ?? (this.stoodBefore.has(system) ? this.standing(system, this.gunsAt(system)) : []);
+    if (stood.length > 0) {
       this.fields.get(system)?.arm(null, [], []);
       this.setDefence(system, stood);
     }
@@ -1839,6 +1921,7 @@ export class World {
   private endStrike(strike: Strike, outcome: 'held' | 'fell' | 'passed', t: number): void {
     strike.outcome = outcome;
     this.live.delete(strike.system);
+    this.stoodBefore.delete(strike.system);
     this.fallen.delete(strike.system);
     this.changeTide();
     const { n, strikes } = this.tide;
@@ -2284,6 +2367,7 @@ export class World {
     // An ally may have claimed it first; allies do not take from each other.
     if (previous && !this.hostile(previous, ship.owner, ship.at, t)) return;
     this.holdings.set(ship.at, ship.owner);
+    this.stoodBefore.delete(ship.at);
     // Whether it is supplied is worked out afresh for its new holder.
     this.darkAt.delete(ship.at);
     this.dark.delete(ship.at);
@@ -2446,6 +2530,7 @@ export class World {
     this.ships.delete(ship.id);
     this.hulls.delete(ship.id);
     this.shaken.delete(ship.id);
+    this.forgetDamage(ship.id);
     this.store.deleteShip(ship.id);
     this.touched.ships.delete(ship.id);
     this.touched.gone.push(ship.id);
@@ -2521,6 +2606,8 @@ export class World {
   private flush(): void {
     const { players, ships, builds, unbuilt, holdings, gone, battles, rifts, healed, relics, chronicle, wardens, wild } = this.touched;
     this.clearTouched();
+    // Nobody is told of anything that a crash could still undo.
+    this.store.commit();
     const delta: Delta = {};
     if (players.size) delta.players = [...players].map((id) => this.player(this.accounts.get(id)!));
     if (ships.size) delta.ships = [...ships].map((id) => this.ships.get(id)!);

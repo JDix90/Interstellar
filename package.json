@@ -2,6 +2,9 @@
   "name": "galaxy-atlas",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
   "workspaces": [
     "packages/*",
     "apps/*"
@@ -11,6 +14,8 @@
     "dev:phone": "npm run dev -w @galaxy/client -- --host",
     "server": "npm run start -w @galaxy/server",
     "build": "npm run build -w @galaxy/client",
+    "start": "node apps/server/src/main.ts --page",
+    "restore": "node scripts/restore.ts",
     "gen": "node scripts/gen-galaxy.ts",
     "sim": "node scripts/simulate.ts",
     "test": "vitest run",
