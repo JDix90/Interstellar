@@ -23,8 +23,8 @@ describe('tutorial steps', () => {
     expect(step('Pick a destination').done!(home, home)).toBe(false);
     expect(step('Pick a destination').done!({ ...home, lookingElsewhere: true }, home)).toBe(true);
 
-    expect(step('Send your ship').done!(home, home)).toBe(false);
-    expect(step('Send your ship').done!({ ...home, moving: true }, home)).toBe(true);
+    expect(step('Send your ships').done!(home, home)).toBe(false);
+    expect(step('Send your ships').done!({ ...home, moving: true }, home)).toBe(true);
 
     const under = { ...home, moving: true };
     expect(step('Take it').done!(under, under)).toBe(false);
@@ -43,8 +43,9 @@ describe('tutorial steps', () => {
 
   it('covers everything the game has', () => {
     const titles = STEPS.map((s) => s.title);
-    // Taking a system is explained as it now works: by destroying its wardens.
-    expect(step('Take it').body(1)).toContain('Destroy every warden and the system is yours');
+    // Taking a system is explained as it now works: by destroying its wardens and then its raiders, for which it takes two ships.
+    expect(step('Take it').body(1)).toContain('Destroying every warden is only half of it');
+    expect(titles.indexOf('Build a second ship')).toBeLessThan(titles.indexOf('Send your ships'));
     // Or by making friends of the people there.
     expect(step('Win them over').body(1)).toContain('their wardens fight beside you');
     expect(step('Fights and blockades').body(1)).toContain('Lost ships are not replaced');

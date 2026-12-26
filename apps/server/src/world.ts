@@ -40,6 +40,8 @@ import {
   type WardenKind,
   type Outskirts,
   type Wardens,
+  type Raiders,
+  raidersIn,
   ALLY_TRUST,
   CRAFT_GIFT,
   DEN_TRUST,
@@ -160,6 +162,8 @@ export interface Delta {
   chronicle?: ChronicleEntry[];
   /** Systems whose count of wardens has changed. */
   wardens?: Wardens[];
+  /** Systems whose count of raiders has. */
+  raiders?: Raiders[];
 }
 
 /** A rift with the order in which it reaches each system. */
@@ -303,7 +307,7 @@ export class World {
   /** Open connections per player; someone with two tabs open counts twice. */
   private readonly connections = new Map<string, number>();
   /** What has changed since the last delta went out. */
-  private touched = { players: new Set<string>(), ships: new Set<string>(), builds: new Set<string>(), unbuilt: [] as string[], holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[], relics: new Set<RelicPower>(), chronicle: [] as ChronicleEntry[], wardens: new Set<string>(), wild: new Set<string>(), left: [] as string[] };
+  private touched = { players: new Set<string>(), ships: new Set<string>(), builds: new Set<string>(), unbuilt: [] as string[], holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[], relics: new Set<RelicPower>(), chronicle: [] as ChronicleEntry[], wardens: new Set<string>(), raiders: new Set<string>(), wild: new Set<string>(), left: [] as string[] };
 
   /** `tides` is false for a game without the Tide, true for one where it keeps the game's pace, or a pace of its own. */
   constructor(galaxy: GalaxyData, store: Store, now: () => number = Date.now, random: () => number = Math.random, pace = 1, tides: boolean | number = true, relics = true, natives = false) {
@@ -941,15 +945,16 @@ export class World {
       const pilots = [...new Set(enemies.map((ship) => ship.owner))].sort((a, b) => Number(b === holder) - Number(a === holder));
       const flying = pilots.find((id) => this.viewing.get(id) === at);
       if (flying) return fail('contested', `${this.nameOf(flying)} is flying the ships there. Take command of yours.`);
-      const foes: (() => { attacker: Force })[] = pilots.map((id) => () => this.fight(left, enemies.filter((ship) => ship.owner === id), at, now, { passing: false, stand: 'b', garrison: id === armed ? 'batteries' : null }));
+      const foes: (() => { attacker: Force } | null)[] = pilots.map((id) => () => this.fight(left, enemies.filter((ship) => ship.owner === id), at, now, { passing: false, stand: 'b', garrison: id === armed ? 'batteries' : null }));
       if (armed && !pilots.includes(armed)) foes.unshift(() => this.fight(left, [], at, now, { passing: false, stand: 'b', garrison: 'batteries' }));
       if (this.stance(playerId, at) === 'enemy' || (this.isWild(at) && this.wardensAt(at) > 0)) foes.push(() => this.fight(left, [], at, now, { passing: false, stand: 'b', garrison: 'wardens' }));
+      if (foes.length > 0 || this.raidersHold(at)) foes.push(() => (this.raidersHold(at) ? this.fight(left, [], at, now, { passing: false, stand: 'b', garrison: 'raiders' }) : null));
       if (foes.length === 0) return fail('no-enemy', 'There is nobody there to fight.');
       for (const meet of foes) {
-        const { attacker } = meet();
+        const fled = meet()?.attacker.fled ?? false;
         left = left.filter((ship) => this.ships.has(ship.id));
-        if (attacker.fled) this.fields.get(at)?.withdraw(playerId);
-        if (attacker.fled || left.length === 0) break;
+        if (fled) this.fields.get(at)?.withdraw(playerId);
+        if (fled || left.length === 0) break;
       }
       return { ok: true };
     })();
@@ -1390,6 +1395,16 @@ export class World {
     return this.wardensLeft.get(system) ?? this.population.get(system)?.wardens ?? 0;
   }
 
+  /** How many raiders there are at a system. */
+  private raidersAt(system: string): number {
+    return this.natives ? raidersIn(this.planOf(system), this.outskirts.get(system)?.downed ?? []) : 0;
+  }
+
+  /** Whether raiders have a system: nobody holds or guards it, so they have come in for it, and whoever wants it must destroy them. */
+  private raidersHold(system: string): boolean {
+    return this.natives && !this.holdings.has(system) && this.wardensAt(system) === 0 && this.raidersAt(system) > 0;
+  }
+
   private setWardens(system: string, left: number): void {
     this.wardensLeft.set(system, left);
     this.store.saveWardens(system, left);
@@ -1416,7 +1431,7 @@ export class World {
     }
     const wanted = new Set<string>();
     for (const [system, ships] of docked) {
-      if (this.wardensAt(system) > 0 || ships.some((ship) => this.heldOff(ship.owner, system, t)) || ships.some((x) => ships.some((y) => this.hostile(x.owner, y.owner, system, t)))) wanted.add(system);
+      if (this.wardensAt(system) > 0 || this.raidersHold(system) || ships.some((ship) => this.heldOff(ship.owner, system, t)) || ships.some((x) => ships.some((y) => this.hostile(x.owner, y.owner, system, t)))) wanted.add(system);
     }
     for (const [playerId, system] of this.viewing) {
       if (this.present(playerId, system)) wanted.add(system);
@@ -1440,12 +1455,14 @@ export class World {
     }
     for (const system of wanted) {
       let field = this.fields.get(system);
+      const fresh = !field;
       if (!field) {
         const changed = this.outskirts.get(system);
         field = new Field(wardenPosts(this.seed, system, this.population.get(system)!.wardens), this.wardensAt(system), this.planOf(system), changed?.gone, changed?.downed, this.random, this.wardenKind.get(system), this.isWild(system));
         this.fields.set(system, field);
       }
       const holder = this.holdings.get(system);
+      field.open(this.raidersHold(system), fresh ? t : null);
       this.stormField(system, field);
       field.arm(holder ?? null, holder === undefined || this.dark.has(system) ? [] : this.defences.get(system) ?? [], batteryPosts(this.seed, system, MAX_DEFENCE));
       for (const ship of docked.get(system) ?? []) {
@@ -1533,15 +1550,44 @@ export class World {
         else if (!this.attended(system, t)) this.settleStrike(strike, t);
       }
     }
+    // Raiders who hold a system make up their losses, whether or not anyone is there to see it.
+    for (const { system, downed, downedAt } of this.outskirts.values()) {
+      if (downed.length === 0 || now - downedAt <= RAIDER_RETURN_MS || !this.raidersHold(system)) continue;
+      this.fields.get(system)?.restock();
+      this.changeOutskirts(system, { downed: [] });
+    }
     this.syncFields(now);
   }
 
-  /** Wardens have been destroyed, by the players listed, leaving so many. With none left the system is there to be claimed. */
+  /** Wardens have been destroyed, by the players listed, leaving so many. With none left the system is there for the taking, by whoever deals with its raiders. */
   private wardensFell(system: string, left: number, by: readonly string[], t: number): void {
     // Whoever destroys a warden is not forgiven for it, even if they only fired back.
     if (!this.isWild(system)) for (const player of by) this.setTrust(player, system, GRUDGE_TRUST, t);
     if (left > 0) return this.setWardens(system, left);
     this.scatter(system, t, by);
+    if (!this.raidersHold(system)) return this.openClaims(system, t);
+    const raiders = this.raidersAt(system);
+    for (const player of new Set(this.dockedAt(system).map((ship) => ship.owner))) {
+      this.onNews(player, `The wardens of ${this.placeName(system)} are gone, and ${raiders === 1 ? 'a raider is' : `${raiders} raiders are`} coming in to take it. Destroy ${raiders === 1 ? 'it' : 'them all'} and the system is yours.`);
+    }
+  }
+
+  /** Raiders have been destroyed, by number, and by whose ships. With none left at a system they had, it is there to be claimed. */
+  private raidersFell(system: string, lost: readonly { n: number; by: string | null }[], t: number): void {
+    if (lost.length === 0) return;
+    const held = this.raidersHold(system);
+    this.changeOutskirts(system, { downed: [...(this.outskirts.get(system)?.downed ?? []), ...lost.map(({ n }) => n)], downedAt: t });
+    for (const { by } of lost) {
+      if (by === null) continue;
+      this.earn(by, RAIDER_BOUNTY, t);
+      const left = this.raidersAt(system);
+      this.onNews(by, `Raider destroyed: ${RAIDER_BOUNTY} credits.${held && left > 0 ? ` ${left} still ${left === 1 ? 'stands' : 'stand'} between you and ${this.placeName(system)}.` : this.addTrust(by, system, RAIDER_TRUST, t)}`);
+    }
+    if (held && !this.raidersHold(system)) this.openClaims(system, t);
+  }
+
+  /** Nothing guards a system any more: ships docked there start to take it. */
+  private openClaims(system: string, t: number): void {
     for (const ship of this.dockedAt(system)) {
       this.beginClaim(ship, t);
       if (ship.claim) this.changed(ship);
@@ -1611,12 +1657,7 @@ export class World {
       this.earn(by, worth, t);
       this.onNews(by, `Derelict stripped: ${worth} credits${tended ? ', twice as much with a tender there' : ''}.`);
     }
-    for (const { n, by } of events.lostRaiders) {
-      this.changeOutskirts(system, { downed: [...(this.outskirts.get(system)?.downed ?? []), n], downedAt: t });
-      if (by === null) continue;
-      this.earn(by, RAIDER_BOUNTY, t);
-      this.onNews(by, `Raider destroyed: ${RAIDER_BOUNTY} credits.${this.addTrust(by, system, RAIDER_TRUST, t)}`);
-    }
+    this.raidersFell(system, events.lostRaiders, t);
     if (events.lostDen) {
       this.changeOutskirts(system, { gone: events.lostDen.site });
       if (events.lostDen.by !== null) {
@@ -1677,6 +1718,7 @@ export class World {
     };
     this.outskirts.set(system, after);
     this.store.saveOutskirts(after);
+    if (change.downed) this.touched.raiders.add(system);
   }
 
   /** Gives a player credits. */
@@ -1699,11 +1741,12 @@ export class World {
   }
 
   /** The whole game state, for a player who has just joined. */
-  snapshot(): { wild: Wild[];  players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[] } {
+  snapshot(): { wild: Wild[];  players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[] } {
     return {
       natives: this.natives,
       wild: [...this.wild.values()].map((wild) => ({ ...wild })),
       wardens: this.natives ? [...this.wardensLeft].map(([system, left]) => ({ system, left })) : [],
+      raiders: this.natives ? [...this.outskirts.values()].filter(({ downed }) => downed.length > 0).map(({ system }) => ({ system, left: this.raidersAt(system) })) : [],
       relics: [...this.relics.values()].map((relic) => ({ ...relic })),
       chronicle: this.chronicle.slice(-CHRONICLE_SENT),
       tide: structuredClone(this.tide),
@@ -2191,20 +2234,20 @@ export class World {
    * `garrison`, the batteries or wardens of the system fight beside the
    * defenders, of whom there may then be none.
    */
-  private fight(attackers: Ship[], defenders: Ship[], at: string, t: number, how: { passing: boolean; between?: [string, string]; stand?: 'both' | 'b'; garrison?: 'batteries' | 'wardens' | null }): { attacker: Force; defender: Force } {
+  private fight(attackers: Ship[], defenders: Ship[], at: string, t: number, how: { passing: boolean; between?: [string, string]; stand?: 'both' | 'b'; garrison?: 'batteries' | 'wardens' | 'raiders' | null }): { attacker: Force; defender: Force } {
     const fighters = (ships: Ship[]) => ships.map((ship) => ({ id: ship.id, fit: ship.fit, hull: this.hullAt(ship, t) }));
     const { garrison = null } = how;
-    const posted = garrison === 'batteries' ? this.gunsAt(at) : garrison === 'wardens' ? this.fields.get(at)!.guards : [];
-    const kind: Combatant = garrison === 'wardens' ? this.wardenKind.get(at)! : 'battery';
+    const posted = garrison === 'batteries' ? this.gunsAt(at) : garrison === 'wardens' ? this.fields.get(at)!.guards : garrison === 'raiders' ? this.fields.get(at)!.rovers : [];
+    const kind: Combatant = garrison === 'wardens' ? this.wardenKind.get(at)! : garrison === 'raiders' ? 'raider' : 'battery';
     const { left, a, b } = settleBattle(fighters(attackers), [...fighters(defenders), ...posted.map((gun) => ({ ...gun, fit: kind, wild: garrison === 'wardens' && this.isWild(at) }))], how.stand);
     const forces = { attacker: a, defender: b };
     const us = attackers[0]!.owner;
     const them = defenders[0]?.owner ?? (garrison === 'batteries' ? this.holdings.get(at)! : '');
-    this.touched.battles.push({ at, attacker: us, defender: them, by: garrison === 'wardens' ? 'wardens' : 'ship', passing: how.passing, ...(how.between && { between: how.between }), forces });
+    this.touched.battles.push({ at, attacker: us, defender: them, by: garrison === 'wardens' || garrison === 'raiders' ? garrison : 'ship', passing: how.passing, ...(how.between && { between: how.between }), forces });
     // One ship against another is no news to the galaxy.
     if (attackers.length + defenders.length + posted.length > 2) {
       const place = how.between ? `between ${this.placeName(how.between[0])} and ${this.placeName(how.between[1])}` : `at ${this.placeName(at)}`;
-      const fate = (owner: string, { ships, lost, fled }: Force) => `${owner === '' ? 'The wardens' : this.nameOf(owner)} lost ${lost.length === ships.length ? (ships.length === 1 ? 'it' : 'them all') : lost.length === 0 ? 'none' : fleetText(lost)}${fled ? ' and broke off' : ''}`;
+      const fate = (owner: string, { ships, lost, fled }: Force) => `${owner === '' ? `The ${garrison}` : this.nameOf(owner)} lost ${lost.length === ships.length ? (ships.length === 1 ? 'it' : 'them all') : lost.length === 0 ? 'none' : fleetText(lost)}${fled ? ' and broke off' : ''}`;
       const winner = battleWinner(a, b);
       this.record('battle', `${this.nameOf(us)}'s ${fleetText(a.ships)} ${garrison ? 'attacked' : 'met'} ${them === '' ? 'the' : `${this.nameOf(them)}'s`} ${fleetText(b.ships)} ${place}. ${fate(us, a)}; ${fate(them, b)}.`, at, winner === null ? null : winner === 'a' ? us : them || null);
     }
@@ -2216,6 +2259,7 @@ export class World {
     if (garrison) this.fields.get(at)?.settle(garrison, left);
     if (garrison === 'batteries') this.setDefence(at, posted.filter((gun) => left.has(gun.id)).map((gun) => left.get(gun.id)!));
     if (garrison === 'wardens' && b.lost.length > 0) this.wardensFell(at, posted.length - b.lost.length, [us], t);
+    if (garrison === 'raiders') this.raidersFell(at, posted.filter((raider) => !left.has(raider.id)).map((raider) => ({ n: Number(raider.id.slice(1)), by: us })), t);
     this.relaunch(t, us, ...defenders.slice(0, 1).map((ship) => ship.owner));
     return forces;
   }
@@ -2509,9 +2553,9 @@ export class World {
     // Taking a supplied system from its holder is a siege, which lasts until
     // their next watch is over. A dark system resists no more than a free one.
     const siege = holder !== undefined && !this.dark.has(ship.at);
-    // A free system is taken by destroying its wardens, and then at once.
+    // A free system is taken by destroying its wardens and then its raiders, and then at once.
     if (this.natives && holder === undefined) {
-      ship.claim = this.wardensAt(ship.at) > 0 ? null : { startedAt: t, doneAt: t };
+      ship.claim = this.wardensAt(ship.at) > 0 || this.raidersHold(ship.at) ? null : { startedAt: t, doneAt: t };
       return;
     }
     ship.claim = { startedAt: t, doneAt: siege ? siegeEndsAt(this.accounts.get(holder!)!.watch, t, this.pace) : t + paced(CLAIM_MS, this.pace) };
@@ -2618,7 +2662,7 @@ export class World {
     const relics = new Set([...this.relics.values()].map((relic) => relic.at));
     for (const systems of this.starts) {
       if (candidates.length > 0) break;
-      const free = systems.filter((system) => !this.holdings.has(system) && !occupied.has(system) && !befriended.has(system) && !relics.has(system) && !this.wild.has(system));
+      const free = systems.filter((system) => !this.holdings.has(system) && !occupied.has(system) && !befriended.has(system) && !relics.has(system) && !this.wild.has(system) && !this.raidersHold(system));
       candidates = this.furthestFromOthers(owner, free);
     }
     if (candidates.length === 0) candidates = [...this.tierOf.keys()].filter(safe);
@@ -2628,6 +2672,8 @@ export class World {
     if (!this.holdings.has(ship.at) && this.wardensAt(ship.at) > 0) this.scatter(ship.at, t, []);
     this.ships.set(ship.id, ship);
     this.beginClaim(ship, t);
+    // Nor do its raiders come for it.
+    if (this.raidersHold(ship.at) && !this.contested(owner, ship.at, t)) ship.claim = { startedAt: t, doneAt: t };
     this.changed(ship);
   }
 
@@ -2758,12 +2804,12 @@ export class World {
   }
 
   private clearTouched(): void {
-    this.touched = { players: new Set(), ships: new Set(), builds: new Set(), unbuilt: [], holdings: new Set(), gone: [], battles: [], rifts: [], healed: [], relics: new Set(), chronicle: [], wardens: new Set(), wild: new Set(), left: [] };
+    this.touched = { players: new Set(), ships: new Set(), builds: new Set(), unbuilt: [], holdings: new Set(), gone: [], battles: [], rifts: [], healed: [], relics: new Set(), chronicle: [], wardens: new Set(), raiders: new Set(), wild: new Set(), left: [] };
   }
 
   /** Sends out everything changed since the last call, as one delta. */
   private flush(): void {
-    const { players, ships, builds, unbuilt, holdings, gone, battles, rifts, healed, relics, chronicle, wardens, wild, left } = this.touched;
+    const { players, ships, builds, unbuilt, holdings, gone, battles, rifts, healed, relics, chronicle, wardens, raiders, wild, left } = this.touched;
     this.clearTouched();
     // Nobody is told of anything that a crash could still undo.
     this.store.commit();
@@ -2790,6 +2836,7 @@ export class World {
     if (stillWild.length) delta.wild = stillWild.map((system) => ({ ...this.wild.get(system)! }));
     if (tamed.length) delta.tamed = tamed;
     if (wardens.size) delta.wardens = [...wardens].map((system) => ({ system, left: this.wardensAt(system) }));
+    if (raiders.size) delta.raiders = [...raiders].map((system) => ({ system, left: this.raidersAt(system) }));
     if (Object.keys(delta).length > 0) this.onDelta(delta);
   }
 }

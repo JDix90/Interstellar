@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BATTERY, type Build, WATCH_WINDOW_MS, journeyProgress, paced, relicKind, type GalaxyData, type Journey, type Ship } from '@galaxy/shared';
 import type { RouteHop } from './overlays.ts';
 import { formatCountdown } from './format.ts';
-import { RELIC_COLOR, drawRelic, drawShip, drawSite, STANCE_COLOR } from './glyphs.ts';
+import { RAIDER_COLOR, RELIC_COLOR, drawRelic, drawShip, drawSite, STANCE_COLOR } from './glyphs.ts';
 import { TIDE_COLOR } from './events.ts';
 import type { GameStore } from './store.ts';
 
@@ -179,6 +179,20 @@ export class ShipLayer {
         }
       }
       if (worth > 0) drawSite(ctx, 'wreck', p.x, p.y - 21, 7, false);
+    }
+
+    // Systems raiders hold: a broken ring in their colour, in two pieces.
+    ctx.strokeStyle = RAIDER_COLOR;
+    ctx.lineWidth = 1.75;
+    for (const system of store.raiderHeld) {
+      const index = this.indexById.get(system);
+      const p = index === undefined ? null : this.project(this.positions[index]!, camera, width, height);
+      if (!p) continue;
+      for (const from of [0.35, Math.PI + 0.35]) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, store.isWild(system) ? 15 : 11, from, from + Math.PI - 0.7);
+        ctx.stroke();
+      }
     }
 
     // Relics at rest: a gold sign up and to the right of their system, named.

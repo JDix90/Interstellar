@@ -11,7 +11,7 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 23;
+export const PROTOCOL_VERSION = 24;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -79,6 +79,12 @@ export interface Wardens {
   left: number;
 }
 
+/** How many raiders there are at a system, where some of those the map seeds it with have been destroyed or are back. */
+export interface Raiders {
+  system: string;
+  left: number;
+}
+
 export type ErrorCode =
   | 'bad-message'
   | 'bad-version'
@@ -116,7 +122,7 @@ export type ErrorCode =
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; wild: Wild[]; trust: Trust[] }
+  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; trust: Trust[] }
   /**
    * Only what changed. Each player, ship or holding listed replaces the copy
    * the client holds; `gone` lists ships that no longer exist, `rifts` ones
@@ -127,7 +133,7 @@ export type ServerMessage =
    * `left` lists players who are no longer in the galaxy, by id.
    * Each wild system listed replaces the client's copy of it; `tamed` lists those with nothing wild left about them.
    */
-  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; wild?: Wild[]; tamed?: string[]; left?: string[] }
+  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; wild?: Wild[]; tamed?: string[]; left?: string[] }
   /** What this player sees of the space round the system they are watching, ten times a second while they watch. */
   | ({ type: 'field'; system: string; now: number } & FieldView)
   /** What a system's people think of this player has changed. */

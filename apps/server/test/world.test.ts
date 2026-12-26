@@ -11,6 +11,10 @@ import {
   planJourney,
   wardenPosts,
   WARDENS,
+  Field,
+  RAIDER_ORBIT,
+  RAIDER_RETURN_MS,
+  wardenKindOf,
   type FieldUnit,
   type FieldView,
   ALLY_TRUST,
@@ -994,6 +998,11 @@ describe('World: wardens and flying a system by hand', () => {
       expect(world.build(playerId, at, fit)).toEqual({ ok: true });
       run(buildMs(at));
     };
+    /** Destroys a system's raiders, all but so many, so that they are not there to come for it. */
+    const quiet = (system: string, but = 0) => {
+      const inside = world as unknown as { changeOutskirts(system: string, change: { downed: number[]; downedAt: number }): void };
+      inside.changeOutskirts(system, { downed: outskirtsOf(galaxy.seed, system).raiders.map((_, n) => n).slice(but), downedAt: clock.now });
+    };
     const ada = world.join(undefined, 'Ada').playerId;
     world.tick();
     const home = ships(ada)[0]!.at;
@@ -1001,7 +1010,7 @@ describe('World: wardens and flying a system by hand', () => {
     const free = (tier: number, trust = -6, craft?: Craft) => galaxy.systems.find((s) => s.tier === tier && s.id !== home && peopleOf(galaxy.seed, s.id, economyOf(s)).trust === trust && (!craft || peopleOf(galaxy.seed, s.id, economyOf(s)).craft === craft))!.id;
     const trusts: Trust[] = [];
     world.onTrust = (_to, trust) => trusts.push(trust);
-    return { world, store, clock, deltas, frames, news, trusts, run, raise, ships, holder, left, fly, ada, home, free };
+    return { world, store, clock, deltas, frames, news, trusts, run, raise, quiet, ships, holder, left, fly, ada, home, free };
   }
 
   /** Where a first player always starts, and the systems one step from it. */
@@ -1130,7 +1139,8 @@ describe('World: wardens and flying a system by hand', () => {
   it('guards a system with what its world suggests, and shows hidden wardens only to those who find them', () => {
     const target = guarded().free(4);
     const map = { ...galaxy, systems: galaxy.systems.map((s) => (s.id === target ? { ...s, facts: { ...s.facts!, terrain: 'Rainforest' } } : s)) };
-    const { world, frames, run, ships, fly, ada, holder } = guarded(new MemoryStore(), map);
+    const { world, frames, run, ships, fly, ada, holder, quiet } = guarded(new MemoryStore(), map);
+    quiet(target);
     fly(ada, ships(ada)[0]!.id, target);
     world.view(ada, target);
     run(2000);
@@ -1146,8 +1156,9 @@ describe('World: wardens and flying a system by hand', () => {
   });
 
   it('sends ships after a warden by name, and sets off their specials when told', () => {
-    const { world, frames, run, ships, holder, fly, ada, free } = guarded();
+    const { world, frames, run, ships, holder, fly, ada, free, quiet } = guarded();
     const target = free(4);
+    quiet(target);
     const shipId = ships(ada)[0]!.id;
     expect(world.target(ada, target, 'w0')).toMatchObject({ ok: false, code: 'no-ships' });
     expect(world.special(ada, target)).toMatchObject({ ok: false, code: 'no-ships' });
@@ -1170,9 +1181,10 @@ describe('World: wardens and flying a system by hand', () => {
     expect(world.target('p_nobody', target, 'w0')).toMatchObject({ ok: false, code: 'not-joined' });
   });
 
-  it('takes a system at once when its wardens are destroyed', () => {
-    const { world, deltas, frames, run, ships, holder, left, fly, ada, free } = guarded();
+  it('takes a system at once when its wardens are destroyed and it has no raiders left', () => {
+    const { world, deltas, frames, run, ships, holder, left, fly, ada, free, quiet } = guarded();
     const target = free(4);
+    quiet(target);
     const shipId = ships(ada)[0]!.id;
     fly(ada, shipId, target);
     world.view(ada, target);
@@ -1193,7 +1205,7 @@ describe('World: wardens and flying a system by hand', () => {
 
   it('loses a ship for good to wardens it cannot beat, and keeps their losses over a restart', () => {
     const store = new SqliteStore(':memory:');
-    const { raise, world, clock, deltas, run, ships, holder, left, fly, ada, home, free } = guarded(store);
+    const { raise, world, clock, deltas, run, ships, holder, left, fly, ada, home, free, quiet } = guarded(store);
     const target = free(1);
     const shipId = ships(ada)[0]!.id;
     fly(ada, shipId, target);
@@ -1209,6 +1221,7 @@ describe('World: wardens and flying a system by hand', () => {
     raise(ada, home);
     // A second ship clears a lesser system, and that is still so after a restart.
     const lesser = free(4);
+    quiet(lesser);
     fly(ada, ships(ada)[0]!.id, lesser);
     world.steer(ada, lesser, 0, 0);
     run(30_000);
@@ -1220,8 +1233,9 @@ describe('World: wardens and flying a system by hand', () => {
   });
 
   it('commands every ship a player has at a system as one group', () => {
-    const { raise, world, frames, run, ships, holder, fly, ada, home, free } = guarded();
+    const { raise, world, frames, run, ships, holder, fly, ada, home, free, quiet } = guarded();
     const target = free(3);
+    quiet(target);
     run(40_000);
     raise(ada, home);
     for (const ship of ships(ada)) expect(world.move(ada, ship.id, target)).toEqual({ ok: true });
@@ -1366,7 +1380,7 @@ describe('World: wardens and flying a system by hand', () => {
     });
 
     it('takes a system nothing defends: it is free, its wardens are back, and it can be won back', () => {
-      const { world, run, ada, home, ids, until, player, holder, left, fly, free, ships, holding } = struck(['cutter', 'cutter', 'cutter'], 0, 2);
+      const { world, run, ada, home, ids, until, player, holder, left, fly, free, quiet, ships, holding } = struck(['cutter', 'cutter', 'cutter'], 0, 2);
       const away = free(4);
       expect(world.move(ada, ids, away)).toEqual({ ok: true });
       until(landsAt);
@@ -1383,6 +1397,7 @@ describe('World: wardens and flying a system by hand', () => {
       // Not simply taken back: someone guards it again.
       expect(holder(home)).toBeUndefined();
       const inside = world as unknown as { wardensFell(system: string, left: number, by: string[], t: number): void };
+      quiet(home);
       inside.wardensFell(home, 0, [ada], 0);
       run(FIELD_STEP_MS);
       expect(holder(home)).toBe(ada);
@@ -1390,7 +1405,7 @@ describe('World: wardens and flying a system by hand', () => {
 
     it('leaves a system it takes wild: tougher wardens who answer to nobody, and something to recover', () => {
       const store = new SqliteStore(':memory:');
-      const { world, run, ada, home, ids, until, player, holder, fly, free, holding, deltas, clock, news, ships } = struck(['cutter', 'cutter', 'cutter'], 0, 5, store);
+      const { world, run, ada, home, ids, until, player, holder, fly, free, holding, deltas, clock, news, ships, quiet } = struck(['cutter', 'cutter', 'cutter'], 0, 5, store);
       expect(world.move(ada, ids, free(4))).toEqual({ ok: true });
       until(landsAt);
       expect(holding()).toBeUndefined();
@@ -1424,6 +1439,7 @@ describe('World: wardens and flying a system by hand', () => {
 
       // With its wardens gone the system is hers, and there is nothing wild about it.
       const { wardensFell } = world as unknown as { wardensFell(system: string, left: number, by: string[], t: number): void };
+      quiet(home);
       wardensFell.call(world, home, 0, [ada], clock.now);
       world.steer(ada, home, 0, 0);
       run(30_000);
@@ -1788,13 +1804,166 @@ describe('World: wardens and flying a system by hand', () => {
   });
 
   it('settles a fight with hostile wardens too, and takes the system if they are beaten', () => {
-    const { world, deltas, ships, holder, left, fly, ada, free } = guarded();
+    const { world, deltas, ships, holder, left, fly, ada, free, quiet } = guarded();
     const target = free(4);
+    quiet(target);
     fly(ada, ships(ada)[0]!.id, target);
     expect(left(target)).toBe(1);
     expect(world.autofight(ada, target)).toEqual({ ok: true });
     expect(deltas.flatMap((d) => d.battles ?? [])).toMatchObject([{ at: target, attacker: ada, defender: '', by: 'wardens', forces: { attacker: { ships: ['cutter'], lost: [] }, defender: { ships: ['sentry'], lost: ['sentry'] } } }]);
     expect(holder(target)).toBe(ada);
+  });
+
+  describe('raiders who come for a system', () => {
+    /** Ada's ships, so many, at a hostile system with one warden and at least three raiders. */
+    function raided(count: number, store: Store = new MemoryStore()) {
+      const g = guarded(store);
+      const target = galaxy.systems.find((s) => s.tier === 4 && s.id !== g.home && peopleOf(galaxy.seed, s.id, economyOf(s)).trust < 0 && populationOf(s).wardens === 1 && wardenKindOf(s) === 'sentry' && outskirtsOf(galaxy.seed, s.id).raiders.length >= 3)!.id;
+      const raiders = outskirtsOf(galaxy.seed, target).raiders.length;
+      const { ships: all } = g.world as unknown as { ships: Map<string, Ship> };
+      const [first] = all.values();
+      for (let i = 1; i < count; i++) all.set(`more${i}`, { ...first!, id: `more${i}` });
+      const ids = [...all.keys()];
+      const send = (which = ids) => {
+        expect(g.world.move(g.ada, which, target)).toEqual({ ok: true });
+        g.run(all.get(which[0]!)!.journey!.stops.at(-1)!.at - g.clock.now + FIELD_STEP_MS);
+      };
+      const { wardensFell } = g.world as unknown as { wardensFell(system: string, left: number, by: string[], t: number): void };
+      /** Has the wardens gone, as if her ships had just destroyed them. */
+      const clear = () => {
+        const { fields } = g.world as unknown as { fields: Map<string, Field> };
+        fields.get(target)?.settle('wardens', new Map());
+        wardensFell.call(g.world, target, 0, [g.ada], g.clock.now);
+      };
+      const rovers = (world = g.world) => world.snapshot().raiders.find((r) => r.system === target)?.left ?? raiders;
+      return { ...g, target, raiders, ids, send, clear, rovers, all };
+    }
+
+    it('does not give a system to ships that destroy its wardens and are then destroyed by raiders', () => {
+      const store = new SqliteStore(':memory:');
+      const { world, clock, run, ada, target, send, clear, holder, left, ships, news, raiders, deltas } = raided(1, store);
+      send();
+      world.view(ada, target);
+      clear();
+      expect(news.at(-1)).toEqual({ to: ada, text: expect.stringMatching(new RegExp(`^The wardens of .+ are gone, and ${raiders} raiders are coming in to take it\\.`)) });
+      world.steer(ada, target, 0, 0);
+      for (let i = 0; i < 1200 && ships(ada).length > 0; i++) {
+        run(100);
+        expect(holder(target)).toBeUndefined();
+      }
+      // One ship is not enough for them all.
+      expect(ships(ada).filter((ship) => ship.at === target)).toEqual([]);
+      expect(deltas.flatMap((d) => d.battles ?? []).at(-1)).toMatchObject({ at: target, attacker: ada, by: 'raiders' });
+      run(20_000);
+      expect(holder(target)).toBeUndefined();
+      expect(left(target)).toBe(0);
+      const later = new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true);
+      expect(later.snapshot().holdings.some((h) => h.system === target)).toBe(false);
+      expect(later.snapshot().raiders).toEqual(world.snapshot().raiders);
+      store.close();
+    });
+
+    it('gives it to ships that destroy the raiders too', () => {
+      const { world, run, ada, target, send, clear, holder, ships, rovers, news } = raided(4);
+      send();
+      world.view(ada, target);
+      clear();
+      world.steer(ada, target, 0, 0);
+      let before = rovers();
+      for (let i = 0; i < 1200 && rovers() > 0; i++) {
+        expect(holder(target)).toBeUndefined();
+        before = rovers();
+        run(100);
+      }
+      run(200);
+      expect(before).toBeGreaterThan(0);
+      expect(rovers()).toBe(0);
+      expect(holder(target)).toBe(ada);
+      expect(ships(ada)).toHaveLength(4);
+      expect(news.some((item) => /^Raider destroyed: 8 credits\. \d still stands? between you and /.test(item.text))).toBe(true);
+    });
+
+    it('leaves raiders out of it if they were all destroyed first', () => {
+      const { run, ada, target, send, clear, holder, quiet } = raided(1);
+      send();
+      quiet(target);
+      clear();
+      run(200);
+      expect(holder(target)).toBe(ada);
+    });
+
+    it('lets ships that come later wait at the edge, and choose', () => {
+      const { world, run, ada, home, target, ids, send, clear, holder, ships, rovers, frames, raiders } = raided(6);
+      send([ids[0]!]);
+      clear();
+      // The first leaves it to the raiders.
+      expect(world.move(ada, ids[0]!, home)).toEqual({ ok: true });
+      run(60_000);
+      expect(holder(target)).toBeUndefined();
+      send(ids.slice(1));
+      world.view(ada, target);
+      run(30_000);
+      const units = frames.at(-1)!.units;
+      const mine = units.filter((unit) => unit.owner === ada);
+      expect(mine).toHaveLength(5);
+      for (const ship of mine) expect(ship).toMatchObject({ hull: SHIP_HULL, aim: null });
+      const holding = units.filter((unit) => unit.id.startsWith('r'));
+      expect(holding).toHaveLength(raiders);
+      for (const raider of holding) expect(Math.hypot(raider.x, raider.y)).toBeCloseTo(RAIDER_ORBIT, -1);
+      expect(holder(target)).toBeUndefined();
+      expect(rovers()).toBe(raiders);
+      // Left to fight, they take on the raiders, and with them gone have the system.
+      expect(world.autofight(ada, target)).toEqual({ ok: true });
+      run(200);
+      expect(rovers()).toBe(0);
+      expect(holder(target)).toBe(ada);
+      expect(ships(ada)).toHaveLength(6);
+    });
+
+    it('has ships left to fight take on the wardens and then the raiders', () => {
+      const { world, ada, target, send, holder, ships, deltas, raiders } = raided(1);
+      send();
+      deltas.length = 0;
+      expect(world.autofight(ada, target)).toEqual({ ok: true });
+      const battles = deltas.flatMap((d) => d.battles ?? []);
+      expect(battles.map((battle) => battle.by)).toEqual(['wardens', 'raiders']);
+      expect(battles[1]!.forces!.defender.ships).toEqual(Array(raiders).fill('raider'));
+      expect(ships(ada).filter((ship) => ship.at === target)).toEqual([]);
+      expect(holder(target)).toBeUndefined();
+      expect(world.snapshot().chronicle.at(-1)!.text).toMatch(/^Ada's 1 Cutter attacked the \d Raiders at .+\. Ada lost it; The raiders lost /);
+    });
+
+    it('makes up the losses of raiders who hold a system, but only after a while', () => {
+      const { world, run, ada, home, target, send, clear, quiet, rovers, raiders, clock } = raided(1);
+      send();
+      quiet(target, 1);
+      clear();
+      expect(world.move(ada, world.snapshot().ships[0]!.id, home)).toEqual({ ok: true });
+      run(1000);
+      expect(rovers()).toBe(1);
+      clock.now += RAIDER_RETURN_MS - 2000;
+      run(200);
+      expect(rovers()).toBe(1);
+      run(2000);
+      expect(rovers()).toBe(raiders);
+    });
+
+    it('starts nobody at a system raiders hold', () => {
+      const { world, run, ada, home, ids, send, clear, target } = raided(1);
+      send(ids);
+      clear();
+      run(100);
+      const { starts } = world as unknown as { starts: string[][] };
+      starts.unshift([target]);
+      expect(world.move(ada, ids, home)).toEqual({ ok: true });
+      run(60_000);
+      const bob = world.join(undefined, 'Bob').playerId;
+      run(100);
+      const { at } = world.snapshot().ships.find((ship) => ship.owner === bob)!;
+      expect(at).not.toBe(target);
+      // Wherever they do start is theirs, whatever raiders it has.
+      expect(world.snapshot().holdings).toContainEqual(expect.objectContaining({ system: at, owner: bob }));
+    });
   });
 
   it('will not settle a fight with people who are not enemies', () => {
@@ -1922,8 +2091,9 @@ describe('World: wardens and flying a system by hand', () => {
 
   it('makes allies of a warm people with a gift: they build, and are lost if someone destroys their wardens', () => {
     const store = new SqliteStore(':memory:');
-    const { raise, world, clock, deltas, news, trusts, run, ships, holder, fly, ada, free } = guarded(store);
+    const { raise, world, clock, deltas, news, trusts, run, ships, holder, fly, ada, free, quiet } = guarded(store);
     const target = free(4, 7);
+    quiet(target);
     expect(world.gift(ada, target)).toMatchObject({ ok: false, code: 'no-ships' });
     expect(world.build(ada, target)).toMatchObject({ ok: false, code: 'not-yours' });
     fly(ada, ships(ada)[0]!.id, target);

@@ -1,4 +1,4 @@
-import { battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
+import { outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -54,6 +54,9 @@ export class GameStore {
   natives = false;
   /** Wardens left at systems where that is not what the map seeds. */
   readonly wardens = new Map<string, number>();
+  /** Raiders at systems where some have been destroyed; elsewhere there are as many as the map seeds. */
+  private readonly raiders = new Map<string, number>();
+  private readonly seededRaiders = new Map<string, number>();
   /** Systems the Tide has taken, while there is still something wild about them. */
   readonly wild = new Map<string, Wild>();
   /** What peoples think of this player, where that is not what the map seeds. */
@@ -233,6 +236,9 @@ export class GameStore {
         this.rifts.clear();
         this.relics.clear();
         this.wardens.clear();
+        this.raiders.clear();
+        this.seededRaiders.clear();
+        for (const { system, left } of message.raiders) this.raiders.set(system, left);
         this.wild.clear();
         for (const wild of message.wild) this.wild.set(wild.system, wild);
         this.trust.clear();
@@ -323,6 +329,7 @@ export class GameStore {
         this.battleLog.splice(0, Math.max(0, this.battleLog.length - 24));
         if (message.chronicle?.length) this.chronicle = [...this.chronicle, ...message.chronicle].slice(-CHRONICLE_SENT);
         for (const { system, left } of message.wardens ?? []) this.wardens.set(system, left);
+        for (const { system, left } of message.raiders ?? []) this.raiders.set(system, left);
         for (const wild of message.wild ?? []) this.wild.set(wild.system, wild);
         for (const system of message.tamed ?? []) this.wild.delete(system);
         // Last, as the news above may still name them.
@@ -449,7 +456,7 @@ export class GameStore {
     const where = this.systemName(battle.at);
     const mine = battle.attacker === this.you;
     if (!mine && battle.defender !== this.you) return;
-    const them = battle.by === 'tide' ? 'the Tide' : mine && battle.by === 'wardens' ? 'the wardens' : this.nameOf(mine ? battle.defender : battle.attacker);
+    const them = battle.by === 'tide' ? 'the Tide' : mine && (battle.by === 'wardens' || battle.by === 'raiders') ? `the ${battle.by}` : this.nameOf(mine ? battle.defender : battle.attacker);
     if (battle.forces) {
       const account = this.account(battle, them, mine);
       this.reports.push(account);
@@ -459,7 +466,10 @@ export class GameStore {
       return;
     }
     if (battle.by === 'raiders') {
-      this.notice = `Raiders destroyed your ship in the outskirts of ${where}. It is gone for good: build another at a system you or an ally holds.`;
+      const last = this.raidersHold(battle.at) && !this.myShips.some((ship) => !ship.journey && ship.at === battle.at);
+      this.notice = last
+        ? `Raiders destroyed your last ship at ${where}, and hold the system now. To take it, send more ships.`
+        : `Raiders destroyed your ship at ${where}. It is gone for good: build another at a system you or an ally holds.`;
     } else if (battle.by === 'tide') {
       this.notice = `The Tide destroyed your ship at ${where}. It is gone for good: build another at a system you or an ally holds.`;
     } else if (battle.by === 'wardens') {
@@ -520,6 +530,26 @@ export class GameStore {
   wardensAt(system: string): number {
     if (!this.natives || this.holdings.has(system)) return 0;
     return this.wardens.get(system) ?? this.populationAt(system).wardens;
+  }
+
+  /** How many raiders there are at a system. */
+  raidersAt(system: string): number {
+    if (!this.natives) return 0;
+    const left = this.raiders.get(system) ?? this.seededRaiders.get(system);
+    if (left !== undefined) return left;
+    const seeded = outskirtsOf(this.seed, system).raiders.length;
+    this.seededRaiders.set(system, seeded);
+    return seeded;
+  }
+
+  /** Whether raiders have a system: nobody holds or guards it, so they have come in for it. */
+  raidersHold(system: string): boolean {
+    return !this.holdings.has(system) && this.wardensAt(system) === 0 && this.raidersAt(system) > 0;
+  }
+
+  /** Every system raiders have. */
+  get raiderHeld(): string[] {
+    return [...this.wardens.keys()].filter((system) => this.raidersHold(system));
   }
 
   /** Whether a system is as the Tide left it, with nobody having taken it since. */
