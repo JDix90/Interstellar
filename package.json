@@ -16,6 +16,7 @@
     "build": "npm run build -w @galaxy/client",
     "start": "node apps/server/src/main.ts --page",
     "restore": "node scripts/restore.ts",
+    "pilots": "node scripts/pilots.ts",
     "gen": "node scripts/gen-galaxy.ts",
     "sim": "node scripts/simulate.ts",
     "test": "vitest run",

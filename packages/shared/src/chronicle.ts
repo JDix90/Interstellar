@@ -2,7 +2,7 @@
 // happen and never reworded. Each entry is a sentence in the names of the
 // time, so a pilot who later renames is still found under the name they bore.
 
-export type ChronicleKind = 'arrival' | 'tide' | 'capital' | 'conquest' | 'alliance' | 'betrayal' | 'relic' | 'battle';
+export type ChronicleKind = 'arrival' | 'tide' | 'capital' | 'conquest' | 'alliance' | 'betrayal' | 'relic' | 'battle' | 'departure';
 
 export interface ChronicleEntry {
   /** Counts up from 1 for the life of the galaxy. */

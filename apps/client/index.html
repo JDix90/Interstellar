@@ -185,6 +185,16 @@
       </div>
     </section>
 
+    <section id="gate" class="gate" aria-labelledby="gateTitle" hidden>
+      <h2 id="gateTitle"></h2>
+      <p id="gateText"></p>
+      <form id="gateForm">
+        <input id="gateCode" maxlength="80" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Invitation code" aria-label="Invitation code" aria-describedby="gateWhy" />
+        <button class="primary" type="submit">Join</button>
+      </form>
+      <p id="gateWhy" class="gate-why" role="alert" hidden></p>
+    </section>
+
     <section id="tutorial" class="tutorial" hidden aria-label="How to play">
       <button id="tutorialClose" class="icon" type="button" aria-label="Close the tutorial">&times;</button>
       <p id="tutorialCount" class="tutorial-count"></p>

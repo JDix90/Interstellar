@@ -128,6 +128,8 @@ export type Outcome = { ok: true } | { ok: false; code: ErrorCode; message: stri
 /** What changed since the last delta. */
 export interface Delta {
   players?: Player[];
+  /** Ids of players who are no longer in the galaxy. */
+  left?: string[];
   ships?: Ship[];
   /** Ships whose building has begun. */
   builds?: Build[];
@@ -169,6 +171,10 @@ const newId = (prefix: string) => `${prefix}_${randomBytes(6).toString('hex')}`;
 /** Ship ids start with the time they were made, so sorting by id lists a fleet oldest first. */
 /** How long a ship that has broken off a battle lets enemies fly past it, at pace 1. */
 const SHAKEN_MS = 20_000;
+/** How often the server notes who is here, and clears out pilots who have been away too long. */
+const ROLL_CALL_MS = 60_000;
+/** How long a pilot who never gave an order is kept, if pilots who did are kept longer. */
+export const IDLER_MS = 2 * 86_400_000;
 /** How often what ships have been through is saved. A crash loses no more of it than this. */
 const DAMAGE_MS = 2000;
 /** How often the damage batteries are taking is saved and sent out. */
@@ -221,6 +227,11 @@ export class World {
   /** The state each ship is saved in, for ships that are not simply whole, and when that is next looked over. */
   private readonly savedDamage = new Map<string, Omit<Damage, 'ship'>>();
   private damageDue = 0;
+  private rollCallDue = 0;
+  /** How long pilots are kept after they were last here, or null to keep them for good. Time the server is down does not count. */
+  keepFor: number | null = null;
+  /** Called when a player who is connected has been removed. */
+  onRemoved: (playerId: string) => void = () => {};
   /** Convoys formed so far, to tell them apart. */
   private convoys = 0;
   /** The time fields have been played out to. */
@@ -288,7 +299,7 @@ export class World {
   /** Open connections per player; someone with two tabs open counts twice. */
   private readonly connections = new Map<string, number>();
   /** What has changed since the last delta went out. */
-  private touched = { players: new Set<string>(), ships: new Set<string>(), builds: new Set<string>(), unbuilt: [] as string[], holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[], relics: new Set<RelicPower>(), chronicle: [] as ChronicleEntry[], wardens: new Set<string>(), wild: new Set<string>() };
+  private touched = { players: new Set<string>(), ships: new Set<string>(), builds: new Set<string>(), unbuilt: [] as string[], holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[], relics: new Set<RelicPower>(), chronicle: [] as ChronicleEntry[], wardens: new Set<string>(), wild: new Set<string>(), left: [] as string[] };
 
   /** `tides` is false for a game without the Tide, true for one where it keeps the game's pace, or a pace of its own. */
   constructor(galaxy: GalaxyData, store: Store, now: () => number = Date.now, random: () => number = Math.random, pace = 1, tides: boolean | number = true, relics = true, natives = false) {
@@ -331,7 +342,13 @@ export class World {
     for (const { player, system, trust } of saved.trust) {
       if (this.tierOf.has(system)) this.trustsOf(player).set(system, trust);
     }
+    this.store.saveAlive(now());
+    // Nobody could be here while the server was down, so that does not count as being away.
+    const down = saved.aliveAt === null ? 0 : Math.max(0, now() - saved.aliveAt);
     for (const account of saved.accounts) {
+      account.seenAt = Math.min(now(), account.seenAt + down);
+      // Saved at once, with the time below, or the next restart would take the time down for time away.
+      this.store.saveAccount(account);
       this.accounts.set(account.id, account);
       this.idByTokenHash.set(account.tokenHash, account.id);
     }
@@ -446,6 +463,12 @@ export class World {
   rest(): void {
     for (const system of [...this.wear.keys()]) this.recordWear(system);
     this.keepDamage(this.now());
+    for (const id of this.connections.keys()) {
+      const account = this.accounts.get(id)!;
+      account.seenAt = this.now();
+      this.store.saveAccount(account);
+    }
+    this.store.saveAlive(this.now());
     this.store.commit();
   }
 
@@ -475,6 +498,85 @@ export class World {
     if (this.savedDamage.delete(shipId)) this.store.deleteDamage(shipId);
   }
 
+  /** Whether a token belongs to a player already here. */
+  knows(token: string | undefined): boolean {
+    return token !== undefined && this.idByTokenHash.has(hashToken(token));
+  }
+
+  /** Notes that a player has given an order, so that they are not taken for someone who only looked in. */
+  acted(playerId: string): void {
+    const account = this.accounts.get(playerId);
+    if (!account || account.acted) return;
+    account.acted = true;
+    this.store.saveAccount(account);
+  }
+
+  /** Everyone in the galaxy, for whoever runs it. */
+  roster(): { id: string; name: string; online: boolean; createdAt: number; seenAt: number; acted: boolean; systems: number; ships: number; renown: number }[] {
+    const held = new Map<string, number>();
+    for (const owner of this.holdings.values()) held.set(owner, (held.get(owner) ?? 0) + 1);
+    return [...this.accounts.values()].map(({ id, name, createdAt, seenAt, acted, renown }) => {
+      const online = this.connections.has(id);
+      return { id, name, online, createdAt, seenAt: online ? this.now() : seenAt, acted, systems: held.get(id) ?? 0, ships: this.fleetOf(id).length, renown };
+    });
+  }
+
+  /** Takes a player out of the galaxy for good, with all they have. Their systems are free again. */
+  remove(playerId: string): Outcome {
+    const now = this.now();
+    this.advance(now);
+    if (!this.accounts.has(playerId)) return fail('unknown-player', 'There is no such pilot.');
+    this.expel(this.accounts.get(playerId)!, now, 'was removed from');
+    this.finish(now);
+    return { ok: true };
+  }
+
+  private expel(account: Account, t: number, how: string): void {
+    const { id } = account;
+    const systems = [...this.holdings].filter(([, holder]) => holder === id).map(([system]) => system);
+    for (const build of this.buildsOf(id)) this.dropBuild(build);
+    for (const ship of this.fleetOf(id)) this.destroy(ship);
+    for (const system of systems) this.free(system, t);
+    // The Tide has no quarrel with a system nobody holds.
+    for (const strike of [...this.tide.strikes]) {
+      if (strike.outcome === null && strike.breakers !== null && systems.includes(strike.system)) this.endStrike(strike, 'passed', t);
+    }
+    for (const rift of [...this.rifts.values()]) {
+      if (rift.by === id || rift.with === id) this.closeRift(rift);
+    }
+    for (const other of this.accounts.values()) {
+      if (!other.allies.includes(id) && !other.offers.includes(id)) continue;
+      other.allies = other.allies.filter((ally) => ally !== id);
+      other.offers = other.offers.filter((ally) => ally !== id);
+      this.store.saveAccount(other);
+      this.touched.players.add(other.id);
+      this.supplyStale = true;
+    }
+    if (account.acted) this.record('departure', `${account.name} ${how} the galaxy.${systems.length > 0 ? ` ${systems.length === 1 ? 'The system' : `The ${systems.length} systems`} they held ${systems.length === 1 ? 'is' : 'are'} free.` : ''}`, account.capital ?? systems[0] ?? null, null);
+    for (const map of [this.accounts, this.trust, this.networks, this.income, this.viewing]) map.delete(id);
+    this.idByTokenHash.delete(account.tokenHash);
+    for (const key of [...this.charts.keys()]) if (key.startsWith(`${id}|`)) this.charts.delete(key);
+    for (const fallen of this.fallen.values()) fallen.delete(id);
+    this.store.deleteAccount(id);
+    this.touched.players.delete(id);
+    this.touched.left.push(id);
+    if (this.connections.delete(id)) this.onRemoved(id);
+  }
+
+  /** Notes who is here now, and clears out whoever has been away too long. */
+  private rollCall(t: number): void {
+    this.rollCallDue = t + ROLL_CALL_MS;
+    this.store.saveAlive(t);
+    for (const account of [...this.accounts.values()]) {
+      if (this.connections.has(account.id)) {
+        account.seenAt = t;
+        this.store.saveAccount(account);
+      } else if (this.keepFor !== null && t - account.seenAt >= (account.acted ? this.keepFor : Math.min(this.keepFor, IDLER_MS))) {
+        this.expel(account, t, 'has not been seen for a long time, and has left');
+      }
+    }
+  }
+
   /**
    * A player connects. A known token resumes that player; anything else makes
    * a new one. The token returned is what to present next time.
@@ -492,6 +594,8 @@ export class World {
         color: PLAYER_COLORS[this.accounts.size % PLAYER_COLORS.length]!,
         tokenHash: hashToken(issued),
         createdAt: now,
+        seenAt: now,
+        acted: false,
         credits: 0,
         asOf: now,
         allies: [],
@@ -525,6 +629,9 @@ export class World {
       return;
     }
     this.connections.delete(playerId);
+    const account = this.accounts.get(playerId)!;
+    account.seenAt = this.now();
+    this.store.saveAccount(account);
     this.viewing.delete(playerId);
     this.touched.players.add(playerId);
     this.flush();
@@ -1058,6 +1165,10 @@ export class World {
       this.store.saveRift(rift);
       return;
     }
+    this.closeRift(rift);
+  }
+
+  private closeRift(rift: Rift): void {
     this.rifts.delete(rift.id);
     this.riftOf.delete(pairKey(rift.by, rift.with));
     this.store.deleteRift(rift.id);
@@ -1074,6 +1185,7 @@ export class World {
       this.advance(now);
     }
     if (now >= this.damageDue) this.keepDamage(now);
+    if (now >= this.rollCallDue) this.rollCall(now);
     this.finish(now);
     if (this.natives) this.sendFields();
   }
@@ -1887,20 +1999,30 @@ export class World {
     const batteries = (this.live.get(system)?.stood ?? this.defences.get(system) ?? []).length;
     const lostCapital = holder.capital === system;
     if (lostCapital) holder.capital = null;
+    this.free(system, t);
+    if (this.natives) {
+      const { pays } = this.population.get(system)!;
+      // Whatever was still there from an earlier Tide is swept up with the rest.
+      const worth = wreckWorth(pays, batteries) + (this.wild.get(system)?.worth ?? 0);
+      this.changeWild({ system, tide: this.tide.n, worth, breakers: Math.min(MAX_STAYING, Math.max(1, strike.breakers ?? 1)), taken: false });
+    }
+    this.reprice(holder.id, t);
+    this.relaunch(t, holder.id);
+    if (lostCapital) this.record('capital', `The Tide took ${this.placeName(system)}, ${holder.name}'s capital.`, system, holder.id);
+    this.endStrike(strike, 'fell', t);
+  }
+
+  /** Leaves a system with no holder: its batteries are gone and its wardens are back. */
+  private free(system: string, t: number): void {
     this.holdings.delete(system);
     this.defences.delete(system);
     this.wear.delete(system);
     this.darkAt.delete(system);
     this.dark.delete(system);
+    this.stoodBefore.delete(system);
     this.store.deleteHolding(system);
     this.touched.holdings.add(system);
-    if (this.natives) {
-      const { wardens, pays } = this.population.get(system)!;
-      this.setWardens(system, wardens);
-      // Whatever was still there from an earlier Tide is swept up with the rest.
-      const worth = wreckWorth(pays, batteries) + (this.wild.get(system)?.worth ?? 0);
-      this.changeWild({ system, tide: this.tide.n, worth, breakers: Math.min(MAX_STAYING, Math.max(1, strike.breakers ?? 1)), taken: false });
-    }
+    if (this.natives) this.setWardens(system, this.population.get(system)!.wardens);
     // The space round it is made afresh, with the wardens in it.
     const field = this.fields.get(system);
     for (const id of field?.shipIds() ?? []) this.keepHull(id, field!.hullOf(id)!, t);
@@ -1911,10 +2033,6 @@ export class World {
       if (!this.natives) this.beginClaim(ship, t);
       this.changed(ship);
     }
-    this.reprice(holder.id, t);
-    this.relaunch(t, holder.id);
-    if (lostCapital) this.record('capital', `The Tide took ${this.placeName(system)}, ${holder.name}'s capital.`, system, holder.id);
-    this.endStrike(strike, 'fell', t);
   }
 
   /** Notes how a strike came out. After the last of them the Tide is over: whoever earned the most in it wins it. */
@@ -2599,17 +2717,18 @@ export class World {
   }
 
   private clearTouched(): void {
-    this.touched = { players: new Set(), ships: new Set(), builds: new Set(), unbuilt: [], holdings: new Set(), gone: [], battles: [], rifts: [], healed: [], relics: new Set(), chronicle: [], wardens: new Set(), wild: new Set() };
+    this.touched = { players: new Set(), ships: new Set(), builds: new Set(), unbuilt: [], holdings: new Set(), gone: [], battles: [], rifts: [], healed: [], relics: new Set(), chronicle: [], wardens: new Set(), wild: new Set(), left: [] };
   }
 
   /** Sends out everything changed since the last call, as one delta. */
   private flush(): void {
-    const { players, ships, builds, unbuilt, holdings, gone, battles, rifts, healed, relics, chronicle, wardens, wild } = this.touched;
+    const { players, ships, builds, unbuilt, holdings, gone, battles, rifts, healed, relics, chronicle, wardens, wild, left } = this.touched;
     this.clearTouched();
     // Nobody is told of anything that a crash could still undo.
     this.store.commit();
     const delta: Delta = {};
     if (players.size) delta.players = [...players].map((id) => this.player(this.accounts.get(id)!));
+    if (left.length) delta.left = left;
     if (ships.size) delta.ships = [...ships].map((id) => this.ships.get(id)!);
     if (builds.size) delta.builds = [...builds].map((id) => this.builds.get(id)!);
     if (unbuilt.length) delta.unbuilt = unbuilt;

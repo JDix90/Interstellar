@@ -9,13 +9,16 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 19;
+export const PROTOCOL_VERSION = 20;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
 export type ClientMessage =
-  /** First message on every connection. A token resumes a saved player; without one a new player is made. */
-  | { type: 'hello'; version: number; token?: string; name?: string }
+  /**
+   * First message on every connection. A token resumes a saved player; without one a new player is made,
+   * for which the server may ask for an invitation.
+   */
+  | { type: 'hello'; version: number; token?: string; name?: string; invite?: string }
   /** Send ships of mine to a system. Those that set out from the same place go as a convoy. */
   | { type: 'move'; ships: string[]; to: string }
   /** Buy a ship at a system I hold. */
@@ -70,6 +73,12 @@ export type ErrorCode =
   | 'bad-message'
   | 'bad-version'
   | 'not-joined'
+  /** A new player needs an invitation, and gave none or not a good one. The connection is closed. */
+  | 'invite-needed'
+  /** Too many new players, or wrong invitations, have come from one address. The connection is closed. */
+  | 'too-many'
+  /** This player has been removed from the galaxy. The connection is closed. */
+  | 'removed'
   | 'unknown-system'
   | 'unknown-ship'
   | 'already-there'
@@ -104,9 +113,10 @@ export type ServerMessage =
    * `builds` lists ships whose building has begun, `unbuilt` the ids of ones that are finished or lost.
    * `freed` lists systems that no longer have a holder; `tide` replaces the Tide.
    * Each relic listed replaces the client's copy of it. `chronicle` lists new entries in the galaxy's history, oldest first.
+   * `left` lists players who are no longer in the galaxy, by id.
    * Each wild system listed replaces the client's copy of it; `tamed` lists those with nothing wild left about them.
    */
-  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; wild?: Wild[]; tamed?: string[] }
+  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; wild?: Wild[]; tamed?: string[]; left?: string[] }
   /** What this player sees of the space round the system they are watching, ten times a second while they watch. */
   | ({ type: 'field'; system: string; now: number } & FieldView)
   /** What a system's people think of this player has changed. */
@@ -137,7 +147,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       if (message.token !== undefined && !isShortString(message.token, 128)) return null;
       // Names are tidied by the game; here they only need to be a sane size.
       if (message.name !== undefined && !isShortString(message.name, NAME_MAX_LENGTH * 4)) return null;
-      return { type: 'hello', version: message.version, token: message.token, name: message.name };
+      if (message.invite !== undefined && !isShortString(message.invite, 80)) return null;
+      return { type: 'hello', version: message.version, token: message.token, name: message.name, ...(message.invite !== undefined && { invite: message.invite }) };
     }
     case 'move':
       return isShipList(message.ships) && isShortString(message.to, 80) ? { type: 'move', ships: message.ships, to: message.to } : null;

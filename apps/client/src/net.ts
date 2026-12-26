@@ -1,11 +1,16 @@
-import { PROTOCOL_VERSION, type ClientMessage, type Fit, type ServerMessage } from '@galaxy/shared';
+import { PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type ServerMessage } from '@galaxy/shared';
 import type { GameStore } from './store.ts';
 
 const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 15_000;
 const RELOADED_KEY = 'atlas.reloaded';
+const INVITE_KEY = 'atlas.invite';
+/** Refusals that trying again will not change, unless the player does something. */
+const BARRED = new Set<ErrorCode>(['invite-needed', 'too-many', 'removed']);
 
 export interface GameLink {
+  /** Tries again to come in, with an invitation code if there is one. */
+  enter(invite: string): void;
   move(ships: string[], to: string): void;
   build(at: string, fit: Fit): void;
   /** Changes the fit of a docked ship. */
@@ -46,12 +51,24 @@ function readToken(key: string): string | undefined {
   }
 }
 
-function writeToken(key: string, token: string): void {
+function writeToken(key: string, token: string | null): void {
   try {
-    localStorage.setItem(key, token);
+    if (token === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, token);
   } catch {
     // See above.
   }
+}
+
+/** Takes the invitation out of a link such as /?invite=CODE and keeps it, so that it is not passed on with the address. */
+function inviteFromLink(): string | undefined {
+  const url = new URL(location.href);
+  const invite = url.searchParams.get('invite')?.trim().slice(0, 80);
+  if (!url.searchParams.has('invite')) return undefined;
+  url.searchParams.delete('invite');
+  history.replaceState(null, '', url);
+  if (invite) writeToken(INVITE_KEY, invite);
+  return invite || undefined;
 }
 
 /** Loads the page afresh when the server has moved on to a newer version of the game. Once only for each version, in case that does not help. */
@@ -76,6 +93,7 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
   let retryMs = RETRY_MIN_MS;
   let stopped = false;
   let viewing: string | null = null;
+  let invite = inviteFromLink() ?? readToken(INVITE_KEY);
 
   const send = (message: ClientMessage) => {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
@@ -86,7 +104,7 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
     const ws = new WebSocket(url);
     socket = ws;
     ws.addEventListener('open', () => {
-      ws.send(JSON.stringify({ type: 'hello', version: PROTOCOL_VERSION, token: readToken(tokenKey) } satisfies ClientMessage));
+      ws.send(JSON.stringify({ type: 'hello', version: PROTOCOL_VERSION, token: readToken(tokenKey), ...(invite && { invite }) } satisfies ClientMessage));
     });
     ws.addEventListener('message', (event) => {
       let message: ServerMessage;
@@ -105,11 +123,23 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
         stopped = true;
         reloadOnce();
       }
+      if (message.type === 'error' && BARRED.has(message.code)) {
+        stopped = true;
+        if (message.code === 'removed') writeToken(tokenKey, null);
+        // One that did not work is not worth offering again.
+        if (message.code !== 'too-many') {
+          invite = undefined;
+          writeToken(INVITE_KEY, null);
+        }
+        store.bar(message.message, message.code === 'invite-needed');
+        return;
+      }
       store.apply(message);
     });
     ws.addEventListener('close', () => {
       if (socket !== ws) return;
       socket = null;
+      if (stopped && store.link === 'barred') return;
       store.setLink('offline');
       if (stopped) return;
       setTimeout(open, retryMs);
@@ -119,6 +149,15 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
   open();
 
   return {
+    enter: (code) => {
+      if (!stopped || socket) return;
+      invite = code.trim() || undefined;
+      if (invite) writeToken(INVITE_KEY, invite);
+      stopped = false;
+      retryMs = RETRY_MIN_MS;
+      store.setLink('connecting');
+      open();
+    },
     move: (ships, to) => send({ type: 'move', ships, to }),
     build: (at, fit) => send({ type: 'build', at, fit }),
     refit: (ship, fit) => send({ type: 'refit', ship, fit }),

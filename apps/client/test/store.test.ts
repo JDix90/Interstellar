@@ -28,6 +28,22 @@ describe('GameStore', () => {
     expect(Math.abs(store.now() - Date.now() - 1000)).toBeLessThan(50);
   });
 
+  it('forgets players who have left, after telling of what they did', () => {
+    const store = new GameStore();
+    store.apply({ ...welcome, players: [{ ...ada, allies: ['p2'] }, { ...bob, allies: ['p1'] }] }, 0);
+    store.apply({ type: 'delta', now: 0, players: [ada], gone: ['s2'], left: ['p2'] }, 0);
+    expect(store.notice).toBe('Your alliance with Bob has ended.');
+    expect([...store.players.keys()]).toEqual(['p1']);
+  });
+
+  it('knows when it is not let in, and why', () => {
+    const store = new GameStore();
+    store.bar('That code is not one of ours.', true);
+    expect([store.link, store.barred, store.uninvited]).toEqual(['barred', 'That code is not one of ours.', true]);
+    store.apply(welcome, 0);
+    expect(store.link).toBe('online');
+  });
+
   it('replaces only what a delta names, and removes ships that are gone', () => {
     const store = new GameStore();
     store.apply(welcome, 0);
