@@ -1,4 +1,4 @@
-import { outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
+import { outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -54,9 +54,9 @@ export class GameStore {
   natives = false;
   /** Wardens left at systems where that is not what the map seeds. */
   readonly wardens = new Map<string, number>();
-  /** Raiders at systems where some have been destroyed; elsewhere there are as many as the map seeds. */
-  private readonly raiders = new Map<string, number>();
-  private readonly seededRaiders = new Map<string, number>();
+  /** Raiders at systems where they are not as the map seeds them. */
+  private readonly raiders = new Map<string, Raiders>();
+  private readonly seededRaiders = new Map<string, Raiders>();
   /** Systems the Tide has taken, while there is still something wild about them. */
   readonly wild = new Map<string, Wild>();
   /** What peoples think of this player, where that is not what the map seeds. */
@@ -238,7 +238,7 @@ export class GameStore {
         this.wardens.clear();
         this.raiders.clear();
         this.seededRaiders.clear();
-        for (const { system, left } of message.raiders) this.raiders.set(system, left);
+        for (const raiders of message.raiders) this.raiders.set(raiders.system, raiders);
         this.wild.clear();
         for (const wild of message.wild) this.wild.set(wild.system, wild);
         this.trust.clear();
@@ -329,7 +329,7 @@ export class GameStore {
         this.battleLog.splice(0, Math.max(0, this.battleLog.length - 24));
         if (message.chronicle?.length) this.chronicle = [...this.chronicle, ...message.chronicle].slice(-CHRONICLE_SENT);
         for (const { system, left } of message.wardens ?? []) this.wardens.set(system, left);
-        for (const { system, left } of message.raiders ?? []) this.raiders.set(system, left);
+        for (const raiders of message.raiders ?? []) this.raiders.set(raiders.system, raiders);
         for (const wild of message.wild ?? []) this.wild.set(wild.system, wild);
         for (const system of message.tamed ?? []) this.wild.delete(system);
         // Last, as the news above may still name them.
@@ -532,19 +532,26 @@ export class GameStore {
     return this.wardens.get(system) ?? this.populationAt(system).wardens;
   }
 
-  /** How many raiders there are at a system. */
-  raidersAt(system: string): number {
-    if (!this.natives) return 0;
-    const left = this.raiders.get(system) ?? this.seededRaiders.get(system);
-    if (left !== undefined) return left;
-    const seeded = outskirtsOf(this.seed, system).raiders.length;
-    this.seededRaiders.set(system, seeded);
-    return seeded;
+  /** The raiders at a system, and whether their den stands. */
+  raidersOf(system: string): Raiders {
+    if (!this.natives) return { system, left: 0, den: false };
+    let raiders = this.raiders.get(system) ?? this.seededRaiders.get(system);
+    if (!raiders) {
+      const plan = outskirtsOf(this.seed, system);
+      this.seededRaiders.set(system, (raiders = { system, left: plan.raiders.length, den: plan.sites.some((site) => site.kind === 'den') }));
+    }
+    return raiders;
+  }
+
+  /** What raiders have at a system. */
+  raiderForce(system: string): Combatant[] {
+    const { left, den } = this.raidersOf(system);
+    return [...Array<Combatant>(left).fill('raider'), ...(den ? ['den' as const] : [])];
   }
 
   /** Whether raiders have a system: nobody holds or guards it, so they have come in for it. */
   raidersHold(system: string): boolean {
-    return !this.holdings.has(system) && this.wardensAt(system) === 0 && this.raidersAt(system) > 0;
+    return !this.holdings.has(system) && this.wardensAt(system) === 0 && this.raiderForce(system).length > 0;
   }
 
   /** Every system raiders have. */

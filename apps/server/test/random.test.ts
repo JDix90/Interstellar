@@ -85,7 +85,7 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
       counts.fell++;
       seen.holdings.delete(system);
     }
-    for (const { system, left } of delta.raiders ?? []) seen.raiders.set(system, left);
+    for (const { system, left, den } of delta.raiders ?? []) seen.raiders.set(system, left + (den ? 1000 : 0));
     for (const wild of delta.wild ?? []) {
       if (!seen.wild.has(wild.system)) counts.wild++;
       seen.wild.set(wild.system, wild);
@@ -246,9 +246,9 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
   expect(byId([...seen.players.values()])).toEqual(byId(players));
   expect(byId([...seen.rifts.values()])).toEqual(byId(rifts));
   expect([...seen.wild.values()].sort((a, b) => a.system.localeCompare(b.system))).toEqual(wild.sort((a, b) => a.system.localeCompare(b.system)));
-  // A client told of nothing takes a system to have all the raiders the map gives it.
-  const all = (system: string) => outskirtsOf(galaxy.seed, system).raiders.length;
-  const raiders = new Map(world.snapshot().raiders.map((r) => [r.system, r.left]));
+  // A client told of nothing takes a system to have all the raiders the map gives it, and their den, which counts for a thousand here.
+  const all = (system: string) => outskirtsOf(galaxy.seed, system).raiders.length + (outskirtsOf(galaxy.seed, system).sites.some((site) => site.kind === 'den') ? 1000 : 0);
+  const raiders = new Map(world.snapshot().raiders.map((r) => [r.system, r.left + (r.den ? 1000 : 0)]));
   for (const system of new Set([...raiders.keys(), ...seen.raiders.keys()])) expect(seen.raiders.get(system) ?? all(system)).toBe(raiders.get(system) ?? all(system));
   // Nobody takes a system that raiders have come in for, however many ships are there.
   for (const [system, left] of guarded) {

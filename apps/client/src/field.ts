@@ -1,7 +1,7 @@
 import {
   BATTERY,
   BREAKER,
-  DEN_HULL,
+  DEN,
   FIELD_RADIUS,
   SHELL_MS,
   SHELL_RADIUS,
@@ -209,6 +209,13 @@ export class FieldLayer {
       ctx.setLineDash(friend ? [2, 6] : [5, 5]);
       this.ring(project, battery.x, battery.y, BATTERY.range);
     }
+    // And how far a den's guns do.
+    for (const site of field.sites) {
+      if (site.kind !== 'den' || site.spent) continue;
+      ctx.strokeStyle = 'rgba(255, 93, 93, 0.5)';
+      ctx.setLineDash([5, 5]);
+      this.ring(project, site.x, site.y, DEN.range);
+    }
     // Where breakers gather, until they come in: go inside and they come for you.
     // Those that have stayed behind at a wild system do the same.
     const strike = strikeOn(store.tide, system);
@@ -350,7 +357,7 @@ export class FieldLayer {
       ctx.fillStyle = SITE_COLOR[site.kind];
       ctx.fillText(name, p.x, p.y + r + 12);
       ctx.globalAlpha = 1;
-      if (site.hull !== null && !site.spent) this.drawHull(p.x, p.y + r, { hull: site.hull, max: DEN_HULL }, RAIDER_COLOR);
+      if (site.hull !== null && !site.spent) this.drawHull(p.x, p.y + r, { hull: site.hull, max: DEN.hull }, RAIDER_COLOR);
       if (site.progress > 0) {
         ctx.strokeStyle = SITE_COLOR[site.kind];
         ctx.lineWidth = 3;

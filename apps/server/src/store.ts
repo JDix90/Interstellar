@@ -43,6 +43,9 @@ export interface SavedOutskirts {
   /** Raiders destroyed and not yet replaced, by number, and when the last of them was. */
   downed: number[];
   downedAt: number;
+  /** How many are left inside the den, or null if nobody has disturbed them, and the numbers of those from it who are out. */
+  crew: number | null;
+  out: number[];
 }
 
 /** The structures one player has found in one system's outskirts, by number. */
@@ -427,6 +430,8 @@ export class SqliteStore implements Store {
     this.db.exec('CREATE TABLE IF NOT EXISTS trust (player TEXT NOT NULL, system TEXT NOT NULL, trust INTEGER NOT NULL, PRIMARY KEY (player, system));');
     this.db.exec('CREATE TABLE IF NOT EXISTS damage (ship TEXT PRIMARY KEY, hull REAL, at INTEGER NOT NULL, shaken INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS chronicle (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, system TEXT, who TEXT);');
+    this.addColumn('outskirts', 'crew', 'INTEGER');
+    this.addColumn('outskirts', 'sorties', "TEXT NOT NULL DEFAULT '[]'");
   }
 
   private addColumn(table: string, column: string, definition: string): void {
@@ -551,9 +556,9 @@ export class SqliteStore implements Store {
       .all()
       .map((row) => ({ system: String(row.system), tide: Number(row.tide), worth: Number(row.worth), breakers: Number(row.breakers), taken: Number(row.taken) !== 0 }));
     const outskirts = this.db
-      .prepare('SELECT system, gone, downed, downed_at FROM outskirts')
+      .prepare('SELECT system, gone, downed, downed_at, crew, sorties FROM outskirts')
       .all()
-      .map((row) => ({ system: String(row.system), gone: parseNumbers(row.gone), downed: parseNumbers(row.downed), downedAt: Number(row.downed_at) }));
+      .map((row) => ({ system: String(row.system), gone: parseNumbers(row.gone), downed: parseNumbers(row.downed), downedAt: Number(row.downed_at), crew: row.crew === null ? null : Number(row.crew), out: parseNumbers(row.sorties) }));
     const charts = this.db
       .prepare('SELECT player, system, found FROM charts')
       .all()
@@ -665,8 +670,8 @@ export class SqliteStore implements Store {
     this.write('DELETE FROM wild WHERE system = ?', system);
   }
 
-  saveOutskirts({ system, gone, downed, downedAt }: SavedOutskirts): void {
-    this.write('INSERT INTO outskirts (system, gone, downed, downed_at) VALUES (?, ?, ?, ?) ON CONFLICT (system) DO UPDATE SET gone = excluded.gone, downed = excluded.downed, downed_at = excluded.downed_at', system, JSON.stringify(gone), JSON.stringify(downed), Math.round(downedAt));
+  saveOutskirts({ system, gone, downed, downedAt, crew, out }: SavedOutskirts): void {
+    this.write('INSERT INTO outskirts (system, gone, downed, downed_at, crew, sorties) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (system) DO UPDATE SET gone = excluded.gone, downed = excluded.downed, downed_at = excluded.downed_at, crew = excluded.crew, sorties = excluded.sorties', system, JSON.stringify(gone), JSON.stringify(downed), Math.round(downedAt), crew, JSON.stringify(out));
   }
 
   saveChart({ player, system, found }: Chart): void {

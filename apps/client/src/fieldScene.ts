@@ -42,6 +42,7 @@ const GUNS: Partial<Record<Craft, Gun>> = {
   raider: { shot: 'bolt', every: 0.28, width: 0.1, ahead: 0.9, aside: 0.2 },
   breaker: { shot: 'arc', every: 0.45, width: 0.09, ahead: 0.8, aside: 0.4 },
   battery: { shot: 'bolt', every: 0.42, width: 0.2, ahead: 1.4, aside: 0.2 },
+  'site-den': { shot: 'bolt', every: 0.36, width: 0.18, ahead: 0, aside: 1 },
   'warden-sentry': { shot: 'bolt', every: 0.4, width: 0.1, ahead: 0, aside: 0 },
   'warden-hulk': { shot: 'bolt', every: 0.8, width: 0.24, ahead: 0, aside: 0 },
   'warden-skimmer': { shot: 'bolt', every: 0.22, width: 0.08, ahead: 0.7, aside: 0.1 },
@@ -244,10 +245,12 @@ export class FieldScene {
     const seen = new Set<string>();
     for (const unit of units ?? []) {
       seen.add(unit.id);
+      const fresh = !this.actors.has(unit.id);
       const { craft, look, fins } = this.craftOf(store, unit, setting);
       const actor = this.actor(unit.id, unit, craft, look, fins, unit.owner === store.you);
       this.place(actor, unit, setting, camera, pxPerUnit, time, dt);
       this.trail(actor, time);
+      if (fresh) this.sortie(actor, sites);
     }
     for (const site of sites) this.placeSite(site, seen, setting, camera, pxPerUnit, time);
 
@@ -263,6 +266,11 @@ export class FieldScene {
         if (target && !beam && (actor.nextShot -= dt) <= 0) this.fire(actor, unit.aim!, target);
         if (unit.mends) this.mend(actor, this.actors.get(unit.mends), time);
       }
+      for (const { id, aim } of sites) {
+        const den = this.actors.get(`d${id}`)!;
+        const target = aim ? this.actors.get(aim) : undefined;
+        if (target && (den.nextShot -= dt) <= 0) this.fire(den, aim!, target);
+      }
     }
     this.vanish(store, seen, units !== null);
     this.fly(dt);
@@ -275,6 +283,14 @@ export class FieldScene {
     this.dust.material.uniforms.uPxScale!.value = pxPerUnit * dpr;
     this.dust.material.uniforms.uAlpha!.value = THREE.MathUtils.clamp((150 - focusDist) / 70, 0, 1) * 0.5;
     effects.end(dt, camera, width, height, dpr);
+  }
+
+  /** A raider come out of its den: a flash at the mouth of it, and the rush of an engine. */
+  private sortie(actor: Actor, sites: readonly Site[]): void {
+    const { unit } = actor;
+    if (actor.craft !== 'raider' || !sites.some((site) => site.kind === 'den' && Math.hypot(site.x - unit.x, site.y - unit.y) < 6)) return;
+    this.effects.shockwave({ x: actor.x, y: actor.y, z: actor.z }, actor.color, 3 * actor.scale, 0.45);
+    this.sound('surge', actor.mesh.position, 0.8, { rate: 0.8 });
   }
 
   private light(mesh: CraftMesh, setting: Setting): void {
@@ -326,7 +342,8 @@ export class FieldScene {
   private placeSite(site: Site, seen: Set<string>, setting: Setting, camera: THREE.PerspectiveCamera, pxPerUnit: number, time: number): void {
     const id = `d${site.id}`;
     seen.add(id);
-    const unit: FieldUnit = { id, owner: null, x: site.x, y: site.y, hull: site.hull ?? 1, max: 1, aim: null, heading: site.id * 1.7, burn: false, mends: null, special: false, wait: 0, target: null };
+    const drift = this.moving ? time * 0.05 : 0;
+    const unit: FieldUnit = { id, owner: null, x: site.x, y: site.y, hull: site.hull ?? 1, max: 1, aim: site.aim, heading: -site.id * 1.7 - (site.kind === 'drydock' ? 0 : drift), burn: false, mends: null, special: false, wait: 0, target: null };
     const craft: Craft = `site-${site.kind}`;
     const actor = this.actor(id, unit, craft, darkLook(SITE_COLOR[site.kind]), 'none', false);
     if (unit.hull < actor.unit.hull) actor.hit = Math.max(actor.hit, 0.35);
@@ -338,10 +355,9 @@ export class FieldScene {
     this.scaleFor(actor, setting, camera, pxPerUnit);
     actor.mesh.position.set(actor.x, actor.y, actor.z);
     actor.mesh.scale.setScalar(actor.scale);
-    const drift = this.moving ? time * 0.05 : 0;
-    actor.mesh.rotation.set(site.kind === 'derelict' || site.kind === 'wreck' ? 0.25 : 0, unit.heading + (site.kind === 'drydock' ? 0 : drift), 0, 'YXZ');
+    actor.mesh.rotation.set(site.kind === 'derelict' || site.kind === 'wreck' ? 0.25 : 0, -unit.heading, 0, 'YXZ');
     this.light(actor.mesh, setting);
-    actor.mesh.material.uniforms.uHit!.value = actor.hit;
+    actor.mesh.material.uniforms.uHit!.value = actor.hit * 0.4;
     // Once there is no more to be had from it, its lights are out. A beacon blinks.
     actor.mesh.material.uniforms.uLit!.value = site.spent ? 0.12 : site.kind === 'beacon' && this.moving ? 0.5 + 0.7 * Math.max(0, Math.sin(time * 3)) : 0.9;
   }

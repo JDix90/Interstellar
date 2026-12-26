@@ -11,7 +11,7 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 24;
+export const PROTOCOL_VERSION = 25;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -79,10 +79,11 @@ export interface Wardens {
   left: number;
 }
 
-/** How many raiders there are at a system, where some of those the map seeds it with have been destroyed or are back. */
+/** How many raiders there are at a system, and whether their den stands, where that has been other than what the map seeds it with. */
 export interface Raiders {
   system: string;
   left: number;
+  den: boolean;
 }
 
 export type ErrorCode =

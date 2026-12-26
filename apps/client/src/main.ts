@@ -42,6 +42,7 @@ import {
   WARDENS,
   wardenKindOf,
   wardenNames,
+  DEN_CREW,
   travelHoursFrom,
   validateGalaxy,
   worldToGrid,
@@ -284,7 +285,7 @@ function start(data: GalaxyData): void {
     panel.setPopulation(`Pays its holder ${rate}, ${store.natives ? `puts up ${wardens} ${wardens === 1 ? 'warden' : 'wardens'} while free, ` : ''}and builds a ship in ${formatSpan(buildMs * store.pace)}.`);
     const holder = store.players.get(store.holdings.get(selected) ?? '');
     const level = store.defences.get(selected) ?? 0;
-    const raiders = store.raidersAt(selected);
+    const raiders = store.raidersOf(selected);
     const raided = store.raidersHold(selected);
     const who = raided ? 'Held by raiders' : !holder ? 'Unclaimed' : holder.id === me.id ? 'Held by you' : `Held by ${holder.name}${store.relation(holder.id) === 'ally' ? ', your ally' : ''}`;
     const supply = holder ? store.supplyOf(selected) : 'supplied';
@@ -296,8 +297,8 @@ function start(data: GalaxyData): void {
     const wildness = wild ? wildNote(wild) : null;
     if (wildness) notes.push(wildness);
     if (guards > 0) notes.push(`${guards} ${store.isWild(selected) ? 'wild ' : ''}${guards === 1 ? 'warden' : 'wardens'}, ${guards === 1 ? 'a ' : ''}${wardenNames(wardenKindOf(data.systems[state.selected]!), guards)}`);
-    if (raided) notes.push(`${fleetText(Array(raiders).fill('raider'))} to destroy`);
-    else if (!holder && raiders > 0) notes.push(`${raiders} ${raiders === 1 ? 'raider' : 'raiders'} in its outskirts`);
+    if (raided) notes.push(`${fleetText(store.raiderForce(selected))} to destroy`);
+    else if (!holder && (raiders.left > 0 || raiders.den)) notes.push(`${fleetText(store.raiderForce(selected)).toLowerCase()} in its outskirts`);
     if (holder?.capital === selected) notes.push(holder.id === me.id ? 'your capital' : 'their capital');
     if (level > 0) notes.push(supply === 'dark' ? `defences ${level} of ${MAX_DEFENCE}, down` : `defences ${level} of ${MAX_DEFENCE}${store.batteryHulls.has(selected) ? ', damaged' : ''}`);
     if (supply === 'cut') notes.push(`cut off, reserves last ${formatCountdown(store.darkAt.get(selected)! - store.now())}`);
@@ -644,15 +645,16 @@ function start(data: GalaxyData): void {
       const guards = store.wardensAt(system);
       parts.push(`${guards} ${wild ? 'wild' : 'hostile'} ${wardenNames(wardenKindOf(data.systems[indexById.get(system)!]!), guards)}`);
     }
-    if (store.raidersHold(system)) parts.push(fleetText(Array(store.raidersAt(system)).fill('raider')));
+    if (store.raidersHold(system)) parts.push(fleetText(store.raiderForce(system)));
     return parts.length === 0 ? null : { text: inWords(parts), ids, batteries };
   }
 
   /** A warning, for a free system still guarded, of the raiders who will come for it once its wardens are gone. */
   function raidersToCome(system: string): string {
-    const raiders = store.raidersAt(system);
-    if (store.holdings.has(system) || store.wardensAt(system) === 0 || raiders === 0) return '';
-    return raiders === 1 ? 'Once the wardens are gone, the raider in the outskirts will come in for the system. ' : `Once the wardens are gone, the ${raiders} raiders in the outskirts will come in for the system. `;
+    const { left, den } = store.raidersOf(system);
+    if (store.holdings.has(system) || store.wardensAt(system) === 0 || (left === 0 && !den)) return '';
+    const coming = left === 0 ? '' : left === 1 ? 'Once the wardens are gone, the raider in the outskirts will come in for the system. ' : `Once the wardens are gone, the ${left} raiders in the outskirts will come in for the system. `;
+    return coming + (den ? 'There is a raider den to destroy too: it has guns, and more raiders inside. ' : '');
   }
 
   /** Ships, of either side, that this player has already seen to at the system they are at. */
@@ -1193,10 +1195,11 @@ function start(data: GalaxyData): void {
     el('sysAuto').hidden = foe === null;
     el('sysAutoText').textContent = `Would rather not fly? Without you, ${autoText(mine)}`;
     let text: string;
-    const raiders = store.raidersAt(system.id);
+    const { left: raiders, den } = store.raidersOf(system.id);
     const raided = store.raidersHold(system.id);
+    const denText = den ? ` The den fires on ships inside its red ring, and once hit sends out up to ${DEN_CREW.most} more raiders, a few at a time, until it is destroyed.` : '';
     // What it takes to have the system, once its wardens wake.
-    const toTake = `Destroy them all${raiders > 0 ? `, and then the ${raiders === 1 ? 'raider' : `${raiders} raiders`} who will come in from the outskirts,` : ''} to take the system.`;
+    const toTake = `Destroy them all${raiders > 0 ? `, and then the ${raiders === 1 ? 'raider' : `${raiders} raiders`} who will come in from the outskirts${den ? `, and ${raiders === 1 ? 'its' : 'their'} den` : ''},` : den ? ', and then the raider den in the outskirts,' : ''} to take the system.`;
     const wild = store.isWild(system.id);
     const wreck = wreckText(store.wild.get(system.id));
     const threat = threatTo(store, system.id, friendly);
@@ -1208,8 +1211,8 @@ function start(data: GalaxyData): void {
     else if (mine > 0 && siding) text = `The wardens here have taken the side of an enemy of yours who is their ally. ${tap} where ${ships} should fly. Come inside a red ring and its warden wakes. Destroying one makes an enemy of its people.`;
     else if (mine > 0 && people?.stance === 'enemy') text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system against you. ${known} ${tap} where ${ships} should fly; firing is automatic. ${unseen > 0 ? 'Come close and they wake' : 'Come inside a red ring and its warden wakes'}. ${toTake} Lost ships are gone for good.`;
     else if (wild && guards > 0) text = `The Tide took this system, and ${guards === 1 ? 'the warden left here has' : `the ${guards} wardens left here have`} turned: twice as tough, hitting harder, and past talking to. ${known} ${mine > 0 ? `${tap} where ${ships} should fly; firing is automatic. ${unseen > 0 ? 'Come close and they wake' : 'Come inside a red ring and its warden wakes'}. ${toTake}${wreck}` : `Send ships here to win it back.${wreck}`}`;
-    else if (raided && mine > 0) text = `${raiders === 1 ? 'A raider wants' : `${raiders} raiders want`} this system, now that nobody guards it. ${tap} where ${ships} should fly; firing is automatic. Destroy ${raiders === 1 ? 'it' : 'them all'} and the system is yours. Leave or lose, and it is theirs. Lost ships are gone for good.${wreck}`;
-    else if (raided) text = `${raiders === 1 ? 'A raider holds' : `${raiders} raiders hold`} this system, and ${raiders === 1 ? 'is' : 'are'} hostile to everyone. Send ships here to destroy ${raiders === 1 ? 'it' : 'them'} and take it. Those destroyed are replaced after a while.${wreck}`;
+    else if (raided && mine > 0) text = `${raiders === 0 ? 'Only a raider den stands between you and this system.' : `${raiders === 1 ? 'A raider wants' : `${raiders} raiders want`} this system, now that nobody guards it.`} ${tap} where ${ships} should fly; firing is automatic. Destroy ${raiders === 0 ? 'the den' : `${raiders === 1 ? 'it' : 'them all'}${den ? `, and ${raiders === 1 ? 'its' : 'their'} den in the outskirts,` : ''}`} and the system is yours.${denText} Leave or lose, and it is theirs. Lost ships are gone for good.${wreck}`;
+    else if (raided) text = `${raiders === 0 ? 'Raiders have a den here, and they are' : raiders === 1 ? 'A raider holds this system, and is' : `${raiders} raiders hold this system, and are`} hostile to everyone. Send ships here to destroy ${raiders === 0 ? 'it' : `${raiders === 1 ? 'it' : 'them'}${den ? ` and ${raiders === 1 ? 'its' : 'their'} den` : ''}`} and take the system. Those destroyed are replaced after a while.${wreck}`;
     else if (mine > 0) text = `${tap} to fly ${ships} round ${holder?.id === store.you ? 'your system' : 'this system'}.${wreck}`;
     else if (holder?.id === store.you) text = `You hold this system. None of your ships are here.${wreck}`;
     else if (holder) text = `${holder.name} holds this system.`;

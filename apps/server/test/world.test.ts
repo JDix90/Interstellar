@@ -998,10 +998,11 @@ describe('World: wardens and flying a system by hand', () => {
       expect(world.build(playerId, at, fit)).toEqual({ ok: true });
       run(buildMs(at));
     };
-    /** Destroys a system's raiders, all but so many, so that they are not there to come for it. */
+    /** Destroys a system's raiders, all but so many, and their den, so that they are not there to come for it. */
     const quiet = (system: string, but = 0) => {
-      const inside = world as unknown as { changeOutskirts(system: string, change: { downed: number[]; downedAt: number }): void };
-      inside.changeOutskirts(system, { downed: outskirtsOf(galaxy.seed, system).raiders.map((_, n) => n).slice(but), downedAt: clock.now });
+      const inside = world as unknown as { changeOutskirts(system: string, change: { gone?: number; downed: number[]; downedAt: number }): void };
+      const plan = outskirtsOf(galaxy.seed, system);
+      inside.changeOutskirts(system, { gone: plan.sites.find((site) => site.kind === 'den')?.id, downed: plan.raiders.map((_, n) => n).slice(but), downedAt: clock.now });
     };
     const ada = world.join(undefined, 'Ada').playerId;
     world.tick();
@@ -1815,10 +1816,13 @@ describe('World: wardens and flying a system by hand', () => {
   });
 
   describe('raiders who come for a system', () => {
-    /** Ada's ships, so many, at a hostile system with one warden and at least three raiders. */
-    function raided(count: number, store: Store = new MemoryStore()) {
+    /** The number of a system's den, if it has one. */
+    const denOf = (system: string) => outskirtsOf(galaxy.seed, system).sites.find((site) => site.kind === 'den')?.id ?? null;
+
+    /** Ada's ships, so many, at a hostile system with one warden and at least three raiders, with a den or without. */
+    function raided(count: number, store: Store = new MemoryStore(), den = false) {
       const g = guarded(store);
-      const target = galaxy.systems.find((s) => s.tier === 4 && s.id !== g.home && peopleOf(galaxy.seed, s.id, economyOf(s)).trust < 0 && populationOf(s).wardens === 1 && wardenKindOf(s) === 'sentry' && outskirtsOf(galaxy.seed, s.id).raiders.length >= 3)!.id;
+      const target = galaxy.systems.find((s) => s.tier === 4 && s.id !== g.home && peopleOf(galaxy.seed, s.id, economyOf(s)).trust < 0 && populationOf(s).wardens === 1 && wardenKindOf(s) === 'sentry' && outskirtsOf(galaxy.seed, s.id).raiders.length >= 3 && (denOf(s.id) !== null) === den)!.id;
       const raiders = outskirtsOf(galaxy.seed, target).raiders.length;
       const { ships: all } = g.world as unknown as { ships: Map<string, Ship> };
       const [first] = all.values();
@@ -1880,7 +1884,7 @@ describe('World: wardens and flying a system by hand', () => {
       expect(rovers()).toBe(0);
       expect(holder(target)).toBe(ada);
       expect(ships(ada)).toHaveLength(4);
-      expect(news.some((item) => /^Raider destroyed: 8 credits\. \d still stands? between you and /.test(item.text))).toBe(true);
+      expect(news.some((item) => /^Raider destroyed: 8 credits\. (A raider|\d raiders) still stands? between you and /.test(item.text))).toBe(true);
     });
 
     it('leaves raiders out of it if they were all destroyed first', () => {
@@ -1918,6 +1922,86 @@ describe('World: wardens and flying a system by hand', () => {
       expect(rovers()).toBe(0);
       expect(holder(target)).toBe(ada);
       expect(ships(ada)).toHaveLength(6);
+    });
+
+    it('has them destroy the den too, whose raiders come out to defend it', () => {
+      const { world, run, ada, target, send, clear, holder, rovers, news, frames, store } = raided(8, undefined, true);
+      const den = denOf(target)!;
+      send();
+      world.view(ada, target);
+      clear();
+      expect(news.at(-1)!.text).toMatch(/^The wardens of .+ coming in to take it\. Destroy them all, and the den they come from, and the system is yours\. The den is on your chart\.$/);
+      run(200);
+      // It is on the chart, wherever the ships are.
+      expect(frames.at(-1)!.view.sites).toMatchObject([{ id: den, kind: 'den', spent: false, aim: null }]);
+      // With the raiders gone the system is still not theirs.
+      world.steer(ada, target, 0, 0);
+      for (let i = 0; i < 1200 && rovers() > 0; i++) run(100);
+      run(200);
+      expect(rovers()).toBe(0);
+      expect(world.snapshot().raiders).toContainEqual({ system: target, left: 0, den: true });
+      expect(holder(target)).toBeUndefined();
+      expect(news.some((item) => /^Raider destroyed: 8 credits\. The raiders' den still stands between you and /.test(item.text))).toBe(true);
+      // Its guns fire first, and the first hit on it brings out who is inside.
+      // Named from the main world, out of sight, they go all the way to it.
+      expect(world.target(ada, target, `d${den}`)).toEqual({ ok: true });
+      let most = 0;
+      for (let i = 0; i < 1200 && holder(target) === undefined; i++) {
+        run(100);
+        most = Math.max(most, rovers());
+        // Whatever has come out is saved as it happens.
+        const saved = (store as MemoryStore).outskirts.get(target)!;
+        expect(world.snapshot().raiders.find((r) => r.system === target)!.left).toBe(saved.out.length);
+      }
+      expect(news.some((item) => /^The den at .+ is awake\. /.test(item.text))).toBe(true);
+      expect(most).toBeGreaterThan(0);
+      expect(news.some((item) => /^Raider den destroyed: 60 credits\./.test(item.text))).toBe(true);
+      expect(world.snapshot().raiders).toContainEqual({ system: target, left: 0, den: false });
+      expect(holder(target)).toBe(ada);
+    });
+
+    it('does not man a den again for whoever leaves and comes back, until raiders have had time to', () => {
+      const store = new SqliteStore(':memory:');
+      const { world, clock, run, ada, home, target, ids, send, clear, holder } = raided(3, store, true);
+      send();
+      world.view(ada, target);
+      clear();
+      const inside = world as unknown as { fields: Map<string, Field>; changeOutskirts(system: string, change: object): void; outskirts: Map<string, { crew: number | null; out: number[]; downed: number[] }> };
+      inside.changeOutskirts(target, { crew: 4, out: [100, 101], downedAt: clock.now });
+      expect(world.move(ada, ids, home)).toEqual({ ok: true });
+      run(30_000);
+      expect(inside.fields.has(target)).toBe(false);
+      send();
+      const field = inside.fields.get(target)!;
+      expect(field.crew).toBe(4);
+      expect(field.sorties).toEqual([100, 101]);
+      // So it is after a restart.
+      store.commit();
+      const later = new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true);
+      expect(later.snapshot().raiders).toEqual(world.snapshot().raiders);
+      expect((later as unknown as typeof inside).outskirts.get(target)).toMatchObject({ crew: 4, out: [100, 101] });
+      // Left alone for long enough, those who came out go back in and the den is as it was.
+      run(5 * 60_000);
+      expect(inside.outskirts.get(target)).toMatchObject({ crew: null, out: [], downed: [] });
+      expect(field.sorties).toEqual([]);
+      expect(holder(target)).toBeUndefined();
+      store.close();
+    });
+
+    it('has ships left to fight take on the den last, all of it', () => {
+      const { world, ada, target, send, holder, ships, deltas, raiders, news } = raided(10, undefined, true);
+      send();
+      deltas.length = 0;
+      expect(world.autofight(ada, target)).toEqual({ ok: true });
+      const battles = deltas.flatMap((d) => d.battles ?? []);
+      expect(battles.map((battle) => battle.by)).toEqual(['wardens', 'raiders', 'raiders']);
+      expect(battles[1]!.forces!.defender.ships).toEqual(Array(raiders).fill('raider'));
+      expect(battles[2]!.forces!.defender.ships[0]).toBe('den');
+      expect(battles[2]!.forces!.defender.lost).toEqual(battles[2]!.forces!.defender.ships);
+      expect(holder(target)).toBe(ada);
+      expect(world.snapshot().raiders).toContainEqual({ system: target, left: 0, den: false });
+      expect(ships(ada).length).toBeGreaterThan(5);
+      expect(news.some((item) => /^Raider den destroyed: 60 credits\./.test(item.text))).toBe(true);
     });
 
     it('has ships left to fight take on the wardens and then the raiders', () => {
@@ -2222,8 +2306,8 @@ describe('World: wardens and flying a system by hand', () => {
   });
 
   it('takes no gifts from an enemy, but a hostile people can be won over by destroying raiders', () => {
-    const { world, news, run, ships, fly, ada, free } = guarded();
-    const target = free(4);
+    const { world, news, run, ships, fly, ada, home } = guarded();
+    const target = galaxy.systems.find((g) => g.tier === 4 && g.id !== home && peopleOf(galaxy.seed, g.id, economyOf(g)).trust === -6 && !outskirtsOf(galaxy.seed, g.id).sites.some((site) => site.kind === 'den'))!.id;
     fly(ada, ships(ada)[0]!.id, target);
     run(60_000);
     expect(world.gift(ada, target)).toMatchObject({ ok: false, code: 'not-welcome' });
@@ -2237,7 +2321,6 @@ describe('World: wardens and flying a system by hand', () => {
       world.steer(ada, target, x, y);
       for (let s = 0; s < 15 && (world.trustIn(ada)[0]?.trust ?? -6) < 0; s++) run(1000);
     }
-    // The raiders' den counts for more than they do, if it gets in the way.
     expect(world.trustIn(ada)).toEqual([{ system: target, trust: expect.toSatisfy((trust: number) => trust >= 0) }]);
     expect(news.some((n) => /noticed, but are still your enemies\.$/.test(n.text))).toBe(true);
     expect(news.some((n) => /are no longer your enemies\.$/.test(n.text))).toBe(true);
