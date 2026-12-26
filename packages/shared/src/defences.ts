@@ -16,11 +16,11 @@ export const BATTERY = {
   /** Damage dealt each second to a ship in range. */
   damage: 10,
   /** Further than any ship can fire. */
-  range: 20,
+  range: 32,
 } as const;
 
 /** How far out batteries stand. */
-const BATTERY_RADIUS = 15;
+const BATTERY_RADIUS = 22;
 
 /** Defences cannot be added to or repaired until this long after a battery was last hit. */
 export const UNDER_FIRE_MS = 10_000;

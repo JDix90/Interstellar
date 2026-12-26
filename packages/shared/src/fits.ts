@@ -42,8 +42,8 @@ export const FITS: Record<Fit, FitInfo> = {
     text: 'Good at everything, best at nothing.',
     hull: 100,
     damage: 10,
-    range: 15,
-    standoff: 9,
+    range: 24,
+    standoff: 16,
     handling: { speed: 14, engine: 7, thrusters: 4, turn: 2.2 },
     sensors: 45,
     travel: 1,
@@ -53,8 +53,8 @@ export const FITS: Record<Fit, FitInfo> = {
     text: 'Quick between systems and within them, and sees far in the outskirts. Outruns what it cannot fight.',
     hull: 70,
     damage: 8,
-    range: 14,
-    standoff: 9,
+    range: 22,
+    standoff: 15,
     handling: { speed: 20, engine: 11, thrusters: 6, turn: 3 },
     sensors: 70,
     travel: 0.7,
@@ -64,8 +64,8 @@ export const FITS: Record<Fit, FitInfo> = {
     text: 'Hits hardest, from furthest off, and breaks easily. Keep something in front of it.',
     hull: 60,
     damage: 15,
-    range: 19,
-    standoff: 12,
+    range: 30,
+    standoff: 20,
     handling: { speed: 11, engine: 5, thrusters: 3.5, turn: 1.7 },
     sensors: 45,
     travel: 1,
@@ -75,8 +75,8 @@ export const FITS: Record<Fit, FitInfo> = {
     text: 'Twice the hull, and enemies in range fire on it before anything else. Slow, with light guns.',
     hull: 200,
     damage: 5,
-    range: 14,
-    standoff: 7,
+    range: 22,
+    standoff: 12,
     handling: { speed: 10, engine: 4.5, thrusters: 3.5, turn: 1.6 },
     sensors: 45,
     travel: 1.25,
@@ -86,8 +86,8 @@ export const FITS: Record<Fit, FitInfo> = {
     text: 'Mends the ship beside it that needs it most, even under fire, and gets twice as much from a derelict. Barely armed.',
     hull: 80,
     damage: 4,
-    range: 13,
-    standoff: 11,
+    range: 21,
+    standoff: 18,
     handling: { speed: 13, engine: 6.5, thrusters: 4, turn: 2 },
     sensors: 45,
     travel: 1,
@@ -101,6 +101,6 @@ export const isFit = (value: unknown): value is Fit => typeof value === 'string'
 export const REFIT_COST = 25;
 /** Hull a tender mends each second on one other ship, and how near that must be. It does nothing for itself beyond what every ship does. */
 export const TENDER_RATE = 6;
-export const TENDER_RANGE = 16;
+export const TENDER_RANGE = 24;
 /** How many times over a derelict pays if a tender is among the ships stripping it. */
 export const TENDER_SALVAGE = 2;

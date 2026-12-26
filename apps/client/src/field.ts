@@ -8,6 +8,7 @@ import {
   HAVEN_RADIUS,
   FITS,
   SITE_INFO,
+  SPACING,
   WARDENS,
   breakerMuster,
   isBattery,
@@ -21,6 +22,7 @@ import {
   type WardenKind,
 } from '@galaxy/shared';
 import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
+import type { Box } from './camera.ts';
 import { TIDE_COLOR } from './events.ts';
 import type { FieldScene } from './fieldScene.ts';
 import type { GameStore } from './store.ts';
@@ -53,8 +55,10 @@ export function unitsNow(field: NonNullable<GameStore['field']>): FieldUnit[] {
  */
 export class FieldLayer {
   private readonly ctx: CanvasRenderingContext2D;
-  /** Where this player last sent their group, and when. */
-  goal: (Point & { at: number }) | null = null;
+  /** Where this player last sent their group, and when, with the place of each ship round it. */
+  goal: (Point & { at: number; places: Point[] }) | null = null;
+  /** A box being drawn on the screen to choose ships with. */
+  box: Box | null = null;
   /** This player's ships that orders go to. Drawn with corner marks when they are not all of them. */
   chosen: ReadonlySet<string> = new Set();
   /** Where this player's ships were last drawn, so they can be clicked on. */
@@ -73,6 +77,17 @@ export class FieldLayer {
   pick(x: number, y: number): string | null {
     const near = this.placed.map((ship) => ({ id: ship.id, r: ship.r, d: Math.hypot(ship.x - x, ship.y - y) })).sort((a, b) => a.d - b.d)[0];
     return near && near.d <= Math.max(16, near.r) ? near.id : null;
+  }
+
+  /** This player's ships inside a box on the screen, or touching it. */
+  within({ x0, y0, x1, y1 }: Box): string[] {
+    return this.placed
+      .filter(({ x, y, r }) => {
+        // How far the box is from the middle of the ship, against how big the ship looks.
+        const off = Math.hypot(x - Math.min(x1, Math.max(x0, x)), y - Math.min(y1, Math.max(y0, y)));
+        return off <= Math.max(8, r * 0.6);
+      })
+      .map((ship) => ship.id);
   }
 
   /** The enemy under a point on the screen, or null. */
@@ -236,7 +251,8 @@ export class FieldLayer {
     if (this.goal && sent.length > 0) {
       const g = project(this.goal.x, this.goal.y);
       const age = (Date.now() - this.goal.at) / 1000;
-      const arrived = sent.some((unit) => Math.hypot(unit.x - this.goal!.x, unit.y - this.goal!.y) < 1.5);
+      const mean = (of: (unit: FieldUnit) => number) => sent.reduce((sum, unit) => sum + of(unit), 0) / sent.length;
+      const arrived = Math.hypot(mean((unit) => unit.x) - this.goal.x, mean((unit) => unit.y) - this.goal.y) < 2;
       if (!arrived || age < 0.6) {
         const color = store.me?.color ?? '#ffffff';
         ctx.strokeStyle = color;
@@ -260,16 +276,20 @@ export class FieldLayer {
         ctx.moveTo(g.x, g.y - 3);
         ctx.lineTo(g.x, g.y + 3);
         ctx.stroke();
+        // The place each ship will take.
+        ctx.globalAlpha = 0.5;
+        if (this.goal.places.length > 1) for (const place of this.goal.places) this.ring(project, this.goal.x + place.x, this.goal.y + place.y, SPACING * 0.22);
         ctx.globalAlpha = 1;
       }
     }
 
+    const boxed = new Set(this.box ? this.within(this.box) : []);
     const named = new Set<string>();
     for (const { unit, at } of placed.values()) {
       const battery = isBattery(unit.id);
       const color = isBreaker(unit.id) ? TIDE_COLOR : unit.id.startsWith('w') ? wardenColor : unit.id.startsWith('r') ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
       const r = solid.reach(unit.id);
-      if (this.chosen.has(unit.id) && this.chosen.size < mine.length) this.drawChosen(at.x, at.y, Math.max(15, r * 0.95));
+      if (this.box ? boxed.has(unit.id) : this.chosen.has(unit.id) && this.chosen.size < mine.length) this.drawChosen(at.x, at.y, Math.max(15, r * 0.95));
       this.drawHull(at.x, at.y + Math.max(13, r * 0.8), unit, color);
       if (unit.owner === null || named.has(`${unit.owner}|${battery}`)) continue;
       named.add(`${unit.owner}|${battery}`);
@@ -285,6 +305,18 @@ export class FieldLayer {
       ctx.fillText(name, at.x, y);
     }
     ctx.textAlign = 'left';
+
+    if (this.box) {
+      // Under a finger that has only just come to rest there is no box yet: show that one has been started.
+      const { x0, y0, x1, y1 } = this.box;
+      const grow = Math.max(x1 - x0, y1 - y0) < 6 ? 22 : 0;
+      const box = [x0 - grow, y0 - grow, x1 - x0 + grow * 2, y1 - y0 + grow * 2] as const;
+      ctx.fillStyle = 'rgba(127, 240, 220, 0.1)';
+      ctx.fillRect(...box);
+      ctx.strokeStyle = 'rgba(127, 240, 220, 0.85)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(...box);
+    }
   }
 
   /** Marks an enemy as the one to go for: four points closing in on it. */

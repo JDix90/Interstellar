@@ -124,9 +124,11 @@ describe('flying by hand', () => {
     const field = new Field([], 0);
     field.add('s1', 'ada', SHIP_HULL, 0);
     field.add('s2', 'ada', SHIP_HULL, 0);
+    // They make room for each other as they arrive.
+    play(field, 0, 5000);
     const stays = at(field, 's1');
     expect(field.steer('ada', 0, 0, ['s2'])).toBe(true);
-    play(field, 0, 15_000);
+    play(field, 5000, 15_000);
     expect(at(field, 's2')).toMatchObject({ x: 0, y: 0 });
     expect(at(field, 's1')).toMatchObject({ x: stays.x, y: stays.y });
   });

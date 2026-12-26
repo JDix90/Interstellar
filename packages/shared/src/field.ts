@@ -1,6 +1,7 @@
 import { BREAKER } from './breakers.ts';
 import { BATTERY } from './defences.ts';
 import { FITS, TENDER_RANGE, TENDER_RATE, type Fit, type Handling } from './fits.ts';
+import { formUp, SPACING, type Formation } from './formations.ts';
 import { ALLY_REPAIR_RATE, type Stance } from './natives.ts';
 import { createRng, hashString } from './rng.ts';
 import { BRACE, OVERCHARGE, PIERCE_DAMAGE, RESTORE_HULL, SPECIALS, SURGE } from './specials.ts';
@@ -26,7 +27,8 @@ import {
 // seeded from the map, and cannot be claimed until they are destroyed.
 //
 // A player commands any of their ships at a system: they name a point and those
-// ships fly there in formation, or they take the helm and fly them directly.
+// ships fly there in formation (see formations.ts), or they take the helm and
+// fly them directly. Ships that have drifted apart can be told to form up.
 // Firing is automatic. Ships and wardens both shoot the nearest enemy in
 // range, or a bulwark if there is one, and both mend slowly once they have gone a while without being hit. A
 // ship's enemies are raiders, the ships of any player hostile to its owner, and
@@ -65,7 +67,7 @@ import {
 /** Ships cannot leave this distance from the main world. */
 export const FIELD_RADIUS = 240;
 /** Ships arriving at a system appear this far out: inside the haven, and beyond where any warden wakes. */
-export const ENTRY_RADIUS = 66;
+export const ENTRY_RADIUS = 72;
 /** Ships arrive at least this far from any enemy ship, where the edge has room for it. */
 export const CLEAR_ENTRY = 40;
 /** How long one step of the simulation covers, in milliseconds. */
@@ -77,16 +79,22 @@ export const SHIP_HANDLING: Handling = FITS.cutter.handling;
 
 export const RAIDER_HULL = 45;
 export const RAIDER_HANDLING: Handling = { speed: 11, engine: 6, thrusters: 4, turn: 2.2 };
-export const RAIDER_RANGE = 13;
+export const RAIDER_RANGE = 21;
 export const RAIDER_DAMAGE = 6;
 /** A raider goes for a ship in the outskirts this close to it, and gives up on one further than RAIDER_CHASE. */
-export const RAIDER_SIGHT = 36;
-export const RAIDER_CHASE = 52;
+export const RAIDER_SIGHT = 40;
+export const RAIDER_CHASE = 58;
 
 /** A ship flown by hand carries on this long without hearing from its pilot, then lets go of the controls. */
 export const HELM_MS = 1500;
 /** How hard a ship slows down once its pilot lets go: gently, so that it glides. */
 const GLIDE = 2.5;
+/**
+ * How far ahead, in seconds, a ship holding off from an enemy looks at where
+ * that is going. With more, or a longer standoff, ships would back away out of
+ * reach of the slower wardens for ever, and win every fight by themselves.
+ */
+const LEAD = 0.4;
 /** Ships left in the outskirts by a pilot who has not looked in for this long fly back to the haven. */
 export const UNATTENDED_MS = 30_000;
 
@@ -233,7 +241,7 @@ interface Den extends Body {
 }
 
 /** What a ship has been told to do. Those told together go at the `pace` of the slowest. Either: go somewhere (in its own place in a formation), go after an enemy, fly a heading while the pilot holds it, or glide to a stop. */
-type Command = { kind: 'go'; x: number; y: number; dx: number; dy: number; pace: number } | { kind: 'chase'; id: string; dx: number; dy: number; pace: number } | { kind: 'helm'; x: number; y: number; until: number; pace: number } | { kind: 'glide' };
+type Command = { kind: 'go'; x: number; y: number; dx: number; dy: number; facing: number; pace: number } | { kind: 'chase'; id: string; pace: number } | { kind: 'helm'; x: number; y: number; until: number; pace: number } | { kind: 'glide' };
 
 const distance = (a: Point, b: Point): number => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -292,12 +300,19 @@ function fly(body: Body, to: Point, handling: Handling, dt: number): void {
   push(body, d > 0 ? (dx / d) * pace : 0, d > 0 ? (dy / d) * pace : 0, d > 1 ? Math.atan2(dy, dx) : null, handling, dt);
 }
 
-/** Where the nth ship of a group sits relative to the point the group was sent to. */
+/** Where the nth breaker of those that gather sits relative to the place they gather at. */
 function slot(n: number): Point {
   const radius = 4.8 * Math.sqrt(n);
   const angle = n * 2.4;
   return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
 }
+
+/** Which way it is from one place to another, in radians. */
+const bearingTo = (from: Point, to: Point): number => Math.atan2(to.y - from.y, to.x - from.x);
+/** The middle of some places. */
+const middleOf = (places: readonly Point[]): Point => ({ x: places.reduce((sum, { x }) => sum + x, 0) / places.length, y: places.reduce((sum, { y }) => sum + y, 0) / places.length });
+/** Orders to wait at a place, alone. */
+const wait = (at: Point, facing = 0): Command => ({ kind: 'go', x: at.x, y: at.y, dx: 0, dy: 0, facing, pace: Infinity });
 
 const inHaven = (at: Point): boolean => Math.hypot(at.x, at.y) <= HAVEN_RADIUS;
 const nearestTo = <T extends Point>(at: Point, items: readonly T[]): T | null =>
@@ -341,6 +356,11 @@ export class Field {
   private readonly spent = new Set<number>();
   private readonly ships = new Map<string, ShipBody>();
   private readonly commands = new Map<string, Command>();
+  /** The shape each player's ships fly in. */
+  private readonly shapes = new Map<string, Formation>();
+  /** Which order each ship was last given, by number, and how many there have been. */
+  private readonly told = new Map<string, number>();
+  private orders = 0;
   /** How long each player has been at each structure they are using, as `player|site`. */
   private readonly work = new Map<string, number>();
   private readonly hasRead = new Set<string>();
@@ -503,9 +523,9 @@ export class Field {
   /** Puts a player's ships back at the edge of the haven, out of reach, after they have broken off a battle settled elsewhere. */
   withdraw(owner: string): void {
     this.shipsOf(owner).filter(inHaven).forEach((ship, n) => {
-      const angle = Math.atan2(ship.y, ship.x) + n * 0.06;
+      const angle = Math.atan2(ship.y, ship.x) + n * 0.1;
       Object.assign(ship, { x: Math.cos(angle) * ENTRY_RADIUS, y: Math.sin(angle) * ENTRY_RADIUS, vx: 0, vy: 0, aim: null, target: null, burn: false });
-      this.commands.set(ship.id, { kind: 'go', x: ship.x, y: ship.y, dx: 0, dy: 0, pace: Infinity });
+      this.commands.set(ship.id, wait(ship));
     });
   }
 
@@ -537,8 +557,14 @@ export class Field {
     this.ships.set(shipId, { ...this.body(shipId, at, FITS[fit].hull), owner, fit, pierced: null, hull: Math.min(FITS[fit].hull, Math.max(1, hull)), heading: mate?.heading ?? Math.atan2(-at.y, -at.x) });
     // It takes its place in the formation it joins, if that is going or standing somewhere.
     const lead = mate && this.commands.get(mate.id);
-    const offset = slot(mates.length);
-    this.commands.set(shipId, lead?.kind === 'go' ? { ...lead, dx: offset.x, dy: offset.y } : { kind: 'go', ...at, dx: 0, dy: 0, pace: Infinity });
+    this.commands.set(shipId, wait(at));
+    this.told.set(shipId, this.orders);
+    if (lead?.kind !== 'go') return;
+    const group = mates.filter((ship) => {
+      const command = this.commands.get(ship.id)!;
+      return command.kind === 'go' && distance(command, lead) < 0.1;
+    });
+    this.arrange([...group, this.ships.get(shipId)!], lead, lead.facing, lead.pace);
   }
 
   /** Changes a ship's fit. It is as damaged after as before. */
@@ -553,20 +579,63 @@ export class Field {
   remove(shipId: string): void {
     this.ships.delete(shipId);
     this.commands.delete(shipId);
+    this.told.delete(shipId);
   }
 
-  /** Sends a player's ships, or those of them named, to a point, in formation. Returns false if there are none. */
-  steer(owner: string, x: number, y: number, ids?: readonly string[]): boolean {
+  /** Has some of a player's ships take their places in formation round a point. */
+  private arrange(ships: readonly ShipBody[], { x, y }: Point, facing: number, pace: number): void {
+    for (const [ship, offset] of formUp(ships, this.shapes.get(ships[0]!.owner!) ?? 'wedge', facing)) {
+      this.commands.set(ship.id, { kind: 'go', x, y, dx: offset.x, dy: offset.y, facing, pace });
+    }
+  }
+
+  /** Notes that some ships have been given an order. */
+  private order(ships: readonly ShipBody[]): void {
+    this.orders++;
+    for (const ship of ships) this.told.set(ship.id, this.orders);
+  }
+
+  /**
+   * Sends a player's ships, or those of them named, to a point, in the
+   * formation given or else the last one they flew. Returns false if there are none.
+   */
+  steer(owner: string, x: number, y: number, ids?: readonly string[], formation?: Formation): boolean {
+    if (formation) this.shapes.set(owner, formation);
+    const ships = this.shipsOf(owner, ids);
+    if (ships.length === 0) return false;
     const d = Math.hypot(x, y);
     const k = d > FIELD_RADIUS ? FIELD_RADIUS / d : 1;
+    const to = { x: x * k, y: y * k };
+    const from = middleOf(ships);
+    // Sent only a little way, they do not wheel about.
+    const before = this.commands.get(ships[0]!.id)!;
+    const facing = distance(from, to) > SPACING * 1.5 ? bearingTo(from, to) : before.kind === 'go' ? before.facing : ships[0]!.heading;
+    this.order(ships);
+    this.arrange(ships, to, facing, slowest(ships));
+    for (const ship of ships) ship.target = null;
+    return true;
+  }
+
+  /**
+   * Gathers a player's ships, or those of them named, into a formation, each
+   * as fast as it can go. They gather where most of them are; of two, at the
+   * one that was left where it was. Returns false if there are none.
+   */
+  form(owner: string, formation: Formation, ids?: readonly string[]): boolean {
+    this.shapes.set(owner, formation);
     const ships = this.shipsOf(owner, ids);
-    const pace = slowest(ships);
-    ships.forEach((ship, n) => {
-      const offset = slot(n);
-      this.commands.set(ship.id, { kind: 'go', x: x * k, y: y * k, dx: offset.x, dy: offset.y, pace });
-      ship.target = null;
+    if (ships.length === 0) return false;
+    const away = (ship: ShipBody) => ships.reduce((sum, other) => sum + distance(ship, other), 0);
+    const anchor = ships.reduce((best, ship) => {
+      const nearer = away(best) - away(ship);
+      return nearer > 1 || (nearer > -1 && this.told.get(ship.id)! < this.told.get(best.id)!) ? ship : best;
     });
-    return ships.length > 0;
+    // Where it will be once it has stopped.
+    const slide = speedOf(anchor) / (2 * FITS[anchor.fit].handling.thrusters);
+    this.order(ships);
+    this.arrange(ships, { x: anchor.x + anchor.vx * slide, y: anchor.y + anchor.vy * slide }, anchor.heading, Infinity);
+    for (const ship of ships) ship.target = null;
+    return true;
   }
 
   /**
@@ -580,11 +649,11 @@ export class Field {
     if (!target || target.owner === owner || !this.sees(owner, target)) return false;
     const ships = this.shipsOf(owner, ids);
     const pace = slowest(ships);
-    ships.forEach((ship, n) => {
-      const offset = slot(n);
-      this.commands.set(ship.id, { kind: 'chase', id, dx: offset.x, dy: offset.y, pace });
+    this.order(ships);
+    for (const ship of ships) {
+      this.commands.set(ship.id, { kind: 'chase', id, pace });
       ship.target = id;
-    });
+    }
     return ships.length > 0;
   }
 
@@ -639,6 +708,7 @@ export class Field {
     const k = length > 1 ? 1 / length : 1;
     const ships = this.shipsOf(owner, ids);
     const pace = slowest(ships);
+    this.order(ships);
     for (const ship of ships) {
       if (length > 0.01) this.commands.set(ship.id, { kind: 'helm', x: x * k, y: y * k, until: t + HELM_MS, pace });
       else if (this.commands.get(ship.id)?.kind === 'helm') this.commands.set(ship.id, { kind: 'glide' });
@@ -666,9 +736,9 @@ export class Field {
     if (!this.attended.has(ship.owner!)) this.attended.set(ship.owner!, t);
     if (t - this.attended.get(ship.owner!)! > UNATTENDED_MS && !inHaven(ship) && !(command.kind === 'go' && inHaven(command))) {
       const k = ENTRY_RADIUS / Math.hypot(ship.x, ship.y);
-      command = { kind: 'go', x: ship.x * k, y: ship.y * k, dx: 0, dy: 0, pace: Infinity };
+      command = wait({ x: ship.x * k, y: ship.y * k });
     }
-    if (command.kind === 'glide' && speedOf(ship) < 0.3) command = { kind: 'go', x: ship.x, y: ship.y, dx: 0, dy: 0, pace: Infinity };
+    if (command.kind === 'glide' && speedOf(ship) < 0.3) command = wait(ship, ship.heading);
     this.commands.set(ship.id, command);
 
     if (command.kind === 'glide') return push(ship, 0, 0, null, { ...handling, engine: 0, thrusters: GLIDE }, dt);
@@ -680,12 +750,27 @@ export class Field {
     const foe = after !== null ? foes.find((enemy) => enemy.id === after) : undefined;
     let to = command.kind === 'chase' ? { x: foe!.x, y: foe!.y } : { x: command.x + command.dx, y: command.y + command.dy };
     if (foe && (command.kind === 'chase' || distance(command, foe) < standoff)) {
-      const near = distance(ship, foe) || 1;
-      const [x, y] = [((ship.x - foe.x) / near) * standoff + command.dx, ((ship.y - foe.y) / near) * standoff + command.dy];
-      const k = standoff / (Math.hypot(x, y) || 1);
-      to = { x: foe.x + x * k, y: foe.y + y * k };
+      // Sent to one side of the enemy, it holds off on that side; sent at it, on the side it comes from.
+      const aside = command.kind === 'go' && distance(command, foe) > 3;
+      const angle = bearingTo(foe, aside ? to : ship) + this.elbowRoom(ship, foe, standoff);
+      // It keeps that distance from where the enemy is about to be, so as not to be run into.
+      to = { x: foe.x + foe.vx * LEAD + Math.cos(angle) * standoff, y: foe.y + foe.vy * LEAD + Math.sin(angle) * standoff };
     }
     fly(ship, to, { ...handling, speed }, dt);
+  }
+
+  /** How far round an enemy a ship holding off from it should shift, in radians, to keep clear of its pilot's others there. */
+  private elbowRoom(ship: ShipBody, foe: Body, standoff: number): number {
+    const at = bearingTo(foe, ship);
+    let shift = 0;
+    for (const mate of this.shipsOf(ship.owner!)) {
+      if (mate === ship || distance(mate, foe) > standoff * 2 || Math.abs(FITS[mate.fit].standoff - standoff) >= SPACING) continue;
+      const off = at - bearingTo(foe, mate);
+      const apart = Math.atan2(Math.sin(off), Math.cos(off));
+      const room = SPACING / standoff - Math.abs(apart);
+      if (room > 0) shift += ((Math.abs(apart) > 0.001 ? apart > 0 : ship.id > mate.id) ? 1 : -1) * room * 0.6;
+    }
+    return Math.max(-1, Math.min(1, shift));
   }
 
   /**

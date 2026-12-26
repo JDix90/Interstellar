@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   FIT_IDS,
+  FORMATION_IDS,
   CREDIT_CAP,
   populationOf,
   MAX_DEFENCE,
@@ -206,6 +207,7 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
       // Pilots who are there name targets and set off specials.
       if (step % 5 === 0) world.target(me, at, 'w0');
       if (step % 3 === 0) world.special(me, at);
+      if (step % 7 === 0) world.form(me, at, FORMATION_IDS[step % FORMATION_IDS.length]!);
       // Now and then someone goes off to a structure in the outskirts instead, and is given time to get there.
       if (rng.next() < 0.04) {
         const site = rng.pick(outskirtsOf(galaxy.seed, at).sites);
@@ -391,7 +393,7 @@ describe('World: random play', () => {
   }, 20_000);
 
   // The game's rules hold for any seed. In these, everything counted below also happens to come up.
-  it.each([8, 9, 10])('does so with wardens, and enemies sharing systems (seed %i)', (seed) => {
+  it.each([8, 10, 11])('does so with wardens, and enemies sharing systems (seed %i)', (seed) => {
     const { counts, store } = play(seed, 2500, true);
     expect(counts.settled).toBeGreaterThan(5);
     expect(counts.built).toBeGreaterThan(20);

@@ -2,6 +2,7 @@ import { type Build, NAME_MAX_LENGTH, type Battle, type Holding, type Player, ty
 import type { ChronicleEntry } from './chronicle.ts';
 import { FIELD_RADIUS, type FieldView } from './field.ts';
 import { isFit, type Fit } from './fits.ts';
+import { isFormation, type Formation } from './formations.ts';
 import { isLivery, readLivery, type Livery } from './livery.ts';
 import type { Trust } from './natives.ts';
 import type { Relic } from './relics.ts';
@@ -10,7 +11,7 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 22;
+export const PROTOCOL_VERSION = 23;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -52,8 +53,10 @@ export type ClientMessage =
   | { type: 'relic'; ship: string; action: 'load' | 'unload' }
   /** Start watching the space round a system I have ships at or hold, or stop watching (null). The server then sends `field` frames. */
   | { type: 'view'; system: string | null }
-  /** Send my ships at a system, or those of them listed, to a point in the space round it. */
-  | { type: 'steer'; system: string; x: number; y: number; ships?: string[] }
+  /** Send my ships at a system, or those of them listed, to a point in the space round it, in the formation given. */
+  | { type: 'steer'; system: string; x: number; y: number; ships?: string[]; formation?: Formation }
+  /** Gather my ships at a system, or those of them listed, into a formation. */
+  | { type: 'form'; system: string; formation: Formation; ships?: string[] }
   /**
    * Fly my ships at a system, or those of them listed, by hand: `x` and `y` are the direction, at most 1 long.
    * Repeat it at least every HELM_MS while it is held; send 0, 0 to let go.
@@ -194,15 +197,20 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       const most = message.type === 'helm' ? 1.01 : FIELD_RADIUS * 4;
       const fits = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= most;
       if (!isShortString(message.system, 80) || !fits(x) || !fits(y)) return null;
-      const order = { type: message.type, system: message.system, x, y } as const;
-      if (ships === undefined) return order;
-      return isShipList(ships) ? { ...order, ships } : null;
+      if (ships !== undefined && !isShipList(ships)) return null;
+      const order = { system: message.system, x, y, ...(ships === undefined ? {} : { ships }) };
+      if (message.type === 'helm') return { type: 'helm', ...order };
+      const { formation } = message;
+      if (formation === undefined) return { type: 'steer', ...order };
+      return isFormation(formation) ? { type: 'steer', ...order, formation } : null;
     }
+    case 'form':
     case 'target':
     case 'special': {
       const { system, ships } = message;
       if (!isShortString(system, 80) || (ships !== undefined && !isShipList(ships))) return null;
       const some = ships === undefined ? {} : { ships };
+      if (message.type === 'form') return isFormation(message.formation) ? { type: 'form', system, formation: message.formation, ...some } : null;
       if (message.type === 'special') return { type: 'special', system, ...some };
       return isShortString(message.target, 40) ? { type: 'target', system, target: message.target, ...some } : null;
     }

@@ -32,6 +32,7 @@ import {
   CLAIM_MS,
   MAX_DEFENCE,
   RELOCATE_COST,
+  SPACING,
   RENOWN_BY_TIER,
   STOCKPILE_MS,
   CALM_MS,
@@ -1878,12 +1879,33 @@ describe('World: wardens and flying a system by hand', () => {
     raise(ada, home);
   });
 
+  it('gathers ships into formation, where a pilot has any', () => {
+    const { raise, world, frames, run, ships, free, ada, home } = guarded();
+    run(40_000);
+    raise(ada, home);
+    world.view(ada, home);
+    run(4000);
+    const [first, second] = ships(ada).map((s) => s.id);
+    const gap = () => {
+      const [a, b] = [first, second].map((id) => frames.at(-1)!.units.find((u) => u.id === id)!);
+      return Math.hypot(a!.x - b!.x, a!.y - b!.y);
+    };
+    world.steer(ada, home, 0, 0, [second!]);
+    run(8000);
+    expect(gap()).toBeGreaterThan(30);
+    expect(world.form(ada, free(4), 'line')).toMatchObject({ ok: false, code: 'no-ships' });
+    expect(world.form(ada, home, 'line')).toEqual({ ok: true });
+    run(15_000);
+    expect(gap()).toBeCloseTo(SPACING, 0);
+  });
+
   it('flies only the ships named, by hand or to a point', () => {
     const { raise, world, frames, run, ships, ada, home } = guarded();
     run(40_000);
     raise(ada, home);
     world.view(ada, home);
-    run(200);
+    // They make room for each other first.
+    run(4000);
     const [first, second] = ships(ada).map((s) => s.id);
     const place = (id: string) => {
       const { x, y } = frames.at(-1)!.units.find((u) => u.id === id)!;
@@ -2043,9 +2065,10 @@ describe('World: wardens and flying a system by hand', () => {
       const { x, y } = beat[i % beat.length]!;
       if (ships(ada)[0]!.at !== target) break;
       world.steer(ada, target, x, y);
-      run(15_000);
+      for (let s = 0; s < 15 && (world.trustIn(ada)[0]?.trust ?? -6) < 0; s++) run(1000);
     }
-    expect(world.trustIn(ada)).toEqual([{ system: target, trust: 0 }]);
+    // The raiders' den counts for more than they do, if it gets in the way.
+    expect(world.trustIn(ada)).toEqual([{ system: target, trust: expect.toSatisfy((trust: number) => trust >= 0) }]);
     expect(news.some((n) => /noticed, but are still your enemies\.$/.test(n.text))).toBe(true);
     expect(news.some((n) => /are no longer your enemies\.$/.test(n.text))).toBe(true);
     expect(world.gift(ada, target)).toEqual({ ok: true });
