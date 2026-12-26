@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  SPECIALS,
   populationOf,
   GRID,
   MAX_DEFENCE,
@@ -935,6 +936,49 @@ function start(data: GalaxyData): void {
     }
   }
 
+  /** The button that sets off the specials of the ships chosen: what it would do, and how long until it can. */
+  function updateSpecial(): void {
+    const button = el<HTMLButtonElement>('special');
+    const field = closeUp && store.field?.system === data.systems[closeUp.index]!.id ? store.field : null;
+    const units = field ? chosenShips().flatMap((id) => field.units.get(id) ?? []) : [];
+    button.hidden = units.length === 0;
+    if (button.hidden) return;
+    // The latest word of each wait, less the time since it came.
+    const since = (Date.now() - field!.at) / 1000;
+    const waits = units.map((unit) => (unit.wait > 0 ? Math.max(0.1, unit.wait - since) : 0));
+    const ready = waits.filter((wait) => wait === 0).length;
+    const kinds = [...new Set(units.map((unit) => SPECIALS[store.ships.get(unit.id)?.fit ?? 'cutter']))];
+    const name = kinds.length === 1 ? kinds[0]!.name : 'Specials';
+    const next = Math.min(...waits);
+    const state = ready === 0 ? `in ${Math.ceil(next)} s` : units.length === 1 ? 'ready' : `${ready} of ${units.length} ready`;
+    if (el('specialName').textContent !== name) el('specialName').textContent = name;
+    if (el('specialState').textContent !== state) el('specialState').textContent = state;
+    const title = kinds.map((kind) => `${kind.name}: ${kind.text}`).join('\n');
+    if (button.title !== title) {
+      button.title = title;
+      button.setAttribute('aria-label', `Use ${name === 'Specials' ? 'specials' : name}. ${kinds.map((kind) => `${kind.name}: ${kind.text}`).join(' ')}`);
+    }
+    button.classList.toggle('waiting', ready === 0);
+    const longest = Math.max(...kinds.map((kind) => kind.waitMs)) / 1000;
+    button.querySelector('i')!.style.transform = `scaleX(${ready > 0 ? 1 : 1 - Math.min(1, next / longest)})`;
+  }
+
+  function useSpecials(): void {
+    const field = closeUp && store.field?.system === data.systems[closeUp.index]!.id ? store.field : null;
+    if (!field) return;
+    const ready = chosenShips().filter((id) => field.units.get(id)?.wait === 0);
+    if (ready.length > 0) game.special(field.system, ready);
+  }
+  el('special').addEventListener('click', useSpecials);
+
+  /** Sends the ships chosen after an enemy. */
+  function goFor(id: string): void {
+    if (!closeUp) return;
+    fieldLayer.goal = null;
+    lookToFly();
+    game.target(data.systems[closeUp.index]!.id, id, chosenShips());
+  }
+
   /** When "Attack them" was first pressed: it takes a second press to mean it. */
   let attackAskedAt = -Infinity;
   const ATTACK_ASK_MS = 5000;
@@ -1071,7 +1115,7 @@ function start(data: GalaxyData): void {
     if (mine === 0) return;
     updateShipButtons();
     const touch = matchMedia('(pointer: coarse)').matches;
-    const keys = touch ? 'Drag the round control to fly by hand: the further, the faster. Let go and they glide to a stop.' : 'Fly by hand with W A S D; let go and they glide to a stop.';
+    const keys = touch ? 'Drag the round control to fly by hand: the further, the faster. Tap an enemy to go for it. Move out of red circles: a heavy shot is about to land there.' : 'Fly by hand with W A S D. Click an enemy, or press T, to go for it. Space uses your ships\' specials. Move out of red circles: a heavy shot is about to land there.';
     const choose = mine === 1 ? '' : !touch ? ' Press 1 to 9 or click a ship to choose it, with Shift to add more; 0 chooses all.' : ' Tap a number, or a ship, to choose which ones go.';
     el('sysHelm').textContent = keys + choose;
     const field = store.field?.system === system.id ? store.field : null;
@@ -1160,7 +1204,9 @@ function start(data: GalaxyData): void {
     if (e.pointerType === 'touch') return;
     if (closeUp) {
       closeUp.hover = systemRig.dragged && e.buttons ? -1 : closeUp.view.pick(e.clientX, e.clientY);
-      sceneCanvas.classList.toggle('pointing', closeUp.hover >= 0);
+      const aiming = shipsHere().length > 0 && fieldLayer.pickEnemy(e.clientX, e.clientY) !== null;
+      sceneCanvas.classList.toggle('aiming', aiming);
+      sceneCanvas.classList.toggle('pointing', !aiming && closeUp.hover >= 0);
       return;
     }
     state.hover = rig.dragged && e.buttons ? -1 : labels.pick(e.clientX, e.clientY);
@@ -1186,6 +1232,8 @@ function start(data: GalaxyData): void {
       const field = store.field?.system === system ? store.field : null;
       const clicked = field && fieldLayer.pick(e.clientX, e.clientY);
       if (clicked && shipsHere().length > 1) return pickShip(clicked, e.shiftKey);
+      const enemy = field && shipsHere().length > 0 ? fieldLayer.pickEnemy(e.clientX, e.clientY, e.pointerType === 'touch' ? 26 : undefined) : null;
+      if (enemy) return goFor(enemy);
       const ground = field && [...field.units.values()].some((unit) => unit.owner === store.you && !isBattery(unit.id)) ? systemRig.groundAt(e.clientX, e.clientY) : null;
       if (ground) {
         const main = closeUp.view.bodyPosition(closeUp.view.mainIndex);
@@ -1245,6 +1293,13 @@ function start(data: GalaxyData): void {
       e.preventDefault();
       flyKeys.add(e.code);
       lookToFly();
+    } else if (e.code === 'Space' && !(document.activeElement instanceof HTMLButtonElement)) {
+      e.preventDefault();
+      if (!e.repeat) useSpecials();
+    } else if (e.code === 'KeyT' && !e.repeat) {
+      const chosen = chosenShips();
+      const enemy = fieldLayer.nextEnemy(store.field?.units.get(chosen[0] ?? '')?.target ?? null);
+      if (enemy) goFor(enemy);
     } else if (!e.repeat && /^Digit\d$/.test(e.code)) {
       const n = Number(e.code.slice(5));
       if (n === 0) {
@@ -1254,6 +1309,12 @@ function start(data: GalaxyData): void {
     }
   });
   window.addEventListener('keyup', (e) => flyKeys.delete(e.code));
+  // A button pressed with the pointer lets go of the keyboard, so that Space goes to the ships and not to it again.
+  for (const id of ['systemPanel', 'special']) {
+    el(id).addEventListener('click', (e) => {
+      if (e.detail > 0 && document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+    });
+  }
   // A key let go of while another window has the keyboard is never heard of.
   const letGo = () => {
     flyKeys.clear();
@@ -1327,6 +1388,11 @@ function start(data: GalaxyData): void {
         clearance: view.clearance,
       };
       fieldScene.update(store, here.id, units, setting, systemCamera, systemRig.distance, time, dt, innerWidth, innerHeight, dpr);
+      // A blast is felt as well as seen, by those who do not mind things moving.
+      const jolt = reducedMotion ? 0 : fieldScene.jolt ** 2 * systemRig.distance * 0.012;
+      systemCamera.position.x += Math.sin(time * 71) * jolt;
+      systemCamera.position.y += Math.sin(time * 93 + 1) * jolt;
+      systemCamera.updateMatrixWorld();
       renderer.render(view.scene, systemCamera);
       view.drawLabels(labelCanvas, systemCamera, dpr, closeUp);
       // The game's ships and holder are shown round the system's main world.
@@ -1341,6 +1407,7 @@ function start(data: GalaxyData): void {
       flyByHand(Date.now());
       keepInView(dt);
       if (!el('sysFlight').hidden) updateShipButtons();
+      updateSpecial();
       return;
     }
 

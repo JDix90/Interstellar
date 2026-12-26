@@ -1226,6 +1226,23 @@ export class World {
     return this.command(playerId, system, (field) => field.helm(playerId, x, y, this.fieldClock, ships));
   }
 
+  /** Sends a player's ships at a system, or those of them listed, after something there; see Field.pursue(). */
+  target(playerId: string, system: string, id: string, ships?: readonly string[]): Outcome {
+    return this.command(playerId, system, (field) => {
+      // What has just been destroyed or lost sight of is not worth a word.
+      field.pursue(playerId, id, ships);
+      return field.owns(playerId);
+    });
+  }
+
+  /** Sets off the specials of a player's ships at a system, or of those listed, that are ready. */
+  special(playerId: string, system: string, ships?: readonly string[]): Outcome {
+    return this.command(playerId, system, (field) => {
+      field.special(playerId, this.fieldClock, ships);
+      return field.owns(playerId);
+    });
+  }
+
   private command(playerId: string, system: string, give: (field: Field) => boolean): Outcome {
     if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before giving orders.');
     const now = this.now();

@@ -71,7 +71,7 @@ export class GameStore {
    * the frame before it so that movement can be smoothed. Times are this
    * device's clock. Changes here do not wake listeners: it is drawn every frame.
    */
-  field: { system: string; at: number; units: Map<string, FieldUnit>; prevAt: number; prev: Map<string, FieldUnit>; roused: boolean; sites: FieldView['sites']; hidden: number; echo: FieldView['echo'] } | null = null;
+  field: { system: string; at: number; shells: FieldView['shells']; units: Map<string, FieldUnit>; prevAt: number; prev: Map<string, FieldUnit>; roused: boolean; sites: FieldView['sites']; hidden: number; echo: FieldView['echo'] } | null = null;
   /** How much slower than the quick game the server runs; see the shared rules. */
   pace = 1;
   /** Accounts of battles this player's ships settled out of sight, newest last, until they are dismissed. */
@@ -335,7 +335,7 @@ export class GameStore {
         const gist = (units: Iterable<string>, sites: FieldView['sites'], hidden: number) => `${[...units].join()}|${sites.map((site) => site.id + (site.spent ? 'x' : '')).join()}|${hidden}`;
         const wasRoused = this.field?.roused;
         const before = this.field && gist(this.field.units.keys(), this.field.sites, this.field.hidden);
-        this.field = { system: message.system, at: receivedAt, units, prevAt: same ? this.field!.at : receivedAt - 100, prev: same ? this.field!.units : units, roused: message.roused, sites: message.sites, hidden: message.hidden, echo: message.echo };
+        this.field = { system: message.system, at: receivedAt, shells: message.shells, units, prevAt: same ? this.field!.at : receivedAt - 100, prev: same ? this.field!.units : units, roused: message.roused, sites: message.sites, hidden: message.hidden, echo: message.echo };
         if (same && wasRoused === message.roused && before === gist(units.keys(), message.sites, message.hidden)) return;
         break;
       }

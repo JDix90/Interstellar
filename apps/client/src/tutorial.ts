@@ -62,6 +62,10 @@ export const STEPS: Step[] = [
     body: () => 'In a system, W, A, S and D fly your ships by hand, or the round thumb control on a phone; let go and they glide to a stop. With several there, click one to choose it alone, or use the numbered buttons, and only those chosen take orders. Inside the dotted ring your ships are safe from raiders. Beyond it lie the outskirts, where you see only what is near your ships: wrecks to strip for credits, beacons that show where everything is, drydocks that mend you, and raider dens worth a bounty. Ripples off a ship point roughly towards something you have not found. A ship out there does not hold or defend the system, and flies back in by itself if you leave it for long.',
   },
   {
+    title: 'Fight by hand',
+    body: () => 'Your ships fire by themselves on whatever comes in range. Click an enemy, or press T for the nearest, and the ships chosen go after it and fire on it first; only a Bulwark can draw their fire away. Each kind of ship also has a special, set off with Space or the button at the foot of the screen: a Cutter fires twice as hard for a while, a Runner surges ahead, a Lance pierces, a Bulwark braces, and a Tender mends all beside it at once. A red circle is where a heavy shot is about to land. Move out of it.',
+  },
+  {
     title: 'Win them over',
     body: () => `You need not fight everyone. Open a neutral system where you have a ship and its panel shows how far its people trust you. Gifts of ${GIFT_COST} credits earn trust, and so does clearing raiders from their outskirts, which can even turn an enemy. At full trust they are your allies: they build ships for you, mend them, carry your supply, and their wardens fight beside you. Traders also pay you, shipwrights build for less, and wayfarers chart what is hidden near them. Their system is still theirs, and anyone else can attack it.`,
   },

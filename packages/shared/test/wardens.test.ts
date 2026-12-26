@@ -77,7 +77,7 @@ describe('kinds of warden', () => {
   it('lets longeyes hit before anything can hit back', () => {
     const { field, run, ship, warden } = facing('longeye', 'lance');
     field.steer('ada', POST.x, POST.y);
-    while (ship()!.hull === FITS.lance.hull) run(FIELD_STEP_MS);
+    while (field.hullOf(ship()!.id) === FITS.lance.hull) run(FIELD_STEP_MS);
     expect(warden()!.hull).toBe(WARDENS.longeye.hull);
     for (const { range } of Object.values(FITS)) expect(WARDENS.longeye.range).toBeGreaterThan(range);
   });

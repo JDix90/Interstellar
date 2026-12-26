@@ -521,6 +521,52 @@ body.in-system #helpBtn {
 /* For phones: see the end of this file. */
 #sysBrief,
 #sysMore,
+.special {
+  display: none;
+}
+
+body.commanding.in-system .special:not([hidden]) {
+  position: fixed;
+  left: calc(50% + 176px);
+  bottom: 24px;
+  display: grid;
+  justify-items: center;
+  min-width: 148px;
+  padding: 9px 18px 12px;
+  overflow: hidden;
+  color: var(--route);
+  border-color: var(--route);
+  transform: translateX(-50%);
+}
+
+.special b {
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.special small {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.special i {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: currentColor;
+  transform-origin: left;
+}
+
+.special.waiting {
+  color: var(--muted) !important;
+  border-color: var(--border) !important;
+}
+
+#scene.aiming {
+  cursor: crosshair;
+}
+
 .stick {
   display: none;
 }
@@ -1987,12 +2033,22 @@ body.in-system #chronicleBtn {
     min-height: 40px;
   }
 
+  /* Under the other thumb. */
+  body.commanding.in-system .special:not([hidden]) {
+    left: 16px;
+    bottom: calc(var(--sheet, 120px) + 30px);
+    min-width: 112px;
+    min-height: 60px;
+    transform: none;
+  }
+
   body.commanding .stick {
     bottom: calc(var(--sheet, 120px) + 14px);
   }
 
   /* With everything about the system shown, there is little room left to fly in. */
-  body.system-open .stick {
+  body.system-open .stick,
+  body.system-open .special {
     visibility: hidden;
   }
 

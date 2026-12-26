@@ -3,6 +3,8 @@ import {
   BREAKER,
   DEN_HULL,
   FIELD_RADIUS,
+  SHELL_MS,
+  SHELL_RADIUS,
   HAVEN_RADIUS,
   FITS,
   SITE_INFO,
@@ -25,7 +27,10 @@ import type { GameStore } from './store.ts';
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 /** Frames arrive ten times a second; drawing this far behind the newest lets movement be smoothed between two of them. */
-const RENDER_DELAY_MS = 110;
+export const RENDER_DELAY_MS = 110;
+/** The T key goes round enemies no further off than this. */
+const NEAR_ENEMY = 70;
+const DANGER = '#ff6a4d';
 
 /** Turns a point in the field into a place on the screen. `up` is how far above the plane it is, in map units. */
 export type Project = (x: number, y: number, up?: number) => Point;
@@ -54,6 +59,10 @@ export class FieldLayer {
   chosen: ReadonlySet<string> = new Set();
   /** Where this player's ships were last drawn, so they can be clicked on. */
   private placed: { id: string; x: number; y: number; r: number }[] = [];
+  /** The same for what they can be sent after, with where each is in the field. */
+  private prey: { id: string; x: number; y: number; r: number; at: Point }[] = [];
+  /** Where the ships that orders go to are in the field, on average. */
+  private heart: Point | null = null;
   animate = true;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -64,6 +73,21 @@ export class FieldLayer {
   pick(x: number, y: number): string | null {
     const near = this.placed.map((ship) => ({ id: ship.id, r: ship.r, d: Math.hypot(ship.x - x, ship.y - y) })).sort((a, b) => a.d - b.d)[0];
     return near && near.d <= Math.max(16, near.r) ? near.id : null;
+  }
+
+  /** The enemy under a point on the screen, or null. */
+  pickEnemy(x: number, y: number, reach = 18): string | null {
+    const near = this.prey.map((enemy) => ({ id: enemy.id, r: enemy.r, d: Math.hypot(enemy.x - x, enemy.y - y) })).sort((a, b) => a.d - b.d)[0];
+    return near && near.d <= Math.max(reach, near.r) ? near.id : null;
+  }
+
+  /** The enemy to turn to after `current`, going outwards from the ships orders go to and round again. */
+  nextEnemy(current: string | null): string | null {
+    const { heart } = this;
+    if (!heart) return null;
+    const off = (enemy: { at: Point }) => Math.hypot(enemy.at.x - heart.x, enemy.at.y - heart.y);
+    const near = this.prey.filter((enemy) => off(enemy) <= NEAR_ENEMY).sort((a, b) => off(a) - off(b));
+    return near[(near.findIndex((enemy) => enemy.id === current) + 1) % near.length]?.id ?? null;
   }
 
   /** The middle of the ships orders go to, on the screen, and whether any is moving. Null if there are none. */
@@ -91,12 +115,14 @@ export class FieldLayer {
   /** Nothing to show: there are no ships to click on either. */
   rest(): void {
     this.placed = [];
+    this.prey = [];
+    this.heart = null;
     this.moving = false;
   }
 
   draw(store: GameStore, solid: FieldScene, units: readonly FieldUnit[], seed: number, system: string, kind: WardenKind, project: Project, time: number, dpr: number): void {
     const field = store.field;
-    this.placed = [];
+    this.rest();
     if (store.link !== 'online' || !field || field.system !== system) return;
     const { ctx } = this;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -114,6 +140,15 @@ export class FieldLayer {
       const latest = field.units.get(unit.id)!;
       return before !== undefined && Math.hypot(latest.x - before.x, latest.y - before.y) > 0.15;
     });
+
+    const enemyWardens = (field.roused ? 'enemy' : store.peopleAt(system)?.stance ?? 'enemy') === 'enemy';
+    const isEnemy = (unit: FieldUnit) => (unit.owner === null ? !unit.id.startsWith('w') || enemyWardens : unit.owner !== store.you && store.relation(unit.owner) !== 'ally');
+    this.prey = [
+      ...units.filter(isEnemy).map((unit) => ({ id: unit.id, r: solid.reach(unit.id), at: { x: unit.x, y: unit.y }, ...placed.get(unit.id)!.at })),
+      ...field.sites.filter((site) => site.kind === 'den' && !site.spent).map((site) => ({ id: `d${site.id}`, r: solid.reach(`d${site.id}`), at: { x: site.x, y: site.y }, ...project(site.x, site.y, solid.height(`d${site.id}`)) })),
+    ];
+    const told = mine.filter((unit) => this.chosen.has(unit.id));
+    if (told.length > 0) this.heart = { x: told.reduce((sum, unit) => sum + unit.x, 0) / told.length, y: told.reduce((sum, unit) => sum + unit.y, 0) / told.length };
 
     // The edge of the haven, and of the outskirts.
     ctx.strokeStyle = 'rgba(143, 166, 201, 0.34)';
@@ -166,6 +201,29 @@ export class FieldLayer {
       ctx.globalAlpha = 1;
     }
     ctx.setLineDash([]);
+
+    // Where heavy shots are about to land, filling up until they do.
+    for (const shell of field.shells) {
+      const left = Math.max(0, shell.in - (Date.now() - RENDER_DELAY_MS - field.at));
+      const k = 1 - Math.min(1, left / SHELL_MS);
+      ctx.fillStyle = ctx.strokeStyle = DANGER;
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.95;
+      this.ring(project, shell.x, shell.y, SHELL_RADIUS);
+      ctx.globalAlpha = 0.12;
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = 0.3;
+      this.ring(project, shell.x, shell.y, SHELL_RADIUS * k);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // What this player's ships have been told to go for.
+    const targets = new Set(mine.map((unit) => unit.target));
+    for (const enemy of this.prey) {
+      if (targets.has(enemy.id)) this.drawTarget(enemy.x, enemy.y, Math.max(17, enemy.r * 1.15));
+    }
 
     // Where this player's ships are heading.
     const sent = mine.filter((unit) => this.chosen.has(unit.id));
@@ -221,6 +279,22 @@ export class FieldLayer {
       ctx.fillText(name, at.x, y);
     }
     ctx.textAlign = 'left';
+  }
+
+  /** Marks an enemy as the one to go for: four points closing in on it. */
+  private drawTarget(x: number, y: number, r: number): void {
+    const { ctx } = this;
+    ctx.fillStyle = DANGER;
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const a = Math.PI / 4 + (i * Math.PI) / 2;
+      const [cos, sin] = [Math.cos(a), Math.sin(a)];
+      ctx.moveTo(x + cos * r, y + sin * r);
+      ctx.lineTo(x + cos * (r + 9) - sin * 4.5, y + sin * (r + 9) + cos * 4.5);
+      ctx.lineTo(x + cos * (r + 9) + sin * 4.5, y + sin * (r + 9) - cos * 4.5);
+      ctx.closePath();
+    }
+    ctx.fill();
   }
 
   /** Structures this player has found: a name, and how far along they are with using it. */

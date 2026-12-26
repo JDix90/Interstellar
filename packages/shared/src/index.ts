@@ -16,6 +16,7 @@ export * from './chronicle.ts';
 export * from './economy.ts';
 export * from './population.ts';
 export * from './fits.ts';
+export * from './specials.ts';
 export * from './livery.ts';
 export * from './defences.ts';
 export * from './battle.ts';

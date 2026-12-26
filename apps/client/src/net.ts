@@ -41,6 +41,8 @@ export interface GameLink {
   steer(system: string, x: number, y: number, ships: string[]): void;
   /** Flies the ships listed by hand in a direction, at most 1 long; 0, 0 lets go. Says nothing if there is no connection. */
   helm(system: string, x: number, y: number, ships: string[]): void;
+  target(system: string, target: string, ships: string[]): void;
+  special(system: string, ships: string[]): void;
 }
 
 // Storage can be blocked, for example in private windows; the game still
@@ -181,6 +183,8 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
       if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'view', system } satisfies ClientMessage));
     },
     steer: (system, x, y, ships) => send({ type: 'steer', system, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, ships }),
+    target: (system, target, ships) => send({ type: 'target', system, target, ships }),
+    special: (system, ships) => send({ type: 'special', system, ships }),
     helm: (system, x, y, ships) => {
       const message: ClientMessage = { type: 'helm', system, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, ships };
       if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));

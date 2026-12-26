@@ -10,7 +10,7 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 21;
+export const PROTOCOL_VERSION = 22;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -59,6 +59,10 @@ export type ClientMessage =
    * Repeat it at least every HELM_MS while it is held; send 0, 0 to let go.
    */
   | { type: 'helm'; system: string; x: number; y: number; ships?: string[] }
+  /** Send my ships at a system, or those of them listed, after something they can see there, by its id in the field. */
+  | { type: 'target'; system: string; target: string; ships?: string[] }
+  /** Set off the specials of my ships at a system, or of those listed, that are ready. */
+  | { type: 'special'; system: string; ships?: string[] }
   /** Give credits to the people of a free system where I have a ship, or attack them. */
   | { type: 'gift'; at: string }
   | { type: 'attack'; at: string }
@@ -193,6 +197,14 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       const order = { type: message.type, system: message.system, x, y } as const;
       if (ships === undefined) return order;
       return isShipList(ships) ? { ...order, ships } : null;
+    }
+    case 'target':
+    case 'special': {
+      const { system, ships } = message;
+      if (!isShortString(system, 80) || (ships !== undefined && !isShipList(ships))) return null;
+      const some = ships === undefined ? {} : { ships };
+      if (message.type === 'special') return { type: 'special', system, ...some };
+      return isShortString(message.target, 40) ? { type: 'target', system, target: message.target, ...some } : null;
     }
     case 'rename':
       return isShortString(message.name, NAME_MAX_LENGTH * 4) ? { type: 'rename', name: message.name } : null;
