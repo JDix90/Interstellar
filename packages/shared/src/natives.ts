@@ -1,6 +1,7 @@
 import { shipShare, type Economy, type Goods } from './economy.ts';
 import { REFIT_COST } from './fits.ts';
 import { shipCost } from './game.ts';
+import { REACHES } from './reach.ts';
 import { createRng, hashString } from './rng.ts';
 
 // The peoples of the free systems. Each system that nobody has taken is home
@@ -44,7 +45,9 @@ export const CRAFT_GIFT: Record<Craft, string> = {
 
 export interface People {
   craft: Craft;
-  /** Their trust in a pilot they know nothing of. */
+  /** How they take to strangers, from 0 for the warmest to 1: see trustOf(). */
+  temper: number;
+  /** Their trust in a pilot they know nothing of, whose home is near. */
   trust: number;
 }
 
@@ -62,14 +65,20 @@ const CRAFT_OF: Record<Economy, Craft> = {
   'Fuel depots': 'wayfarers',
 };
 
+/**
+ * What a people of a given temper think of a player to begin with. Near that
+ * player's home a quarter are warm to them, two fifths wary and the rest
+ * hostile, and further out more are hostile: see reach.ts.
+ */
+export const trustOf = (temper: number, reach = 0): number => (temper < REACHES[reach]!.warm ? 7 : temper < REACHES[reach]!.wary ? 0 : -6);
+
 /** The people of a system: the same every time, for a given map. Without an economy to go by, their craft is seeded too. */
 export function peopleOf(seed: number, systemId: string, economy: Economy | null): People {
   const rng = createRng((hashString(`people|${systemId}`) ^ seed) >>> 0);
   const seeded = (['traders', 'shipwrights', 'wayfarers'] as const)[rng.int(3)]!;
   const craft = economy ? CRAFT_OF[economy] : seeded;
   const temper = rng.next();
-  // A quarter are warm to strangers, two fifths wary, and the rest hostile.
-  return { craft, trust: temper < 0.25 ? 7 : temper < 0.65 ? 0 : -6 };
+  return { craft, temper, trust: trustOf(temper) };
 }
 
 export const stanceAt = (trust: number): Stance => (trust < 0 ? 'enemy' : trust >= ALLY_TRUST ? 'ally' : 'neutral');

@@ -7,6 +7,8 @@ import type { Fit, RelicPower, SiteKind, Stance } from '@galaxy/shared';
 
 export const RELIC_COLOR = '#ffd27a';
 export const RAIDER_COLOR = '#ff9f45';
+/** Patrols, who stop strangers far from home. */
+export const PATROL_COLOR = '#d4f06a';
 /** Wardens and their peoples, by what they are to this player. */
 export const STANCE_COLOR: Record<Stance, string> = { ally: '#7fe0a0', neutral: '#a9b8cf', enemy: '#ff5d5d' };
 export const SITE_COLOR: Record<SiteKind, string> = { derelict: '#b9c4d6', beacon: '#7fd4f0', drydock: '#8fe3a5', den: RAIDER_COLOR, wreck: '#7fd8ff', ark: '#a8f0c0', vault: '#ffd27a', hulk: '#c9d4ff' };

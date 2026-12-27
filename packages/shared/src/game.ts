@@ -1,5 +1,7 @@
 import type { Pirate } from './pirates.ts';
-import type { Stock } from './works.ts';
+import type { Patrol } from './patrols.ts';
+import type { Raid } from './raids.ts';
+import type { Resource, Stock } from './works.ts';
 import type { Livery } from './livery.ts';
 import type { Force } from './battle.ts';
 import { BATTERY } from './defences.ts';
@@ -109,11 +111,13 @@ export interface Player {
   online: boolean;
   /** Credits held at the moment `asOf`. Use creditsAt() for the amount now. */
   credits: number;
-  /** Credits earned each second from the systems held. */
+  /** Credits earned each second from the systems held, less what everything costs to keep: see upkeep.ts. */
   income: number;
-  /** Resources held at the moment `asOf`, and what comes in each second without having to be carried. Use stockAt() for the amounts now. */
+  /** Resources held at the moment `asOf`, and what comes in each second without having to be carried, less what is used up. Use stockAt() for the amounts now. */
   stock: Stock;
   output: Stock;
+  /** Which resources they have run out of, if any. */
+  short?: Resource[];
   /** Server time `credits` and `stock` were counted, in milliseconds. */
   asOf: number;
   /** A server time at which one of their watches begins; another begins every cycle after. */
@@ -128,13 +132,17 @@ export interface Player {
   allies: string[];
   /** Ids of the players this one has offered an alliance to and is waiting on. */
   offers: string[];
+  /** Set while a patrol has some of their ships: see patrols.ts. */
+  patrol?: Patrol;
+  /** Set while raiders are after something they have built: see raids.ts. */
+  raid?: Raid;
   /** Set while they live as a pirate: see pirates.ts. */
   pirate?: Pirate;
 }
 
-/** A player's credits at a given time: what they had, plus income since, up to the cap. */
+/** A player's credits at a given time: what they had, plus income since, up to the cap. Nobody goes into debt. */
 export function creditsAt(player: Pick<Player, 'credits' | 'income' | 'asOf'>, now: number): number {
-  return Math.min(CREDIT_CAP, player.credits + (player.income * Math.max(0, now - player.asOf)) / 1000);
+  return Math.max(0, Math.min(CREDIT_CAP, player.credits + (player.income * Math.max(0, now - player.asOf)) / 1000));
 }
 
 export interface Stop {
@@ -275,9 +283,10 @@ export interface Battle {
    * 'ship': two sides settled it between them, as told in `forces`; the defender's may include batteries. 'defences': a battery destroyed it.
    * 'wardens': the wardens guarding a free system destroyed it, or settled it as told in `forces`. 'raiders': the same, by raiders in a system's outskirts.
    * 'tide': the Tide's breakers destroyed it, or came in on the defender's system and settled it as told in `forces`.
+   * 'patrol': a region's patrol destroyed it, or settled it as told in `forces`.
    * 'guns': the defender's ships destroyed it in the space round a system, and only it was lost.
    */
-  by: 'ship' | 'defences' | 'wardens' | 'guns' | 'raiders' | 'tide';
+  by: 'ship' | 'defences' | 'wardens' | 'guns' | 'raiders' | 'tide' | 'patrol';
   /** True if the attacker was only passing through, so ran into a blockade. */
   passing: boolean;
   /**

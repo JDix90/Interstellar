@@ -56,7 +56,10 @@ export const MUSTER_CREDITS = 300;
 export const MUSTER_STOCK = 80;
 /** How many raiders are inside their den. */
 export const MUSTER_CREW = 10;
-/** What the Tide left, and how many breakers are round it. */
+/** How many breakers so many ships find round what is left of a Tide: a few, or enough to be a match for them. */
+export const remnantFor = (ships: number): number => Math.min(MOST_REMNANT, Math.max(REMNANT.breakers, Math.round(ships * 1.35) + 1));
+const MOST_REMNANT = 14;
+/** What the Tide left, and how many breakers are round it at least. */
 export const REMNANT = { breakers: 4, credits: 250, renown: 2 };
 
 export const SIGNAL_INFO: Record<SignalKind, { name: string; text: string }> = {

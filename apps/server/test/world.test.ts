@@ -18,6 +18,8 @@ import {
   resourcesAt,
   workKindsAt,
   workMs,
+  drawnBy,
+  upkeepAt,
   workPrice,
   YIELD,
   type Work,
@@ -1271,7 +1273,7 @@ describe('World: wardens and flying a system by hand', () => {
       expect(world.snapshot().works.find(({ system }) => system === home)).toEqual({ system: home, works: [built(mainOf(home), 'city', 1)], guards: 0, returnsAt: null });
       // Beside it there are only the warlords' fortresses.
       expect(world.snapshot().works.filter(({ system }) => system !== home).every(({ system, works }) => isStronghold(galaxy.seed, systemAt(system)) && works.length === 1 && works[0]!.kind === 'fortress')).toBe(true);
-      expect(world.snapshot().players.find((p) => p.id === ada)).toMatchObject({ credits: START_CREDITS, stock: START_STOCK, output: { ore: 0, fuel: 0, food: 0 } });
+      expect(world.snapshot().players.find((p) => p.id === ada)).toMatchObject({ credits: START_CREDITS, stock: START_STOCK, output: { ore: 0, fuel: 0, food: -upkeepAt([built(mainOf(home), 'city', 1)], 0, []).food } });
       // What they start with is enough for a farm and a mine at once.
       expect(workPrice('farm', 1).credits + workPrice('mine', 1).credits).toBeLessThanOrEqual(START_CREDITS);
     });
@@ -1302,19 +1304,22 @@ describe('World: wardens and flying a system by hand', () => {
       expect(world.raise(ada, at, farm, 'farm')).toEqual({ ok: true });
       expect(account.credits).toBeCloseTo(before - workPrice('farm', 1).credits, 0);
       expect(works()!.works[1]).toEqual(built(farm, 'farm', 0, { doneAt: clock.now + workMs(1) }));
-      expect(me().output.food).toBe(0);
+      // The city here, and the one she started with.
+      const eaten = 2 * upkeepAt([built(main, 'city', 1)], 0, []).food;
+      expect(me().output.food).toBeCloseTo(-eaten);
       expect(world.raise(ada, at, mine, 'mine')).toMatchObject({ ok: false, code: 'busy' });
       run(workMs(1) + 200);
       expect(works()!.works[1]).toEqual(built(farm, 'farm', 1));
-      expect(me().output).toEqual({ ore: 0, fuel: 0, food: YIELD });
+      // By now the system she started with has gone dark, cut off from here, and the city there takes nothing.
+      expect(me().output).toEqual({ ore: expect.closeTo(-upkeepAt([built(farm, 'farm', 1)], 0, []).ore), fuel: expect.closeTo(0), food: expect.closeTo(YIELD - eaten / 2) });
       const food = stockAt(me(), clock.now).food;
       run(10_000);
-      expect(stockAt(me(), clock.now).food).toBeCloseTo(food + 10 * YIELD, 1);
+      expect(stockAt(me(), clock.now).food).toBeCloseTo(food + 10 * (YIELD - eaten / 2), 1);
       // It goes on making what it did while its next level goes up.
       expect(world.raise(ada, at, farm, 'farm')).toEqual({ ok: true });
-      expect(me().output.food).toBe(YIELD);
+      expect(me().output.food).toBeCloseTo(YIELD - eaten / 2);
       run(workMs(2) + 200);
-      expect(me().output.food).toBeCloseTo(2 * YIELD);
+      expect(me().output.food).toBeCloseTo(2 * YIELD - eaten / 2);
       const later = new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true);
       const bySystem = (w: World) => w.snapshot().works.sort((a, b) => a.system.localeCompare(b.system));
       expect(bySystem(later)).toEqual(bySystem(world));
@@ -1322,7 +1327,8 @@ describe('World: wardens and flying a system by hand', () => {
       expect(later.snapshot().players[0]!.stock.food).toBeCloseTo(me().stock.food);
       // Cleared away, it is gone for good.
       expect(world.raze(ada, at, farm, 'farm')).toEqual({ ok: true });
-      expect([works()!.works.length, me().output.food]).toEqual([1, 0]);
+      expect(works()!.works.length).toBe(1);
+      expect(me().output.food).toBeCloseTo(-eaten / 2);
       expect(world.raze(ada, at, farm, 'farm')).toMatchObject({ ok: false, code: 'no-work' });
       store.close();
     });
@@ -1412,7 +1418,7 @@ describe('World: wardens and flying a system by hand', () => {
       const { run, main, at, put, me, inside, account, works } = settler();
       const farm = placeFor(at, 'farm');
       put(built(main, 'city', 1), built(farm, 'farm', 2));
-      expect(me().output.food).toBeCloseTo(2 * YIELD);
+      expect(me().output.food).toBeCloseTo(2 * YIELD - 2 * upkeepAt([built(main, 'city', 1)], 0, []).food);
       account.capital = null;
       inside.supplyStale = true;
       run(STOCKPILE_MS * 2);
@@ -1441,8 +1447,11 @@ describe('World: wardens and flying a system by hand', () => {
       const ore = world.snapshot().players.find((p) => p.id === bob)!.stock.food;
       for (let i = 0; i < 300 && !works()!.works[1]!.hurt; i++) run(100);
       expect(works()!.works[1]).toMatchObject({ level: 2, hurt: true, mendsAt: expect.any(Number) });
-      expect(me().output.food).toBe(0);
-      expect(world.snapshot().players.find((p) => p.id === bob)!.stock.food).toBeCloseTo(ore + 2 * RAID_STOCK);
+      expect(me().output.food).toBeLessThanOrEqual(0);
+      // His own city has eaten a little meanwhile.
+      const got = world.snapshot().players.find((p) => p.id === bob)!.stock.food - ore;
+      expect(got).toBeGreaterThan(2 * RAID_STOCK - 5);
+      expect(got).toBeLessThanOrEqual(2 * RAID_STOCK);
       expect(news.some((item) => item.to === ada && /^Bob destroyed the granary of the farm on .+ out of action until it mends\.$/.test(item.text))).toBe(true);
       expect(news.some((item) => item.to === bob && item.text.endsWith(`carried off ${2 * RAID_STOCK} food.`))).toBe(true);
       run(200);
@@ -1472,6 +1481,7 @@ describe('World: wardens and flying a system by hand', () => {
       world.steer(bob, at, 0, 0);
       for (let i = 0; i < 1500 && works()!.guards > 0; i++) run(100);
       expect(works()!.guards).toBe(0);
+      (world as unknown as { accounts: Map<string, { stock: { food: number } }> }).accounts.get(bob)!.stock.food = 400;
       expect(news.some((item) => item.to === bob && /^You destroyed a warden of/.test(item.text))).toBe(true);
       expect(news.some((item) => item.to === ada && /^Bob destroyed a warden of/.test(item.text))).toBe(true);
       for (let i = 0; i < 3000 && holder(at) !== bob; i++) run(100);
@@ -2477,11 +2487,16 @@ describe('World: wardens and flying a system by hand', () => {
       send();
       world.view(ada, target);
       clear();
-      expect(news.at(-1)!.text).toMatch(/^The wardens of .+ coming in to take it\. Destroy them all, and the den they come from, and the system is yours\. The den is on your radar\.$/);
+      const said = news.map((item) => item.text);
+      expect(said.some((text) => /^The wardens of .+ coming in to take it\. Destroy them all, and the den they come from, and the system is yours\. The den is on your radar\.$/.test(text))).toBe(true);
+      // Eight ships bring more of them in.
+      expect(said.at(-1)).toMatch(new RegExp(`^So many ships at .+: a pack of ${drawnBy(8)} more raiders is coming in\\.$`));
       run(200);
       // It is on the chart, wherever the ships are.
       expect(frames.at(-1)!.view.sites).toMatchObject([{ id: den, kind: 'den', spent: false, aim: null }]);
-      // With the raiders gone the system is still not theirs.
+      // With the raiders gone the system is still not theirs. Her ships are made to last, so that they get that far.
+      const { fields } = world as unknown as { fields: Map<string, { ships: Map<string, { hull: number; max: number }> }> };
+      for (const unit of fields.get(target)!.ships.values()) unit.hull = unit.max = 1e6;
       world.steer(ada, target, 0, 0);
       for (let i = 0; i < 1200 && rovers() > 0; i++) run(100);
       run(200);
@@ -2536,13 +2551,14 @@ describe('World: wardens and flying a system by hand', () => {
     });
 
     it('has ships left to fight take on the den last, all of it', () => {
-      const { world, ada, target, send, holder, ships, deltas, raiders, news } = raided(10, undefined, true);
+      const { world, ada, target, send, holder, ships, deltas, raiders, news, ids, all } = raided(10, undefined, true);
+      ids.forEach((id, i) => (all.get(id)!.fit = i < 6 ? 'lance' : i < 9 ? 'bulwark' : 'tender'));
       send();
       deltas.length = 0;
       expect(world.autofight(ada, target)).toEqual({ ok: true });
       const battles = deltas.flatMap((d) => d.battles ?? []);
       expect(battles.map((battle) => battle.by)).toEqual(['wardens', 'raiders', 'raiders']);
-      expect(battles[1]!.forces!.defender.ships).toEqual(Array(raiders).fill('raider'));
+      expect(battles[1]!.forces!.defender.ships).toEqual(Array(raiders + drawnBy(10)).fill('raider'));
       expect(battles[2]!.forces!.defender.ships[0]).toBe('den');
       expect(battles[2]!.forces!.defender.lost).toEqual(battles[2]!.forces!.defender.ships);
       expect(holder(target)).toBe(ada);

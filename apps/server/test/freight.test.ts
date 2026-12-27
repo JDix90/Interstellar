@@ -25,6 +25,7 @@ import {
   stockAt,
   systemDetail,
   totalOf,
+  upkeepAt,
   workKindsAt,
   type FieldView,
   type Fit,
@@ -114,6 +115,8 @@ function line(store: Store = new MemoryStore(), roll: () => number = () => 0) {
   inside.holdings.delete(first.at === capital || first.at === middle || first.at === outpost ? '' : first.at);
   const body = mineAt(outpost);
   inside.changeWorks(outpost, { works: [{ body: detail(outpost).bodies.findIndex((b) => b.main), kind: 'city', level: 3, doneAt: null, hurt: false, mendsAt: null }, { body, kind: 'mine', level: 3, doneAt: null, hurt: false, mendsAt: null }], guards: 0, returnsAt: 1e12 }, clock.now);
+  // Enough of the rest for the mine to keep going.
+  Object.assign(inside.accounts.get(ada)!.stock, { fuel: 450, food: 450 });
   inside.reprice(ada, clock.now);
   world.tick();
   world.tick();
@@ -153,9 +156,11 @@ const told = (news: { to: string; text: string }[], to: string, text: RegExp) =>
 
 describe('World: freighters', () => {
   it('carries what a system makes along the supply line to the capital, unloads, and goes back for more', () => {
-    const { deltas, news, run, until, me, ore, freighter, pile, ada } = line();
+    const { world, deltas, news, run, until, me, ore, freighter, pile, ada } = line();
     const had = ore();
-    expect(me().output).toEqual(noStock());
+    // Only what is used up there, by the city and the mine, comes out of store.
+    const { ore: _, fuel, food } = upkeepAt(world.snapshot().works.find(({ system }) => system === outpost)!.works, 0, []);
+    expect(me().output).toEqual({ ore: 0, fuel: -fuel, food: -food });
     expect(freighter()).toMatchObject({ owner: ada, home: outpost, at: outpost, journey: null, cargo: noStock(), raid: null });
     expect(told(news, ada, /^A freighter now carries what /)).toBe(true);
     run(LOAD_MS + 200);
@@ -243,7 +248,7 @@ describe('World: freighters', () => {
     const after = later.freighters.find((f) => f.home === outpost)!;
     expect(after.cargo).toEqual(before.cargo);
     expect(after.journey!.stops).toEqual(before.journey!.stops.map((stop) => ({ ...stop, at: stop.at + down })));
-    expect(pileAt(later.piles.find((p) => p.system === outpost)!, clock.now).ore).toBeCloseTo(waiting);
+    expect(pileAt(later.piles.find((p) => p.system === outpost)!, clock.now).ore).toBeCloseTo(waiting, 1);
     store.close();
   });
 

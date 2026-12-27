@@ -8,7 +8,7 @@ const ada: Player = { id: 'p1', name: 'Ada', color: '#fff', livery: { ...DEFAULT
 const bob: Player = { id: 'p2', name: 'Bob', color: '#000', livery: { ...DEFAULT_LIVERY }, online: true, credits: 0, income: 0, stock: { ore: 0, fuel: 0, food: 0 }, output: { ore: 0, fuel: 0, food: 0 }, asOf: 0, capital: null, watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] };
 const adaShip: Ship = { id: 's1', owner: 'p1', at: 'alpha', journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' };
 const bobShip: Ship = { id: 's2', owner: 'p2', at: 'beta', journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' };
-const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], builds: [], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, works: [],
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], builds: [], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, dangers: false, works: [],
   freighters: [],
   piles: [],
   signals: [],
@@ -197,7 +197,7 @@ describe('GameStore', () => {
     const store = new GameStore((id) => id.toUpperCase());
     const wild = { system: 'gamma', tide: 3, worth: 120, breakers: 2, taken: false };
     // They were allies once, which counts for nothing now.
-    store.apply({ ...welcome, natives: true, wild: [wild], trust: [{ system: 'gamma', trust: ALLY_TRUST }] }, 0);
+    store.apply({ ...welcome, natives: true, dangers: false, wild: [wild], trust: [{ system: 'gamma', trust: ALLY_TRUST }] }, 0);
     expect(store.isWild('gamma')).toBe(true);
     expect(store.wardensAt('gamma')).toBeGreaterThan(0);
     expect(store.peopleAt('gamma')).toBeNull();
@@ -230,7 +230,7 @@ describe('GameStore', () => {
 
   it('knows where enemies stop work and journeys, and where they are only held off', () => {
     const store = new GameStore((id) => id);
-    store.apply({ ...welcome, natives: true, ships: [adaShip, { ...bobShip, at: 'alpha' }] }, 0);
+    store.apply({ ...welcome, natives: true, dangers: false, ships: [adaShip, { ...bobShip, at: 'alpha' }] }, 0);
     // Batteries hold them at the edge: worlds cannot be built on, but ships can.
     expect([store.enemiesAt('alpha'), store.contested('alpha'), store.blockades.size]).toEqual([true, false, 0]);
     store.apply({ type: 'delta', now: 0, holdings: [{ system: 'alpha', owner: 'p1', defence: 0, darkAt: null }] }, 0);
@@ -272,7 +272,7 @@ describe('GameStore', () => {
 
     // One of two strikes is settled, and soon after it the Tide is over: both are worth knowing.
     const two = new GameStore((id) => id.toUpperCase());
-    two.apply({ ...welcome, now, natives: true, tide: { ...tide, strikes: [{ ...strike, breakers: 6 }, { ...strike, system: 'beta' }] } }, now);
+    two.apply({ ...welcome, now, natives: true, dangers: false, tide: { ...tide, strikes: [{ ...strike, breakers: 6 }, { ...strike, system: 'beta' }] } }, now);
     two.apply({ type: 'delta', now, players: [{ ...ada, renown: 8 }], tide: { ...tide, strikes: [{ ...strike, breakers: 0, outcome: 'held' }, { ...strike, system: 'beta' }] } }, now);
     two.apply({ type: 'delta', now, tide: { n: 2, origin: null, tremorAt: now + 400_000, startAt: now + 500_000, strikes: [], last: { n: 1, winner: 'p1', renown: 8, held: 1, fell: 1 } } }, now);
     expect(two.notice).toBe('ALPHA held against the Tide, and earned you 8 Renown. Tide 1 is over. You earned the most in it: 8 Renown.');
@@ -382,7 +382,7 @@ describe('GameStore', () => {
     const like = (sign: number) => Array.from({ length: 200 }, (_, i) => `s${i}`).find((id) => Math.sign(peopleOf(3, id, null).trust) === sign && peopleOf(3, id, null).trust !== 7)!;
     const [wary, hostile] = [like(0), like(-1)];
     store.seed = 3;
-    store.apply({ ...welcome, natives: true, trust: [{ system: hostile, trust: 2 }] });
+    store.apply({ ...welcome, natives: true, dangers: false, trust: [{ system: hostile, trust: 2 }] });
     expect(store.peopleAt(wary)).toMatchObject({ trust: 0, stance: 'neutral' });
     // What the server says of this player goes before what the map seeds.
     expect(store.peopleAt(hostile)).toMatchObject({ trust: 2, stance: 'neutral' });
@@ -419,7 +419,7 @@ describe('GameStore: worlds, cities and what is out of sight', () => {
   it('knows of cities and their wardens, which hold off a siege even where the batteries are down', () => {
     const store = new GameStore();
     const city: Work = { body: 1, kind: 'city', level: 2, doneAt: null, hurt: false, mendsAt: null };
-    store.apply({ ...welcome, natives: true, works: [{ system: 'alpha', works: [city], guards: 1, returnsAt: null }], scans: [{ system: 'alpha', bodies: [1], scanning: null }] }, 0);
+    store.apply({ ...welcome, natives: true, dangers: false, works: [{ system: 'alpha', works: [city], guards: 1, returnsAt: null }], scans: [{ system: 'alpha', bodies: [1], scanning: null }] }, 0);
     // Each level lets its holder have one more ship.
     expect([store.guardsAt('alpha'), store.fleetCapOf('p1'), store.fleetCapOf('p2'), store.heldOff('p2', 'alpha'), store.heldOff('p1', 'alpha')]).toEqual([1, BASE_FLEET + 2, BASE_FLEET, true, false]);
     store.apply({ type: 'delta', now: 0, holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: 1 }] }, 0);
@@ -435,7 +435,7 @@ describe('GameStore: worlds, cities and what is out of sight', () => {
     const of = (kind: Work['kind'], more: Partial<Work> = {}): Work => ({ body: ORBIT, kind, level: 1, doneAt: null, hurt: false, mendsAt: null, ...more });
     const have = (...works: Work[]) => store.apply({ type: 'delta', now: 0, works: [{ system: 'alpha', works, guards: 0, returnsAt: null }] }, 0);
     store.near = (id) => (id === 'alpha' ? ['beta', 'gamma'] : ['alpha']);
-    store.apply({ ...welcome, natives: true, holdings: [{ system: 'alpha', owner: 'p1', defence: 0, darkAt: null }, { system: 'beta', owner: 'p1', defence: 0, darkAt: null }] }, 0);
+    store.apply({ ...welcome, natives: true, dangers: false, holdings: [{ system: 'alpha', owner: 'p1', defence: 0, darkAt: null }, { system: 'beta', owner: 'p1', defence: 0, darkAt: null }] }, 0);
     expect([store.heldOff('p2', 'alpha'), store.watched.size]).toEqual([false, 0]);
     have(of('fortress'), of('sensors'));
     expect([store.heldOff('p2', 'alpha'), store.hasUse('alpha', 'fortress'), store.hasUse('alpha', 'relay')]).toEqual([true, true, false]);

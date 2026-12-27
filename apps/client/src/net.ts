@@ -1,4 +1,4 @@
-import { type GovernorAct, type Role, PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type Formation, type Livery, type Order, type ServerMessage, type WorkKind } from '@galaxy/shared';
+import { type GovernorAct, type Role, PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type Formation, type Livery, type Order, type ServerMessage, type WorkKind, type PatrolAct } from '@galaxy/shared';
 import type { GameStore } from './store.ts';
 
 export type OrderKind = Order['kind'];
@@ -42,6 +42,10 @@ export interface GameLink {
   /** Gives credits to the people of a free system where this player has a ship, or attacks them. */
   gift(at: string): void;
   attack(at: string): void;
+  /** Gives a system up for good. */
+  abandon(at: string): void;
+  /** Answers the patrol that has stopped ships. */
+  patrol(act: PatrolAct): void;
   /** Asks a people who are this player's allies to join them. */
   invite(at: string): void;
   /** Sends ships to a signal. */
@@ -215,6 +219,8 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
     relic: (ship, action) => send({ type: 'relic', ship, action }),
     gift: (at) => send({ type: 'gift', at }),
     attack: (at) => send({ type: 'attack', at }),
+    abandon: (at) => send({ type: 'abandon', at }),
+    patrol: (act) => send({ type: 'patrol', act }),
     invite: (at) => send({ type: 'invite', at }),
     explore: (ships, signal) => send({ type: 'explore', ships, signal }),
     autofight: (at) => send({ type: 'autofight', at }),

@@ -11,6 +11,7 @@ import { isFit, type Fit } from './fits.ts';
 import { isFormation, type Formation } from './formations.ts';
 import { isLivery, readLivery, type Livery } from './livery.ts';
 import type { Trust } from './natives.ts';
+import { PATROL_ACTS, type PatrolAct } from './patrols.ts';
 import type { Piracy } from './pirates.ts';
 import type { Relic } from './relics.ts';
 import type { Tide } from './tide.ts';
@@ -18,7 +19,7 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 35;
+export const PROTOCOL_VERSION = 36;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -96,6 +97,10 @@ export type ClientMessage =
   | { type: 'scan'; at: string; body: number }
   /** Build something on a world of a system I hold, or in its belt, or its next level. A city on any world but the main one needs a scan of it first. */
   | { type: 'raise'; at: string; body: number; kind: WorkKind }
+  /** Say what to do about the patrol that has stopped my ships. */
+  | { type: 'patrol'; act: PatrolAct }
+  /** Give up a system I hold, which is not my capital. */
+  | { type: 'abandon'; at: string }
   /** Clear away something I have built, to make room. */
   | { type: 'raze'; at: string; body: number; kind: WorkKind }
   /** Have a system I hold build by itself what a role calls for, or stop (null). */
@@ -121,6 +126,8 @@ export interface Wardens {
   left: number;
   /** When the next of them gives up, while enough enemy ships wait at the system's edge. */
   yieldsAt?: number;
+  /** How many ships of their friends are on their way to help them. */
+  coming?: number;
 }
 
 /** How many raiders there are at a system, and whether their den stands, where that has been other than what the map seeds it with. */
@@ -173,6 +180,7 @@ export type ErrorCode =
   | 'too-late'
   | 'no-relic'
   | 'no-ships'
+  | 'no-credits'
   | 'no-people'
   | 'no-cutter'
   | 'no-world'
@@ -195,7 +203,7 @@ export type ErrorCode =
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; freighters: Freighter[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; missed: Missed[]; piracy: Piracy }
+  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; freighters: Freighter[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; missed: Missed[]; piracy: Piracy }
   /**
    * `missed` in a welcome is what has happened to this player since they left, the oldest first; it is told once.
    * A delta is only what changed. Each player, ship or holding listed replaces the copy
@@ -280,8 +288,13 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'capital':
     case 'gift':
     case 'invite':
+    case 'abandon':
     case 'attack':
       return isShortString(message.at, 80) ? { type: message.type, at: message.at } : null;
+    case 'patrol': {
+      const act = PATROL_ACTS.find((known) => known === message.act);
+      return act ? { type: 'patrol', act } : null;
+    }
     case 'ally':
       return isShortString(message.with, 40) ? { type: 'ally', with: message.with } : null;
     case 'unally':

@@ -189,7 +189,7 @@ export interface Panel {
    * `need` says what the chosen one lacks here, and `source` labels the button
    * that shows the nearest system with it.
    */
-  setFits(state: { chosen: Fit; possible(fit: Fit): boolean; need: string | null; source: string | null } | null): void;
+  setFits(state: { chosen: Fit; keep: string; possible(fit: Fit): boolean; need: string | null; source: string | null } | null): void;
   /** The button that changes the selected ship's fit to the one chosen. */
   setRefit(state: { label: string; enabled: boolean } | null): void;
   /** Sets the "add defences" button, or hides it with null where this player cannot fortify. */
@@ -198,6 +198,8 @@ export interface Panel {
   setRepair(state: { label: string; enabled: boolean } | null): void;
   /** The button that makes this system the player's capital. */
   setCapital(state: { label: string; enabled: boolean } | null): void;
+  /** The button that gives the system up, or why it cannot be. */
+  setAbandon(state: { enabled: boolean; why: string } | null): void;
   /** Says who holds the system, what matters most about it in figures, and anything else in a few words each. Null hides it all when not in a game. */
   setOwner(owner: { text: string; color: string | null; stats: Stat[]; tags: Tag[] } | null): void;
   /** Who runs the system, and what it builds by itself. Null where there is nothing to decide. */
@@ -226,6 +228,7 @@ export function setupPanel(
     onFortify(system: StarSystem): void;
     onRepair(system: StarSystem): void;
     onCapital(system: StarSystem): void;
+    onAbandon(system: StarSystem): void;
     onRelicMove(system: StarSystem): void;
     onPirate(system: StarSystem, act: NonNullable<PirateChoice['act']>['kind']): void;
     /** The button about whoever runs a system. */
@@ -267,6 +270,23 @@ export function setupPanel(
   repair.addEventListener('click', () => current && handlers.onRepair(current));
   const capital = el<HTMLButtonElement>('pCapital');
   capital.addEventListener('click', () => current && handlers.onCapital(current));
+  const abandon = el<HTMLButtonElement>('pAbandon');
+  /** Giving a system up takes a second press, in time. */
+  let sure: { system: string; until: number } | null = null;
+  const abandoning = () => sure !== null && sure.system === current?.id && sure.until > Date.now();
+  const nameAbandon = () => {
+    const label = abandoning() ? 'Give it up for good?' : 'Abandon this system';
+    if (abandon.textContent !== label) abandon.textContent = label;
+    abandon.classList.toggle('sure', abandoning());
+  };
+  abandon.addEventListener('click', () => {
+    if (!current) return;
+    if (abandoning()) {
+      handlers.onAbandon(current);
+      sure = null;
+    } else sure = { system: current.id, until: Date.now() + 4000 };
+    nameAbandon();
+  });
   const relicMove = el<HTMLButtonElement>('pRelicMove');
   relicMove.addEventListener('click', () => current && handlers.onRelicMove(current));
   const pirate = el<HTMLButtonElement>('pPirateAct');
@@ -396,7 +416,7 @@ export function setupPanel(
         button.classList.toggle('lacking', !possible);
         button.title = possible ? '' : `Needs ${FIT_SOURCE[fit]} on your supply line`;
       });
-      const text = `${FITS[state.chosen].text} ${fitFigures(state.chosen)}`;
+      const text = `${FITS[state.chosen].text} ${fitFigures(state.chosen)} ${state.keep}`.trim();
       if (el('pFitText').textContent !== text) el('pFitText').textContent = text;
       const need = el('pFitNeed');
       need.hidden = state.need === null;
@@ -414,6 +434,13 @@ export function setupPanel(
     setCapital(state) {
       setButton(capital, state);
       tidy();
+    },
+    setAbandon(state) {
+      abandon.hidden = state === null;
+      if (!state) return;
+      abandon.disabled = !state.enabled;
+      abandon.title = state.why;
+      nameAbandon();
     },
     setRelicMove(state) {
       setButton(relicMove, state);
@@ -500,11 +527,11 @@ export function setupPanel(
   };
 }
 
-export type LayerId = 'regions' | 'lanes' | 'names' | 'grid';
+export type LayerId = 'regions' | 'lanes' | 'names' | 'reach' | 'grid';
 export type LayerState = Record<LayerId, boolean>;
 
 const LAYER_KEY = 'atlas.layers';
-const LAYER_DEFAULTS: LayerState = { regions: true, lanes: true, names: true, grid: false };
+const LAYER_DEFAULTS: LayerState = { regions: true, lanes: true, names: true, reach: true, grid: false };
 
 /** Layer toggle chips. The choice is remembered in this browser. */
 export function setupLayers(onChange: (layers: LayerState) => void): void {

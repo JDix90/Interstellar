@@ -17,6 +17,47 @@ import {
   ANVIL_SHIPS,
   BATTERY,
   GUARD_MS,
+  FREE_SHIPS,
+  HELP_FIRST_MS,
+  HELP_NEXT_MS,
+  HELP_STAYS_MS,
+  HELP_TRUST,
+  MAKE_DO_HULL,
+  MAKE_DO_RATE,
+  PATROL_BOUNTY,
+  PATROL_MS,
+  BEATEN_LASTS_MS,
+  TOLL_LASTS_MS,
+  RAIDED_FROM,
+  RAID_WARNING_MS,
+  REACHES,
+  SACK_MS,
+  drawnBy,
+  friendsOf,
+  hardened,
+  haulFrom,
+  helpFor,
+  patrolSize,
+  prizeOf,
+  putsOff,
+  reachFrom,
+  remnantFor,
+  sackGap,
+  sackersFor,
+  tollFor,
+  trustOf,
+  type Patrol,
+  type PatrolAct,
+  SHORT_MEANS,
+  SHORT_UNTIL,
+  fleetUpkeep,
+  noCosts,
+  paceWhen,
+  storeTurns,
+  sumCosts,
+  upkeepAt,
+  type Costs,
+  type Resource,
   nextForRole,
   canSpare,
   wantsBattery,
@@ -290,7 +331,7 @@ import {
   VAULT_STOCK,
   warlordsFortress,
 } from '@galaxy/shared';
-import { CHRONICLE_KEPT, type Account, type Damage, type SavedOutskirts, type SavedSignal, type SavedMissed, type SavedPirate, type SavedRift, type Store, type TideFight } from './store.ts';
+import { CHRONICLE_KEPT, noTroubles, type Account, type Damage, type SavedOutskirts, type SavedSignal, type SavedMissed, type SavedPirate, type SavedRift, type Store, type TideFight } from './store.ts';
 
 export type Outcome = { ok: true } | { ok: false; code: ErrorCode; message: string };
 
@@ -379,6 +420,11 @@ const upperFirst = (text: string): string => text.charAt(0).toUpperCase() + text
 
 /** How often systems with a role are looked over. Not stretched: it is only how soon they notice. */
 const ROLES_EVERY_MS = 1000;
+/** Somebody who keeps running out of the same thing is told again no sooner than this. Stretched by the game's pace. */
+const SHORT_AGAIN_MS = 5 * 60_000;
+/** What of a patrol is for everyone to know. */
+const publicPatrol = ({ owner, system, region, left, size, toll, until, fighting }: Patrol): Patrol => ({ owner, system, region, left, size, toll, until, fighting });
+const STOPPED = 'A patrol has stopped those ships. Pay its toll, turn back or fight it first.';
 
 /** How much news is kept for a player who is away. */
 const MISSED_KEPT = 20;
@@ -404,6 +450,7 @@ export class World {
   readonly pace: number;
   /** Whether free systems are guarded by wardens and ships are flown by hand round them. */
   readonly natives: boolean;
+  private readonly dangers: boolean;
   private readonly seed: number;
   /** Wardens left at systems where that is not what the map seeds. */
   private readonly wardensLeft = new Map<string, number>();
@@ -547,8 +594,17 @@ export class World {
   private readonly hoursFrom = new Map<string, Float64Array>();
   /** Credits per second each player earns from the systems they hold that are not dark. */
   private readonly income = new Map<string, number>();
-  /** Resources each player gets each second. */
+  /** Resources each player gets each second, less what they use up. */
   private readonly output = new Map<string, Stock>();
+  /** The resources each player has run out of, and when they were last told about each. */
+  private readonly short = new Map<string, readonly Resource[]>();
+  private readonly warned = new Map<string, number>();
+  /** Peoples under attack who have called for help: against whom, how many ships are still to come, when the next is there, and since when nobody has been there to fight. */
+  private readonly help = new Map<string, { against: string; left: number; at: number; quiet: number | null }>();
+  /** Systems raiders hold to which those from elsewhere have been drawn. */
+  private readonly roused = new Set<string>();
+  /** How many ships and batteries each player's income was last worked out for. */
+  private readonly kept = new Map<string, number>();
   /** Open connections per player; someone with two tabs open counts twice. */
   private readonly connections = new Map<string, number>();
   /** What has changed since the last delta went out. */
@@ -556,11 +612,16 @@ export class World {
   private readonly shattered = new Set<string>();
   private touched = { players: new Set<string>(), ships: new Set<string>(), builds: new Set<string>(), unbuilt: [] as string[], holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[], relics: new Set<RelicPower>(), chronicle: [] as ChronicleEntry[], wardens: new Set<string>(), raiders: new Set<string>(), wild: new Set<string>(), works: new Set<string>(), freighters: new Set<string>(), retired: [] as string[], piles: new Set<string>(), left: [] as string[], signals: new Set<string>(), faded: [] as string[], governors: new Set<string>(), resigned: [] as string[] };
 
-  /** `tides` is false for a game without the Tide, true for one where it keeps the game's pace, or a pace of its own. */
-  constructor(galaxy: GalaxyData, store: Store, now: () => number = Date.now, random: () => number = Math.random, pace = 1, tides: boolean | number = true, relics = true, natives = false, signals = false) {
+  /**
+   * `tides` is false for a game without the Tide, true for one where it keeps
+   * the game's pace, or a pace of its own. `dangers` is whether it gets worse
+   * further from home, with patrols on the way, and raiders go for what is built.
+   */
+  constructor(galaxy: GalaxyData, store: Store, now: () => number = Date.now, random: () => number = Math.random, pace = 1, tides: boolean | number = true, relics = true, natives = false, signals = false, dangers = false) {
     this.pace = pace > 0 ? pace : 1;
     this.tidePace = typeof tides === 'number' ? tides : this.pace;
     this.natives = natives;
+    this.dangers = natives && dangers;
     this.seed = galaxy.seed;
     this.graph = buildRouteGraph(galaxy);
     this.store = store;
@@ -621,6 +682,7 @@ export class World {
     for (const account of saved.accounts) {
       account.seenAt = Math.min(now(), account.seenAt + down);
       account.raidDue += down;
+      this.putOff(account, down);
       if (account.pirate) account.pirate.readyAt += down;
       // Saved at once, with the time below, or the next restart would take the time down for time away.
       this.store.saveAccount(account);
@@ -739,6 +801,12 @@ export class World {
       this.income.set(id, this.earningsOf(id));
       this.output.set(id, this.outputOf(id));
       this.stack(id, t);
+      this.kept.set(id, -1);
+      // Whoever had run out of something when the server stopped has not found any since.
+      const account = this.accounts.get(id)!;
+      const { stock, asOf } = account;
+      const output = this.output.get(id)!;
+      for (const resource of RESOURCES) if (this.natives && output[resource] < 0 && stockAt({ stock, output, asOf }, t)[resource] < 1) this.setShort(account, resource, true, t, true);
     }
     // Nobody holds a system that is still guarded: saves from before wardens existed.
     for (const system of this.holdings.keys()) {
@@ -764,6 +832,8 @@ export class World {
       this.store.saveTide(this.tide);
     }
     this.relaunch(t, ...this.accounts.keys());
+    // Whoever had come to help a people has gone home.
+    for (const [system, left] of this.wardensLeft) if (left > (this.population.get(system)?.wardens ?? 0)) this.setWardens(system, this.population.get(system)?.wardens ?? 0);
     // Ships saved before claiming existed, or docked by an older version, start claiming now.
     for (const ship of this.ships.values()) {
       if (ship.journey || ship.claim || this.dockedAt(ship.at).some((s) => this.hostile(s.owner, ship.owner, ship.at))) continue;
@@ -883,7 +953,8 @@ export class World {
       this.supplyStale = true;
     }
     if (account.acted) this.record('departure', `${account.name} ${how} the galaxy.${systems.length > 0 ? ` ${systems.length === 1 ? 'The system' : `The ${systems.length} systems`} they held ${systems.length === 1 ? 'is' : 'are'} free.` : ''}`, account.capital ?? systems[0] ?? null, null);
-    for (const map of [this.accounts, this.trust, this.networks, this.feeds, this.hubs, this.income, this.output, this.viewing, this.scanning, this.sighted]) map.delete(id);
+    for (const map of [this.accounts, this.trust, this.networks, this.feeds, this.hubs, this.income, this.output, this.viewing, this.scanning, this.sighted, this.short, this.kept]) map.delete(id);
+    for (const resource of RESOURCES) this.warned.delete(`${id}|${resource}`);
     this.idByTokenHash.delete(account.tokenHash);
     for (const key of [...this.charts.keys()]) if (key.startsWith(`${id}|`)) this.charts.delete(key);
     for (const [system, { owner }] of this.starving) if (owner === id) this.relent(system);
@@ -939,6 +1010,7 @@ export class World {
         capital: null,
         ruin: null,
         pirate: null,
+        troubles: noTroubles(),
         renown: 0,
         tideRenown: 0,
         raidDue: now,
@@ -1016,6 +1088,7 @@ export class World {
       const ships = [...new Set(typeof shipIds === 'string' ? [shipIds] : shipIds)].map((id) => this.ships.get(id));
       if (ships.length === 0 || !ships.every((ship) => ship !== undefined && ship.owner === playerId)) return fail('unknown-ship', 'That ship is not yours to command.');
       if (!this.tierOf.has(to)) return fail('unknown-system', 'That system is not on the map.');
+      if ((ships as Ship[]).some((ship) => this.stopped(ship))) return fail('contested', STOPPED);
       const groups = new Map<string, Ship[]>();
       for (const ship of ships as Ship[]) {
         const key = ship.journey ? `flying|${ship.journey.convoy ?? ship.id}` : `docked|${ship.at}`;
@@ -1060,7 +1133,8 @@ export class World {
 
   /** Whether a system has a station of a kind that works, for whoever holds it. */
   private stationAt(system: string, kind: StationKind): boolean {
-    return this.natives && this.holdings.has(system) && !this.dark.has(system) && hasStation(this.worksAt(system), kind);
+    const holder = this.holdings.get(system);
+    return this.natives && holder !== undefined && !this.dark.has(system) && hasStation(this.worksAt(system), kind) && paceWhen(this.shortOf(holder), kind) > 0;
   }
 
   /** Whether a warlord's fortress still stands at a system, which nobody can take until it does not. */
@@ -1366,6 +1440,19 @@ export class World {
       let left = here.filter((ship) => ship.owner === playerId);
       if (left.length === 0) return fail('no-ships', 'You have no ships there to fight.');
       if (this.natives) this.syncFields(now);
+      const { patrol } = this.accounts.get(playerId)!.troubles;
+      if (patrol?.system === at) {
+        const { attacker } = this.fight(left, [], at, now, { passing: false, stand: 'b', garrison: 'patrol' });
+        if (attacker.fled) this.sendBack(this.accounts.get(playerId)!, now);
+        else this.goOn(patrol, now);
+        return { ok: true };
+      }
+      const sack = this.sackAt(at);
+      const ransacked = sack && !this.hostile(sack.id, playerId, at, now) ? sack : null;
+      if (ransacked) {
+        this.settleSack(ransacked, now);
+        left = left.filter((ship) => this.ships.has(ship.id));
+      }
       const raided = this.raidAt(at);
       const robbers = raided && !this.hostile(raided.owner, playerId, at, now) ? raided : null;
       if (robbers) {
@@ -1393,7 +1480,7 @@ export class World {
         foes.push(() => (nest() && this.raidersAt(at) > 0 ? this.fight(left, [], at, now, { passing: false, stand: 'b', garrison: 'raiders' }) : null));
         foes.push(() => (nest() && !wantsDen && this.denAt(at) !== null ? this.fight(left, [], at, now, { passing: false, stand: 'b', garrison: 'den' }) : null));
       }
-      if (robbers && (foes.length === 0 || left.length === 0)) return { ok: true };
+      if ((robbers || ransacked) && (foes.length === 0 || left.length === 0)) return { ok: true };
       if (foes.length === 0) return fail('no-enemy', 'There is nobody there to fight.');
       for (const meet of foes) {
         const fled = meet()?.attacker.fled ?? false;
@@ -1872,11 +1959,41 @@ export class World {
     return trusts;
   }
 
+  /** How much a people trust a player: what is on record, or what they think of strangers from as far away as that. */
+  private trustOf(playerId: string, system: string, people: People): number {
+    return this.trust.get(playerId)?.get(system) ?? trustOf(people.temper, this.reachOf(playerId, this.systems.get(system)!));
+  }
+
+  // How far from home: see reach.ts for what comes of it.
+
+  /** How far a place is from a player's home, as an index of REACHES. */
+  private reachOf(playerId: string, place: { gx: number; gy: number }): number {
+    const account = this.accounts.get(playerId);
+    const home = account?.capital ?? account?.pirate?.den;
+    return this.dangers && home ? reachFrom(this.systems.get(home), place) : 0;
+  }
+
+  /** Whether a player has friends at a system: it is theirs, an ally's or their den, or its people are their allies. */
+  private shelters(playerId: string, system: string, t = this.clock): boolean {
+    const holder = this.holdings.get(system);
+    return holder !== undefined ? !this.hostile(holder, playerId, system, t) : this.lairs.get(system) === playerId || this.stance(playerId, system) === 'ally';
+  }
+
+  /** The same as reachOf() for a system, but with their friends about, a player is as good as at home. */
+  private dangerOf(playerId: string, system: string): number {
+    return this.shelters(playerId, system) ? 0 : this.reachOf(playerId, this.systems.get(system)!);
+  }
+
+  /** Whether a player's ships mend at a system as they should. */
+  private refuge(playerId: string, system: string): boolean {
+    return !this.natives || this.reachOf(playerId, this.systems.get(system)!) === 0 || this.shelters(playerId, system);
+  }
+
   /** What a system's people are to a player, or null if it has none. */
   private stance(playerId: string, system: string): Stance | null {
     const people = this.peopleAt(system);
     if (!people) return null;
-    const stance = stanceAt(this.trust.get(playerId)?.get(system) ?? people.trust);
+    const stance = stanceAt(this.trustOf(playerId, system, people));
     return this.pirates.has(playerId) ? stanceToPirate(stance, this.lairs.get(system) === playerId) : stance;
   }
 
@@ -1895,7 +2012,7 @@ export class World {
     const people = this.peopleAt(system);
     const before = this.stance(playerId, system);
     if (!people || before === 'ally' || this.pirates.has(playerId)) return '';
-    const trust = Math.min(ALLY_TRUST, (this.trust.get(playerId)?.get(system) ?? people.trust) + gain);
+    const trust = Math.min(ALLY_TRUST, this.trustOf(playerId, system, people) + gain);
     this.setTrust(playerId, system, trust, t);
     const who = `The ${people.craft} of ${this.placeName(system)}`;
     const after = stanceAt(trust);
@@ -1936,7 +2053,8 @@ export class World {
 
   private wardensOf(system: string): Wardens {
     const yieldsAt = this.starving.get(system)?.at;
-    return { system, left: this.wardensAt(system), ...(yieldsAt !== undefined && { yieldsAt }) };
+    const coming = this.help.get(system)?.left ?? 0;
+    return { system, left: this.wardensAt(system), ...(yieldsAt !== undefined && { yieldsAt }), ...(coming > 0 && { coming }) };
   }
 
   /** How many wardens still guard a system. */
@@ -1978,6 +2096,7 @@ export class World {
 
   private restock(system: string): void {
     this.fields.get(system)?.restock();
+    this.roused.delete(system);
     this.changeOutskirts(system, { downed: [], crew: null, out: [] });
   }
 
@@ -2018,6 +2137,8 @@ export class World {
     for (const [playerId, system] of this.viewing) {
       if (!isSignal(system) && this.present(playerId, system)) wanted.add(system);
     }
+    const patrols = new Map([...this.accounts.values()].flatMap(({ troubles: { patrol } }) => (patrol ? [[patrol.system, patrol] as const] : [])));
+    for (const system of patrols.keys()) if (docked.has(system)) wanted.add(system);
     // A fight with the Tide goes on until it is settled, even if whoever was watching has just looked away.
     for (const system of this.live.keys()) wanted.add(system);
     for (const [system, field] of this.fields) {
@@ -2040,9 +2161,11 @@ export class World {
       const fresh = !field;
       if (!field) {
         const changed = this.outskirts.get(system);
-        field = new Field(wardenPosts(this.seed, system, this.population.get(system)!.wardens), this.wardensAt(system), this.planOf(system), changed?.gone, changed?.downed, this.random, this.wardenKind.get(system), this.isWild(system));
+        field = new Field(wardenPosts(this.seed, system, Math.max(this.wardensAt(system), this.population.get(system)!.wardens)), this.wardensAt(system), this.planOf(system), changed?.gone, changed?.downed, this.random, this.wardenKind.get(system), this.isWild(system));
         if (changed) field.man(changed.crew, changed.out);
         field.truce = this.pirates;
+        field.reach = (player) => this.dangerOf(player, system);
+        field.refuge = (player) => this.refuge(player, system);
         field.belt = beltOf(systemDetail(this.seed, this.systems.get(system)!));
         this.fields.set(system, field);
       }
@@ -2058,7 +2181,9 @@ export class World {
       field.levy(holder ?? null, holder === undefined ? 0 : this.works.get(system)?.guards ?? 0, wardenPosts(this.seed, `${system}|cities`, MAX_GUARDS));
       const raid = this.raidAt(system);
       field.haul(this.freightAt(system, t).map((freighter) => ({ id: freighter.id, owner: freighter.owner, ...comingIn(berthOf(this.seed, freighter.id), t - freighter.since) })));
-      field.waylay(raid?.raid?.left ?? 0, raid ? berthOf(this.seed, raid.id) : { x: 0, y: 0 });
+      const sack = this.sackAt(system)?.troubles.raid;
+      field.prize = sack?.target ?? null;
+      field.waylay(sack?.left ?? raid?.raid?.left ?? 0, sack ? depotPost(this.seed, system, readDepot(sack.target)!) : raid ? berthOf(this.seed, raid.id) : { x: 0, y: 0 });
       field.dock = field.denOwner ?? (this.stationAt(system, 'drydock') ? holder! : null);
       field.supply(holder ?? null, holder === undefined && !this.warlordsFort(system) ? [] : this.worksAt(system).filter((work) => inAction(work) && !(work.kind === 'fortress' && this.dark.has(system))).map((work) => ({ id: depotId(work), ...depotPost(this.seed, system, work) })));
       for (const ship of docked.get(system) ?? []) {
@@ -2067,6 +2192,8 @@ export class World {
         this.hulls.delete(ship.id);
         field.add(ship.id, ship.owner, hull, this.random(), (a, b) => this.hostile(a, b, system, t), ship.fit);
       }
+      const patrol = patrols.get(system);
+      field.halt(patrol?.owner ?? null, patrol?.left ?? 0, patrol?.fighting ?? false);
       // Whoever means to have a system has done with its raiders.
       for (const player of new Set((docked.get(system) ?? []).map((ship) => ship.owner))) if (this.accounts.get(player)!.pirate?.settling === system) field.quarrel(player);
     }
@@ -2088,7 +2215,8 @@ export class World {
     if (!kept) return full;
     if (ship.journey) return kept.hull;
     const docked = this.hasUse(ship.owner, ship.at, 'drydock', t) || this.lairs.get(ship.at) === ship.owner;
-    return Math.min(full, kept.hull + (Math.max(0, t - kept.at - (docked ? 0 : REPAIR_DELAY_MS)) / 1000) * REPAIR_RATE * (docked ? DRYDOCK_MEND : 1));
+    const refuge = docked || this.refuge(ship.owner, ship.at);
+    return Math.min(refuge ? full : Math.max(kept.hull, full * MAKE_DO_HULL), kept.hull + (Math.max(0, t - kept.at - (docked ? 0 : REPAIR_DELAY_MS)) / 1000) * REPAIR_RATE * (docked ? DRYDOCK_MEND : refuge ? 1 : MAKE_DO_RATE));
   }
 
   /** Gives a ship the hull a battle has left it. */
@@ -2115,7 +2243,7 @@ export class World {
       for (const [playerId, system] of this.viewing) (this.fields.get(system) ?? this.camps.get(system))?.attend(playerId, t);
       this.stepCamps(t);
       for (const [system, field] of this.fields) {
-        if (field.shipCount === 0 && !this.live.has(system) && !this.raidAt(system)) continue;
+        if (field.shipCount === 0 && !this.live.has(system) && !this.raidAt(system) && !this.sackAt(system)) continue;
         const changed = this.outskirts.get(system);
         if (changed && this.raidersDue(changed, t)) this.restock(system);
         const events = field.step(t, (a, b) => this.hostile(a, b, system, t), (player) => this.stance(player, system) ?? 'enemy');
@@ -2128,6 +2256,7 @@ export class World {
         if (events.lostDepots.length > 0) this.depotsFell(system, events.lostDepots, t);
         if (events.lostHaulers.length > 0) this.haulersFell(system, events.lostHaulers, t);
         if (events.lostRobbers.length > 0) this.robbersFell(system, events.lostRobbers, t);
+        if (field.resisted || events.lostPatrol.length > 0) this.patrolFought(system, events.lostPatrol, t);
         this.explore(system, events, t);
         const losers = new Set<string>();
         for (const { id, to, by } of lostShips) {
@@ -2143,6 +2272,8 @@ export class World {
         }
         this.relaunch(t, ...losers);
         if (lostWardens > 0) this.wardensFell(system, field.wardens.length, events.wardenKillers, t);
+        this.tendHelp(system, field, t);
+        this.rouse(system, t);
         const strike = strikeOn(this.tide, system);
         const wild = this.wild.get(system);
         if (!strike || strike.breakers === null) {
@@ -2165,6 +2296,8 @@ export class World {
     }
     this.syncFields(now);
     this.starve(now);
+    // With nobody left there to fight, whoever came to help goes home.
+    for (const system of this.help.keys()) if (!this.fields.has(system)) this.helpGoesHome(system);
   }
 
   /** Wardens have been destroyed, by the players listed, leaving so many. With none left the system is there for the taking, by whoever deals with its raiders. */
@@ -2172,6 +2305,17 @@ export class World {
     // Whoever destroys a warden is not forgiven for it, even if they only fired back.
     if (!this.isWild(system)) for (const player of by) this.setTrust(player, system, GRUDGE_TRUST, t);
     if (left > 0) return this.setWardens(system, left);
+    // Help that is almost there does not give up on them.
+    const help = this.help.get(system);
+    const field = this.fields.get(system);
+    if (help && help.left > 0 && field) {
+      const n = help.left;
+      help.left = 0;
+      field.reinforce(n);
+      this.setWardens(system, n);
+      return this.tell(help.against, `The last of the wardens of ${this.placeName(system)} are gone, but the help they called for is there: ${n === 1 ? 'one ship' : `${n} ships`}.`);
+    }
+    this.help.delete(system);
     this.scatter(system, t, by);
     if (!this.raidersHold(system)) return this.openClaims(system, t);
     const raiders = this.raidersAt(system);
@@ -2181,6 +2325,75 @@ export class World {
     for (const player of new Set(this.dockedAt(system).map((ship) => ship.owner))) {
       this.tell(player, `The wardens of ${this.placeName(system)} are gone, ${coming}. ${task} and the system is yours.${den ? ' The den is on your radar.' : ''}`);
     }
+    this.rouse(system, t);
+  }
+
+  /** Has the friends of a people under attack send help, if they are not on their way already. Returns how many ships are still to come. */
+  private callHelp(system: string, against: string, attackers: number, t: number): number {
+    const called = this.help.get(system);
+    if (called) return called.left;
+    const friends = this.peopleAt(system) ? friendsOf(this.graph, system).filter((friend) => this.peopleAt(friend) && this.stance(against, friend) !== 'ally') : [];
+    const left = helpFor(attackers, friends.length, this.dangerOf(against, system));
+    this.help.set(system, { against, left, at: t + HELP_FIRST_MS, quiet: null });
+    if (left === 0) return 0;
+    const senders = friends.slice(0, left);
+    for (const friend of senders) {
+      const trust = this.trustOf(against, friend, this.peopleAt(friend)!);
+      if (trust > GRUDGE_TRUST) this.setTrust(against, friend, Math.max(GRUDGE_TRUST, trust + HELP_TRUST), t);
+    }
+    this.touched.wardens.add(system);
+    this.tell(against, `The people of ${this.placeName(system)} have called on their friends: ${left === 1 ? 'a ship is' : `${left} ships are`} coming from ${inWords(senders.map((friend) => this.placeName(friend)))}. They will think less of you.`);
+    return left;
+  }
+
+  /** Sees to help for a people whose wardens are being fought by hand: it is called, gets there a ship at a time, and goes home once it is quiet. */
+  private tendHelp(system: string, field: Field, t: number): void {
+    const enemies = field.guards.length === 0 ? [] : this.dockedAt(system).filter((ship) => !this.roaming(ship) && this.stance(ship.owner, system) === 'enemy');
+    let help = this.help.get(system);
+    if (!help) {
+      if (enemies.length === 0 || field.calm || this.isWild(system)) return;
+      const most = (owner: string) => enemies.filter((ship) => ship.owner === owner).length;
+      const [lead] = [...new Set(enemies.map((ship) => ship.owner))].sort((a, b) => most(b) - most(a) || a.localeCompare(b));
+      this.callHelp(system, lead!, enemies.length, t);
+      help = this.help.get(system)!;
+    }
+    if (enemies.length === 0 || field.calm) {
+      help.quiet ??= t;
+      if (t - help.quiet >= HELP_STAYS_MS) this.helpGoesHome(system);
+      return;
+    }
+    help.quiet = null;
+    if (help.left === 0 || t < help.at) return;
+    help.left--;
+    help.at += HELP_NEXT_MS;
+    field.reinforce(1);
+    this.setWardens(system, field.guards.length);
+  }
+
+  /** Those who came to help a people leave, but for as many as it takes to make up what they have lost. */
+  private helpGoesHome(system: string): void {
+    this.help.delete(system);
+    this.touched.wardens.add(system);
+    const most = this.population.get(system)?.wardens ?? 0;
+    if (this.wardensAt(system) <= most) return;
+    const field = this.fields.get(system);
+    for (let n = this.wardensAt(system); n > most; n--) field?.yield();
+    this.setWardens(system, most);
+  }
+
+  /** Word gets round among raiders when a large force goes for a system they hold. */
+  private rouse(system: string, t: number): void {
+    if (!this.raidersHold(system)) return void this.roused.delete(system);
+    const field = this.fields.get(system);
+    if (this.roused.has(system) || this.lairs.has(system) || !field) return;
+    const ships = this.dockedAt(system).filter((ship) => !this.roaming(ship) && !field.atPeace(ship.owner));
+    if (ships.length === 0) return;
+    this.roused.add(system);
+    const more = drawnBy(ships.length);
+    if (more === 0) return;
+    field.summon(more);
+    this.changeOutskirts(system, { out: field.sorties, downedAt: t });
+    for (const player of new Set(ships.map((ship) => ship.owner))) this.tell(player, `So many ships at ${this.placeName(system)} have not gone unnoticed: a pack of ${more} more raiders is coming in.`);
   }
 
   /** Raiders have been destroyed, by number, and by whose ships. With none left at a system they had, it is there to be claimed. */
@@ -2344,7 +2557,7 @@ export class World {
         if (mended.length > 0) this.tell(holder, mended.length === 1 ? `${upperFirst(this.workName(system, mended[0]!))} is working again.` : `What was damaged at ${this.placeName(system)} is working again.`);
       }
       const { returnsAt, guards } = this.works.get(system)!;
-      if (returnsAt !== null && returnsAt <= now && quiet) this.changeWorks(system, { guards: guards + 1, returnsAt: null }, now);
+      if (returnsAt !== null && returnsAt <= now && quiet && !this.shortOf(holder).includes('food')) this.changeWorks(system, { guards: guards + 1, returnsAt: null }, now);
     }
   }
 
@@ -2478,7 +2691,8 @@ export class World {
     for (const { system: at, role, works } of [...this.works.values()]) {
       const holder = this.holdings.get(at);
       const account = this.accounts.get(holder ?? '');
-      if (!role || !account || account.capital === at || this.dark.has(at) || this.live.has(at) || this.enemiesAt(account.id, at, now)) continue;
+      // It does not add to what a holder who has run out of something has to keep.
+      if (!role || !account || this.shortOf(account.id).length > 0 || account.capital === at || this.dark.has(at) || this.live.has(at) || this.enemiesAt(account.id, at, now)) continue;
       const rate = { asOf: account.asOf };
       const credits = creditsAt({ credits: account.credits, income: this.income.get(account.id) ?? 0, ...rate }, now);
       const stock = stockAt({ stock: account.stock, output: this.output.get(account.id) ?? noStock(), ...rate }, now);
@@ -2591,6 +2805,36 @@ export class World {
     this.relaunch(t, owner);
     this.record('governor', `${this.placeName(at)} declared itself free of ${account.name}, led by its governor, ${name}.`, at, owner);
     this.tell(owner, `${this.placeName(at)} has declared itself free, led by ${name}. Its people will not forget.`);
+  }
+
+  /**
+   * Gives up a system the player holds. Its people have it back, with their
+   * wardens, and part on fair terms. What is built there stays, out of action,
+   * for whoever holds it next.
+   */
+  abandon(playerId: string, at: string): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      const account = this.accounts.get(playerId);
+      if (!account) return fail('not-joined', 'Join before giving orders.');
+      if (!this.tierOf.has(at)) return fail('unknown-system', 'That system is not on the map.');
+      if (this.holdings.get(at) !== playerId) return fail('not-yours', 'You can only abandon a system you hold.');
+      if (account.capital === at) return fail('not-yours', 'You cannot abandon your capital. Move it to another system first.');
+      if (this.live.has(at) || this.enemiesAt(playerId, at, now)) return fail('contested', 'You cannot abandon a system while enemies are there.');
+      const strike = this.tide.strikes.find(({ system, outcome, breakers }) => system === at && outcome === null && breakers !== null);
+      this.free(at, now);
+      if (strike) this.endStrike(strike, 'passed', now);
+      const people = this.peopleAt(at);
+      if (people) this.setTrust(playerId, at, Math.max(0, this.trustOf(playerId, at, people)), now);
+      this.reprice(playerId, now);
+      this.relaunch(now, playerId);
+      this.record('conquest', `${account.name} gave up ${this.placeName(at)}.`, at, playerId);
+      this.tell(playerId, `You have given up ${this.placeName(at)}.${people ? ' Its people have it back, and bear you no grudge.' : ''}`);
+      return { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
   }
 
   /** Nobody answered a governor in time. */
@@ -2843,6 +3087,11 @@ export class World {
       const at = readDepot(id)!;
       const work = this.worksAt(system).find((other) => other.body === at.body && other.kind === at.kind);
       if (!work) continue;
+      const raided = by === null && !this.live.has(system) ? this.sackAt(system) : null;
+      if (raided?.troubles.raid!.target === id) {
+        this.sacked(raided, new Map(), t);
+        continue;
+      }
       this.changeWorks(system, { works: this.worksAt(system).map((other) => (other === work ? { ...work, hurt: true, mendsAt: t + this.mendMs(system) } : other)) }, t);
       if (by === null && this.live.has(system)) {
         this.shattered.add(system);
@@ -3475,6 +3724,7 @@ export class World {
       if (ships.length === 0 || !ships.every((ship) => ship !== undefined && ship.owner === playerId)) return fail('unknown-ship', 'That ship is not yours to command.');
       const signal = this.signals.get(signalId);
       if (!signal) return fail('too-late', 'That signal has faded.');
+      if ((ships as Ship[]).some((ship) => this.stopped(ship))) return fail('contested', STOPPED);
       const groups = new Map<string, Ship[]>();
       for (const ship of ships as Ship[]) {
         if (signalAhead(ship.journey, now)?.id === signalId) continue;
@@ -3532,12 +3782,17 @@ export class World {
       const signal = this.signals.get(id)!;
       let camp = this.camps.get(id);
       if (!camp) {
+        // More breakers show themselves to a larger force.
+        if (signal.kind === 'remnant' && signal.breakers === REMNANT.breakers) signal.breakers = remnantFor(ships.length);
         camp = new Field([], 0, signalPlan(this.seedOf(signal), id, signal.kind), signal.gone, signal.downed, this.random);
         camp.man(signal.crew, signal.out);
         const heart = signalHeart(this.seedOf(signal), id);
         camp.storm(signal.breakers, heart, false);
         camp.strew(signal.wreck ? heart : null);
         camp.truce = this.pirates;
+        camp.strays = true;
+        camp.reach = (player) => this.reachOf(player, signal);
+        camp.refuge = (player) => this.reachOf(player, signal) === 0;
         this.camps.set(id, camp);
       }
       for (const ship of ships) {
@@ -3712,7 +3967,7 @@ export class World {
   }
 
   /** The whole game state, for a player who has just joined. */
-  snapshot(): { signals: Signal[]; governors: Governor[]; wild: Wild[];  players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; works: Works[]; freighters: Freighter[]; piles: Pile[] } {
+  snapshot(): { signals: Signal[]; governors: Governor[]; wild: Wild[];  players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; works: Works[]; freighters: Freighter[]; piles: Pile[] } {
     return {
       signals: [...this.signals.values()].map(publicSignal),
       governors: [...this.governors.values()].map((governor) => structuredClone(governor)),
@@ -3720,6 +3975,7 @@ export class World {
       piles: [...this.piles.values()].map((pile) => structuredClone(pile)),
       works: [...this.works.values()].map((works) => structuredClone(works)),
       natives: this.natives,
+      dangers: this.dangers,
       wild: [...this.wild.values()].map((wild) => ({ ...wild })),
       wardens: this.natives ? [...new Set([...this.wardensLeft.keys(), ...this.starving.keys()])].map((system) => this.wardensOf(system)) : [],
       raiders: this.natives ? [...this.outskirts.keys()].map((system) => this.raidersOf(system)) : [],
@@ -3785,6 +4041,29 @@ export class World {
         dueAt = at;
         run = () => (governor.leavesAt === at ? this.breakAway(governor, at) : this.ignored(governor, at));
       }
+      for (const account of this.accounts.values()) {
+        const turn = this.nextShortage(account);
+        // One that was due before anyone counted happens now.
+        const at = Math.max(turn?.at ?? Infinity, this.clock);
+        if (!turn || at > now || at >= dueAt) continue;
+        dueAt = at;
+        run = () => this.setShort(account, turn.resource, turn.short, at);
+      }
+      if (this.dangers) for (const account of this.accounts.values()) {
+        const { patrol, raid, sackDue } = account.troubles;
+        if (patrol && !patrol.fighting && patrol.until <= now && patrol.until < dueAt) {
+          const at = patrol.until;
+          dueAt = at;
+          run = () => {
+            this.tell(account.id, `The patrol at ${this.placeName(patrol.system)} got no answer, and has turned your ships back.`);
+            this.sendBack(account, at);
+          };
+        }
+        const due = Math.max(this.clock, raid ? (raid.here ? raid.until : raid.comesAt) : sackDue);
+        if (due > now || due >= dueAt) continue;
+        dueAt = due;
+        run = () => this.tendRaid(account, due);
+      }
       if (this.signalDue <= now && this.signalDue < dueAt) {
         const at = this.signalDue;
         dueAt = at;
@@ -3827,9 +4106,15 @@ export class World {
     if (this.reliefStale) this.dispatchRelief(t);
     // Lighting up a system with batteries can open the way to more; each time round lights at least one.
     while (this.supplyStale) this.resupply(t);
-    if (!this.freightStale) return;
-    this.settleFreight(t);
+    if (this.freightStale) this.settleFreight(t);
     while (this.supplyStale) this.resupply(t);
+    this.settleUpkeep(t);
+    for (const account of this.accounts.values()) {
+      const { patrol, raid } = account.troubles;
+      // A patrol goes its way once those it stopped have, one way or another.
+      if (patrol && this.stoppedBy(patrol).length === 0) this.endPatrol(account);
+      if (raid && this.holdings.get(raid.system) !== account.id) this.endRaid(account);
+    }
   }
 
   /** A ship is finished: it docks where it was built. */
@@ -3983,6 +4268,7 @@ export class World {
   /** The machine has been asleep for so long. The Tide and freighters wait, as they do while the server is down. */
   slept(ms: number): void {
     this.delayTide(ms);
+    for (const account of this.accounts.values()) this.putOff(account, ms);
     for (const freighter of this.freighters.values()) {
       freighter.since += ms;
       freighter.until += ms;
@@ -4241,6 +4527,7 @@ export class World {
     const strike = strikeOn(this.tide, system);
     const wild = this.wild.get(system);
     const gathered = strike !== null && strike.breakers !== null;
+    field.strays = !gathered;
     // Between Tides there may be a few that stayed behind.
     const tide = gathered || !wild ? this.tide.n : wild.tide;
     field.storm((gathered ? strike.breakers : wild?.breakers) ?? 0, breakerMuster(this.seed, system, tide), this.live.has(system));
@@ -4326,16 +4613,28 @@ export class World {
    * `garrison`, the batteries or wardens of the system fight beside the
    * defenders, of whom there may then be none.
    */
-  private fight(attackers: Ship[], defenders: Ship[], at: string, t: number, how: { passing: boolean; between?: [string, string]; stand?: 'both' | 'b'; garrison?: 'batteries' | 'wardens' | 'raiders' | 'den' | 'fort' | null }): { attacker: Force; defender: Force } {
+  private fight(attackers: Ship[], defenders: Ship[], at: string, t: number, how: { passing: boolean; between?: [string, string]; stand?: 'both' | 'b'; garrison?: 'batteries' | 'wardens' | 'raiders' | 'den' | 'fort' | 'patrol' | null }): { attacker: Force; defender: Force } {
     const fighters = (ships: Ship[]) => ships.map((ship) => ({ id: ship.id, fit: ship.fit, hull: this.hullAt(ship, t) }));
     const { garrison = null } = how;
-    const posted = garrison === 'fort' ? this.fortAt(at) : garrison === 'batteries' ? [...this.fortAt(at), ...(this.dark.has(at) ? [] : this.gunsAt(at)), ...this.levyAt(at)] : garrison === 'wardens' ? this.fields.get(at)!.guards : garrison === 'raiders' ? this.fields.get(at)!.rovers : garrison === 'den' ? this.fields.get(at)!.siege() : [];
-    const kind: Combatant = garrison === 'wardens' ? this.wardenKind.get(at)! : garrison === 'raiders' ? 'raider' : 'battery';
-    const { left, a, b } = settleBattle(fighters(attackers), [...fighters(defenders), ...posted.map((gun) => ({ fit: kind, ...gun, wild: garrison === 'wardens' && this.isWild(at) }))], how.stand);
-    const forces = { attacker: a, defender: b };
     const us = attackers[0]!.owner;
+    // Friends of the people attacked join in as they get there.
+    const joining = new Map<string, number>();
+    if (garrison === 'wardens' && !this.isWild(at)) {
+      const field = this.fields.get(at)!;
+      const before = field.guards.length;
+      field.reinforce(this.callHelp(at, us, attackers.length, t));
+      this.help.get(at)!.left = 0;
+      field.guards.slice(before).forEach(({ id }, i) => joining.set(id, (HELP_FIRST_MS + i * HELP_NEXT_MS) / 1000));
+      if (joining.size > 0) this.setWardens(at, field.guards.length);
+    }
+    const strangers = garrison === 'wardens' || garrison === 'raiders' || garrison === 'den' || garrison === 'patrol';
+    const reach = strangers ? this.dangerOf(us, at) : 0;
+    const posted = garrison === 'patrol' ? this.fields.get(at)!.halting : garrison === 'fort' ? this.fortAt(at) : garrison === 'batteries' ? [...this.fortAt(at), ...(this.dark.has(at) ? [] : this.gunsAt(at)), ...this.levyAt(at)] : garrison === 'wardens' ? this.fields.get(at)!.guards : garrison === 'raiders' ? this.fields.get(at)!.rovers : garrison === 'den' ? this.fields.get(at)!.siege() : [];
+    const kind: Combatant = garrison === 'wardens' ? this.wardenKind.get(at)! : garrison === 'raiders' ? 'raider' : garrison === 'patrol' ? 'patrol' : 'battery';
+    const { left, a, b } = settleBattle(fighters(attackers), [...fighters(defenders), ...hardened(posted.map((gun) => ({ fit: kind, ...gun, wild: garrison === 'wardens' && this.isWild(at), ...(joining.has(gun.id) && { joins: { after: joining.get(gun.id)! } }) })), reach)], how.stand);
+    const forces = { attacker: a, defender: b };
     const them = defenders[0]?.owner ?? (garrison === 'batteries' ? this.holdings.get(at)! : '');
-    this.touched.battles.push({ at, attacker: us, defender: them, by: garrison === 'den' ? 'raiders' : garrison === 'wardens' || garrison === 'raiders' ? garrison : 'ship', passing: how.passing, ...(how.between && { between: how.between }), forces });
+    this.touched.battles.push({ at, attacker: us, defender: them, by: garrison === 'den' ? 'raiders' : garrison === 'wardens' || garrison === 'raiders' || garrison === 'patrol' ? garrison : 'ship', passing: how.passing, ...(how.between && { between: how.between }), forces });
     // One ship against another is no news to the galaxy.
     if (attackers.length + defenders.length + posted.length > 2) {
       // A den that has not been given away yet is not given away here.
@@ -4370,6 +4669,7 @@ export class World {
       }
     }
     if (garrison === 'wardens' && b.lost.length > 0) this.wardensFell(at, posted.length - b.lost.length, [us], t);
+    if (garrison === 'patrol') this.patrolFought(at, b.lost.map(() => us), t);
     if (garrison === 'raiders') this.raidersFell(at, posted.filter((raider) => !left.has(raider.id)).map((raider) => ({ n: Number(raider.id.slice(1)), by: us })), t);
     if (garrison === 'den') {
       const field = this.fields.get(at)!;
@@ -4431,12 +4731,15 @@ export class World {
     const struck = this.tide.strikes.filter((strike) => strike.outcome === null && strike.breakers !== null && this.holdings.has(strike.system));
     // And then freighters that raiders have stopped.
     const raids = [...this.freighters.values()].filter((freighter) => freighter.raid && this.holdings.has(freighter.at));
+    // And systems where they have come, or are coming, for what is built there.
+    const sacks = [...this.accounts.values()].flatMap(({ id, troubles: { raid } }) => (raid && this.holdings.get(raid.system) === id ? [raid] : []));
     const calls: [string, number, string | null][] = [
       ...sieges.map(([system, besiegers]): [string, number, string] => [system, besiegers.length, besiegers[0]!.owner]),
       ...struck.map(({ system, breakers }): [string, number, null] => [system, breakers! - (this.dark.has(system) ? 0 : this.gunsAt(system).length) - this.levyAt(system).length - this.fortAt(system).length * FORTRESS_WORTH, null]),
       ...raids.map(({ at, raid }): [string, number, null] => [at, raid!.left, null]),
+      ...sacks.map(({ system, left }): [string, number, null] => [system, left, null]),
     ];
-    const threatened = new Set([...struck.map((strike) => strike.system), ...raids.map((freighter) => freighter.at)]);
+    const threatened = new Set([...struck.map((strike) => strike.system), ...raids.map((freighter) => freighter.at), ...sacks.map(({ system }) => system)]);
     for (const [system, wanted, enemy] of calls) {
       const holder = this.holdings.get(system)!;
       const willFight = (owner: string) => !this.hostile(owner, holder, system, t) && (enemy === null || this.hostile(owner, enemy, system, t));
@@ -4448,7 +4751,7 @@ export class World {
         // Those off to a signal nearby, or out to rob a freighter, only end up there in the end.
         if (stops) needed -= Number(stops[stops.length - 1]!.id === system && !signalAhead(ship.journey, t) && !ship.journey!.prey);
         else if (ship.at === system) needed--;
-        else if (ship.order.kind === 'relieve' && !ship.claim && !threatened.has(ship.at) && !(this.natives && this.contested(ship.owner, ship.at, t))) free.push(ship);
+        else if (ship.order.kind === 'relieve' && !ship.claim && !this.stopped(ship) && !threatened.has(ship.at) && !(this.natives && this.contested(ship.owner, ship.at, t))) free.push(ship);
       }
       if (needed <= 0 || free.length === 0) continue;
       const target = this.graph.index.get(system)!;
@@ -4588,22 +4891,97 @@ export class World {
     for (const system of this.hubsOf(owner)) {
       const works = this.worksAt(system);
       if (works.length === 0 || this.dark.has(system)) continue;
-      const yields = yieldsOf(this.population.get(system)!, works);
+      const yields = this.yieldsAt(owner, system);
       for (const resource of RESOURCES) total[resource] += yields[resource] / this.pace;
     }
+    const used = this.upkeepOf(owner);
+    for (const resource of RESOURCES) total[resource] -= used[resource];
     return total;
+  }
+
+  /** What a system makes each second at pace 1, given what its holder is short of. */
+  private yieldsAt(owner: string, system: string): Stock {
+    return yieldsOf(this.population.get(system)!, this.worksAt(system), (kind) => paceWhen(this.shortOf(owner), kind));
+  }
+
+  /** The resources a player has run out of. */
+  private shortOf(owner: string): readonly Resource[] {
+    return this.short.get(owner) ?? [];
+  }
+
+  /** What everything a player has uses up each second: what is built in their systems that are not dark, and their fleet. Pirates look after themselves. */
+  private upkeepOf(owner: string): Costs {
+    if (!this.natives || this.pirates.has(owner)) return noCosts();
+    const all = [fleetUpkeep(this.fleetOf(owner).length)];
+    for (const [system, holder] of this.holdings) {
+      if (holder === owner && !this.dark.has(system)) all.push(upkeepAt(this.worksAt(system), this.defences.get(system)?.length ?? 0, this.shortOf(owner)));
+    }
+    const total = sumCosts(all);
+    return { credits: total.credits / this.pace, ore: total.ore / this.pace, fuel: total.fuel / this.pace, food: total.food / this.pace };
+  }
+
+  /** Counts afresh what fleets and batteries cost, for whoever has more or fewer than when that was last done. */
+  private settleUpkeep(t: number): void {
+    if (!this.natives) return;
+    const have = new Map<string, number>();
+    for (const { owner } of this.ships.values()) have.set(owner, (have.get(owner) ?? 0) + 1);
+    // Ships and batteries cost different things, so they are counted apart.
+    for (const [system, hulls] of this.defences) {
+      const holder = this.holdings.get(system);
+      if (holder !== undefined && !this.dark.has(system)) have.set(holder, (have.get(holder) ?? 0) + 1000 * hulls.length);
+    }
+    for (const id of this.accounts.keys()) {
+      const now = have.get(id) ?? 0;
+      if (this.kept.get(id) === now) continue;
+      const first = !this.kept.has(id);
+      this.kept.set(id, now);
+      if (!first || now > FREE_SHIPS) this.reprice(id, t);
+    }
+  }
+
+  /** The next moment a player runs out of a resource, or has enough of one again. */
+  private nextShortage(account: Account): { at: number; resource: Resource; short: boolean } | null {
+    let next: { at: number; resource: Resource; short: boolean } | null = null;
+    const output = this.output.get(account.id);
+    if (!this.natives || !output) return null;
+    for (const resource of RESOURCES) {
+      const short = this.shortOf(account.id).includes(resource);
+      const at = storeTurns(account.stock[resource], output[resource], account.asOf, short);
+      if (at < (next?.at ?? Infinity)) next = { at, resource, short: !short };
+    }
+    return next;
+  }
+
+  /** A player has run out of a resource, or has enough of it again. */
+  private setShort(account: Account, resource: Resource, short: boolean, t: number, quietly = false): void {
+    this.settleCredits(account, t);
+    if (short) account.stock[resource] = 0;
+    else account.stock[resource] = Math.max(account.stock[resource], SHORT_UNTIL);
+    const now = short ? [...this.shortOf(account.id), resource] : this.shortOf(account.id).filter((other) => other !== resource);
+    this.short.set(account.id, RESOURCES.filter((other) => now.includes(other)));
+    this.reprice(account.id, t);
+    // Yards that stop or start again change when what is ordered there is done.
+    if (resource === 'fuel') for (const [system, holder] of this.holdings) {
+      if (holder === account.id && this.works.has(system) && this.worksAt(system).some((work) => work.kind === 'shipyard')) for (const builder of new Set([...this.builds.values()].filter((build) => build.at === system).map((build) => build.owner))) this.reflow(builder, system, t);
+    }
+    if (quietly || !short) return;
+    // Someone going in and out of it need not hear of it every time.
+    const key = `${account.id}|${resource}`;
+    if (t - (this.warned.get(key) ?? -Infinity) < paced(SHORT_AGAIN_MS, this.pace)) return;
+    this.warned.set(key, t);
+    this.keepNews(account.id, `You have run out of ${resource}. ${SHORT_MEANS[resource]} Make more of it, bring some in, or keep less that uses it.`, `short-${resource}`);
   }
 
   /** Credits per second from the systems a player holds that are not dark, and from traders who are their allies, with what the trade on their supply line adds. */
   private earningsOf(owner: string): number {
     let total = 0;
     for (const [system, holder] of this.holdings) {
-      if (holder === owner && !this.dark.has(system)) total += this.yieldOf(system) + cityPays(this.worksAt(system)) / this.pace;
+      if (holder === owner && !this.dark.has(system)) total += this.yieldOf(system) + (cityPays(this.worksAt(system)) * paceWhen(this.shortOf(owner), 'city')) / this.pace;
     }
     for (const system of this.alliedPeoples(owner)) {
       if (this.peopleAt(system)?.craft === 'traders') total += this.yieldOf(system) * TRADE_SHARE;
     }
-    return total * tradeShare(this.networks.get(owner)?.goods ?? {});
+    return total * tradeShare(this.networks.get(owner)?.goods ?? {}) - this.upkeepOf(owner).credits;
   }
 
   /** Ends a public call: brings supply up to date, then sends out what changed. */
@@ -4633,8 +5011,257 @@ export class World {
       if (left.length === 0) return;
       if (attacker.fled) return this.retreat(left, t);
     }
+    if (this.halted(left, t)) return;
     // Saved so a restart knows which stops are behind it, but not sent: clients go by the clock.
     for (const ship of left) this.store.saveShip(ship);
+  }
+
+  // Patrols: see patrols.ts for what they do.
+
+  /** Whether a ship is being held by a patrol its pilot has not answered. */
+  private stopped(ship: Ship): boolean {
+    const patrol = this.accounts.get(ship.owner)?.troubles.patrol;
+    return !!patrol && !patrol.fighting && !ship.journey && patrol.system === ship.at && patrol.ships.includes(ship.id);
+  }
+
+  /** Has a patrol stop a convoy at the system it is passing, if its pilot is far enough from home and out of luck. */
+  private halted(convoy: Ship[], t: number): boolean {
+    const { owner, journey, order } = convoy[0]!;
+    const { stops, passed } = journey!;
+    const { id: at, signal } = stops[passed!]!;
+    const account = this.accounts.get(owner)!;
+    if (!this.dangers || account.pirate || account.troubles.patrol || signal || journey!.prey || order.kind === 'patrol' || order.kind === 'escort') return false;
+    const reach = this.reachOf(owner, this.systems.get(at)!);
+    const { region } = this.systems.get(at)!;
+    if (REACHES[reach]!.stopped === 0 || !this.peopleAt(at) || this.stance(owner, at) === 'ally' || (account.troubles.passes[region] ?? 0) > t) return false;
+    if ([...this.accounts.values()].some(({ troubles }) => troubles.patrol?.system === at) || this.random() >= REACHES[reach]!.stopped) return false;
+    for (const ship of convoy) {
+      ship.at = at;
+      ship.journey = null;
+      const kept = this.hulls.get(ship.id);
+      if (kept) kept.at = t;
+      this.changed(ship);
+    }
+    const size = patrolSize(convoy.length, reach);
+    const toll = tollFor(convoy.length, reach);
+    account.troubles.patrol = { owner, system: at, region, left: size, size, toll, until: t + paced(PATROL_MS, this.pace), fighting: false, ships: convoy.map((ship) => ship.id), stoppedAt: t, from: stops[0]!.id, journey: { ...structuredClone(journey!), stops: stops.slice(passed), passed: 0 } };
+    this.changedTroubles(account);
+    this.supplyStale = true;
+    // Whoever is here sees that for themselves, as they do raiders coming.
+    this.keepNews(owner, `A patrol of ${size} ships has stopped yours at ${this.placeName(at)}, in ${this.partOf(at)}. It wants ${toll} credits to let ${convoy.length === 1 ? 'it' : 'them'} through.`);
+    return true;
+  }
+
+  private changedTroubles(account: Account): void {
+    this.store.saveAccount(account);
+    this.touched.players.add(account.id);
+  }
+
+  /** What a player does about the patrol that has stopped their ships. */
+  answerPatrol(playerId: string, act: PatrolAct): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      const account = this.accounts.get(playerId);
+      if (!account) return fail('not-joined', 'Join before giving orders.');
+      const { patrol, passes } = account.troubles;
+      if (!patrol) return fail('too-late', 'No patrol is holding any of your ships.');
+      if (act === 'back') this.sendBack(account, now);
+      else if (act === 'fight') {
+        patrol.fighting = true;
+        this.changedTroubles(account);
+      } else {
+        if (patrol.fighting) return fail('too-late', 'It is past taking your credits.');
+        if (!this.pay(account, patrol.toll, now)) return fail('no-credits', `The toll is ${patrol.toll} credits, and you do not have that.`);
+        passes[patrol.region] = now + paced(TOLL_LASTS_MS, this.pace);
+        this.endPatrol(account);
+        this.goOn(patrol, now);
+      }
+      return { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  private endPatrol(account: Account): void {
+    account.troubles.patrol = null;
+    this.changedTroubles(account);
+  }
+
+  /** The ships a patrol stopped that are still where it did. */
+  private stoppedBy({ owner, system, ships }: NonNullable<Account['troubles']['patrol']>): Ship[] {
+    return this.dockedAt(system).filter((ship) => ship.owner === owner && ships.includes(ship.id));
+  }
+
+  /** Has the ships a patrol stopped go on to where they were going, as they were. */
+  private goOn(patrol: NonNullable<Account['troubles']['patrol']>, t: number): void {
+    const ships = this.stoppedBy(patrol);
+    if (ships.length === 0) return;
+    const late = t - patrol.stoppedAt;
+    const { journey } = patrol;
+    const { convoy: _, ...course } = journey;
+    const ahead = signalAhead(journey, t - late);
+    const signal = ahead && this.signals.get(ahead.id);
+    // A signal that has faded since, or will have before they could be there, is no longer worth going to.
+    if (ahead && (!signal || ahead.arrives + late >= signal.until)) {
+      if (journey.stops.at(-1)!.id !== patrol.system) this.depart(ships, journey.stops.at(-1)!.id, t);
+    } else {
+      // They get to a signal later, but have to leave it when it fades all the same.
+      const stops = course.stops.map((stop) => (stop.signal && signal ? { ...stop, at: signal.until + stop.at - stop.signal.leaves, signal: { ...stop.signal, arrives: stop.signal.arrives + late, leaves: signal.until } } : { ...stop, at: stop.at + late }));
+      this.setOut(ships, { ...course, stops }, t);
+    }
+    for (const ship of ships) this.changed(ship);
+  }
+
+  /** Has the ships a patrol stopped go back where they came from. Nobody stops them on the way. */
+  private sendBack(account: Account, t: number): void {
+    const { patrol, passes } = account.troubles;
+    if (!patrol) return;
+    this.endPatrol(account);
+    const ships = this.stoppedBy(patrol);
+    if (ships.length === 0 || patrol.from === patrol.system) return;
+    this.depart(ships, patrol.from, t);
+    for (const { id, at } of ships[0]!.journey?.stops ?? []) {
+      const { region } = this.systems.get(id)!;
+      passes[region] = Math.max(passes[region] ?? 0, at);
+    }
+    for (const ship of ships) this.changed(ship);
+    this.changedTroubles(account);
+  }
+
+  /** A patrol at a system is being fought, and has lost ships to the players listed. */
+  private patrolFought(system: string, lost: readonly (string | null)[], t: number): void {
+    const account = [...this.accounts.values()].find(({ troubles }) => troubles.patrol?.system === system);
+    if (!account) return;
+    const patrol = account.troubles.patrol!;
+    if (patrol.fighting && lost.length === 0) return;
+    patrol.fighting = true;
+    patrol.left -= lost.length;
+    this.changedTroubles(account);
+    if (lost.length > 0) this.earn(account.id, PATROL_BOUNTY * lost.length, t);
+    if (patrol.left > 0) return;
+    account.troubles.passes[patrol.region] = Math.max(account.troubles.passes[patrol.region] ?? 0, t + paced(BEATEN_LASTS_MS, this.pace));
+    this.endPatrol(account);
+    this.tell(account.id, `The patrol at ${this.placeName(system)} is beaten. The rest of ${this.partOf(system)} will leave your ships be for a while.`);
+  }
+
+  // Raids on what players have built: see raids.ts for what they do.
+
+  /** The player whose system raiders are in to break into something, if there are any. */
+  private sackAt(system: string): Account | null {
+    const account = this.accounts.get(this.holdings.get(system) ?? '');
+    return account?.troubles.raid?.system === system && account.troubles.raid.here ? account : null;
+  }
+
+  /** What there is at a system to put raiders off, or to fight them. */
+  private guardsAt(owner: string, system: string, t: number): number {
+    const ships = this.dockedAt(system).filter((ship) => !this.hostile(ship.owner, owner, system, t) && !this.roaming(ship)).length;
+    return ships + (this.dark.has(system) ? 0 : this.gunsAt(system).length) + this.levyAt(system).length + this.fortAt(system).length * FORTRESS_WORTH;
+  }
+
+  /** Raiders look for something of a player's that is near a den of theirs and poorly guarded. */
+  private lookForPrize(account: Account, t: number): void {
+    const { troubles, id } = account;
+    const first = troubles.sackDue === 0;
+    const held = [...this.holdings].filter(([, holder]) => holder === id).map(([system]) => system);
+    troubles.sackDue = t + paced(sackGap(held.length, this.connections.has(id), this.random), this.pace);
+    this.store.saveAccount(account);
+    if (first || account.pirate || held.length < RAIDED_FROM) return;
+    const easy = held.flatMap((system) => {
+      const target = this.dark.has(system) || this.live.has(system) || this.raidAt(system) || this.enemiesAt(id, system, t) ? null : prizeOf(this.worksAt(system));
+      const dens = target === null ? [] : this.densBy(system);
+      const left = sackersFor(this.worksAt(system), this.reachOf(id, this.systems.get(system)!));
+      return target === null || dens.length === 0 || putsOff(this.guardsAt(id, system, t), left) ? [] : [{ system, target, dens, left }];
+    });
+    if (easy.length === 0) return;
+    const { system, target, dens, left } = easy[Math.floor(this.random() * easy.length)]!;
+    const from = dens[Math.floor(this.random() * dens.length)]!;
+    const comesAt = t + paced(RAID_WARNING_MS, this.pace) * (this.senses(id, system, t) || this.works.get(system)?.role === 'watch' ? 2 : 1);
+    troubles.raid = { system, from, target, left, comesAt, until: comesAt + paced(SACK_MS, this.pace) };
+    this.changedTroubles(account);
+    this.reliefStale = true;
+    this.keepNews(id, `${left} raiders from ${from === system ? 'the den there' : this.placeName(from)} are making for ${this.workName(system, readDepot(target)!)} at ${this.placeName(system)}.`, 'raid');
+  }
+
+  /** Raiders get to where they were going, or have had time to do what they came for. */
+  private tendRaid(account: Account, t: number): void {
+    const { troubles, id } = account;
+    const { raid } = troubles;
+    if (!raid) return this.lookForPrize(account, t);
+    const { system } = raid;
+    if (!raid.here) {
+      if (!this.worksAt(system).some((work) => depotId(work) === raid.target && inAction(work))) raid.target = prizeOf(this.worksAt(system)) ?? '';
+      if (raid.target === '' || this.live.has(system) || this.raidAt(system)) return this.endRaid(account);
+      raid.here = true;
+      this.changedTroubles(account);
+      return this.keepNews(id, `Raiders are at ${this.placeName(system)}, after ${this.workName(system, readDepot(raid.target)!)}.`, 'raid');
+    }
+    if (this.guardsAt(id, system, t) > 0 && this.attended(system, t) && t < raid.comesAt + paced(SACK_MS, this.pace) + LANDFALL_LIMIT_MS) {
+      raid.until = t + 1000;
+      return this.changedTroubles(account);
+    }
+    this.settleSack(account, t);
+  }
+
+  private endRaid(account: Account): void {
+    account.troubles.raid = null;
+    this.changedTroubles(account);
+  }
+
+  /** Works out at once how whatever is at a system does against the raiders there. If they are not beaten, they have what they came for. */
+  private settleSack(account: Account, t: number): void {
+    const raid = account.troubles.raid!;
+    const { downed, beaten, by, cost } = this.repel(account.id, raid.system, raid.left, t);
+    raid.left -= downed;
+    if (beaten) this.raidBeaten(account, by, downed > 0 ? ` ${RAIDER_BOUNTY * downed} credits for ${downed === 1 ? 'the raider' : `${downed} raiders`} destroyed.` : '', cost);
+    else this.sacked(account, cost, t);
+  }
+
+  private raidBeaten(account: Account, by: string, more: string, cost: ReadonlyMap<string, string>): void {
+    const place = this.placeName(account.troubles.raid!.system);
+    this.endRaid(account);
+    this.tell(account.id, `The raiders at ${place} were driven off, with nothing.${by === account.id ? more : ` You have ${this.nameOf(by)} to thank.`}${cost.get(account.id) ?? ''}`, 'raid');
+    for (const ally of new Set([by, ...cost.keys()])) if (ally !== account.id) this.tell(ally, `Your ships drove raiders off from ${this.nameOf(account.id)}'s ${place}.${ally === by ? more : ''}${cost.get(ally) ?? ''}`);
+  }
+
+  /** Raiders have broken into what they came for. It is out of action until it mends, and what they took is in their den. */
+  private sacked(account: Account, cost: ReadonlyMap<string, string>, t: number): void {
+    const { system, target, from } = account.troubles.raid!;
+    this.endRaid(account);
+    const at = readDepot(target)!;
+    const work = this.worksAt(system).find((other) => other.body === at.body && other.kind === at.kind);
+    if (!work) return;
+    this.changeWorks(system, { works: this.worksAt(system).map((other) => (other === work ? { ...work, hurt: true, mendsAt: t + this.mendMs(system) } : other)) }, t);
+    this.sway(this.governorAt(system), LOYALTY.damaged, t);
+    // What waits there goes first, and then what is in store.
+    const taken = noStock();
+    const pile = this.piles.get(system);
+    const waiting = pile ? pileAt(pile, t) : noStock();
+    this.settleCredits(account, t);
+    const haul = haulFrom(work);
+    for (const resource of RESOURCES) {
+      const here = Math.min(waiting[resource], haul[resource]);
+      const stored = Math.min(account.stock[resource], haul[resource] - here);
+      waiting[resource] -= here;
+      account.stock[resource] -= stored;
+      taken[resource] = Math.floor(here + stored);
+    }
+    if (pile) this.setPile(system, waiting, pile.output, t);
+    this.store.saveAccount(account);
+    const some = totalOf(taken) > 0;
+    const standing = this.denAt(from) !== null;
+    if (standing && some) this.changeOutskirts(from, { loot: addStock(this.outskirts.get(from)?.loot ?? noStock(), taken, LOOT_CAP) });
+    this.reprice(account.id, t);
+    this.tell(account.id, `Raiders broke into ${this.workName(system, work)}${some ? ` and took ${stockWords(taken)}` : ''}. It is out of action until it mends.${standing && some ? ` What they took is in their den at ${this.placeName(from)}: destroy that to get it back.` : ''}${cost.get(account.id) ?? ''}`, 'raid');
+    for (const [ally, theirs] of cost) if (ally !== account.id) this.tell(ally, `Raiders beat your ships at ${this.placeName(system)}.${theirs}`);
+  }
+
+  /** Puts off what is to happen to a player for as long as nobody could have played. */
+  private putOff({ troubles }: Account, ms: number): void {
+    const { patrol, raid } = troubles;
+    if (troubles.sackDue > 0) troubles.sackDue += ms;
+    if (raid) Object.assign(raid, { comesAt: raid.comesAt + ms, until: raid.until + ms });
+    if (patrol) patrol.until += ms;
   }
 
   /** A convoy reaches its destination. Whatever nothing destroys docks, and starts a claim. */
@@ -4763,8 +5390,9 @@ export class World {
     if (loser) this.ruined(loser, ship.at);
     if (previous) this.relaunch(t, previous);
     if (this.wardensAt(ship.at) > 0) this.scatter(ship.at, t, [ship.owner]);
-    // Defences do not change sides: a captured system starts with none.
+    // Defences do not change sides: a captured system starts with none, which nobody has to keep.
     this.setDefence(ship.at, []);
+    this.kept.set(ship.owner, -1);
     // Allies docked alongside were claiming it too; they stop.
     for (const other of this.dockedAt(ship.at)) {
       if (!other.claim) continue;
@@ -4929,8 +5557,7 @@ export class World {
 
   /** Moves a player's count of credits and resources up to time `t`. */
   private settleCredits(account: Account, t: number): void {
-    const earned = ((this.income.get(account.id) ?? 0) * Math.max(0, t - account.asOf)) / 1000;
-    account.credits = Math.min(CREDIT_CAP, account.credits + earned);
+    account.credits = creditsAt({ credits: account.credits, income: this.income.get(account.id) ?? 0, asOf: account.asOf }, t);
     account.stock = stockAt({ stock: account.stock, output: this.output.get(account.id) ?? noStock(), asOf: account.asOf }, t);
     account.asOf = Math.max(account.asOf, t);
   }
@@ -5006,12 +5633,12 @@ export class World {
   private stack(owner: string, t: number): void {
     if (!this.natives) return;
     const hubs = this.hubsOf(owner);
-    for (const [system, { works }] of this.works) {
+    for (const system of this.works.keys()) {
       if (this.holdings.get(system) !== owner) continue;
       const pile = this.piles.get(system);
       const output = noStock();
       if (!hubs.includes(system) && !this.dark.has(system)) {
-        const yields = yieldsOf(this.population.get(system)!, works);
+        const yields = this.yieldsAt(owner, system);
         for (const resource of RESOURCES) output[resource] = yields[resource] / this.pace;
       }
       if (!pile && totalOf(output) === 0) continue;
@@ -5212,7 +5839,7 @@ export class World {
     const hunter = [...this.accounts.values()].find(({ pirate }) => pirate?.prey === freighter.id);
     if (hunter && this.inReach(hunter.pirate!.den, freighter.at, freighter.owner) && !this.raidAt(freighter.at)) return this.stopFreighter(freighter, freighter.at, t, hunter);
     if (t < account.raidDue || this.runs(freighter.home, 'pathfinder')) return false;
-    const exposed = (system: string) => this.holdings.get(system) === freighter.owner && !this.live.has(system) && !this.raidAt(system) && !this.enemiesAt(freighter.owner, system, t) && this.densBy(system).length > 0;
+    const exposed = (system: string) => this.holdings.get(system) === freighter.owner && !this.live.has(system) && !this.raidAt(system) && account.troubles.raid?.system !== system && !this.enemiesAt(freighter.owner, system, t) && this.densBy(system).length > 0;
     const at = freighter.at;
     if (!exposed(at) || this.random() * ahead.filter(exposed).length >= 1) return false;
     const dens = this.densBy(at);
@@ -5267,6 +5894,19 @@ export class World {
   /** Works out at once how whatever is at a system does against raiders who have stopped a freighter there. If they are not beaten, they have its cargo. */
   private settleRaid(freighter: Freighter, t: number): void {
     const { at, owner, raid } = freighter;
+    const { downed, beaten, by, cost } = this.repel(owner, at, raid!.left, t);
+    raid!.left -= downed;
+    if (beaten) this.savedFreight(freighter, by, downed > 0 ? ` ${RAIDER_BOUNTY * downed} credits for ${downed === 1 ? 'the raider' : `${downed} raiders`} destroyed.` : '', t, cost);
+    else this.robbedByRaiders(freighter, t, cost);
+  }
+
+  /**
+   * Works out at once how whatever there is at a system on a player's side does
+   * against so many raiders who have come there for something of theirs.
+   * Returns how many were destroyed and by whom, whether the rest were driven
+   * off, and what it cost whom, in words.
+   */
+  private repel(owner: string, at: string, count: number, t: number): { downed: number; beaten: boolean; by: string; cost: Map<string, string> } {
     const field = this.fields.get(at);
     const holder = this.holdings.get(at);
     const ships = this.dockedAt(at).filter((ship) => !this.hostile(ship.owner, owner, at, t) && !this.roaming(ship));
@@ -5275,9 +5915,9 @@ export class World {
     const guards = ours ? this.levyAt(at) : [];
     const forts = ours ? this.fortAt(at) : [];
     const defenders = [...ships.map((ship) => ({ id: ship.id, fit: ship.fit, hull: this.hullAt(ship, t) })), ...guns.map((gun) => ({ ...gun, fit: 'battery' as const })), ...guards, ...forts];
-    if (defenders.length === 0) return this.robbedByRaiders(freighter, t);
+    if (defenders.length === 0) return { downed: 0, beaten: false, by: owner, cost: new Map() };
     const here = field?.waylaying ?? [];
-    const raiders = here.length === raid!.left ? here : Array.from({ length: raid!.left }, (_, i) => ({ id: `h${i}`, hull: RAIDER.hull }));
+    const raiders = here.length === count ? here : Array.from({ length: count }, (_, i) => ({ id: `h${i}`, hull: RAIDER.hull }));
     const { left, a } = settleBattle(raiders.map((raider) => ({ ...raider, fit: 'raider' as const })), defenders, 'b');
     // What it cost, for each to be told of their own.
     const lost = new Map<string, string[]>();
@@ -5308,12 +5948,10 @@ export class World {
     this.depotsFell(at, forts.filter((fort) => !left.has(fort.id)).map(({ id }) => ({ id, by: null })), t);
     field?.settle('robbers', left);
     const downed = a.lost.length;
-    raid!.left -= downed;
     const by = ships[0]?.owner ?? owner;
     if (downed > 0) this.earn(by, RAIDER_BOUNTY * downed, t);
-    if (a.fled || raid!.left === 0) this.savedFreight(freighter, by, downed > 0 ? ` ${RAIDER_BOUNTY * downed} credits for ${downed === 1 ? 'the raider' : `${downed} raiders`} destroyed.` : '', t, cost);
-    else this.robbedByRaiders(freighter, t, cost);
     this.relaunch(t, ...new Set(ships.map((ship) => ship.owner)));
+    return { downed, beaten: a.fled || downed === count, by, cost };
   }
 
   /** The raiders who had stopped a freighter are gone, thanks to a player's ships, or what defends the system. It goes on its way. */
@@ -5351,6 +5989,15 @@ export class World {
   /** Raiders who had stopped a freighter have been destroyed in a system's field, by the players listed. */
   private robbersFell(system: string, by: readonly (string | null)[], t: number): void {
     const freighter = this.raidAt(system);
+    const ransacked = this.sackAt(system);
+    if (ransacked) {
+      const raid = ransacked.troubles.raid!;
+      raid.left = this.fields.get(system)!.waylaying.length;
+      this.changedTroubles(ransacked);
+      for (const player of new Set(by)) if (player !== null) this.earn(player, RAIDER_BOUNTY * by.filter((other) => other === player).length, t);
+      if (raid.left === 0) this.raidBeaten(ransacked, by.at(-1) ?? ransacked.id, '', new Map());
+      return;
+    }
     if (!freighter) return;
     freighter.raid!.left = this.fields.get(system)!.waylaying.length;
     for (const player of new Set(by)) if (player !== null) this.earn(player, RAIDER_BOUNTY * by.filter((other) => other === player).length, t);
@@ -5466,6 +6113,7 @@ export class World {
       const freighter = this.freighters.get(freighterId);
       if (!freighter) return fail('unknown-freighter', 'That freighter is gone.');
       if (freighter.owner === playerId || !this.hostile(playerId, freighter.owner, freighter.at, now)) return fail('bad-order', 'You can only rob the freighters of rivals.');
+      if ((ships as Ship[]).some((ship) => this.stopped(ship))) return fail('contested', STOPPED);
       const docked = (ships as Ship[]).filter((ship) => !ship.journey);
       if (docked.length === 0) return fail('bad-order', 'Ships have to be docked to set out after a freighter.');
       if (!freighter.journey) return fail('too-late', `It is lying at ${this.placeName(freighter.at)}. Catch it once it sets out, or fly there and fire on it.`);
@@ -5540,6 +6188,9 @@ export class World {
       income: this.income.get(account.id) ?? 0,
       stock: { ...account.stock },
       output: { ...(this.output.get(account.id) ?? noStock()) },
+      ...(this.shortOf(account.id).length > 0 && { short: [...this.shortOf(account.id)] }),
+      ...(account.troubles.patrol && { patrol: publicPatrol(account.troubles.patrol) }),
+      ...(account.troubles.raid && { raid: { ...account.troubles.raid } }),
       asOf: account.asOf,
       capital: account.capital,
       watch: account.watch,
@@ -5587,7 +6238,7 @@ export class World {
     const place = between ? `between ${this.placeName(between[0])} and ${this.placeName(between[1])}` : `at ${this.placeName(at)}`;
     for (const [me, them] of [[attacker, defender], [defender, attacker]] as const) {
       if (me === '' || this.connections.has(me)) continue;
-      const foe = by === 'tide' ? 'the Tide' : them !== '' ? this.nameOf(them) : by === 'wardens' ? 'the wardens' : 'raiders';
+      const foe = by === 'tide' ? 'the Tide' : by === 'patrol' ? 'a patrol' : them !== '' ? this.nameOf(them) : by === 'wardens' ? 'the wardens' : 'raiders';
       if (forces) {
         const [mine, theirs] = me === attacker ? [forces.attacker, forces.defender] : [forces.defender, forces.attacker];
         const toll = ({ ships, lost }: Force) => (lost.length === 0 ? 'nothing' : lost.length === ships.length && ships.length > 1 ? `all ${fleetText(lost)}` : fleetText(lost));

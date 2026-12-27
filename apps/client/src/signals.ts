@@ -1,4 +1,5 @@
 import { ARK_MS, LOST_MS, SIGNAL_INFO, fleetText, signalAhead, signalAt, type Ship, type Signal, type SignalKind, type StarSystem } from '@galaxy/shared';
+import { reachNote } from './dangers.ts';
 import { formatCountdown } from './format.ts';
 import type { Mission } from './mission.ts';
 import type { GameStore } from './store.ts';
@@ -30,7 +31,9 @@ export function signalCard(store: GameStore, signal: Signal, chosen: readonly Sh
   const kind = store.readings.get(signal.id);
   const mine = store.myShips.filter((ship) => signalAt(ship.journey, now) === signal.id);
   const fades = `It fades in ${formatCountdown(Math.max(0, signal.until - now))}.`;
-  const text = kind ? `${SIGNAL_INFO[kind].text} ${fades}` : `Something is out there in empty space, near ${store.nameOfSystem(signal.base)}. Send ships to find out what, and fly them yourself once they are there. ${fades}`;
+  const reach = reachNote(store, signal.id);
+  const far = reach ? ` ${reach.name}: ${reach.far ? 'patrols are likely on the way there, and whatever is out there is tough' : 'a patrol may stop your ships on the way'}.` : '';
+  const text = kind ? `${SIGNAL_INFO[kind].text}${far} ${fades}` : `Something is out there in empty space, near ${store.nameOfSystem(signal.base)}. Send ships to find out what, and fly them yourself once they are there.${far} ${fades}`;
   const going = chosen.filter((ship) => signalAhead(ship.journey, now)?.id !== signal.id);
   const ships = fleetText(going.map((ship) => ship.fit));
   const trip = going.length > 0 ? tripTo(signal, going) : null;

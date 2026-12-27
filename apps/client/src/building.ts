@@ -36,6 +36,7 @@ import {
   type Work,
   type WorkKind,
 } from '@galaxy/shared';
+import { shortNote, usesNote } from './dangers.ts';
 import { formatCountdown, formatRate } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -92,7 +93,7 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
     if (!work && (!mine || full)) continue;
     const { name, text } = WORK_INFO[kind];
     const level = work?.level ?? 0;
-    const row: WorkRow = { kind, name, level: work ? level : null, text: level > 0 && !isStation(kind) ? gives(kind, level, store.pace) : text, note: '', tone: 'plain', offer: null, mine: mine && work !== undefined };
+    const row: WorkRow = { kind, name, level: work ? level : null, text: `${level > 0 && !isStation(kind) ? `${gives(kind, level, store.pace)}.` : text} ${usesNote(kind, level, store.pace)}`.trim(), note: '', tone: 'plain', offer: null, mine: mine && work !== undefined };
     rows.push(row);
     if (work?.hurt) {
       row.tone = 'hurt';
@@ -105,12 +106,14 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
       continue;
     }
     if (!mine) continue;
+    const slow = level > 0 ? shortNote(store.me?.short ?? [], kind, isStation(kind)) : '';
+    if (slow) row.tone = 'hurt';
     if (level >= mostLevels(kind)) {
-      row.note = isStation(kind) ? 'Working.' : 'As large as it can be.';
+      row.note = slow || (isStation(kind) ? 'Working.' : 'As large as it can be.');
       continue;
     }
     const price = workPrice(kind, level + 1);
-    row.note = `${level > 0 ? `Level ${level + 1} gives ${gives(kind, level + 1, store.pace)}. ` : ''}${capital(priceText(price))}. Takes ${formatCountdown(paced(workMs(level + 1, kind), store.pace) * (store.runs(system.id, 'builder') ? BUILDER_TIME : 1))}.`;
+    row.note = `${slow}${slow && ' '}${level > 0 ? `Level ${level + 1} gives ${gives(kind, level + 1, store.pace)}. ` : ''}${capital(priceText(price))}. Takes ${formatCountdown(paced(workMs(level + 1, kind), store.pace) * (store.runs(system.id, 'builder') ? BUILDER_TIME : 1))}.`;
     const missing = shortOf(price, store.myCredits, store.myStock);
     const settling = !work && kind === 'city' && !body!.main;
     const why = settling && !(store.scans.get(system.id)?.bodies.includes(index) ?? false) ? 'Scan this world first.'

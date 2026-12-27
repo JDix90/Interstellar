@@ -140,6 +140,20 @@ body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn) {
   color: var(--accent);
 }
 
+/* A store that has run dry, and one that is about to. */
+.bar-stats .stock.short :is(b, small, svg) {
+  color: #ff7a7a;
+}
+
+.bar-stats .stock.falling :is(b, small, svg) {
+  color: var(--warm);
+}
+
+/* Those are the ones whose rate matters, however little room there is. */
+.bar-stats .stock:is(.short, .falling) small {
+  display: inline !important;
+}
+
 .topbar:not(.stocked) .stock {
   display: none;
 }
@@ -755,6 +769,22 @@ body:has(#tutorial:not([hidden])) .hint {
   padding: 8px 10px;
   white-space: nowrap;
   min-height: 42px;
+}
+
+/* Giving a system up is there for whoever looks for it, and asks twice. */
+.abandon {
+  align-self: flex-start;
+  margin-top: 10px;
+  padding: 4px 8px;
+  color: var(--muted);
+  font-size: 12px;
+  background: none;
+  border-color: transparent;
+}
+
+.abandon.sure {
+  color: #ff8a8a;
+  border-color: currentcolor;
 }
 
 #pSend {

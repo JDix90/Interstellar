@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import type { RouteGraph } from '@galaxy/shared';
+import { PATROL_MS, RAID_WARNING_MS, REACHES, SACK_MS, gridToWorld, paced, type RouteGraph } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
+import { PATROL_COLOR, RAIDER_COLOR } from './glyphs.ts';
 import type { RouteHop } from './overlays.ts';
 import type { GameStore } from './store.ts';
 import { breakersText } from './tide.ts';
@@ -9,6 +10,8 @@ const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 /** The Tide's colour on the map, and the colour of an alliance breaking. */
 export const TIDE_COLOR = '#7fd8ff';
 export const RIFT_COLOR = '#ff6b81';
+/** How finely the edge of a reach is drawn. */
+const REACH_POINTS = 120;
 /** How long a battle's flash stays on the map, in milliseconds. */
 export const BATTLE_FLASH_MS = 2600;
 
@@ -80,6 +83,7 @@ export class EventLayer {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
+    this.drawReach(camera, store, width, height);
     for (const front of this.fronts) {
       this.drawFront(camera, front, now, width, height);
       this.drawOrigin(camera, front, width, height);
@@ -104,6 +108,8 @@ export class EventLayer {
       ctx.lineTo(p.x + 9.5, p.y - 9.5);
       ctx.stroke();
     }
+
+    this.drawTroubles(camera, store, now, width, height);
 
     for (const { battle, at } of store.battleLog) {
       const age = (now - at) / BATTLE_FLASH_MS;
@@ -264,6 +270,70 @@ export class EventLayer {
       this.label(label, p.x + 22, p.y - 18, TIDE_COLOR);
     }
     if (from && !tide.strikes.some((strike) => strike.system === tide.origin && strike.outcome === null)) this.label(`Tide ${tide.n} comes from here`, from.x + 20, from.y + 16, TIDE_COLOR);
+  }
+
+  /** Whether to show how far from home everything is. */
+  showReach = true;
+
+  /** The edges of each reach round this player's home, faint, with its name on the far side of it. */
+  private drawReach(camera: THREE.Camera, store: GameStore, width: number, height: number): void {
+    const home = store.dangers && this.showReach ? store.home : null;
+    if (!home) return;
+    const { ctx } = this;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([1, 7]);
+    ctx.lineCap = 'round';
+    for (let reach = 0; reach < REACHES.length - 1; reach++) {
+      const { radius } = REACHES[reach]!;
+      ctx.strokeStyle = `rgba(190, 206, 235, ${0.42 - reach * 0.08})`;
+      let drawing = false;
+      ctx.beginPath();
+      for (let i = 0; i <= REACH_POINTS; i++) {
+        const angle = (i / REACH_POINTS) * Math.PI * 2;
+        const { x, z } = gridToWorld(home.gx + Math.cos(angle) * radius, home.gy + Math.sin(angle) * radius);
+        const p = this.project(this.w.set(x, 0, z), camera, width, height, 4000);
+        if (!p) drawing = false;
+        else if (drawing) ctx.lineTo(p.x, p.y);
+        else {
+          ctx.moveTo(p.x, p.y);
+          drawing = true;
+        }
+      }
+      ctx.stroke();
+      const top = gridToWorld(home.gx, home.gy - radius);
+      const p = this.project(this.w.set(top.x, 0, top.z), camera, width, height);
+      if (!p) continue;
+      const next = REACHES[reach + 1]!.name;
+      ctx.font = `500 10px ${FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(190, 206, 235, 0.6)';
+      ctx.fillText(next, p.x, p.y - 9);
+      ctx.textAlign = 'left';
+    }
+    ctx.setLineDash([]);
+    ctx.lineCap = 'butt';
+  }
+
+  /** A patrol holding this player's ships, and raiders after something they have built: a ring that closes, with a few words. */
+  private drawTroubles(camera: THREE.Camera, store: GameStore, now: number, width: number, height: number): void {
+    const { patrol, raid } = store.me ?? {};
+    const marks = [
+      ...(patrol ? [{ at: patrol.system, color: PATROL_COLOR, share: patrol.fighting ? 1 : (patrol.until - now) / paced(PATROL_MS, store.pace), text: patrol.fighting ? 'Fighting a patrol' : `Patrol · ${formatCountdown(Math.max(0, patrol.until - now))}` }] : []),
+      ...(raid ? [{ at: raid.system, color: RAIDER_COLOR, share: ((raid.here ? raid.until : raid.comesAt) - now) / paced(raid.here ? SACK_MS : RAID_WARNING_MS, store.pace), text: raid.here ? 'Raiders are here' : `Raiders in ${formatCountdown(Math.max(0, raid.comesAt - now))}` }] : []),
+    ];
+    const { ctx } = this;
+    for (const { at, color, share, text } of marks) {
+      const p = this.project(this.positions[this.indexById.get(at) ?? 0]!, camera, width, height);
+      if (!p) continue;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.25;
+      ctx.beginPath();
+      ctx.font = `600 11px ${FONT_FAMILY}`;
+      ctx.arc(p.x, p.y, 20, -Math.PI / 2, -Math.PI / 2 + Math.min(1, Math.max(0, share)) * Math.PI * 2);
+      ctx.stroke();
+      // Below the ring, clear of the system's name beside it.
+      this.label(text, p.x - ctx.measureText(text).width / 2, p.y + 32, color);
+    }
   }
 
   /** Where labels have been put in this frame, so that those of systems close together do not cover each other. */
