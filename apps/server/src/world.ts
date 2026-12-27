@@ -784,6 +784,8 @@ export class World {
       const order: Order = (ship.order?.kind === 'patrol' && !ship.order.between.every((id) => this.tierOf.has(id))) || (ship.order?.kind === 'escort' && !this.tierOf.has(ship.order.of)) ? { kind: 'guard' } : ship.order ?? { kind: 'guard' };
       this.ships.set(ship.id, { ...ship, claim: ship.claim ?? null, order });
     }
+    // So did patrols, which would otherwise have every round of theirs since then to fly now, and escorts, which keep to their freighters.
+    for (const ship of this.keptWaiting(down, now())) this.store.saveShip(ship);
     for (const { ship: id, hull, at, shaken } of saved.damage) {
       const ship = this.ships.get(id);
       if (!ship) {
@@ -802,7 +804,8 @@ export class World {
         this.store.deleteFreighter(saved_.id);
         continue;
       }
-      const freighter: Freighter = { ...saved_, since: saved_.since + down, until: saved_.until + down, journey: saved_.journey && { ...saved_.journey, stops: stops.map((stop) => ({ ...stop, at: stop.at + down })) } };
+      const waited = Math.max(0, Math.min(down, now() - saved_.since));
+      const freighter: Freighter = { ...saved_, since: saved_.since + waited, until: saved_.until + waited, journey: saved_.journey && { ...saved_.journey, stops: stops.map((stop) => ({ ...stop, at: stop.at + waited })) } };
       this.freighters.set(freighter.id, freighter);
       this.store.saveFreighter(freighter);
     }
@@ -4659,7 +4662,24 @@ export class World {
     return Array.from({ length: Math.max(now.length, before.length) }, (_, i) => Math.max(now[i] ?? 0, before[i] ?? 0));
   }
 
-  /** The machine has been asleep for so long. The Tide and freighters wait, as they do while the server is down. */
+  /**
+   * Puts off the journeys of ships on patrol or escort duty, and of any flying with them. Returns those ships.
+   * None is left with a stop that was due before `t`, however long the save says the server was down: one that
+   * was stopped while it caught up can say far too little, and a patrol would fly every round since then at once.
+   */
+  private keptWaiting(down: number, t: number): Ship[] {
+    const waiting = new Set([...this.ships.values()].filter((ship) => ship.journey && (ship.order.kind === 'patrol' || ship.order.kind === 'escort')).flatMap((ship) => this.convoyOf(ship)));
+    return [...waiting].filter((ship) => {
+      const { stops, passed } = ship.journey!;
+      // It cannot have waited since before it set out: the save says only once in a while that the server is running.
+      const ms = Math.max(Math.min(down, t - stops[0]!.at), t - stops[(passed ?? 0) + 1]!.at);
+      if (ms <= 0) return false;
+      ship.journey = { ...ship.journey!, stops: stops.map((stop) => ({ ...stop, at: stop.at + ms })) };
+      return true;
+    });
+  }
+
+  /** The machine has been asleep for so long. The Tide, freighters, patrols and escorts wait, as they do while the server is down. */
   slept(ms: number): void {
     this.delayTide(ms);
     for (const account of this.accounts.values()) this.putOff(account, ms);
@@ -4669,6 +4689,7 @@ export class World {
       if (freighter.journey) freighter.journey = { ...freighter.journey, stops: freighter.journey.stops.map((stop) => ({ ...stop, at: stop.at + ms })) };
       this.changedFreighter(freighter);
     }
+    for (const ship of this.keptWaiting(ms, this.now())) this.changed(ship);
   }
 
   /** Puts off everything the Tide has yet to do, for when nobody could have been playing. */

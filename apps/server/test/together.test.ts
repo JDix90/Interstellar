@@ -158,6 +158,93 @@ describe('freighters while the server is not running', () => {
   });
 });
 
+describe('ships that go back and forth while the server is not running', () => {
+  const DAY = 86_400_000;
+  /** A pilot with a ship on patrol, and how many times it has reached the end of its way. */
+  const patrolling = () => {
+    const store = new SqliteStore(':memory:');
+    const game = line(store);
+    const id = game.place(game.ada, capital);
+    expect(game.world.setOrder(game.ada, id, 'patrol', middle)).toEqual({ ok: true });
+    game.run(1000);
+    const turnsOf = (world: World) => {
+      const inside = world as unknown as { arrive(convoy: Ship[], t: number): void };
+      const { arrive } = inside;
+      let turns = 0;
+      inside.arrive = function (convoy, t) {
+        turns++;
+        arrive.call(this, convoy, t);
+      };
+      return () => turns;
+    };
+    const again = () => new World(galaxy, store, () => game.clock.now, () => 0, 1, false, false, true);
+    const flying = (world: World) => world.snapshot().ships.find((ship) => ship.id === id)!;
+    return { ...game, store, turnsOf, again, flying };
+  };
+
+  it('has a patrol carry on where it was, and not fly every round since then at once', () => {
+    const { world, clock, store, turnsOf, again, flying } = patrolling();
+    const before = flying(world);
+    expect(before.journey).not.toBeNull();
+    world.rest();
+    clock.now += DAY;
+    const later = again();
+    expect(flying(later).journey!.stops.map(({ at }) => at - DAY)).toEqual(before.journey!.stops.map(({ at }) => at));
+    const turns = turnsOf(later);
+    later.tick();
+    expect(turns()).toBe(0);
+    for (let i = 0; i < 600; i++) {
+      clock.now += 200;
+      later.tick();
+    }
+    expect(turns()).toBeGreaterThan(1);
+    expect(flying(later).order.kind).toBe('patrol');
+    store.close();
+  });
+
+  it('does the same after a server that was stopped before it had caught up', () => {
+    const { world, clock, store, turnsOf, again, flying } = patrolling();
+    world.rest();
+    clock.now += DAY;
+    // All that it had saved is that it was running.
+    store.saveAlive(clock.now);
+    store.commit();
+    const later = again();
+    const turns = turnsOf(later);
+    later.tick();
+    expect(turns()).toBeLessThanOrEqual(2);
+    expect(flying(later).journey!.stops.at(-1)!.at).toBeGreaterThan(clock.now);
+    store.close();
+  });
+
+  it('has a patrol wait for as long as the machine slept', () => {
+    const { world, clock, store, turnsOf, flying } = patrolling();
+    const before = flying(world).journey!.stops.map(({ at }) => at);
+    clock.now += DAY;
+    world.slept(DAY);
+    const turns = turnsOf(world);
+    world.tick();
+    expect(turns()).toBe(0);
+    expect(flying(world).journey!.stops.map(({ at }) => at - DAY)).toEqual(before);
+    store.close();
+  });
+
+  it('keeps an escort beside its freighter', () => {
+    const { world, clock, store, again, flying, ada, place, until, freighter } = patrolling();
+    const guard = place(ada, outpost);
+    expect(world.setOrder(ada, guard, 'escort', outpost)).toEqual({ ok: true });
+    const escort = (of: World) => of.snapshot().ships.find((ship) => ship.id === guard)!;
+    until(() => !!freighter()?.journey && !!escort(world).journey);
+    world.rest();
+    clock.now += DAY;
+    const later = again();
+    const theirs = later.snapshot().freighters.find(({ home }) => home === outpost)!;
+    expect(escort(later).journey!.stops.at(-1)).toMatchObject({ id: theirs.journey!.stops.at(-1)!.id, at: theirs.journey!.stops.at(-1)!.at });
+    expect(flying(later).order.kind).toBe('patrol');
+    store.close();
+  });
+});
+
 describe('orders', () => {
   it('to go after a freighter are saved in place of what a ship was doing before', () => {
     const { world, rival, until, freighter, inside, store, ada, place } = played();
