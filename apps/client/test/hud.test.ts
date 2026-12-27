@@ -8,7 +8,9 @@ const ship = (id: string, owner: string, at: string, more: Partial<Ship> = {}): 
 const stops: Stop[] = [{ id: 'alpha', at: 0, lane: null }, { id: 'gamma', at: 9000, lane: null }];
 const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob', { capital: 'beta' })], ships: [ship('s1', 'p1', 'alpha')], builds: [], holdings: [{ system: 'alpha', owner: 'p1', defence: 0, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, works: [],
   freighters: [],
-  piles: [], scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, strikes: [], last: null } };
+  piles: [],
+  signals: [],
+  readings: [], scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, strikes: [], last: null } };
 const storeOf = (more: Partial<typeof welcome> = {}): GameStore => {
   const store = new GameStore();
   store.apply({ ...welcome, now: Date.now(), ...more });

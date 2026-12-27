@@ -1,0 +1,91 @@
+import { describe, expect, it } from 'vitest';
+import {
+  FIELD_RADIUS, HAVEN_RADIUS, ORBIT, POPULATIONS, SIGNAL_INFO, SIGNAL_KINDS, buildRouteGraph, detour, detourShare, fadeSooner, generateGalaxy, guardedBy, isSignal, isStronghold, joinPrice, lostFit, mostSignals, parseClientMessage,
+  populationOf, redirectJourney, signalAhead, signalAt, signalHeart, signalPlan, starvers, warlordsFortress, type Journey,
+} from '../src/index.ts';
+
+const galaxy = generateGalaxy(20261223, 800);
+const graph = buildRouteGraph(galaxy);
+
+describe('what is at a signal', () => {
+  it('is the same for everyone, out in the dark, and unlike the next', () => {
+    for (const kind of SIGNAL_KINDS) {
+      const plan = signalPlan(galaxy.seed, 'x_one', kind);
+      expect(plan).toEqual(signalPlan(galaxy.seed, 'x_one', kind));
+      expect(SIGNAL_INFO[kind].text.length).toBeGreaterThan(20);
+      for (const site of plan.sites) {
+        const off = Math.hypot(site.x, site.y);
+        expect(off, kind).toBeGreaterThan(HAVEN_RADIUS);
+        expect(off, kind).toBeLessThanOrEqual(FIELD_RADIUS);
+      }
+    }
+    expect(signalHeart(galaxy.seed, 'x_one')).not.toEqual(signalHeart(galaxy.seed, 'x_two'));
+    expect(signalPlan(galaxy.seed, 'x_one', 'graves').sites.length).toBeGreaterThan(3);
+    expect(new Set(Array.from({ length: 60 }, (_, i) => lostFit(galaxy.seed, `x_${i}`))).size).toBeGreaterThan(3);
+  });
+
+  it('never passes for a system, and there are only ever a few', () => {
+    expect(isSignal('x_1')).toBe(true);
+    expect(galaxy.systems.some(({ id }) => isSignal(id))).toBe(false);
+    expect([0, 1, 3, 6, 100].map(mostSignals)).toEqual([1, 1, 2, 3, 4]);
+  });
+});
+
+describe('a journey to a signal', () => {
+  const [from, base] = [graph.ids[0]!, graph.ids[graph.edges[0]![0]!.to]!];
+  const hop: Journey = { stops: [{ id: from, at: 0, lane: null }, { id: base, at: 1000, lane: null }] };
+  const place = { gx: graph.x[graph.index.get(base)!]! + 0.4, gy: graph.y[graph.index.get(base)!]! };
+  const out = detour(hop, { id: 'x_1', ...place, until: 9000 }, 2000);
+
+  it('goes out from the nearest system, waits until the signal fades, and comes back', () => {
+    expect(out.stops.at(-1)).toMatchObject({ id: base, at: 11_000, signal: { id: 'x_1', arrives: 3000, leaves: 9000 } });
+    expect([500, 1000, 2999, 3000, 8999, 9000].map((t) => signalAt(out, t))).toEqual([null, null, null, 'x_1', 'x_1', null]);
+    expect([0, 8999, 9000].map((t) => signalAhead(out, t)?.id ?? null)).toEqual(['x_1', 'x_1', null]);
+    expect([1000, 2000, 3000, 8000, 9000, 10_000, 11_000].map((t) => detourShare(out, 2, t))).toEqual([0, 0.5, 1, 1, 1, 0.5, 0]);
+  });
+
+  it('is cut short when the signal fades early, but not before getting there', () => {
+    expect(fadeSooner(out, 'x_1', 5000).stops.at(-1)).toMatchObject({ at: 7000, signal: { leaves: 5000 } });
+    expect(fadeSooner(out, 'x_1', 1500).stops.at(-1)).toMatchObject({ at: 5000, signal: { leaves: 3000 } });
+    expect(fadeSooner(out, 'x_other', 1500)).toBe(out);
+  });
+
+  it('turns round where it is when called back', () => {
+    const back = redirectJourney(graph, out, from, 2000);
+    const turned = back!.stops.find(({ signal }) => signal)!;
+    // Half-way out, so it takes as long again to get back to the system.
+    expect(turned).toMatchObject({ id: base, at: 3000, signal: { arrives: 2000, leaves: 2000 } });
+    expect(turned.signal!.gx - graph.x[graph.index.get(base)!]!).toBeCloseTo(0.2);
+    expect(signalAt(back!, 2500)).toBe(null);
+    expect(back!.stops.at(-1)!.id).toBe(from);
+  });
+});
+
+describe('ways to come by a system', () => {
+  it('leaves about one in 25 to a warlord, never where a pilot would start', () => {
+    const lords = galaxy.systems.filter((system) => isStronghold(galaxy.seed, system));
+    expect(lords.length).toBeGreaterThan(12);
+    expect(lords.length).toBeLessThan(50);
+    for (const system of lords) {
+      expect(populationOf(system).name).not.toBe('Millions');
+      expect(guardedBy(galaxy.seed, system).wardens).toBe(populationOf(system).wardens + 2);
+    }
+    expect(warlordsFortress()).toMatchObject({ body: ORBIT, kind: 'fortress', doneAt: null });
+  });
+
+  it('asks more of a pilot the more people there are, and nothing of a rescuer', () => {
+    const prices = POPULATIONS.map((population) => joinPrice(population, false));
+    expect(prices).toEqual([...prices].sort((a, b) => a - b));
+    expect(prices[0]).toBeGreaterThan(0);
+    expect(POPULATIONS.map((population) => joinPrice(population, true)).every((price) => price === 0)).toBe(true);
+    // One ship left parked at a system never starves anyone out.
+    expect([1, 2, 5].map(starvers)).toEqual([2, 2, 5]);
+  });
+
+  it('is asked for in words the server understands', () => {
+    expect(parseClientMessage(JSON.stringify({ type: 'explore', ships: ['s_1'], signal: 'x_1' }))).toEqual({ type: 'explore', ships: ['s_1'], signal: 'x_1' });
+    expect(parseClientMessage(JSON.stringify({ type: 'invite', at: 'a' }))).toEqual({ type: 'invite', at: 'a' });
+    expect(parseClientMessage(JSON.stringify({ type: 'explore', ships: [], signal: 'x_1' }))).toBe(null);
+    expect(parseClientMessage(JSON.stringify({ type: 'fortify', at: 'a' }))).toEqual({ type: 'fortify', at: 'a' });
+  });
+});

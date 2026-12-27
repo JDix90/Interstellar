@@ -54,7 +54,7 @@ const store = need(() => openSave(dbFile, backups));
 // the game's own pace; GALAXY_TIDE=off runs a game without it. GALAXY_RELICS=off runs a game with no relics;
 // GALAXY_NATIVES=off one where free systems are unguarded and claimed by waiting, as before.
 const tides = env.GALAXY_TIDE === 'off' ? false : env.GALAXY_TIDE === 'fast' ? true : Math.max(pace, SLOW_TIDE_PACE);
-const world = new World(galaxy, store, Date.now, Math.random, pace, tides, env.GALAXY_RELICS !== 'off', env.GALAXY_NATIVES !== 'off');
+const world = new World(galaxy, store, Date.now, Math.random, pace, tides, env.GALAXY_RELICS !== 'off', env.GALAXY_NATIVES !== 'off', env.GALAXY_NATIVES !== 'off' && env.GALAXY_SIGNALS !== 'off');
 world.keepFor = keepDays === null ? null : keepDays * 86_400_000;
 const gate = new Gate({ invites, addressHeader: env.ADDRESS_HEADER });
 const admin = env.ADMIN_KEY ? need(() => new Admin(world, gate, env.ADMIN_KEY!)) : undefined;

@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import { ORBIT, isLaden, BATTERY, type Build, WATCH_WINDOW_MS, journeyProgress, paced, relicKind, type GalaxyData, type Journey, type Ship } from '@galaxy/shared';
+import { ORBIT, isLaden, BATTERY, type Build, WATCH_WINDOW_MS, journeyProgress, detourShare, gridToWorld, signalAhead, signalAt, type Signal, paced, relicKind, type GalaxyData, type Journey, type Ship } from '@galaxy/shared';
 import type { RouteHop } from './overlays.ts';
 import { formatCountdown } from './format.ts';
 import type { Box } from './camera.ts';
-import { drawFreighter, RAIDER_COLOR, RELIC_COLOR, drawBox, drawRelic, drawShip, drawSite, STANCE_COLOR } from './glyphs.ts';
+import { drawFreighter, RAIDER_COLOR, RELIC_COLOR, SIGNAL_COLOR, drawSignal, drawBox, drawRelic, drawShip, drawSite, STANCE_COLOR } from './glyphs.ts';
 import { TIDE_COLOR } from './events.ts';
+import { signalName } from './signals.ts';
 import type { GameStore } from './store.ts';
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
@@ -80,6 +81,24 @@ export class ShipLayer {
     return near && near.d < radius ? near.id : null;
   }
 
+  /** Where signals were last drawn, and the one whose card is open. */
+  private lights: { id: string; x: number; y: number }[] = [];
+  signal: string | null = null;
+
+  /** Id of the signal under a canvas position, or null. */
+  pickSignal(x: number, y: number, radius = 16): string | null {
+    const near = this.lights.map(({ id, x: sx, y: sy }) => ({ id, d: Math.hypot(sx - x, sy - y) })).sort((a, b) => a.d - b.d)[0];
+    return near && near.d < radius ? near.id : null;
+  }
+
+  /** Where a place between the lanes is on the map, level with the system it is reached from. */
+  spot({ gx, gy }: Pick<Signal, 'gx' | 'gy'>, base: string, out: THREE.Vector3): THREE.Vector3 | null {
+    const index = this.indexById.get(base);
+    if (index === undefined) return null;
+    const { x, z } = gridToWorld(gx, gy);
+    return out.set(x, this.positions[index]!.y, z);
+  }
+
   /** A box being dragged out on the map to choose ships with. */
   box: Box | null = null;
 
@@ -93,6 +112,7 @@ export class ShipLayer {
   draw(camera: THREE.Camera, store: GameStore, selected: string | null, convoy: ReadonlySet<string>, width: number, height: number, dpr: number): void {
     this.drawn = [];
     this.carriers = [];
+    this.lights = [];
     if (store.link !== 'online') return;
     const { ctx } = this;
     const now = store.now();
@@ -275,6 +295,7 @@ export class ShipLayer {
       this.drawBuild(build, p.x - 17 - slot * 20, p.y + 14, 6, store, now);
     }
 
+    this.drawSignals(camera, store, now, width, height);
     this.drawFreighters(camera, store, now, width, height);
 
     /** Ships already drawn at each system, so docked ships fan out instead of stacking. */
@@ -293,7 +314,14 @@ export class ShipLayer {
       if (!here) continue;
       let { x, y } = here;
       let angle = -Math.PI / 2;
-      if (ship.journey) {
+      const out = signalAt(ship.journey, now);
+      if (out !== null) {
+        // At a signal they lie beside it, as they do at a system.
+        const slot = docked.get(out) ?? 0;
+        docked.set(out, slot + 1);
+        x -= 17 + slot * 13;
+        y -= 12;
+      } else if (ship.journey) {
         const next = this.project(this.ahead, camera, width, height);
         if (next && Math.hypot(next.x - x, next.y - y) > 0.01) angle = Math.atan2(next.y - y, next.x - x);
         // Escorts fly behind and beside what they guard.
@@ -518,6 +546,29 @@ export class ShipLayer {
     ctx.fillText(text, x, y + radius + 11);
   }
 
+  /** Every signal, with what it is if this player knows, and the time it has left. */
+  private drawSignals(camera: THREE.Camera, store: GameStore, now: number, width: number, height: number): void {
+    const { ctx } = this;
+    for (const signal of store.signals.values()) {
+      const at = this.spot(signal, signal.base, this.v);
+      const p = at && this.project(at, camera, width, height);
+      if (!p) continue;
+      const left = Math.max(0, signal.until - now);
+      drawSignal(ctx, p.x, p.y, left / Math.max(1, signal.until - signal.startedAt), this.animate ? performance.now() / 1000 : 0.3, signal.id === this.signal);
+      // From far off there is only room for the time.
+      const near = signal.id === this.signal || camera.position.distanceTo(at) < 130;
+      const text = near ? `${signalName(store, signal)} · ${formatCountdown(left)}` : formatCountdown(left);
+      ctx.font = `600 11px ${FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
+      ctx.strokeText(text, p.x, p.y + 23);
+      ctx.fillStyle = SIGNAL_COLOR;
+      ctx.fillText(text, p.x, p.y + 23);
+      this.lights.push({ id: signal.id, ...p });
+    }
+  }
+
   /**
    * Every freighter but those loading at home, where the system's own card
    * tells of them. One that raiders have stopped is ringed until they are done,
@@ -590,6 +641,16 @@ export class ShipLayer {
       return true;
     }
     const { hop, t } = journeyProgress(ship.journey, now);
+    const { id, signal } = ship.journey.stops[hop + 1] ?? {};
+    if (signal) {
+      const index = this.indexById.get(id!);
+      if (index === undefined || !this.spot(signal, id!, this.ahead)) return false;
+      const base = this.positions[index]!;
+      this.world.lerpVectors(base, this.ahead, detourShare(ship.journey, hop + 1, now));
+      // It faces the way it is going: out, or back.
+      if (now >= signal.arrives) this.ahead.copy(base);
+      return true;
+    }
     const points = this.hopLine(ship.journey, hop);
     if (!points) return false;
     along(points, t, this.world);
@@ -626,7 +687,16 @@ export class ShipLayer {
       else ctx.moveTo(p.x, p.y);
       pen = true;
     };
+    const ahead = signalAhead(journey, now);
     for (let i = hop; i + 1 < journey.stops.length; i++) {
+      const { id, signal } = journey.stops[i + 1]!;
+      if (signal) {
+        const base = this.positions[this.indexById.get(id)!];
+        if (!base || !this.spot(signal, id, this.ahead)) continue;
+        lineTo(this.v.lerpVectors(base, this.ahead, detourShare(journey, i + 1, now)).clone());
+        lineTo(now < signal.arrives ? this.ahead.clone() : base);
+        continue;
+      }
       const points = this.hopLine(journey, i);
       if (!points) continue;
       if (i === hop) {
@@ -645,7 +715,7 @@ export class ShipLayer {
     ctx.setLineDash([]);
 
     const end = this.indexById.get(journey.stops[journey.stops.length - 1]!.id);
-    const target = end === undefined ? null : this.project(this.positions[end]!, camera, width, height);
+    const target = end === undefined || ahead ? null : this.project(this.positions[end]!, camera, width, height);
     if (target) {
       ctx.beginPath();
       ctx.arc(target.x, target.y, 11, 0, Math.PI * 2);

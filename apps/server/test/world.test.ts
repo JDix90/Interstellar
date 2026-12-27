@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isStronghold,
   type Stock,
   GUARD_MS,
   SCAN_MS,
@@ -1267,7 +1268,9 @@ describe('World: wardens and flying a system by hand', () => {
     it('gives a new pilot a small city, in a system that can provide everything', () => {
       const { world, ada, home } = guarded(undefined, galaxy);
       expect(resourcesAt(galaxy.seed, systemAt(home))).toEqual(['ore', 'fuel', 'food']);
-      expect(world.snapshot().works).toEqual([{ system: home, works: [built(mainOf(home), 'city', 1)], guards: 0, returnsAt: null }]);
+      expect(world.snapshot().works.find(({ system }) => system === home)).toEqual({ system: home, works: [built(mainOf(home), 'city', 1)], guards: 0, returnsAt: null });
+      // Beside it there are only the warlords' fortresses.
+      expect(world.snapshot().works.filter(({ system }) => system !== home).every(({ system, works }) => isStronghold(galaxy.seed, systemAt(system)) && works.length === 1 && works[0]!.kind === 'fortress')).toBe(true);
       expect(world.snapshot().players.find((p) => p.id === ada)).toMatchObject({ credits: START_CREDITS, stock: START_STOCK, output: { ore: 0, fuel: 0, food: 0 } });
       // What they start with is enough for a farm and a mine at once.
       expect(workPrice('farm', 1).credits + workPrice('mine', 1).credits).toBeLessThanOrEqual(START_CREDITS);
@@ -1313,7 +1316,8 @@ describe('World: wardens and flying a system by hand', () => {
       run(workMs(2) + 200);
       expect(me().output.food).toBeCloseTo(2 * YIELD);
       const later = new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true);
-      expect(later.snapshot().works).toEqual(world.snapshot().works);
+      const bySystem = (w: World) => w.snapshot().works.sort((a, b) => a.system.localeCompare(b.system));
+      expect(bySystem(later)).toEqual(bySystem(world));
       expect(later.snapshot().players[0]).toMatchObject({ output: me().output });
       expect(later.snapshot().players[0]!.stock.food).toBeCloseTo(me().stock.food);
       // Cleared away, it is gone for good.
@@ -2498,7 +2502,7 @@ describe('World: wardens and flying a system by hand', () => {
       expect(news.some((item) => /^The den at .+ is awake\. /.test(item.text))).toBe(true);
       expect(most).toBeGreaterThan(0);
       expect(news.some((item) => /^Raider den destroyed: 60 credits\./.test(item.text))).toBe(true);
-      expect(world.snapshot().raiders).toContainEqual({ system: target, left: 0, den: false });
+      expect(world.snapshot().raiders).toContainEqual({ system: target, left: 0, den: false, rescuer: ada });
       expect(holder(target)).toBe(ada);
     });
 
@@ -2541,7 +2545,7 @@ describe('World: wardens and flying a system by hand', () => {
       expect(battles[2]!.forces!.defender.ships[0]).toBe('den');
       expect(battles[2]!.forces!.defender.lost).toEqual(battles[2]!.forces!.defender.ships);
       expect(holder(target)).toBe(ada);
-      expect(world.snapshot().raiders).toContainEqual({ system: target, left: 0, den: false });
+      expect(world.snapshot().raiders).toContainEqual({ system: target, left: 0, den: false, rescuer: ada });
       expect(ships(ada).length).toBeGreaterThan(5);
       expect(news.some((item) => /^Raider den destroyed: 60 credits\./.test(item.text))).toBe(true);
     });
@@ -2852,7 +2856,7 @@ describe('World: wardens and flying a system by hand', () => {
 
   it('takes no gifts from an enemy, but a hostile people can be won over by destroying raiders', () => {
     const { world, news, run, ships, fly, ada, home } = guarded();
-    const target = galaxy.systems.find((g) => g.tier === 4 && g.id !== home && peopleOf(galaxy.seed, g.id, economyOf(g)).trust === -6 && !outskirtsOf(galaxy.seed, g.id).sites.some((site) => site.kind === 'den'))!.id;
+    const target = galaxy.systems.find((g) => g.tier === 4 && g.id !== home && peopleOf(galaxy.seed, g.id, economyOf(g)).trust === -6 && !isStronghold(galaxy.seed, g) && !outskirtsOf(galaxy.seed, g.id).sites.some((site) => site.kind === 'den'))!.id;
     fly(ada, ships(ada)[0]!.id, target);
     run(60_000);
     expect(world.gift(ada, target)).toMatchObject({ ok: false, code: 'not-welcome' });

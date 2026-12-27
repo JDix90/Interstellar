@@ -3,7 +3,12 @@ import {
   FIT_IDS,
   FORMATION_IDS,
   CREDIT_CAP,
-  populationOf,
+  guardedBy,
+  signalAhead,
+  signalAt,
+  signalHeart,
+  isStronghold,
+  type Signal,
   MOST_FLEET,
   GROUND_KINDS,
   STATION_KINDS,
@@ -72,7 +77,7 @@ import { World } from '../src/world.ts';
 
 const galaxy = generateGalaxy(11, 120);
 const economies = new Map(galaxy.systems.map((s) => [s.id, economyOf(s)]));
-const size = new Map(galaxy.systems.map((s) => [s.id, populationOf(s)]));
+const size = new Map(galaxy.systems.map((s) => [s.id, guardedBy(galaxy.seed, s)]));
 const systemOf = new Map(galaxy.systems.map((s) => [s.id, s]));
 const graph = buildRouteGraph(galaxy);
 const hoursFrom = new Map(galaxy.systems.map((s) => [s.id, travelHoursFrom(graph, s.id)!]));
@@ -84,12 +89,17 @@ const sent = (ship: Ship): Ship => (ship.journey ? { ...ship, journey: { ...ship
 function play(seed: number, steps: number, natives = false, fleets = false, leaving = false, empires = false) {
   const rng = createRng(seed);
   const stationsRng = createRng(seed + 1000);
+  const signalsRng = createRng(seed + 2000);
   const clock = { now: 5_000_000 };
   const store = new MemoryStore();
-  const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives);
+  const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives, empires);
   const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), builds: new Map<string, Build>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null, wild: new Map<string, Wild>(), raiders: new Map<string, number>(), works: new Map<string, Works>(), freighters: new Map<string, Freighter>(), piles: new Map<string, Pile>(), loot: new Map<string, Raiders['loot']>(), /** Where there has ever been a shipyard. */ yards: new Set<string>() };
-  const counts = { stations: 0, abreast: 0, carried: 0, waylaid: 0, saved: 0, robbed: 0, robbing: 0, escorted: 0, raised: 0, grown: 0, struck: 0, mended: 0, levied: 0, avenged: 0, built: 0, unfinished: 0, queued: 0, cancelled: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0 };
+  const signals = new Map<string, Signal>();
+  const counts = { signals: 0, sent: 0, there: 0, rewarded: 0, joined: 0, starved: 0, forts: 0, stations: 0, abreast: 0, carried: 0, waylaid: 0, saved: 0, robbed: 0, robbing: 0, escorted: 0, raised: 0, grown: 0, struck: 0, mended: 0, levied: 0, avenged: 0, built: 0, unfinished: 0, queued: 0, cancelled: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0 };
   world.onNews = (_to, text) => {
+    counts.rewarded += Number(/^(Derelict stripped|The settlers are awake|The vault is open|Its engines are running|Recovered from the Tide|The den is destroyed)/.test(text));
+    counts.starved += Number(/ has given up\./.test(text));
+    counts.forts += Number(/^The warlord's fortress at /.test(text));
     counts.saved += Number(/ were driven off\. Your freighter/.test(text));
     counts.robbed += Number(/^You robbed /.test(text));
     if (/^You destroyed the (spaceport|granary|ore depot|fuel depot) of /.test(text)) counts.struck++;
@@ -122,6 +132,11 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
       counts.fell++;
       seen.holdings.delete(system);
     }
+    for (const signal of delta.signals ?? []) {
+      counts.signals += Number(!signals.has(signal.id));
+      signals.set(signal.id, { ...signal });
+    }
+    for (const id of delta.faded ?? []) signals.delete(id);
     for (const { system, left, den, loot } of delta.raiders ?? []) {
       seen.raiders.set(system, left + (den ? 1000 : 0));
       seen.loot.set(system, loot);
@@ -186,6 +201,7 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
     }
   };
   world.onTrust = (_to, { trust }) => (counts.befriended += Number(trust >= ALLY_TRUST));
+  for (const works of world.snapshot().works) seen.works.set(works.system, structuredClone(works));
   const players = ['Ada', 'Bob', 'Cy', 'Di', 'Ed'].map((name) => world.join(undefined, name).playerId);
   if (fleets) {
     const inside = world as unknown as { changed(ship: Ship): void };
@@ -305,6 +321,7 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
       for (const owner of new Set([me, ...others])) {
         if ((exploring.get(owner) ?? 0) < step) world.steer(owner, at, 0, 0);
       }
+      counts.joined += Number(world.invite(me, at).ok);
       // Pilots who are there name targets and set off specials.
       if (step % 5 === 0) world.target(me, at, 'w0');
       // Freighters are robbed on their way, and where they lie.
@@ -323,8 +340,23 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
         world.steer(me, at, site.x, site.y);
         exploring.set(me, step + 25);
       }
+      // They go to look at signals, and once there, fly to what is in the middle and stay a while.
+      const [signal] = world.snapshot().signals;
+      if (signal && signalsRng.next() < 0.3) {
+        counts.sent += Number(world.expedition(me, mine.filter(() => signalsRng.next() < 0.6).map((s) => s.id), signal.id).ok);
+      }
+      const away = mine.find((s) => signalAt(s.journey, clock.now));
+      if (away) {
+        const id = signalAt(away.journey, clock.now)!;
+        const heart = signalHeart(galaxy.seed, id);
+        counts.there++;
+        world.view(me, id);
+        world.steer(me, id, heart.x, heart.y);
+        if (signalsRng.next() < 0.3) world.target(me, id, 'd0');
+      }
       world.tick();
     }
+    expect(byId([...signals.values()])).toEqual(byId(world.snapshot().signals));
     // A finished ship that an order has just stopped holding up docks the next time the clock moves.
     if (world.snapshot().builds.some((build) => build.doneAt <= clock.now)) world.tick();
     check(world, clock.now, seen, counts, natives);
@@ -386,7 +418,8 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     // Nothing stands where it could not be, nor more than there is room for.
     for (const { body, kind, level, doneAt, hurt, mendsAt } of works) {
       expect(workKindsAt(galaxy.seed, at, body)).toContain(kind);
-      expect(works.filter((work) => work.body === body).length).toBeLessThanOrEqual(roomAt(detail, body, works));
+      // A warlord's fortress needs no city below it.
+      expect(works.filter((work) => work.body === body).length).toBeLessThanOrEqual(Math.max(roomAt(detail, body, works), Number(body === ORBIT && isStronghold(galaxy.seed, at))));
       counts.stations += Number(body === ORBIT && level > 0);
       expect([level >= 0 && level <= mostLevels(kind), level > 0 || doneAt !== null]).toEqual([true, true]);
       // It goes up, and mends, only for a holder.
@@ -534,6 +567,9 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     expect(player.has(ship.owner)).toBe(true);
     if (ship.order.kind === 'patrol') expect(ship.order.between[0]).not.toBe(ship.order.between[1]);
     if (ship.journey) {
+      // What is at a signal, or going there, comes back to the system nearest to it.
+      const ahead = signalAhead(ship.journey, now);
+      if (ahead) expect(ship.journey.stops.at(-1)!.at).toBeGreaterThanOrEqual(ahead.leaves);
       // Nothing is overdue: the next stop is still ahead.
       expect(ship.claim).toBeNull();
       expect(ship.journey.stops[(ship.journey.passed ?? 0) + 1]!.at).toBeGreaterThan(now);
@@ -648,6 +684,10 @@ describe('World: random play', () => {
     expect(counts.escorted).toBeGreaterThan(0);
     expect(counts.stations).toBeGreaterThan(0);
     expect(counts.abreast).toBeGreaterThan(0);
+    expect(counts.signals).toBeGreaterThan(2);
+    expect(counts.sent).toBeGreaterThan(5);
+    expect(counts.there).toBeGreaterThan(5);
+    if (process.env.COUNTS) console.log(seed, JSON.stringify(counts));
   }, 40_000);
 
   it('comes back from a restart exactly as it was', () => {

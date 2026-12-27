@@ -10,7 +10,9 @@ const pilot = (id: string, name: string): Player => ({ id, name, color: '#fff', 
 const ship = (id: string, at: string, more: Partial<Ship> = {}): Ship => ({ id, owner: 'p1', at, journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter', ...more });
 const freighter = (more: Partial<Freighter> = {}): Freighter => ({ id: 'f_1', owner: 'p1', home: 'mine', at: 'mine', journey: null, cargo: none, back: false, since: Date.now(), until: Date.now() + 30_000, raid: null, ...more });
 const holding = (system: string, owner: string) => ({ system, owner, defence: 0, darkAt: null });
-const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob')], ships: [], builds: [], holdings: [holding('home', 'p1'), holding('mine', 'p1'), holding('theirs', 'p2')], rifts: [], relics: [], chronicle: [], natives: true, works: [], freighters: [], piles: [], scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 5e12, startAt: 6e12, strikes: [], last: null } };
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob')], ships: [], builds: [], holdings: [holding('home', 'p1'), holding('mine', 'p1'), holding('theirs', 'p2')], rifts: [], relics: [], chronicle: [], natives: true, works: [], freighters: [], piles: [],
+  signals: [],
+  readings: [], scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 5e12, startAt: 6e12, strikes: [], last: null } };
 const storeOf = (more: Partial<typeof welcome> = {}): GameStore => {
   const store = new GameStore();
   store.apply({ ...welcome, now: Date.now(), ...more });

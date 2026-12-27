@@ -8,7 +8,9 @@ const pilot = (id: string, name: string): Player => ({ id, name, color: '#fff', 
 const ship = (id: string, owner: string, at = 'alpha', more: Partial<Ship> = {}): Ship => ({ id, owner, at, journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter', ...more });
 const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob')], ships: [ship('s1', 'p1')], builds: [], holdings: [], rifts: [], relics: [], chronicle: [], natives: true, works: [],
   freighters: [],
-  piles: [], scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000_000, startAt: 70_000_000, strikes: [], last: null } };
+  piles: [],
+  signals: [],
+  readings: [], scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000_000, startAt: 70_000_000, strikes: [], last: null } };
 
 /** A store with what is at the system set out plainly. */
 function storeOf({ wardens = 0, raiders = 0, den = false, stance = null as Stance | null, trust = 0, ...more }: Partial<Omit<typeof welcome, 'wardens' | 'raiders' | 'trust'>> & { wardens?: number; raiders?: number; den?: boolean; stance?: Stance | null; trust?: number }): GameStore {
@@ -28,7 +30,7 @@ const holding = (owner: string, defence = 0) => [{ system: 'alpha', owner, defen
 describe('taking a hostile system', () => {
   it('goes from its wardens to the raiders to their den, ticking each off', () => {
     const first = steps(storeOf({ wardens: 2, raiders: 4, den: true, stance: 'enemy' }));
-    expect(first.map(([, , state]) => state)).toEqual(['now', 'next', 'next']);
+    expect(first.map(([, , state]) => state)).toEqual(['now', 'next', 'next', 'extra']);
     expect(first[0]![1]).toMatch(/^2 /);
 
     const second = storeOf({ raiders: 3, den: true });

@@ -1,4 +1,4 @@
-import { FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
+import { isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -61,6 +61,11 @@ export class GameStore {
   natives = false;
   /** Wardens left at systems where that is not what the map seeds. */
   readonly wardens = new Map<string, number>();
+  /** When the next warden gives up, at systems whose wardens are being starved out. */
+  readonly yields = new Map<string, number>();
+  /** Signals there are now, and what each is where this player knows. */
+  readonly signals = new Map<string, Signal>();
+  readonly readings = new Map<string, SignalKind>();
   /** Raiders at systems where they are not as the map seeds them. */
   private readonly raiders = new Map<string, Raiders>();
   private readonly seededRaiders = new Map<string, Raiders>();
@@ -74,6 +79,10 @@ export class GameStore {
   economyAt: (system: string) => Economy | null = () => null;
   /** How many live at a system, and what that means. Set once, by whoever loads the map. */
   populationAt: (system: string) => Population = () => populationOf({ tier: 4 });
+  /** Whether a system is one that a warlord held to begin with. Set once, by whoever loads the map. */
+  strongholdAt: (system: string) => boolean = () => false;
+  /** How far a place is from this player's capital. Set once, by whoever loads the map. */
+  offHome: (place: { gx: number; gy: number }) => number = () => 0;
   /** What the wardens of a system fly. Set once, by whoever loads the map. */
   wardenKindAt: (system: string) => WardenKind = () => 'sentry';
   /** The systems this player's capital supplies and what they give, worked out by the map from everything else here. */
@@ -351,7 +360,12 @@ export class GameStore {
         for (const { system, trust } of message.trust) this.trust.set(system, trust);
         this.field = null;
         this.natives = message.natives;
-        for (const { system, left } of message.wardens) this.wardens.set(system, left);
+        this.yields.clear();
+        for (const wardens of message.wardens) this.guard(wardens);
+        this.signals.clear();
+        for (const signal of message.signals) this.signals.set(signal.id, signal);
+        this.readings.clear();
+        for (const { id, kind } of message.readings) this.readings.set(id, kind);
         this.chronicle = [...message.chronicle];
         this.battleLog.length = 0;
         for (const relic of message.relics) this.relics.set(relic.id, relic);
@@ -434,7 +448,12 @@ export class GameStore {
         this.stand = null;
         this.battleLog.splice(0, Math.max(0, this.battleLog.length - 24));
         if (message.chronicle?.length) this.chronicle = [...this.chronicle, ...message.chronicle].slice(-CHRONICLE_SENT);
-        for (const { system, left } of message.wardens ?? []) this.wardens.set(system, left);
+        for (const wardens of message.wardens ?? []) this.guard(wardens);
+        for (const signal of message.signals ?? []) this.signals.set(signal.id, signal);
+        for (const id of message.faded ?? []) {
+          this.signals.delete(id);
+          this.readings.delete(id);
+        }
         for (const raiders of message.raiders ?? []) this.raiders.set(raiders.system, raiders);
         for (const works of message.works ?? []) this.works.set(works.system, works);
         for (const id of message.retired ?? []) this.freighters.delete(id);
@@ -463,6 +482,9 @@ export class GameStore {
           const units = new Map([...this.field.units].filter(([id, unit]) => unit.owner !== this.you || isPost(id)).map(([id, unit]) => [id, { ...unit, aim: null, burn: false, mends: null, special: false }]));
           this.field = { ...this.field, at: receivedAt, prevAt: receivedAt - 100, units, prev: units, shells: [], sites: this.field.sites.map((site) => ({ ...site, aim: null, progress: 0 })), roused: false, echo: null, over: receivedAt };
         }
+        break;
+      case 'reading':
+        this.readings.set(message.id, message.kind);
         break;
       case 'scans':
         this.scans.set(message.system, { system: message.system, bodies: message.bodies, scanning: message.scanning });
@@ -660,13 +682,13 @@ export class GameStore {
 
   /** How many wardens still guard a system. */
   wardensAt(system: string): number {
-    if (!this.natives || this.holdings.has(system)) return 0;
+    if (!this.natives || this.holdings.has(system) || isSignal(system)) return 0;
     return this.wardens.get(system) ?? this.populationAt(system).wardens;
   }
 
   /** The raiders at a system, and whether their den stands. */
   raidersOf(system: string): Raiders {
-    if (!this.natives) return { system, left: 0, den: false };
+    if (!this.natives || isSignal(system)) return { system, left: 0, den: false };
     let raiders = this.raiders.get(system) ?? this.seededRaiders.get(system);
     if (!raiders) {
       const plan = outskirtsOf(this.seed, system);
@@ -691,9 +713,35 @@ export class GameStore {
     return [...this.wardens.keys()].filter((system) => this.raidersHold(system));
   }
 
-  /** Whether a system is as the Tide left it, with nobody having taken it since. */
+  /** Whether a system's wardens are tougher and deal with nobody: the Tide has had it, or it is a warlord's. */
   isWild(system: string): boolean {
-    return this.wild.get(system)?.taken === false;
+    return this.wild.get(system)?.taken === false || this.isWarlords(system);
+  }
+
+  /** Whether a free system is still as a warlord had it, and not as the Tide left it. */
+  private unbroken(system: string): boolean {
+    return this.natives && this.strongholdAt(system) && !this.holdings.has(system) && !this.wild.has(system);
+  }
+
+  /** Whether a warlord's wardens guard a system. */
+  isWarlords(system: string): boolean {
+    return this.unbroken(system) && this.wardensAt(system) > 0;
+  }
+
+  /** Whether a warlord's fortress still stands at a system. Nobody can take it until it does not. */
+  warlordsFort(system: string): boolean {
+    return this.unbroken(system) && hasStation(this.worksAt(system), 'fortress');
+  }
+
+  private guard({ system, left, yieldsAt }: Wardens): void {
+    this.wardens.set(system, left);
+    if (yieldsAt === undefined) this.yields.delete(system);
+    else this.yields.set(system, yieldsAt);
+  }
+
+  /** Whether a ship is at a place, and not on its way: docked at a system, or at a signal. */
+  isAt(ship: Ship, place: string): boolean {
+    return isSignal(place) ? signalAt(ship.journey, this.now()) === place : !ship.journey && ship.at === place;
   }
 
   /** The people of a free system, with their trust in this player, or null if it has none. */

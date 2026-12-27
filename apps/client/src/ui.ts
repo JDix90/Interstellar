@@ -1,6 +1,6 @@
 import { RIFT_COLOR, TIDE_COLOR } from './events.ts';
 import { formatAgo } from './format.ts';
-import { RELIC_COLOR, drawShip } from './glyphs.ts';
+import { RELIC_COLOR, SIGNAL_COLOR, drawShip } from './glyphs.ts';
 import {
   BODY_LABEL,
   FITS,
@@ -491,7 +491,8 @@ export function setupLayers(onChange: (layers: LayerState) => void): void {
 }
 
 export interface SystemPanel {
-  show(system: StarSystem, detail: SystemDetail): void;
+  /** Without a detail there are no worlds to list: it is a signal in empty space. */
+  show(system: StarSystem, detail: SystemDetail | null): void;
   hide(): void;
   /** Marks the followed world in the list, or none with -1. */
   setFocus(body: number): void;
@@ -536,6 +537,15 @@ export function setupSystemPanel(handlers: { onBack(): void; onFocus(body: numbe
   return {
     show(system, detail) {
       el('sysName').textContent = system.name;
+      el('worldsBtn').hidden = el('sysMeta').parentElement!.hidden = detail === null;
+      if (!detail) {
+        list.replaceChildren();
+        buttons = [];
+        setOpen(false);
+        el<HTMLDetailsElement>('missionMore').open = false;
+        panel.hidden = false;
+        return;
+      }
       const kinds = detail.stars.map((star) => star.kind.toLowerCase());
       el('sysMeta').textContent = kinds[0]!.replace(/^./, (c) => c.toUpperCase()) + kinds.slice(1).map((kind) => `, ${kind}`).join('');
       list.replaceChildren(orbitRow);
@@ -698,6 +708,7 @@ const CHRONICLE_LABEL: Record<ChronicleKind, string> = {
   alliance: 'Alliance',
   betrayal: 'Betrayal',
   battle: 'Battle',
+  discovery: 'Discovery',
   relic: 'Relic',
   departure: 'Departure',
 };
@@ -724,6 +735,7 @@ export function setupChronicle(store: GameStore, seenKey: string, onGo: (entry: 
     if (entry.kind === 'tide') return TIDE_COLOR;
     if (entry.kind === 'betrayal') return RIFT_COLOR;
     if (entry.kind === 'relic') return RELIC_COLOR;
+    if (entry.kind === 'discovery') return SIGNAL_COLOR;
     return store.players.get(entry.who ?? '')?.color ?? '';
   };
 
