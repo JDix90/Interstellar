@@ -1,4 +1,4 @@
-import { isStation, isLaden, stockWords, inAction, CRAFT_GIFT, WARDENS, fleetText, inWords, wardenKindOf, wardenNames, type StarSystem } from '@galaxy/shared';
+import { starvers, isStation, isLaden, stockWords, inAction, CRAFT_GIFT, WARDENS, fleetText, inWords, wardenKindOf, wardenNames, type StarSystem } from '@galaxy/shared';
 import { openingSteps, spareGoals } from './building.ts';
 import { formatCountdown } from './format.ts';
 import { whoseFreighter } from './freight.ts';
@@ -42,6 +42,9 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
   const guards = store.wardensAt(id);
   const { left: raiders, den } = store.raidersOf(id);
   const wild = store.isWild(id);
+  const warlord = store.isWarlords(id);
+  const theirFort = store.warlordsFort(id);
+  const yieldsAt = store.yields.get(id);
   const worth = store.wild.get(id)?.worth ?? 0;
   const field = store.field?.system === id ? store.field : null;
   const foes = inWords([...new Set(enemies.map((ship) => store.players.get(ship.owner)?.name ?? 'another pilot'))]);
@@ -85,9 +88,10 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
     if (holder?.id === store.you) return own('None of your ships are here.');
     if (holder) return { title: `${holder.name} holds this system`, line: friendly(holder.id, id) ? 'They are your ally.' : `None of your ships are here. ${send}`, tone: 'calm', goals: extras };
     if (store.raidersHold(id)) return { title: 'Raiders hold this system', line: `Destroy them to take it. ${send}`, tone: 'danger', goals: [...inOrder([{ text: 'Destroy the raiders', value: many(raiders, 'raider'), done: raiders === 0 }, ...(den ? [{ text: 'Destroy their den', value: 'has guns', done: false }] : [])]), ...extras] };
+    if (theirFort && guards === 0) return { title: "A warlord's fortress", line: `Bring it down to take this system. ${send}`, tone: 'danger', goals: extras };
     if (guards === 0) return { title: 'Nothing guards this system', line: `The first ship to dock here takes it. ${send}`, tone: 'calm', goals: extras };
     if (people?.stance === 'ally') return { title: `The ${people.craft} are your allies`, line: 'None of your ships are here.', tone: 'good', goals: extras };
-    return { title: wild ? 'The Tide took this system' : people?.stance === 'enemy' ? `The ${people.craft} are hostile` : `The ${people?.craft ?? 'people'} are neutral`, line: `${many(guards, 'warden')} on guard. ${send}`, tone: wild || people?.stance === 'enemy' ? 'danger' : 'calm', goals: extras };
+    return { title: warlord ? "A warlord's stronghold" : wild ? 'The Tide took this system' : people?.stance === 'enemy' ? `The ${people.craft} are hostile` : `The ${people?.craft ?? 'people'} are neutral`, line: `${many(guards, 'warden')} on guard. ${send}`, tone: wild || people?.stance === 'enemy' ? 'danger' : 'calm', goals: extras };
   }
 
   const beat = { text: 'Beat the ships here', value: fleetText(enemies.map((ship) => ship.fit)), done: enemies.length === 0 };
@@ -129,20 +133,23 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
 
   // Free, and hostile, wild or in raiders' hands: wardens, then raiders, then their den.
   if (!holder && (people?.stance === 'enemy' || (wild && guards > 0) || guards === 0)) {
-    if (guards === 0 && raiders === 0 && !den) return { title: 'This system is yours to take', line: 'Nothing guards it any more.', tone: 'good', goals: extras };
+    if (guards === 0 && raiders === 0 && !den && !theirFort) return { title: 'This system is yours to take', line: 'Nothing guards it any more.', tone: 'good', goals: extras };
     const seen = field ? [...field.units.values()].filter((unit) => /^w\d+$/.test(unit.id)).length : guards;
     const fighting = field !== null && [...field.units.values()].some((unit) => /^w\d+$/.test(unit.id) && unit.aim !== null);
     const hidden = field !== null && WARDENS[kind].hides !== null && seen < guards;
     return {
       title: 'Take this system',
-      line: guards === 0 ? 'The wardens are gone, and raiders want it.' : fighting ? 'They are awake, and firing on you.' : wild ? 'The Tide turned its wardens: they are tougher.' : 'They wake when you come close.',
+      line: guards === 0 ? (theirFort ? 'Its fortress still stands.' : 'The wardens are gone, and raiders want it.') : fighting ? 'They are awake, and firing on you.' : yieldsAt !== undefined ? `Your blockade is working: another warden gives up in ${formatCountdown(Math.max(0, yieldsAt - store.now()))}.` : warlord ? 'A warlord deals with nobody. Win, and the fortress is yours.' : wild ? 'The Tide turned its wardens: they are tougher.' : 'They wake when you come close.',
       tone: 'danger',
       goals: [
         ...inOrder([
           { text: 'Destroy the wardens', value: `${guards} ${wardenNames(kind, guards)}${hidden ? ', hidden' : ''}`, done: guards === 0 },
           { text: guards > 0 ? 'Then beat the raiders who come' : 'Beat the raiders', value: `${raiders} left`, done: raiders === 0 },
           ...(den ? [{ text: 'Destroy their den', value: 'has guns', done: false }] : []),
+          ...(theirFort ? [{ text: 'Destroy the fortress', value: `${Math.ceil(store.fortHull(id))} hull left`, done: false }] : []),
         ]),
+        // Starving them out needs only ships that wait where they are.
+        ...(guards > 0 && mine.length < starvers(guards) ? [{ text: 'Or starve them out from the edge', value: `takes ${starvers(guards)} ships`, state: 'extra' as const }] : guards > 0 && yieldsAt === undefined ? [{ text: 'Or wait at the edge to starve them out', value: '', state: 'extra' as const }] : []),
         ...extras,
       ],
     };

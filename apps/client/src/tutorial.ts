@@ -1,4 +1,4 @@
-import { BASE_FLEET, MOST_FLEET, GIFT_COST, MAX_DEFENCE, REFIT_COST, RELICS, RELOCATE_COST, POPULATIONS, STOCKPILE_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
+import { BASE_FLEET, MOST_FLEET, GIFT_COST, MAX_DEFENCE, REFIT_COST, RELICS, RELOCATE_COST, POPULATIONS, SIGNAL_MS, STOCKPILE_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
 import { formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -83,7 +83,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Win them over',
-    body: () => `You need not fight everyone. Open a neutral system where you have a ship and the card at the top left shows how far its people trust you. Gifts of ${GIFT_COST} credits earn trust, and so does clearing raiders from their outskirts, which can even turn an enemy. At full trust they are your allies: they build ships for you, mend them, carry your supply, and their wardens fight beside you. Traders also pay you, shipwrights build for less, and wayfarers chart what is hidden near them. Their system is still theirs, and anyone else can attack it.`,
+    body: () => `You need not fight everyone. Open a neutral system where you have a ship and the card at the top left shows how far its people trust you. Gifts of ${GIFT_COST} credits earn trust, and so does clearing raiders from their outskirts, which can even turn an enemy. At full trust they are your allies: they build ships for you, mend them, carry your supply, and their wardens fight beside you. Traders also pay you, shipwrights build for less, and wayfarers chart what is hidden near them. Their system is still theirs, and anyone else can attack it; but with their raiders and den gone you can ask them to join you.`,
   },
   {
     title: 'Supply lines',
@@ -92,6 +92,10 @@ export const STEPS: Step[] = [
   {
     title: 'Freighters',
     body: () => 'What a system makes has to be carried to your capital. A freighter does it by itself, along your supply line, and goes back for more; only what your capital makes comes straight in. Press a freighter on the map to see what it carries. Now and then raiders stop one: an alert tells you, and you have a little while to fly there and drive them off, or they carry the cargo to their den, where you can win it back. The "Escort" order sends your ships along with one. Rivals\' freighters can be robbed: choose ships, press the freighter, and send them to meet it.',
+  },
+  {
+    title: 'Signals',
+    body: (pace) => `Now and then something is picked up from empty space: a violet light on the map, there for ${formatSpan(SIGNAL_MS * pace)}. Press it and send some ships, then "Fly there" to look for it by hand. It may be a dead fleet to strip, a lost ship to bring home, settlers for one of your cities, or a trap. Whatever it is, the first to get it has it. Your ships come back by themselves when it fades.`,
   },
   {
     title: 'Standing orders',

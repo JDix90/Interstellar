@@ -603,3 +603,53 @@ export function buildSystemView(detail: SystemDetail, options: { animate: boolea
   view.update(0);
   return view;
 }
+
+/**
+ * Empty space, for a signal: no suns or worlds, only dust to tell speed by and
+ * one far star to see by. It has a middle, where ships arrive, which stands in
+ * for the main world.
+ */
+export function buildSpaceView(seed: number): SystemView {
+  const scene = new THREE.Scene();
+  scene.add(nebula(seed), buildBackdrop());
+  const rng = createRng(seed);
+  // Light comes from where a system's suns would be, a long way off.
+  const middle = new THREE.Vector3(260, 0, 150);
+  const star = glowSprite('#cfe0ff', 26);
+  star.position.set(-420, 60, -240);
+  scene.add(star);
+  const dust = new THREE.BufferGeometry();
+  const reach = 210 * FIELD_SCALE;
+  dust.setAttribute('position', new THREE.Float32BufferAttribute(Array.from({ length: 420 }, () => {
+    const [a, r] = [rng.range(0, Math.PI * 2), Math.sqrt(rng.next()) * reach];
+    return [middle.x + Math.cos(a) * r, rng.gauss() * 1.6 - 1, middle.z + Math.sin(a) * r];
+  }).flat(), 3));
+  scene.add(new THREE.Points(dust, new THREE.PointsMaterial({ color: '#8fa6c9', size: 1.3, sizeAttenuation: false, transparent: true, opacity: 0.55, depthWrite: false })));
+  return {
+    scene,
+    extent: 40,
+    bodyPosition: () => middle.clone(),
+    bodyRadius: () => 1,
+    mainIndex: 0,
+    mainWorld: () => null,
+    clearance: () => 0,
+    sunColor: '#dfe9ff',
+    update: () => {},
+    drawLabels(canvas, _camera, dpr) {
+      const ctx = canvas.getContext('2d')!;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+    },
+    furnish: () => {},
+    pick: () => -1,
+    dispose() {
+      scene.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        mesh.geometry?.dispose();
+        const material = mesh.material as THREE.Material | undefined;
+        (material as THREE.SpriteMaterial | undefined)?.map?.dispose();
+        material?.dispose();
+      });
+    },
+  };
+}

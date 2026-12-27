@@ -1,0 +1,110 @@
+import { FITS, type Fit } from './fits.ts';
+import type { Point } from './field.ts';
+import type { Outskirts, SiteKind, SitePlan } from './outskirts.ts';
+import { createRng, hashString } from './rng.ts';
+
+// Signals: something strange picked up from the empty space between the lanes.
+// One shows on everyone's map for a few minutes, with the time it has left but
+// not what it is. A sensor array nearby tells its owner that; anyone else has
+// to send ships and look. What is there is flown and fought for by hand, like
+// the outskirts of a system, and is gone when the signal fades.
+
+/**
+ * graves: a dead fleet. Many derelicts, and a few raiders picking at them.
+ * ark: sleeping settlers, with raiders circling in. It wakes if a ship stays beside it.
+ * vault: sealed, until a Cutter scans it.
+ * lost: a ship with no crew, which can be brought back to life.
+ * muster: a trap. A den with guns and a full crew.
+ * remnant: something the Tide left, with breakers round it.
+ */
+export type SignalKind = 'graves' | 'ark' | 'vault' | 'lost' | 'muster' | 'remnant';
+export const SIGNAL_KINDS: readonly SignalKind[] = ['graves', 'ark', 'vault', 'lost', 'muster', 'remnant'];
+
+export interface Signal {
+  id: string;
+  /** Where it is on the map, in grid coordinates. */
+  gx: number;
+  gy: number;
+  /** The system nearest to it, which ships reach it from and go back to. */
+  base: string;
+  startedAt: number;
+  /** When it fades. */
+  until: number;
+}
+
+export const isSignal = (id: string): boolean => id.startsWith('x_');
+
+/** How long a signal lasts, and how long there is between one and the next. Both are stretched by the game's pace. */
+export const SIGNAL_MS = 5 * 60_000;
+export const SIGNAL_GAP = { soonest: 90_000, latest: 210_000 };
+/** With nothing more to be had there, it fades this soon. Not stretched: it is time to look round and leave. */
+export const SIGNAL_LINGER_MS = 20_000;
+/** How many there can be at once, by how many players there are. */
+export const mostSignals = (players: number): number => Math.min(4, 1 + Math.floor(players / 3));
+
+/** How long a ship has to stay beside each of these, in milliseconds. */
+export const ARK_MS = 20_000;
+export const VAULT_MS = 5000;
+export const LOST_MS = 10_000;
+
+/** What an ark brings when none of a pilot's cities can grow. */
+export const ARK_CREDITS = 250;
+/** How much of each resource is in a vault. */
+export const VAULT_STOCK = 200;
+/** What raiders gathered at a muster have hoarded. */
+export const MUSTER_CREDITS = 300;
+export const MUSTER_STOCK = 80;
+/** How many raiders are inside their den. */
+export const MUSTER_CREW = 10;
+/** What the Tide left, and how many breakers are round it. */
+export const REMNANT = { breakers: 4, credits: 250, renown: 2 };
+
+export const SIGNAL_INFO: Record<SignalKind, { name: string; text: string }> = {
+  graves: { name: 'Dead fleet', text: 'Many derelicts, and raiders picking at them. Strip each one for credits.' },
+  ark: { name: 'Drifting ark', text: 'Settlers asleep, with raiders closing in. Keep a ship beside it until they wake, and one of your cities grows a level.' },
+  vault: { name: 'Sealed vault', text: 'It holds a large store of ore, fuel and food. Only a Cutter beside it can open it.' },
+  lost: { name: 'Lost ship', text: 'A ship without a crew. Keep a ship beside it to bring it back to life, and it is yours.' },
+  muster: { name: 'Raider muster', text: 'A trap: a den with guns and a full crew. Destroy it for what they have hoarded.' },
+  remnant: { name: 'Tide remnant', text: 'Breakers round something the Tide left. Recover it for credits and Renown.' },
+};
+
+const around = (at: Point, radius: number, angle: number): Point => ({ x: at.x + Math.cos(angle) * radius, y: at.y + Math.sin(angle) * radius });
+const loop = (at: Point, radius: number, from: number, count = 6): Point[] => Array.from({ length: count }, (_, i) => around(at, radius, from + (i * Math.PI * 2) / count));
+
+/** Where what a signal is about lies, measured from where ships arrive. */
+export function signalHeart(seed: number, id: string): Point {
+  const rng = createRng((hashString(`signal|${id}`) ^ seed) >>> 0);
+  return around({ x: 0, y: 0 }, rng.range(118, 150), rng.range(0, Math.PI * 2));
+}
+
+/** What lies at a signal: the same for everyone who goes there. */
+export function signalPlan(seed: number, id: string, kind: SignalKind): Outskirts {
+  const heart = signalHeart(seed, id);
+  const rng = createRng((hashString(`signal|${kind}|${id}`) ^ seed) >>> 0);
+  const turn = rng.range(0, Math.PI * 2);
+  const site = (n: number, what: SiteKind, at: Point, worth = 0): SitePlan => ({ id: n, kind: what, ...at, worth });
+  switch (kind) {
+    case 'graves':
+      return {
+        sites: Array.from({ length: 6 }, (_, i) => site(i, 'derelict', around(heart, i === 0 ? 0 : rng.range(22, 34), turn + (i * Math.PI * 2) / 5), 30 + 5 * rng.int(5))),
+        raiders: [loop(heart, 26, turn), loop(heart, 26, turn + 2), loop(heart, 14, turn + 4)],
+      };
+    case 'ark':
+      // They come in from a long way off, pass close by it and go out again.
+      return { sites: [site(0, 'ark', heart)], raiders: [0, 1, 2].map((n) => [70, 45, 12, 12, 45].map((radius, i) => around(heart, radius, turn + n * 2.1 + (i > 2 ? 1.4 : 0)))) };
+    case 'vault':
+      return { sites: [site(0, 'vault', heart)], raiders: [loop(heart, 30, turn), loop(heart, 30, turn + Math.PI)] };
+    case 'lost':
+      return { sites: [site(0, 'hulk', heart)], raiders: [loop(heart, 34, turn), loop(heart, 34, turn + Math.PI)] };
+    case 'muster':
+      return { sites: [site(0, 'den', heart)], raiders: [loop(heart, 20, turn), loop(heart, 20, turn + 2), loop(heart, 20, turn + 4)] };
+    case 'remnant':
+      return { sites: [], raiders: [] };
+  }
+}
+
+/** What a lost ship is: any kind but the plainest. */
+export function lostFit(seed: number, id: string): Fit {
+  const fits = (Object.keys(FITS) as Fit[]).filter((fit) => fit !== 'cutter');
+  return fits[hashString(`lost|${id}|${seed}`) % fits.length]!;
+}

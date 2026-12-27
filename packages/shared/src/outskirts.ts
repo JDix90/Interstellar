@@ -45,9 +45,10 @@ export const RAIDER_RETURN_MS = 5 * 60_000;
  * beacon: shows whoever reads it every other structure in the system.
  * drydock: mends any ship beside it, quickly, for ever.
  * den: where raiders come from. Destroy it and no more come.
+ * ark, vault, hulk: only found at signals (see signals.ts).
  * wreck: what the Tide carried off from a system it took (see wild.ts). Never seeded.
  */
-export type SiteKind = 'derelict' | 'beacon' | 'drydock' | 'den' | 'wreck';
+export type SiteKind = 'derelict' | 'beacon' | 'drydock' | 'den' | 'wreck' | 'ark' | 'vault' | 'hulk';
 
 /** The number the wreck goes by, clear of those of seeded structures. */
 export const WRECK_SITE = 99;
@@ -65,6 +66,9 @@ export const SITE_INFO: Record<SiteKind, { name: string; use: string }> = {
   beacon: { name: 'Old beacon', use: 'Hold a ship beside it to learn where everything else out here is.' },
   drydock: { name: 'Drydock', use: 'Ships beside it are mended quickly.' },
   den: { name: 'Raider den', use: 'Its guns fire on ships in range, and more raiders launch once it is hit. Destroy it for a bounty.' },
+  ark: { name: 'Ark', use: 'Keep a ship beside it until the settlers wake.' },
+  vault: { name: 'Vault', use: 'Hold a Cutter beside it to scan it open.' },
+  hulk: { name: 'Lost ship', use: 'Keep a ship beside it to bring it back to life.' },
   wreck: { name: 'Tidewreck', use: 'What the Tide carried off. Hold a ship beside it to recover it.' },
 };
 

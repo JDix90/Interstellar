@@ -9,7 +9,9 @@ export const RELIC_COLOR = '#ffd27a';
 export const RAIDER_COLOR = '#ff9f45';
 /** Wardens and their peoples, by what they are to this player. */
 export const STANCE_COLOR: Record<Stance, string> = { ally: '#7fe0a0', neutral: '#a9b8cf', enemy: '#ff5d5d' };
-export const SITE_COLOR: Record<SiteKind, string> = { derelict: '#b9c4d6', beacon: '#7fd4f0', drydock: '#8fe3a5', den: RAIDER_COLOR, wreck: '#7fd8ff' };
+export const SITE_COLOR: Record<SiteKind, string> = { derelict: '#b9c4d6', beacon: '#7fd4f0', drydock: '#8fe3a5', den: RAIDER_COLOR, wreck: '#7fd8ff', ark: '#a8f0c0', vault: '#ffd27a', hulk: '#c9d4ff' };
+/** Signals on the map, before anyone knows what they are and after. */
+export const SIGNAL_COLOR = '#c7a6ff';
 const OUTLINE = 'rgba(4, 6, 12, 0.9)';
 
 /**
@@ -221,6 +223,16 @@ export function drawSite(ctx: CanvasRenderingContext2D, kind: SiteKind, x: numbe
       path([[-0.35, 0], [0.35, 0]], false);
       path([[0, -0.35], [0, 0.35]], false);
       break;
+    case 'ark':
+      path([[-1, -0.35], [0.7, -0.35], [1.1, 0], [0.7, 0.35], [-1, 0.35]]);
+      break;
+    case 'vault':
+      path([[0, -1], [0.87, -0.5], [0.87, 0.5], [0, 1], [-0.87, 0.5], [-0.87, -0.5]]);
+      path([[-0.87, 0], [0.87, 0]], false);
+      break;
+    case 'hulk':
+      path([[1.1, 0], [-0.7, 0.65], [-0.35, 0], [-0.7, -0.65]]);
+      break;
     case 'den':
       // A spiked rock.
       path(Array.from({ length: 14 }, (_, i): [number, number] => {
@@ -256,4 +268,40 @@ export function drawBox(ctx: CanvasRenderingContext2D, { x0, y0, x1, y1 }: Box):
   ctx.strokeStyle = 'rgba(127, 240, 220, 0.85)';
   ctx.lineWidth = 1;
   ctx.strokeRect(...box);
+}
+
+/** A signal: rings going out from a point, brighter while nobody knows what it is, with a wedge taken out as it fades. */
+export function drawSignal(ctx: CanvasRenderingContext2D, x: number, y: number, left: number, time: number, chosen: boolean): void {
+  ctx.save();
+  ctx.strokeStyle = SIGNAL_COLOR;
+  ctx.fillStyle = SIGNAL_COLOR;
+  for (const n of [0, 1]) {
+    const out = (time * 0.45 + n / 2) % 1;
+    ctx.globalAlpha = (1 - out) * 0.7;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(x, y, 7 + out * 17, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  // How long it has left.
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(x, y, 9, -Math.PI / 2, -Math.PI / 2 + Math.max(0.02, left) * Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x, y - 4.5);
+  ctx.lineTo(x + 4.5, y);
+  ctx.lineTo(x, y + 4.5);
+  ctx.lineTo(x - 4.5, y);
+  ctx.closePath();
+  ctx.fill();
+  if (chosen) {
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.arc(x, y, 14, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
 }

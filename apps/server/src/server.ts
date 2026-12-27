@@ -125,6 +125,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
   world.onNews = (playerId, text) => tell(playerId, { type: 'news', text });
   world.onUnseen = (playerId, system) => tell(playerId, { type: 'unseen', system });
   world.onScans = (playerId, scans) => tell(playerId, { type: 'scans', ...scans });
+  world.onReading = (playerId, reading) => tell(playerId, { type: 'reading', ...reading });
   world.onTrust = (playerId, trust) => tell(playerId, { type: 'trust', ...trust });
 
   wss.on('connection', (socket, request) => {
@@ -170,7 +171,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         // Joining tells everyone else first; the newcomer then gets the full state.
         const joined = world.join(message.token, message.name);
         session.playerId = joined.playerId;
-        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, now: Date.now(), pace: world.pace, ...world.snapshot(), trust: world.trustIn(joined.playerId), scans: world.scansOf(joined.playerId) });
+        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, now: Date.now(), pace: world.pace, ...world.snapshot(), readings: world.readingsOf(joined.playerId), trust: world.trustIn(joined.playerId), scans: world.scansOf(joined.playerId) });
       }
 
       if (!session.playerId) return refuse(socket, 'not-joined', 'Say hello first.');
@@ -219,6 +220,10 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
             return world.autofight(playerId, message.at);
           case 'gift':
             return world.gift(playerId, message.at);
+          case 'invite':
+            return world.invite(playerId, message.at);
+          case 'explore':
+            return world.expedition(playerId, message.ships, message.signal);
           case 'attack':
             return world.attack(playerId, message.at);
           case 'scan':

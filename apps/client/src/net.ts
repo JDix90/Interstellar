@@ -35,6 +35,10 @@ export interface GameLink {
   /** Gives credits to the people of a free system where this player has a ship, or attacks them. */
   gift(at: string): void;
   attack(at: string): void;
+  /** Asks a people who are this player's allies to join them. */
+  invite(at: string): void;
+  /** Sends ships to a signal. */
+  explore(ships: string[], signal: string): void;
   /** Leaves this player's ships at a system to fight its enemies there by themselves. */
   autofight(at: string): void;
   /** Mends the batteries of a system this player holds. */
@@ -194,6 +198,8 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
     relic: (ship, action) => send({ type: 'relic', ship, action }),
     gift: (at) => send({ type: 'gift', at }),
     attack: (at) => send({ type: 'attack', at }),
+    invite: (at) => send({ type: 'invite', at }),
+    explore: (ships, signal) => send({ type: 'explore', ships, signal }),
     autofight: (at) => send({ type: 'autofight', at }),
     repair: (at) => send({ type: 'repair', at }),
     scan: (at, body) => send({ type: 'scan', at, body }),

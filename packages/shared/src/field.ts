@@ -7,6 +7,7 @@ import { FITS, TENDER_RANGE, TENDER_RATE, type Fit, type Handling } from './fits
 import { formUp, SPACING, type Formation } from './formations.ts';
 import { ALLY_REPAIR_RATE, type Stance } from './natives.ts';
 import { createRng, hashString } from './rng.ts';
+import { ARK_MS, LOST_MS, VAULT_MS } from './signals.ts';
 import { DRYDOCK_MEND, FORTRESS, isFortress } from './stations.ts';
 import { DEPOT_HULL } from './works.ts';
 import { BRACE, OVERCHARGE, PIERCE_DAMAGE, RESTORE_HULL, SPECIALS, SURGE } from './specials.ts';
@@ -29,6 +30,7 @@ import {
   WRECK_SITE,
   type Outskirts,
   type Site,
+  type SiteKind,
   type SitePlan,
 } from './outskirts.ts';
 
@@ -282,6 +284,9 @@ interface Den extends Body {
 
 /** What a ship has been told to do. Those told together go at the `pace` of the slowest. Either: go somewhere (in its own place in a formation), go after an enemy, fly a heading while the pilot holds it, or glide to a stop. */
 type Command = { kind: 'go'; x: number; y: number; dx: number; dy: number; facing: number; pace: number } | { kind: 'chase'; id: string; pace: number } | { kind: 'helm'; x: number; y: number; until: number; pace: number } | { kind: 'glide' };
+
+/** How long a ship must stay beside each kind of structure that can be used up. */
+const SITE_WORK: Partial<Record<SiteKind, number>> = { derelict: SALVAGE_MS, ark: ARK_MS, vault: VAULT_MS, hulk: LOST_MS };
 
 const distance = (a: Point, b: Point): number => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -700,6 +705,21 @@ export class Field {
   /** Whether a battery has been hit in the last `ms`. */
   underFire(t: number, ms: number): boolean {
     return t - this.struckAt < ms;
+  }
+
+  /** Whether nobody's ships and the wardens here are fighting, nor have for a while. */
+  get calm(): boolean {
+    return this.wardens.every((warden) => warden.prey === null && this.now - warden.hitAt > REPAIR_DELAY_MS);
+  }
+
+  /** Has one of the wardens give up and leave. */
+  yield(): void {
+    this.wardens.pop();
+  }
+
+  /** Breakers left, wherever they came from. */
+  get prowling(): number {
+    return this.breakers.length;
   }
 
   /** Mends every battery. */
@@ -1186,7 +1206,8 @@ export class Field {
     for (const site of this.sites) {
       for (const owner of owners) {
         const ships = this.shipsOf(owner);
-        const nearest = Math.min(...ships.map((ship) => distance(ship, site)));
+        // Only a cutter can scan a vault open.
+        const nearest = Math.min(...ships.filter((ship) => site.kind !== 'vault' || ship.fit === 'cutter').map((ship) => distance(ship, site)));
         // Everyone knows where the wreck is: it is where the breakers gathered.
         if (site.kind !== 'wreck' && ships.some((ship) => distance(ship, site) <= FITS[ship.fit].sensors)) events.sighted.push({ site: site.id, by: owner });
         if (site.kind === 'drydock') {
@@ -1204,7 +1225,7 @@ export class Field {
         this.work.set(key, done);
         if (done < needed) continue;
         this.work.delete(key);
-        if (site.kind === 'derelict' || site.kind === 'wreck') {
+        if (site.kind !== 'beacon') {
           if (site.kind === 'wreck') this.wreck = null;
           else this.spent.add(site.id);
           events.stripped.push({ site: site.id, by: owner, tended: ships.some((ship) => ship.fit === 'tender' && distance(ship, site) <= SITE_REACH) });
@@ -1221,7 +1242,7 @@ export class Field {
   /** How long a structure takes a player to use, or null if there is nothing there for them to do. */
   private workOn(site: SitePlan, owner: string): number | null {
     if (site.kind === 'wreck') return RECOVER_MS;
-    if (site.kind === 'derelict') return this.spent.has(site.id) ? null : SALVAGE_MS;
+    if (site.kind in SITE_WORK) return this.spent.has(site.id) ? null : SITE_WORK[site.kind]!;
     return site.kind === 'beacon' && !this.hasRead.has(owner) ? BEACON_MS : null;
   }
 

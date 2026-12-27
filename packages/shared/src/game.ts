@@ -141,6 +141,12 @@ export interface Stop {
   at: number;
   /** Lane travelled to reach this stop; null for open space and for the first stop. */
   lane: string | null;
+  /**
+   * Set when the hop to this stop is a way out to a signal (see signals.ts)
+   * and back to the same system: where that is on the map, and when they get
+   * there and leave. Called back on the way, they turn round where they are.
+   */
+  signal?: { id: string; gx: number; gy: number; arrives: number; leaves: number };
 }
 
 export interface Journey {
@@ -355,6 +361,55 @@ export function journeyProgress(journey: Journey, now: number): JourneyProgress 
   return { hop, t: span > 0 ? Math.min(Math.max((now - from) / span, 0), 1) : 1, arrived: false };
 }
 
+/** Adds a way out to a signal and back to the end of a journey, given how long it takes to get there from its last stop. */
+export function detour(journey: Journey, signal: { id: string; gx: number; gy: number; until: number }, legMs: number): Journey {
+  const last = journey.stops.at(-1)!;
+  const arrives = Math.round(last.at + legMs);
+  const leaves = Math.max(arrives, signal.until);
+  return { ...journey, stops: [...journey.stops, { id: last.id, at: leaves + (arrives - last.at), lane: null, signal: { id: signal.id, gx: signal.gx, gy: signal.gy, arrives, leaves } }] };
+}
+
+/** The signal a ship is at, or null if it is not at one. */
+export function signalAt(journey: Journey | null, now: number): string | null {
+  return journey?.stops.find(({ signal }) => signal && now >= signal.arrives && now < signal.leaves)?.signal?.id ?? null;
+}
+
+/** The signal a ship is on its way to or at, with when it gets there. */
+export const signalAhead = (journey: Journey | null, now: number): NonNullable<Stop['signal']> | null => journey?.stops.find(({ signal }) => signal && now < signal.leaves)?.signal ?? null;
+
+/**
+ * How far out towards its signal a ship is at a given time, from 0 at the
+ * system it goes from to 1 at the place itself, on the hop to stop `i`.
+ */
+export function detourShare(journey: Journey, i: number, now: number): number {
+  const { at, signal } = journey.stops[i]!;
+  const from = journey.stops[i - 1]!.at;
+  if (!signal || signal.arrives <= from) return 0;
+  if (now < signal.arrives) return Math.max(0, now - from) / (signal.arrives - from);
+  return now < signal.leaves ? 1 : Math.max(0, Math.min(1, (at - now) / Math.max(1, at - signal.leaves)));
+}
+
+/** Has a signal fade at a new, earlier time for a ship that is at it or on its way: it leaves then, and is everywhere after that as much sooner. */
+export function fadeSooner(journey: Journey, signalId: string, until: number): Journey {
+  const i = journey.stops.findIndex(({ signal }) => signal?.id === signalId);
+  const signal = journey.stops[i]?.signal;
+  if (!signal) return journey;
+  const leaves = Math.max(signal.arrives, until);
+  const sooner = signal.leaves - leaves;
+  if (sooner <= 0) return journey;
+  return { ...journey, stops: journey.stops.map((stop, j) => (j < i ? stop : { ...stop, at: stop.at - sooner, ...(j === i && { signal: { ...signal, leaves } }) })) };
+}
+
+/** The hop out to a signal, for a ship called back at a given time: it sets off from where it is, and takes as long as it took to get there. */
+function calledBack(from: Stop, next: Stop, at: { gx: number; gy: number }, now: number): Stop {
+  const { signal } = next;
+  if (!signal || now >= signal.leaves) return next;
+  if (now >= signal.arrives) return { ...next, at: Math.round(now) + (signal.arrives - from.at), signal: { ...signal, leaves: Math.round(now) } };
+  const share = Math.max(0, now - from.at) / Math.max(1, signal.arrives - from.at);
+  const turned = Math.max(from.at + 1, Math.round(now));
+  return { ...next, at: turned + (turned - from.at), signal: { ...signal, gx: at.gx + (signal.gx - at.gx) * share, gy: at.gy + (signal.gy - at.gy) * share, arrives: turned, leaves: turned } };
+}
+
 /**
  * Changes the destination of a ship that is already under way. It finishes
  * the hop it is on, then heads for the new destination from there.
@@ -363,7 +418,8 @@ export function redirectJourney(graph: RouteGraph, journey: Journey, toId: strin
   if (!graph.index.has(toId)) return null;
   const { hop } = journeyProgress(journey, now);
   const from = journey.stops[hop]!;
-  const next = journey.stops[hop + 1]!;
+  const base = graph.index.get(from.id)!;
+  const next = calledBack(from, journey.stops[hop + 1]!, { gx: graph.x[base]!, gy: graph.y[base]! }, now);
   // One that has turned back part-way is still the way round it was.
   const turned = hop === 0 && journey.turnedAt !== undefined ? { turnedAt: journey.turnedAt } : {};
   if (next.id === toId) return { stops: [from, next], ...turned };

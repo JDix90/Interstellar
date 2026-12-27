@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
-import { RELICS, isFit, type Freighter, type Pile, readLivery, type Livery, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
+import { SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Pile, readLivery, type Livery, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
 
 /** A saved player. The token itself is never stored, only its hash. */
 export interface Account {
@@ -51,6 +51,24 @@ export interface SavedOutskirts {
   out: number[];
   /** What raiders have brought back to their den, or null if nothing. */
   loot: Stock | null;
+  /** Who destroyed the den, if someone has. */
+  rescuer: string | null;
+}
+
+/** A signal, with what the server alone knows of it. */
+export interface SavedSignal extends Signal {
+  kind: SignalKind;
+  /** Structures used up, and raiders destroyed, by number. */
+  gone: number[];
+  downed: number[];
+  /** Raiders left inside the den, and the numbers of those from it who are out, for a muster. */
+  crew: number | null;
+  out: number[];
+  /** Breakers left, and whether what the Tide left is still there, for a remnant. */
+  breakers: number;
+  wreck: boolean;
+  /** Players who know what it is. */
+  known: string[];
 }
 
 /** The structures one player has found in one system's outskirts, by number. */
@@ -106,6 +124,7 @@ export interface Saved {
   works: Works[];
   freighters: Freighter[];
   piles: Pile[];
+  signals: SavedSignal[];
   surveys: SavedSurvey[];
   tide: SavedTide | null;
   accounts: Account[];
@@ -153,6 +172,8 @@ export interface Store {
   saveWorks(works: Works): void;
   saveFreighter(freighter: Freighter): void;
   deleteFreighter(id: string): void;
+  saveSignal(signal: SavedSignal): void;
+  deleteSignal(id: string): void;
   savePile(pile: Pile): void;
   saveSurvey(survey: SavedSurvey): void;
   saveTrust(trust: SavedTrust): void;
@@ -183,6 +204,7 @@ export class MemoryStore implements Store {
   readonly works = new Map<string, Works>();
   readonly freighters = new Map<string, Freighter>();
   readonly piles = new Map<string, Pile>();
+  readonly signals = new Map<string, SavedSignal>();
   readonly surveys = new Map<string, SavedSurvey>();
   aliveAt: number | null = null;
   tide: SavedTide | null = null;
@@ -201,6 +223,7 @@ export class MemoryStore implements Store {
       works: [...this.works.values()].map((works) => structuredClone(works)),
       freighters: [...this.freighters.values()].map((freighter) => structuredClone(freighter)),
       piles: [...this.piles.values()].map((pile) => structuredClone(pile)),
+      signals: [...this.signals.values()].map((signal) => structuredClone(signal)),
       surveys: [...this.surveys.values()].map((survey) => structuredClone(survey)),
       charts: [...this.charts.values()].map((chart) => structuredClone(chart)),
       trust: [...this.trust.values()].map((trust) => ({ ...trust })),
@@ -301,6 +324,14 @@ export class MemoryStore implements Store {
     this.freighters.delete(id);
   }
 
+  saveSignal(signal: SavedSignal): void {
+    this.signals.set(signal.id, structuredClone(signal));
+  }
+
+  deleteSignal(id: string): void {
+    this.signals.delete(id);
+  }
+
   savePile(pile: Pile): void {
     this.piles.set(pile.system, structuredClone(pile));
   }
@@ -351,6 +382,15 @@ function parseStock(text: unknown): Stock {
 }
 
 /** A freighter as it was saved, or null if that cannot be read. */
+function parseSignal(text: unknown): SavedSignal | null {
+  try {
+    const saved = JSON.parse(String(text)) as SavedSignal;
+    return SIGNAL_KINDS.includes(saved.kind) && [saved.gx, saved.gy, saved.startedAt, saved.until].every(Number.isFinite) && Array.isArray(saved.known) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
 function parseFreighter(text: unknown): Freighter | null {
   try {
     const saved = JSON.parse(String(text)) as Freighter;
@@ -524,7 +564,9 @@ export class SqliteStore implements Store {
     this.addColumn('builds', 'locked', 'INTEGER NOT NULL DEFAULT 0');
     this.db.exec('CREATE TABLE IF NOT EXISTS freighters (id TEXT PRIMARY KEY, state TEXT NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS piles (system TEXT PRIMARY KEY, stock TEXT NOT NULL, output TEXT NOT NULL, as_of INTEGER NOT NULL);');
+    this.db.exec('CREATE TABLE IF NOT EXISTS signals (id TEXT PRIMARY KEY, state TEXT NOT NULL);');
     this.addColumn('outskirts', 'loot', 'TEXT');
+    this.addColumn('outskirts', 'rescuer', 'TEXT');
     this.addColumn('outskirts', 'crew', 'INTEGER');
     this.addColumn('outskirts', 'sorties', "TEXT NOT NULL DEFAULT '[]'");
   }
@@ -656,9 +698,9 @@ export class SqliteStore implements Store {
       .all()
       .map((row) => ({ system: String(row.system), tide: Number(row.tide), worth: Number(row.worth), breakers: Number(row.breakers), taken: Number(row.taken) !== 0 }));
     const outskirts = this.db
-      .prepare('SELECT system, gone, downed, downed_at, crew, sorties, loot FROM outskirts')
+      .prepare('SELECT system, gone, downed, downed_at, crew, sorties, loot, rescuer FROM outskirts')
       .all()
-      .map((row) => ({ system: String(row.system), gone: parseNumbers(row.gone), downed: parseNumbers(row.downed), downedAt: Number(row.downed_at), crew: row.crew === null ? null : Number(row.crew), out: parseNumbers(row.sorties), loot: typeof row.loot === 'string' ? parseStock(row.loot) : null }));
+      .map((row) => ({ system: String(row.system), gone: parseNumbers(row.gone), downed: parseNumbers(row.downed), downedAt: Number(row.downed_at), crew: row.crew === null ? null : Number(row.crew), out: parseNumbers(row.sorties), loot: typeof row.loot === 'string' ? parseStock(row.loot) : null, rescuer: typeof row.rescuer === 'string' ? row.rescuer : null }));
     const charts = this.db
       .prepare('SELECT player, system, found FROM charts')
       .all()
@@ -669,6 +711,7 @@ export class SqliteStore implements Store {
       .all()
       .map((row) => ({ system: String(row.system), works: parseWorks(row.worlds), guards: Number(row.guards), returnsAt: row.returns_at === null ? null : Number(row.returns_at) }));
     const freighters = this.db.prepare('SELECT state FROM freighters').all().map((row) => parseFreighter(row.state)).filter((freighter) => freighter !== null);
+    const signals = this.db.prepare('SELECT state FROM signals').all().map((row) => parseSignal(row.state)).filter((signal) => signal !== null);
     const piles = this.db
       .prepare('SELECT system, stock, output, as_of FROM piles')
       .all()
@@ -686,7 +729,7 @@ export class SqliteStore implements Store {
       .all()
       .map((row) => ({ ship: String(row.ship), hull: row.hull === null ? null : Number(row.hull), at: Number(row.at), shaken: Number(row.shaken) }));
     const alive = this.db.prepare('SELECT at FROM alive WHERE id = 1').get();
-    return { aliveAt: alive ? Number(alive.at) : null, damage, accounts, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, outskirts, charts, works, freighters, piles, surveys, trust };
+    return { aliveAt: alive ? Number(alive.at) : null, damage, accounts, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, outskirts, charts, works, freighters, piles, signals, surveys, trust };
   }
 
   saveAccount(account: Account): void {
@@ -785,12 +828,20 @@ export class SqliteStore implements Store {
     this.write('DELETE FROM wild WHERE system = ?', system);
   }
 
-  saveOutskirts({ system, gone, downed, downedAt, crew, out, loot }: SavedOutskirts): void {
-    this.write('INSERT INTO outskirts (system, gone, downed, downed_at, crew, sorties, loot) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (system) DO UPDATE SET gone = excluded.gone, downed = excluded.downed, downed_at = excluded.downed_at, crew = excluded.crew, sorties = excluded.sorties, loot = excluded.loot', system, JSON.stringify(gone), JSON.stringify(downed), Math.round(downedAt), crew, JSON.stringify(out), loot && JSON.stringify(loot));
+  saveOutskirts({ system, gone, downed, downedAt, crew, out, loot, rescuer }: SavedOutskirts): void {
+    this.write('INSERT INTO outskirts (system, gone, downed, downed_at, crew, sorties, loot, rescuer) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (system) DO UPDATE SET gone = excluded.gone, downed = excluded.downed, downed_at = excluded.downed_at, crew = excluded.crew, sorties = excluded.sorties, loot = excluded.loot, rescuer = excluded.rescuer', system, JSON.stringify(gone), JSON.stringify(downed), Math.round(downedAt), crew, JSON.stringify(out), loot && JSON.stringify(loot), rescuer);
   }
 
   saveChart({ player, system, found }: Chart): void {
     this.write('INSERT INTO charts (player, system, found) VALUES (?, ?, ?) ON CONFLICT (player, system) DO UPDATE SET found = excluded.found', player, system, JSON.stringify(found));
+  }
+
+  saveSignal(signal: SavedSignal): void {
+    this.write('INSERT OR REPLACE INTO signals (id, state) VALUES (?, ?)', signal.id, JSON.stringify(signal));
+  }
+
+  deleteSignal(id: string): void {
+    this.write('DELETE FROM signals WHERE id = ?', id);
   }
 
   saveFreighter(freighter: Freighter): void {

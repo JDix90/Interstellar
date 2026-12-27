@@ -10,6 +10,8 @@ import {
   nextWatch,
   paced,
   relicKind,
+  signalAhead,
+  signalAt,
   type Build,
   type GalaxyData,
   type Ship,
@@ -19,6 +21,7 @@ import { freightCard, raidText, whoseFreighter } from './freight.ts';
 import type { OrderKind } from './net.ts';
 import { formatCountdown, formatRate } from './format.ts';
 import type { BattleReport, GameStore } from './store.ts';
+import { signalCard, signalName } from './signals.ts';
 import { breakersText, defendersText, threatsToMe, type Friendly } from './tide.ts';
 import { fitIcon, keyedList, plural } from './ui.ts';
 
@@ -77,8 +80,9 @@ export interface Alert {
   tone: 'danger' | 'warn' | 'info';
   title: string;
   text: string;
-  /** The system it is about. */
+  /** The system it is about, or the signal. */
   system?: string;
+  signal?: string;
   /** Whether this player has ships there to fly. */
   enter?: boolean;
   /** Who offers an alliance. */
@@ -86,7 +90,7 @@ export interface Alert {
 }
 
 /** Everything that needs this player's attention, the most pressing first. */
-export function alertsOf(store: GameStore, friendly: Friendly): Alert[] {
+export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: string) => boolean = () => false): Alert[] {
   if (store.link === 'offline') return [{ key: 'offline', tone: 'warn', title: 'Game server not reachable', text: 'Your ships and systems are safe, and will reappear when it is back. Trying again…' }];
   const me = store.me;
   if (store.link !== 'online' || !me) return [];
@@ -126,6 +130,16 @@ export function alertsOf(store: GameStore, friendly: Friendly): Alert[] {
     const [system, darkAt] = cut.find(([, at]) => at > now) ?? cut[0]!;
     const name = store.nameOfSystem(system);
     alerts.push({ key: 'cut', tone: 'warn', title: cut.length === 1 ? `${name} is cut off` : `${cut.length} systems are cut off`, text: darkAt > now ? `${cut.length === 1 ? 'Its' : `${name}'s`} reserves last ${formatCountdown(darkAt - now)}. Link it back to your capital.` : `${name} has gone dark: it pays nothing until it is linked to your capital again.`, system });
+  }
+  // Signals are offers, not dangers: once looked at, the map is reminder enough.
+  // The nearest stands for them all.
+  const fresh = [...store.signals.values()]
+    .filter((signal) => !heeded(signal.id) && !store.myShips.some((ship) => signalAhead(ship.journey, now)?.id === signal.id))
+    .sort((a, b) => store.offHome(a) - store.offHome(b));
+  const [signal] = fresh;
+  if (signal) {
+    const others = fresh.length > 1 ? ` ${fresh.length - 1} more further off.` : '';
+    alerts.push({ key: `signal|${signal.id}`, tone: 'info', title: store.readings.has(signal.id) ? signalName(store, signal) : 'A signal from empty space', text: `Near ${store.nameOfSystem(signal.base)}. Fades in ${formatCountdown(Math.max(0, signal.until - now))}.${others}`, signal: signal.id });
   }
   for (const player of store.players.values()) {
     if (store.relation(player.id) === 'invited') alerts.push({ key: `offer|${player.id}`, tone: 'info', title: `${player.name} offers an alliance`, text: 'Allies do not fight, and pass on each other\'s supply.', from: player.id });
@@ -205,6 +219,14 @@ export interface HudHandlers {
   /** The freighter whose card is open, if one is. */
   freighter(): string | null;
   onCloseFreighter(): void;
+  /** The signal whose card is open, if one is, and those this player has looked at already. */
+  signal(): string | null;
+  heeded(signal: string): boolean;
+  /** Shows a signal on the map with its card, or opens the view of it. */
+  onSignal(id: string): void;
+  onEnterSignal(id: string): void;
+  /** Sends the ships chosen to a signal. */
+  onExplore(id: string): void;
   onEscort(home: string): void;
   onRob(freighter: string): void;
   /** "Start now" beside the watch was clicked. */
@@ -334,12 +356,12 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
   let alertsBuilt = '';
   const renderAlerts = () => {
     const list = el('alerts');
-    const alerts = alertsOf(store, handlers.friendly);
+    const alerts = alertsOf(store, handlers.friendly, handlers.heeded);
     const key = alerts.map((alert) => alert.key).join('\n');
     if (key !== alertsBuilt) {
       alertsBuilt = key;
       list.replaceChildren(
-        ...alerts.map(({ system, from, enter }) => {
+        ...alerts.map(({ system, signal, from, enter }) => {
           const item = document.createElement('li');
           item.append(document.createElement('b'), document.createElement('span'));
           const button = (label: string, press: () => void) => {
@@ -349,6 +371,8 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
             made.addEventListener('click', press);
             item.append(made);
           };
+          if (signal && enter) button('Fly there', () => handlers.onEnterSignal(signal));
+          if (signal) button('Show', () => handlers.onSignal(signal));
           if (system && enter) button('Fly there', () => handlers.onEnter(system));
           if (system) button('Show', () => handlers.onGo(system));
           if (from) {
@@ -367,34 +391,38 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     });
   };
 
-  // --- The freighter chosen on the map ---
+  // --- The freighter or the signal chosen on the map ---
   const freight = el('freight');
   const act = el<HTMLButtonElement>('freightAct');
   el('freightClose').addEventListener('click', handlers.onCloseFreighter);
-  const freightNow = () => {
-    const freighter = store.link === 'online' ? store.freighters.get(handlers.freighter() ?? '') : undefined;
-    return freighter ? { freighter, card: freightCard(store, freighter, store.myShips.filter((ship) => handlers.chosen().has(ship.id)), handlers.friendly) } : null;
+  /** What the card is about, in words, and what its buttons do. */
+  const cardNow = (): { title: string; text: string; action: { label: string; enabled: boolean; why: string; press(): void } | null; show: { label: string; press(): void } | null } | null => {
+    if (store.link !== 'online') return null;
+    const ships = store.myShips.filter((ship) => handlers.chosen().has(ship.id));
+    const signal = store.signals.get(handlers.signal() ?? '');
+    if (signal) {
+      const { title, text, enter, send } = signalCard(store, signal, ships);
+      return { title, text, action: { ...send, press: () => handlers.onExplore(signal.id) }, show: enter ? { label: 'Fly there', press: () => handlers.onEnterSignal(signal.id) } : null };
+    }
+    const freighter = store.freighters.get(handlers.freighter() ?? '');
+    if (!freighter) return null;
+    const { title, text, action, system } = freightCard(store, freighter, ships, handlers.friendly);
+    const press = () => (action?.kind === 'rob' ? handlers.onRob(freighter.id) : handlers.onEscort(freighter.home));
+    return { title, text, action: action && { ...action, press }, show: { label: `Show ${nameOf(system)}`, press: () => handlers.onGo(system) } };
   };
-  el('freightShow').addEventListener('click', () => {
-    const now = freightNow();
-    if (now) handlers.onGo(now.card.system);
-  });
-  act.addEventListener('click', () => {
-    const now = freightNow();
-    if (!now?.card.action) return;
-    if (now.card.action.kind === 'rob') handlers.onRob(now.freighter.id);
-    else handlers.onEscort(now.freighter.home);
-  });
+  el('freightShow').addEventListener('click', () => cardNow()?.show?.press());
+  act.addEventListener('click', () => cardNow()?.action?.press());
   const renderFreight = () => {
-    const now = freightNow();
-    freight.hidden = now === null;
-    if (!now) return;
-    const { title, text, action, system } = now.card;
+    const card = cardNow();
+    freight.hidden = card === null;
+    if (!card) return;
+    const { title, text, action, show } = card;
     say(el('freightTitle'), title);
     say(el('freightText'), text);
-    say(el('freightShow'), `Show ${nameOf(system)}`);
+    el('freightShow').hidden = show === null;
+    say(el('freightShow'), show?.label ?? '');
     act.hidden = action === null;
-    el('freightWhy').hidden = action === null;
+    el('freightWhy').hidden = !action?.why;
     if (!action) return;
     say(act, action.label);
     act.disabled = !action.enabled;
@@ -476,13 +504,15 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
           ghost.append(fitIcon(build.fit), document.createElement('small'));
           row.append(ghost);
         }
-        if (group.at !== null && group.ships.length > 0) {
+        const lead = group.ships[0];
+        const signal = lead && signalAt(lead.journey, store.now());
+        if ((group.at !== null || signal) && lead) {
           const enter = document.createElement('button');
           enter.type = 'button';
           enter.className = 'dock-enter';
           enter.textContent = 'Enter';
-          enter.title = `Open the ${nameOf(group.at)} system, and fly these ships by hand`;
-          enter.addEventListener('click', () => handlers.onEnter(group.at!));
+          enter.title = `Open ${signal ? 'the signal' : `the ${nameOf(group.at!)} system`}, and fly these ships by hand`;
+          enter.addEventListener('click', () => (signal ? handlers.onEnterSignal(signal) : handlers.onEnter(group.at!)));
           row.append(enter);
         }
         card.append(head, row);
@@ -497,7 +527,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     if (!playing) return;
     const now = store.now();
     const groups = groupsOf(store);
-    const key = `${store.me!.color}\n${groups.map((g) => `${g.key}:${g.ships.map((s) => `${s.id}${s.fit}`).join()}:${g.builds.map((b) => b.id).join()}`).join('\n')}`;
+    const key = `${store.me!.color}\n${groups.map((g) => `${g.key}:${signalAt(g.ships[0]?.journey ?? null, now)}:${g.ships.map((s) => `${s.id}${s.fit}`).join()}:${g.builds.map((b) => b.id).join()}`).join('\n')}`;
     if (key !== dockBuilt) {
       dockBuilt = key;
       buildDock(groups);
@@ -512,8 +542,16 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
       let place = group.at === null ? '' : nameOf(group.at);
       if (lead?.journey) {
         const last = lead.journey.stops.at(-1)!;
+        const signal = signalAhead(lead.journey, now);
         place = `To ${nameOf(last.id)}`;
         state = `Arrives in ${formatCountdown(last.at - now)}`;
+        if (signal && now >= signal.arrives) {
+          place = signalName(store, signal);
+          state = `Fades in ${formatCountdown(signal.leaves - now)}`;
+        } else if (signal) {
+          place = `To the signal near ${nameOf(last.id)}`;
+          state = `Arrives in ${formatCountdown(signal.arrives - now)}`;
+        }
       } else if (lead) {
         const claim = group.ships.find((ship) => ship.claim)?.claim;
         const besieging = store.holdings.has(lead.at) && !store.darkAt.has(lead.at);

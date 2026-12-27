@@ -2,6 +2,7 @@ import { type Build, NAME_MAX_LENGTH, type Battle, type Holding, type Player, ty
 import type { ChronicleEntry } from './chronicle.ts';
 import type { Freighter, Pile } from './freight.ts';
 import type { Scans } from './surveys.ts';
+import type { Signal, SignalKind } from './signals.ts';
 import { ORBIT, isWorkKind, type Stock, type WorkKind, type Works } from './works.ts';
 import { FIELD_RADIUS, type FieldView } from './field.ts';
 import { isFit, type Fit } from './fits.ts';
@@ -14,7 +15,7 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 31;
+export const PROTOCOL_VERSION = 32;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -75,6 +76,10 @@ export type ClientMessage =
   | { type: 'special'; system: string; ships?: string[] }
   /** Give credits to the people of a free system where I have a ship, or attack them. */
   | { type: 'gift'; at: string }
+  /** Ask the people of a free system, who are my allies, to join me. */
+  | { type: 'invite'; at: string }
+  /** Send ships of mine to a signal. */
+  | { type: 'explore'; ships: string[]; signal: string }
   | { type: 'attack'; at: string }
   /** Have a cutter of mine scan one of the worlds of the system it is at, by its place among them. */
   | { type: 'scan'; at: string; body: number }
@@ -90,6 +95,8 @@ export type ClientMessage =
 export interface Wardens {
   system: string;
   left: number;
+  /** When the next of them gives up, while enough enemy ships wait at the system's edge. */
+  yieldsAt?: number;
 }
 
 /** How many raiders there are at a system, and whether their den stands, where that has been other than what the map seeds it with. */
@@ -99,6 +106,14 @@ export interface Raiders {
   den: boolean;
   /** What they have stolen from freighters and keep in their den, if anything. */
   loot?: Stock;
+  /** Who destroyed their den, if someone has. */
+  rescuer?: string;
+}
+
+/** What a signal is, for a player who knows. */
+export interface Reading {
+  id: string;
+  kind: SignalKind;
 }
 
 export type ErrorCode =
@@ -152,7 +167,7 @@ export type ErrorCode =
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; freighters: Freighter[]; piles: Pile[]; trust: Trust[]; scans: Scans[] }
+  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; freighters: Freighter[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; trust: Trust[]; scans: Scans[] }
   /**
    * Only what changed. Each player, ship or holding listed replaces the copy
    * the client holds; `gone` lists ships that no longer exist, `rifts` ones
@@ -163,15 +178,18 @@ export type ServerMessage =
    * `left` lists players who are no longer in the galaxy, by id.
    * What is built in each system listed, and what waits there to be carried off, replaces the client's copy of it.
    * Each freighter listed replaces the client's copy of it; `retired` lists the ids of ones there are no more.
+   * Each signal listed replaces the client's copy of it; `faded` lists the ids of ones there are no more.
    * Each wild system listed replaces the client's copy of it; `tamed` lists those with nothing wild left about them.
    */
-  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; wild?: Wild[]; tamed?: string[]; left?: string[]; works?: Works[]; freighters?: Freighter[]; retired?: string[]; piles?: Pile[] }
+  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; wild?: Wild[]; tamed?: string[]; left?: string[]; works?: Works[]; freighters?: Freighter[]; retired?: string[]; piles?: Pile[]; signals?: Signal[]; faded?: string[] }
   /** What this player sees of the space round the system they are watching, ten times a second while they watch. */
   | ({ type: 'field'; system: string; now: number } & FieldView)
   /** This player can no longer see into the system they are watching: they have no ships there any more, and neither hold it nor have allies there. */
   | { type: 'unseen'; system: string }
   /** What this player's cutters know of a system's worlds has changed, or a scan has begun or stopped. */
   | ({ type: 'scans' } & Scans)
+  /** This player has found out what a signal is. */
+  | ({ type: 'reading' } & Reading)
   /** What a system's people think of this player has changed. */
   | ({ type: 'trust' } & Trust)
   /** Something that has happened to this player alone, in words. */
@@ -213,11 +231,14 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return isShortString(message.build, 40) ? { type: 'cancel', build: message.build } : null;
     case 'refit':
       return isShortString(message.ship, 40) && isFit(message.fit) ? { type: 'refit', ship: message.ship, fit: message.fit } : null;
+    case 'explore':
+      return isShipList(message.ships) && isShortString(message.signal, 40) ? { type: 'explore', ships: message.ships, signal: message.signal } : null;
     case 'fortify':
     case 'repair':
     case 'autofight':
     case 'capital':
     case 'gift':
+    case 'invite':
     case 'attack':
       return isShortString(message.at, 80) ? { type: message.type, at: message.at } : null;
     case 'ally':

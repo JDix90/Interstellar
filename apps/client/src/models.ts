@@ -334,6 +334,25 @@ const SITE: Record<SiteKind, (kit: Kit) => void> = {
     for (const z of [-1, 1]) k.ball([0, 0.3, z * 0.98], [0.3, 0.26, 0.3], METAL, 7).box([0.34, 0.36, z * 1.02], [0.62, 0.09, 0.09], PLATE).box([0.34, 0.36, z * 1.16], [0.62, 0.09, 0.09], PLATE);
     for (const at of [[-0.6, 0.55, 0.5], [0.2, 0.62, 0.62], [-0.3, 0.3, -0.84]] as const) k.box(at, [0.12, 0.12, 0.12], TRIM);
   },
+  // A long hull with sleepers in rows of pods down both sides, and a light at each end.
+  ark: (k) => {
+    k.loft([[1.7, 0.12, 0.12, 0.08], [1.3, 0.34, 0.3, 0.26], [-1.1, 0.36, 0.32, 0.28], [-1.5, 0.2, 0.2, 0.18]], HULL);
+    for (const x of [-0.85, -0.45, -0.05, 0.35, 0.75]) k.pair([x, 0, 0.55], [0.3, 0.3, 0.42], PLATE).pair([x, 0.17, 0.55], [0.2, 0.03, 0.3], TRIM);
+    k.box([-0.05, 0.36, 0], [1.9, 0.08, 0.16], PILOT).ball([1.62, 0.1, 0], [0.1, 0.1, 0.1], TRIM);
+    for (const z of [0.24, 0, -0.24]) k.tube([-1.68, 0, z], 0.2, 0.13, 0.1, METAL);
+  },
+  // Eight sides and a seam of light round the middle, held shut by four clamps.
+  vault: (k) => {
+    k.tube([0, -0.62, 0], 0.56, 0.62, 1, HULL, true, 8).tube([0, 0.06, 0], 0.56, 1, 0.62, HULL, true, 8).tube([0, -0.06, 0], 0.12, 0.94, 0.94, TRIM, true, 8);
+    spokes(4, (a) => k.box([Math.cos(a) * 1.02, 0, Math.sin(a) * 1.02], [0.2, 0.7, 0.34], PLATE, a));
+    k.ring([0, 0.64, 0], 0.42, 0.07, METAL, 8).ball([0, 0.66, 0], [0.16, 0.08, 0.16], TRIM);
+  },
+  // A ship lying dark, whole but for a gash and a plate adrift.
+  hulk: (k) => {
+    k.loft([[1.4, 0.06, 0.06, 0.05], [0.7, 0.3, 0.2, 0.16], [-0.5, 0.42, 0.28, 0.22], [-1.1, 0.3, 0.2, 0.18]], HULL).pair([-0.5, 0, 0.7], [0.8, 0.08, 0.6], PLATE);
+    k.box([0.3, 0.2, 0.1], [0.4, 0.06, 0.1], METAL, 0.6).box([0.2, 0.5, 0.7], [0.36, 0.04, 0.24], PLATE, 0.8, 0.5).ball([0.55, 0.16, 0], [0.18, 0.08, 0.12], TRIM);
+    k.pair([-1.18, 0, 0.16], [0.16, 0.18, 0.2], METAL);
+  },
   // What the Tide carried off, tangled in splinters of itself.
   wreck: (k) => {
     k.box([0, 0, 0], [0.8, 0.55, 0.6], HULL, 0.4, 0.3).box([0, 0, 0], [0.84, 0.1, 0.64], TRIM, 0.4, 0.3).box([-0.6, -0.2, 0.5], [0.4, 0.3, 0.3], PLATE, 1, 0.5);
