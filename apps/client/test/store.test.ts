@@ -12,6 +12,7 @@ const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', 
   freighters: [],
   piles: [],
   signals: [],
+  governors: [],
   readings: [], scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, strikes: [], last: null } };
 
 describe('GameStore', () => {

@@ -3,6 +3,8 @@ import type { ChronicleEntry } from './chronicle.ts';
 import type { Freighter, Pile } from './freight.ts';
 import type { Scans } from './surveys.ts';
 import type { Signal, SignalKind } from './signals.ts';
+import type { Governor } from './governors.ts';
+import { isRole, type Role } from './roles.ts';
 import { ORBIT, isWorkKind, type Stock, type WorkKind, type Works } from './works.ts';
 import { FIELD_RADIUS, type FieldView } from './field.ts';
 import { isFit, type Fit } from './fits.ts';
@@ -15,7 +17,7 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 32;
+export const PROTOCOL_VERSION = 33;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -87,9 +89,22 @@ export type ClientMessage =
   | { type: 'raise'; at: string; body: number; kind: WorkKind }
   /** Clear away something I have built, to make room. */
   | { type: 'raze'; at: string; body: number; kind: WorkKind }
+  /** Have a system I hold build by itself what a role calls for, or stop (null). */
+  | { type: 'role'; at: string; role: Role | null }
+  /** Appoint someone, by name, to run a system I hold with a city. Who offers is worked out by candidatesAt(). */
+  | { type: 'appoint'; at: string; name: string }
+  /** Send a governor of mine who runs a system, or waits at court, to run another. */
+  | { type: 'post'; governor: string; at: string }
+  /** Answer the choice a governor of mine has brought: the first way out, or the second. */
+  | { type: 'answer'; governor: string; choice: 0 | 1 }
+  /** Reward or dismiss a governor of mine, or ransom one held captive; free a captive of mine, or win them over. */
+  | { type: 'govern'; governor: string; act: GovernorAct }
   | { type: 'rename'; name: string }
   /** Paint all my ships, now and to come. */
   | { type: 'paint'; livery: Livery };
+
+export const GOVERNOR_ACTS = ['reward', 'dismiss', 'ransom', 'release', 'turn'] as const;
+export type GovernorAct = (typeof GOVERNOR_ACTS)[number];
 
 /** How many wardens a system has left, where that differs from what the map seeds it with. */
 export interface Wardens {
@@ -160,6 +175,8 @@ export type ErrorCode =
   /** Something else is being built in that system. */
   | 'busy'
   | 'not-welcome'
+  /** There is no such governor, or they cannot do that now. */
+  | 'no-governor'
   | 'too-poor'
   | 'bad-name'
   | 'not-earned'
@@ -167,7 +184,7 @@ export type ErrorCode =
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; freighters: Freighter[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; trust: Trust[]; scans: Scans[] }
+  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; freighters: Freighter[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[] }
   /**
    * Only what changed. Each player, ship or holding listed replaces the copy
    * the client holds; `gone` lists ships that no longer exist, `rifts` ones
@@ -178,10 +195,11 @@ export type ServerMessage =
    * `left` lists players who are no longer in the galaxy, by id.
    * What is built in each system listed, and what waits there to be carried off, replaces the client's copy of it.
    * Each freighter listed replaces the client's copy of it; `retired` lists the ids of ones there are no more.
+   * Each governor listed replaces the client's copy; `resigned` lists the ids of those who serve nobody any more.
    * Each signal listed replaces the client's copy of it; `faded` lists the ids of ones there are no more.
    * Each wild system listed replaces the client's copy of it; `tamed` lists those with nothing wild left about them.
    */
-  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; wild?: Wild[]; tamed?: string[]; left?: string[]; works?: Works[]; freighters?: Freighter[]; retired?: string[]; piles?: Pile[]; signals?: Signal[]; faded?: string[] }
+  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; wild?: Wild[]; tamed?: string[]; left?: string[]; works?: Works[]; freighters?: Freighter[]; retired?: string[]; piles?: Pile[]; signals?: Signal[]; faded?: string[]; governors?: Governor[]; resigned?: string[] }
   /** What this player sees of the space round the system they are watching, ten times a second while they watch. */
   | ({ type: 'field'; system: string; now: number } & FieldView)
   /** This player can no longer see into the system they are watching: they have no ships there any more, and neither hold it nor have allies there. */
@@ -290,6 +308,16 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       if (message.type === 'scan') return body === ORBIT ? null : { type: 'scan', at, body: body as number };
       return isWorkKind(kind) ? { type: message.type, at, body: body as number, kind } : null;
     }
+    case 'role':
+      return isShortString(message.at, 80) && (message.role === null || isRole(message.role)) ? { type: 'role', at: message.at, role: message.role } : null;
+    case 'appoint':
+      return isShortString(message.at, 80) && isShortString(message.name, 60) ? { type: 'appoint', at: message.at, name: message.name } : null;
+    case 'post':
+      return isShortString(message.governor, 40) && isShortString(message.at, 80) ? { type: 'post', governor: message.governor, at: message.at } : null;
+    case 'answer':
+      return isShortString(message.governor, 40) && (message.choice === 0 || message.choice === 1) ? { type: 'answer', governor: message.governor, choice: message.choice } : null;
+    case 'govern':
+      return isShortString(message.governor, 40) && GOVERNOR_ACTS.includes(message.act as GovernorAct) ? { type: 'govern', governor: message.governor, act: message.act as GovernorAct } : null;
     case 'rename':
       return isShortString(message.name, NAME_MAX_LENGTH * 4) ? { type: 'rename', name: message.name } : null;
     case 'paint':

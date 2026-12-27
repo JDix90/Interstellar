@@ -12,6 +12,8 @@ export * from './works.ts';
 export * from './stations.ts';
 export * from './signals.ts';
 export * from './strongholds.ts';
+export * from './governors.ts';
+export * from './roles.ts';
 export * from './game.ts';
 export * from './protocol.ts';
 export * from './supply.ts';

@@ -232,6 +232,16 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
             return world.raise(playerId, message.at, message.body, message.kind);
           case 'raze':
             return world.raze(playerId, message.at, message.body, message.kind);
+          case 'role':
+            return world.setRole(playerId, message.at, message.role);
+          case 'appoint':
+            return world.appoint(playerId, message.at, message.name);
+          case 'post':
+            return world.post(playerId, message.governor, message.at);
+          case 'answer':
+            return world.answer(playerId, message.governor, message.choice);
+          case 'govern':
+            return world.govern(playerId, message.governor, message.act);
           case 'rename':
             return world.rename(playerId, message.name);
           case 'paint':

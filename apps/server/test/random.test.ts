@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ROLES,
+  candidatesAt,
+  courtTurn,
+  type Governor,
   FIT_IDS,
   FORMATION_IDS,
   CREDIT_CAP,
@@ -90,12 +94,14 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
   const rng = createRng(seed);
   const stationsRng = createRng(seed + 1000);
   const signalsRng = createRng(seed + 2000);
+  const courtRng = createRng(seed + 3000);
+  const governors = new Map<string, Governor>();
   const clock = { now: 5_000_000 };
   const store = new MemoryStore();
   const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives, empires);
   const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), builds: new Map<string, Build>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null, wild: new Map<string, Wild>(), raiders: new Map<string, number>(), works: new Map<string, Works>(), freighters: new Map<string, Freighter>(), piles: new Map<string, Pile>(), loot: new Map<string, Raiders['loot']>(), /** Where there has ever been a shipyard. */ yards: new Set<string>() };
   const signals = new Map<string, Signal>();
-  const counts = { signals: 0, sent: 0, there: 0, rewarded: 0, joined: 0, starved: 0, forts: 0, stations: 0, abreast: 0, carried: 0, waylaid: 0, saved: 0, robbed: 0, robbing: 0, escorted: 0, raised: 0, grown: 0, struck: 0, mended: 0, levied: 0, avenged: 0, built: 0, unfinished: 0, queued: 0, cancelled: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0 };
+  const counts = { appointed: 0, answered: 0, taken: 0, broke: 0, roles: 0, signals: 0, sent: 0, there: 0, rewarded: 0, joined: 0, starved: 0, forts: 0, stations: 0, abreast: 0, carried: 0, waylaid: 0, saved: 0, robbed: 0, robbing: 0, escorted: 0, raised: 0, grown: 0, struck: 0, mended: 0, levied: 0, avenged: 0, built: 0, unfinished: 0, queued: 0, cancelled: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0 };
   world.onNews = (_to, text) => {
     counts.rewarded += Number(/^(Derelict stripped|The settlers are awake|The vault is open|Its engines are running|Recovered from the Tide|The den is destroyed)/.test(text));
     counts.starved += Number(/ has given up\./.test(text));
@@ -137,6 +143,11 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
       signals.set(signal.id, { ...signal });
     }
     for (const id of delta.faded ?? []) signals.delete(id);
+    for (const governor of delta.governors ?? []) {
+      counts.taken += Number(governor.captor !== null && !governors.get(governor.id)?.captor);
+      governors.set(governor.id, structuredClone(governor));
+    }
+    for (const id of delta.resigned ?? []) governors.delete(id);
     for (const { system, left, den, loot } of delta.raiders ?? []) {
       seen.raiders.set(system, left + (den ? 1000 : 0));
       seen.loot.set(system, loot);
@@ -345,6 +356,22 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
       if (signal && signalsRng.next() < 0.3) {
         counts.sent += Number(world.expedition(me, mine.filter(() => signalsRng.next() < 0.6).map((s) => s.id), signal.id).ok);
       }
+      // They appoint governors, answer them now and then, and give systems roles.
+      const posts = world.snapshot().holdings.filter((holding) => holding.owner === me).map(({ system }) => system);
+      if (posts.length > 0) {
+        const post = courtRng.pick(posts);
+        const [first] = candidatesAt(galaxy.seed, me, post, courtTurn(clock.now, 1));
+        counts.appointed += Number(world.appoint(me, post, first!.name).ok);
+        if (courtRng.next() < 0.1) counts.roles += Number(world.setRole(me, post, courtRng.pick([...ROLES, null])).ok);
+        for (const governor of world.snapshot().governors) {
+          if (courtRng.next() < 0.5) continue;
+          if (governor.captor === me) world.govern(me, governor.id, courtRng.pick(['release', 'turn']));
+          else if (governor.owner !== me) continue;
+          else if (governor.captor) world.govern(me, governor.id, 'ransom');
+          else if (governor.dilemma) counts.answered += Number(world.answer(me, governor.id, courtRng.pick([0, 1])).ok);
+          else world.post(me, governor.id, post);
+        }
+      }
       const away = mine.find((s) => signalAt(s.journey, clock.now));
       if (away) {
         const id = signalAt(away.journey, clock.now)!;
@@ -357,6 +384,14 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
       world.tick();
     }
     expect(byId([...signals.values()])).toEqual(byId(world.snapshot().signals));
+    expect(byId([...governors.values()])).toEqual(byId(world.snapshot().governors));
+    expect(byId(store.load().governors)).toEqual(byId(world.snapshot().governors));
+    for (const governor of governors.values()) {
+      expect(governor.loyalty).toBeGreaterThanOrEqual(0);
+      expect(governor.at !== null && governor.captor !== null).toBe(false);
+      if (governor.at !== null) expect(world.snapshot().holdings.find(({ system }) => system === governor.at)?.owner).toBe(governor.owner);
+      expect((governor.loyalty === 0) === (governor.leavesAt !== null) || governor.captor !== null).toBe(true);
+    }
     // A finished ship that an order has just stopped holding up docks the next time the clock moves.
     if (world.snapshot().builds.some((build) => build.doneAt <= clock.now)) world.tick();
     check(world, clock.now, seen, counts, natives);
@@ -670,7 +705,7 @@ describe('World: random play', () => {
     // Nothing of theirs is left behind in the save.
     const here = new Set(world.snapshot().players.map((p) => p.id));
     const saved = store.load();
-    const owners = [...saved.accounts.map((a) => a.id), ...saved.accounts.flatMap((a) => [...a.allies, ...a.offers]), ...saved.ships.map((s) => s.owner), ...saved.builds.map((b) => b.owner), ...saved.holdings.map((h) => h.owner), ...saved.trust.map((t) => t.player), ...saved.charts.map((c) => c.player), ...saved.surveys.map((s) => s.player), ...saved.rifts.flatMap((r) => [r.by, r.with])];
+    const owners = [...saved.accounts.map((a) => a.id), ...saved.accounts.flatMap((a) => [...a.allies, ...a.offers]), ...saved.ships.map((s) => s.owner), ...saved.builds.map((b) => b.owner), ...saved.holdings.map((h) => h.owner), ...saved.trust.map((t) => t.player), ...saved.governors.map((g) => g.owner), ...saved.charts.map((c) => c.player), ...saved.surveys.map((s) => s.player), ...saved.rifts.flatMap((r) => [r.by, r.with])];
     expect(owners.filter((id) => !here.has(id))).toEqual([]);
   }, 20_000);
 
@@ -687,6 +722,9 @@ describe('World: random play', () => {
     expect(counts.signals).toBeGreaterThan(2);
     expect(counts.sent).toBeGreaterThan(5);
     expect(counts.there).toBeGreaterThan(5);
+    expect(counts.appointed).toBeGreaterThan(0);
+    expect(counts.answered).toBeGreaterThan(0);
+    expect(counts.roles).toBeGreaterThan(0);
     if (process.env.COUNTS) console.log(seed, JSON.stringify(counts));
   }, 40_000);
 

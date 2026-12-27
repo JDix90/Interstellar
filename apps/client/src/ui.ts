@@ -709,6 +709,7 @@ const CHRONICLE_LABEL: Record<ChronicleKind, string> = {
   betrayal: 'Betrayal',
   battle: 'Battle',
   discovery: 'Discovery',
+  governor: 'Governor',
   relic: 'Relic',
   departure: 'Departure',
 };

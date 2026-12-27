@@ -12,6 +12,7 @@ const freighter = (more: Partial<Freighter> = {}): Freighter => ({ id: 'f_1', ow
 const holding = (system: string, owner: string) => ({ system, owner, defence: 0, darkAt: null });
 const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob')], ships: [], builds: [], holdings: [holding('home', 'p1'), holding('mine', 'p1'), holding('theirs', 'p2')], rifts: [], relics: [], chronicle: [], natives: true, works: [], freighters: [], piles: [],
   signals: [],
+  governors: [],
   readings: [], scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 5e12, startAt: 6e12, strikes: [], last: null } };
 const storeOf = (more: Partial<typeof welcome> = {}): GameStore => {
   const store = new GameStore();

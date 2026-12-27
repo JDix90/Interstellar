@@ -2,6 +2,7 @@ import type { Fit } from './fits.ts';
 import { CANCEL_SHARE } from './game.ts';
 import { populationOf, sizeOf, type Population } from './population.ts';
 import { createRng, hashString } from './rng.ts';
+import type { Role } from './roles.ts';
 import type { StarSystem } from './schema.ts';
 import { canSettle } from './surveys.ts';
 import { systemDetail, type BodyKind, type SystemDetail } from './system.ts';
@@ -65,6 +66,8 @@ export interface Works {
   /** How many of its cities' wardens are up, and when the next is, if any are missing. */
   guards: number;
   returnsAt: number | null;
+  /** What its holder has told it to be, if anything: see roles.ts. */
+  role?: Role;
 }
 
 export const MAX_LEVEL = 3;
