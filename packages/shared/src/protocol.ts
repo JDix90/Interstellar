@@ -203,7 +203,7 @@ export type ErrorCode =
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; freighters: Freighter[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; missed: Missed[]; piracy: Piracy }
+  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; freighters: Freighter[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; missed: Missed[]; piracy: Piracy }
   /**
    * `missed` in a welcome is what has happened to this player since they left, the oldest first; it is told once.
    * A delta is only what changed. Each player, ship or holding listed replaces the copy

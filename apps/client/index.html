@@ -52,6 +52,7 @@
             <button type="submit">Save</button>
           </form>
           <p id="empireStock"></p>
+          <p id="empireUpkeep"></p>
           <p id="empireGoods"></p>
           <p id="empireRelics" class="relics"></p>
           <p class="pop-row watch"><span id="watchText"></span><button id="watchSet" type="button" title="Sieges of your systems end when a watch of yours closes. This moves your watch so that one starts now.">Start now</button></p>
@@ -116,6 +117,7 @@
           <button type="button" data-layer="regions" aria-pressed="true">Regions</button>
           <button type="button" data-layer="lanes" aria-pressed="true">Travel lanes</button>
           <button type="button" data-layer="names" aria-pressed="true">System names</button>
+          <button type="button" data-layer="reach" aria-pressed="true">How far from home</button>
           <button type="button" data-layer="grid" aria-pressed="false">Grid</button>
         </section>
       </header>
@@ -208,6 +210,7 @@
           <div id="pRoles" class="roles" role="group" aria-label="What this system builds by itself"></div>
           <p id="pRoleText"></p>
         </section>
+        <button id="pAbandon" class="abandon" type="button" hidden></button>
         <details id="pMore" class="panel-part">
           <summary>About this system</summary>
           <p class="region"><i id="pSwatch"></i><span id="pRegion"></span><span id="pGrid"></span></p>
@@ -257,6 +260,11 @@
               <button id="sysInvite" class="primary" type="button" hidden>Ask them to join you</button>
               <button id="sysAttack" type="button">Attack them</button>
             </div>
+          </div>
+          <div id="sysPatrol" class="mission-actions" hidden>
+            <button id="sysPay" class="primary" type="button"></button>
+            <button id="sysPatrolFight" type="button">Fight</button>
+            <button id="sysTurnBack" type="button">Turn back</button>
           </div>
           <div id="sysDen" class="mission-actions" hidden><button id="sysTakeDen" class="primary" type="button">Take over this den</button></div>
           <div id="sysAuto" class="mission-actions" hidden><button id="sysAutoFight" type="button">Let them fight without me</button></div>

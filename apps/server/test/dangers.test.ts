@@ -36,7 +36,8 @@ describe('World: patrols', () => {
     const { system } = me().patrol!;
     inside.accounts.get(ada)!.credits = 500;
     const ship = (id = sent[0]!): Ship => world.snapshot().ships.find((s) => s.id === id)!;
-    expect(told(news, ada, /^A patrol of \d+ ships has stopped yours at /)).toBe(true);
+    // She sees it for herself, so it is no news.
+    expect(told(news, ada, /^A patrol of/)).toBe(false);
     return { ...game, sent, goal, system, ship };
   }
 
@@ -164,7 +165,7 @@ describe('World: raids on what is built', () => {
     expect(Math.abs(raid.comesAt - clock.now - RAID_WARNING_MS)).toBeLessThan(1000);
     expect(raid.here).toBeFalsy();
     expect(outskirtsOf(galaxy.seed, raid.from).sites.some((site) => site.kind === 'den')).toBe(true);
-    expect(told(news, ada, /raiders from .+ are making for /)).toBe(true);
+    expect(told(news, ada, /raiders from .+ are making for /)).toBe(false);
     const had = me().stock;
     run(RAID_WARNING_MS + 400);
     expect(me().raid!.here).toBe(true);
@@ -200,6 +201,18 @@ describe('World: raids on what is built', () => {
       run(400);
       expect(me(ada).raid).toBeFalsy();
     }
+  });
+
+  it('comes to nothing if the system is given up meanwhile', () => {
+    const { world, inside, ada, come, run, me, works, news } = raided();
+    const { system } = come();
+    if (system === capital) inside.accounts.get(ada)!.capital = system === middle ? outpost : middle;
+    expect(world.abandon(ada, system)).toEqual({ ok: true });
+    run(400);
+    expect(me().raid).toBeFalsy();
+    run(RAID_WARNING_MS + 60_000);
+    expect(works().some((work) => work.hurt)).toBe(false);
+    expect(told(news, ada, /^Raiders broke into/)).toBe(false);
   });
 
   it('is still on its way after a restart, no closer', () => {
@@ -288,15 +301,18 @@ describe('World: giving a system up', () => {
 
 describe('World: running short', () => {
   it('slows what lacks something, says so once, and lets it go on when there is some again', () => {
-    const { inside, ada, me, run, news, clock } = line();
+    const { world, inside, ada, me, run, clock } = line();
     const account = inside.accounts.get(ada)!;
+    // Away, so that it is kept for her: here she would see it for herself.
+    (inside as unknown as { connections: Map<string, number> }).connections.clear();
     expect(me().short ?? []).toEqual([]);
     account.stock = { ore: 0, fuel: 1, food: 400 };
     inside.reprice(ada, clock.now);
     run(60_000);
     expect(me().short).toContain('fuel');
     expect(me().stock.fuel).toBeGreaterThanOrEqual(0);
-    expect(news.filter((item) => item.to === ada && /fuel/i.test(item.text)).length).toBe(1);
+    const kept = world.takeMissed(ada).filter((item) => /fuel/i.test(item.text));
+    expect(kept.map((item) => item.times)).toEqual([1]);
     const pile = () => (inside as unknown as { piles: Map<string, { output: { ore: number } }> }).piles.get(outpost)!.output.ore;
     const slow = pile();
     account.stock.fuel = 400;

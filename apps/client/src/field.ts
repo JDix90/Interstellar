@@ -24,6 +24,7 @@ import {
   isFreighter,
   isPost,
   isBreaker,
+  isPatrol,
   strikeOn,
   wardenPosts,
   type FieldUnit,
@@ -33,7 +34,7 @@ import {
   type WardenKind,
 } from '@galaxy/shared';
 import { denToTake } from './pirates.ts';
-import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR, drawBox } from './glyphs.ts';
+import { PATROL_COLOR, RAIDER_COLOR, SITE_COLOR, STANCE_COLOR, drawBox } from './glyphs.ts';
 import type { Box } from './camera.ts';
 import { formatCountdown } from './format.ts';
 import { TIDE_COLOR } from './events.ts';
@@ -186,7 +187,7 @@ export class FieldLayer {
     // Raiders with whom this player has a truce are not to be fired on by mistake. One who wants their den has to, though, and one at a signal may.
     const truce = store.raidersAtPeace(system) && !denToTake(store, system) && !isSignal(system);
     const enemyWardens = (field.roused ? 'enemy' : store.peopleAt(system)?.stance ?? 'enemy') === 'enemy';
-    const isEnemy = (unit: FieldUnit) => (unit.owner === null ? (unit.id.startsWith('w') ? enemyWardens : !truce || isBreaker(unit.id)) : unit.owner !== store.you && store.relation(unit.owner) !== 'ally');
+    const isEnemy = (unit: FieldUnit) => (unit.owner === null ? (unit.id.startsWith('w') ? enemyWardens : isPatrol(unit.id) ? store.me?.patrol?.fighting === true : !truce || isBreaker(unit.id)) : unit.owner !== store.you && store.relation(unit.owner) !== 'ally');
     this.prey = [
       ...units.filter(isEnemy).map((unit) => ({ id: unit.id, r: solid.reach(unit.id), at: { x: unit.x, y: unit.y }, ...placed.get(unit.id)!.at })),
       ...field.sites.filter((site) => site.kind === 'den' && !site.spent && !truce).map((site) => ({ id: `d${site.id}`, r: solid.reach(`d${site.id}`), at: { x: site.x, y: site.y }, ...project(site.x, site.y, solid.height(`d${site.id}`)) })),
@@ -331,11 +332,20 @@ export class FieldLayer {
       const depot = readDepot(unit.id);
       const freighter = isFreighter(unit.id) ? store.freighters.get(unit.id) ?? null : null;
       const what = depot ? depot.kind : freighter ? unit.id : battery ? 'battery' : guard ? 'guard' : 'ship';
-      const color = isBreaker(unit.id) ? TIDE_COLOR : unit.id.startsWith('w') ? wardenColor : /^[rh]\d+$/.test(unit.id) ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
+      const color = isBreaker(unit.id) ? TIDE_COLOR : isPatrol(unit.id) ? PATROL_COLOR : unit.id.startsWith('w') ? wardenColor : /^[rh]\d+$/.test(unit.id) ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
       const r = solid.reach(unit.id);
       if (depot && (unit.owner === store.you || store.relation(unit.owner!) === 'ally')) this.built.push({ ...depot, x: at.x, y: at.y, r });
       if (this.box ? boxed.has(unit.id) : this.chosen.has(unit.id) && this.chosen.size < mine.length) this.drawChosen(at.x, at.y, Math.max(15, r * 0.95));
       this.drawHull(at.x, at.y + Math.max(13, r * 0.8), unit, color);
+      if (isPatrol(unit.id) && !named.has('patrol')) {
+        named.add('patrol');
+        ctx.font = `500 11px ${FONT_FAMILY}`;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
+        ctx.strokeText('Patrol', at.x, at.y - Math.max(16, r * 0.9 + 6));
+        ctx.fillStyle = PATROL_COLOR;
+        ctx.fillText('Patrol', at.x, at.y - Math.max(16, r * 0.9 + 6));
+      }
       if (unit.owner === null || named.has(`${unit.owner}|${what}`)) continue;
       // From far off, depots and stations crowd together, and so would their names.
       if (depot && r < CROWDED_PX) continue;

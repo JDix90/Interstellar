@@ -19,11 +19,11 @@ import {
   type Build,
   type GalaxyData,
   type Ship,
-  type Signal,
-} from '@galaxy/shared';
+  type Signal, type PatrolAct, type Resource } from '@galaxy/shared';
 import { stockText } from './building.ts';
 import { freightCard, raidText, whoseFreighter } from './freight.ts';
 import type { OrderKind } from './net.ts';
+import { patrolText, runsLow, sackText, shortText, upkeepText } from './dangers.ts';
 import { formatCountdown, formatRate } from './format.ts';
 import { seenAs, standing } from './court.ts';
 import { NEWS_MS, type BattleReport, type GameStore } from './store.ts';
@@ -99,6 +99,9 @@ export interface Alert {
   see?: string;
   /** Whether it is the choice of how to go on after losing everything. */
   fallen?: boolean;
+  /** What a patrol asks to let ships pass, while it waits for an answer, and whether this player has that much. */
+  toll?: string;
+  payable?: boolean;
 }
 
 /** Everything that needs this player's attention, the most pressing first. */
@@ -131,6 +134,13 @@ export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: 
     const first = Math.min(...ships.map((ship) => ship.journey!.stops.at(-1)!.at));
     alerts.push({ key: `inbound|${key}`, tone: 'warn', title: `Enemies on their way to ${store.nameOfSystem(to)}`, text: `Your ${store.watchPost(to) ? 'watch post sees' : 'sensors see'} ${store.players.get(ships[0]!.owner)?.name ?? 'another pilot'}'s ${fleetText(ships.map((ship) => ship.fit))}, there in ${formatCountdown(Math.max(0, first - now))}.`, system: to });
   }
+  const patrol = patrolText(store);
+  if (patrol) alerts.push({ key: `patrol|${patrol.toll}|${me.patrol!.fighting}`, tone: 'danger', title: patrol.title, text: patrol.text, system: me.patrol!.system, ...(patrol.toll ? { toll: patrol.toll, payable: patrol.payable } : { enter: true }) });
+  if (me.raid) {
+    const { system, here } = me.raid;
+    const enter = store.myShips.some((ship) => !ship.journey && ship.at === system);
+    alerts.push({ key: `sack|${system}|${here ?? false}|${enter}`, tone: here ? 'danger' : 'warn', ...sackText(store, me.raid), system, enter });
+  }
   for (const freighter of store.raided()) {
     const mine = freighter.owner === me.id;
     if (freighter.raid!.by === me.id) {
@@ -146,6 +156,8 @@ export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: 
     const when = stage === 'coming' ? `${breakersText(breakers)} in ${formatCountdown(left)}` : stage === 'gathering' ? `${breakersText(breakers)} ${breakers === 1 ? 'attacks' : 'attack'} in ${formatCountdown(left)}` : `${breakersText(breakers)} attacking now`;
     alerts.push({ key: `tide|${strike.system}`, tone: stage === 'coming' && wouldHold ? 'warn' : 'danger', title: `The Tide ${stage === 'coming' ? 'is coming for' : 'is at'} ${store.nameOfSystem(strike.system)}`, text: `${when}. ${defendersText(threat) === null ? 'Nothing defends it.' : wouldHold ? 'What is there would hold.' : 'What is there would not hold.'}`, system: strike.system });
   }
+  const short = shortText(me);
+  if (short) alerts.push({ key: `short|${short.title}`, tone: 'warn', ...short });
   if (me.capital === null && store.systemsOf(me.id) > 0) alerts.push({ key: 'capital', tone: 'danger', title: 'You have no capital', text: 'Nothing pays you until you do. Choose a system you hold, and plant a new one there.' });
   const cut = [...store.darkAt].filter(([system]) => store.holdings.get(system) === me.id).sort((a, b) => a[1] - b[1]);
   if (cut.length > 0 && me.capital !== null) {
@@ -263,6 +275,10 @@ export interface HudHandlers {
   onFind(playerId: string): void;
   onPact(playerId: string): void;
   onDecline(playerId: string): void;
+  /** Gives a system up for good. */
+  onAbandon(system: string): void;
+  /** Answers the patrol that has stopped ships. */
+  onPatrol(act: PatrolAct): void;
   onOrder(order: OrderKind): void;
   /** The freighter whose card is open, if one is. */
   freighter(): string | null;
@@ -302,6 +318,7 @@ const PACT = {
 };
 const PACT_NOTE = { none: '', invited: 'Offers an alliance · ', offered: 'Offer sent · ', ally: 'Ally · ' };
 const MAX_STANDINGS = 12;
+const WHERE_FROM: Record<Resource, string> = { ore: 'Ore, from mines', fuel: 'Fuel, from skimmers over gas giants', food: 'Food, from farms' };
 /** How long news stays up by itself. */
 
 export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandlers): void {
@@ -310,7 +327,15 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
   const touch = matchMedia('(pointer: coarse)').matches;
 
   // --- The bar ---
-  const systems = keyedList(el('empireSystems'), handlers.onGo);
+  /** The system that is about to be given up, if the button is pressed once more in time. */
+  let giving: { system: string; until: number } | null = null;
+  const systems = keyedList(el('empireSystems'), handlers.onGo, (system) => {
+    if (giving?.system === system && giving.until > Date.now()) {
+      handlers.onAbandon(system);
+      giving = null;
+    } else giving = { system, until: Date.now() + 4000 };
+    renderBar();
+  });
   const court = keyedList(el('empireCourt'), handlers.onGovernor);
   const standings = keyedList(el('pilotList'), handlers.onFind, handlers.onPact, handlers.onDecline);
   const form = el<HTMLFormElement>('nameForm');
@@ -345,7 +370,14 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     for (const resource of RESOURCES) {
       const id = `bar${resource.charAt(0).toUpperCase()}${resource.slice(1)}`;
       say(el(id), String(Math.floor(stock[resource])));
-      say(el(`${id}Rate`), making[resource] > 0 ? formatRate(making[resource]) : '');
+      const rate = Math.abs(making[resource]) < 1e-9 ? 0 : making[resource];
+      say(el(`${id}Rate`), rate === 0 ? '' : formatRate(rate));
+      const box = el(id).parentElement!;
+      const short = me.short?.includes(resource) ?? false;
+      box.classList.toggle('short', short);
+      box.classList.toggle('falling', !short && runsLow(stock[resource], rate, store.pace));
+      const title = `${WHERE_FROM[resource]}. ${short ? 'You are out of it' : rate < 0 ? 'You use more than you make' : 'You make more than you use'}: ${formatRate(rate)} in all`;
+      if (box.title !== title) box.title = title;
     }
     say(el('barSystems'), String(held));
     // Those being built take up room already.
@@ -363,6 +395,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
       say(el('empireStock'), `${stockText(store)}${stockText(store) ? ' ' : ''}${me.pirate ? `You have robbed ${me.pirate.plunder} units since you turned pirate, and there is ${me.pirate.bounty > 0 ? `a bounty of ${me.pirate.bounty} credits` : 'no bounty'} on your den.` : `You have ${me.renown} Renown.`}`);
       const goods = goodsText(store.line.goods, (fit) => FITS[fit].name);
       say(el('empireGoods'), goods.length === 0 ? '' : `Your supply line gives ${goods.join(', ')}.`);
+      say(el('empireUpkeep'), upkeepText(store));
       const relics = store.relicsOf(me.id).map((r) => relicKind(r.id).name.replace(/^The/, 'the'));
       say(el('empireRelics'), relics.length === 0 ? '' : `You wield ${relics.length === 1 ? relics[0] : `${relics.slice(0, -1).join(', ')} and ${relics.at(-1)}`}.`);
       const next = nextWatch(me.watch, now, store.pace);
@@ -383,7 +416,9 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
           .map(({ system, name, capital, supply, pays }) => {
             const level = store.defences.get(system) ?? 0;
             const state = supply === 'dark' ? 'gone dark, pays nothing' : `${formatRate(pays / store.pace)}${supply === 'cut' ? ` · cut off, ${formatCountdown(store.darkAt.get(system)! - now)} left` : ''}`;
-            return { id: system, color: supply === 'supplied' ? me.color : '#e0a84a', title: name, detail: `${capital ? 'Capital · ' : ''}${state}${level > 0 ? ` · defences ${level}` : ''}${store.works.get(system)?.role ? ` · ${ROLE_INFO[store.works.get(system)!.role!].name.toLowerCase()}` : ''}`, dim: supply === 'dark' };
+            return { id: system, color: supply === 'supplied' ? me.color : '#e0a84a', title: name, detail: `${capital ? 'Capital · ' : ''}${state}${level > 0 ? ` · defences ${level}` : ''}${store.works.get(system)?.role ? ` · ${ROLE_INFO[store.works.get(system)!.role!].name.toLowerCase()}` : ''}`, dim: supply === 'dark',
+              // Those cut off are the ones a player may want to be rid of.
+              action: supply === 'supplied' || capital ? null : giving?.system === system && giving.until > Date.now() ? { label: 'Sure?', hint: `Give ${name} up for good` } : { label: 'Abandon', hint: `Give ${name} up. Its people have it back, and bear you no grudge.` } };
           }),
       );
     }
@@ -442,7 +477,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     if (key !== alertsBuilt) {
       alertsBuilt = key;
       list.replaceChildren(
-        ...alerts.map(({ system, signal, from, enter, governor, see, fallen }) => {
+        ...alerts.map(({ system, signal, from, enter, governor, see, fallen, toll }) => {
           const item = document.createElement('li');
           item.append(document.createElement('b'), document.createElement('span'));
           const button = (label: string, press: () => void) => {
@@ -452,6 +487,11 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
             made.addEventListener('click', press);
             item.append(made);
           };
+          if (toll) {
+            button(toll, () => handlers.onPatrol('pay'));
+            button('Fight', () => handlers.onPatrol('fight'));
+            button('Turn back', () => handlers.onPatrol('back'));
+          }
           if (signal && enter) button('Fly there', () => handlers.onEnterSignal(signal));
           if (signal) button('Show', () => handlers.onSignal(signal));
           if (system && enter) button('Fly there', () => handlers.onEnter(system));
@@ -468,6 +508,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     }
     alerts.forEach((alert, i) => {
       const item = list.children[i]!;
+      if (alert.toll) item.querySelector('button')!.disabled = !alert.payable;
       if (item.className !== alert.tone) item.className = alert.tone;
       say(item.children[0]!, alert.title);
       say(item.children[1]!, alert.text);

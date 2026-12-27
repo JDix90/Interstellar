@@ -11,6 +11,7 @@ import { REACHES } from './reach.ts';
 import { createRng, hashString } from './rng.ts';
 import { ARK_MS, LOST_MS, VAULT_MS } from './signals.ts';
 import { DRYDOCK_MEND, FORTRESS, isFortress } from './stations.ts';
+import { SACK_MS } from './raids.ts';
 import { DEPOT_HULL } from './works.ts';
 import { BRACE, OVERCHARGE, PIERCE_DAMAGE, RESTORE_HULL, SPECIALS, SURGE } from './specials.ts';
 import { SHELL_MS, SHELL_RADIUS, WARDENS, type Shelling, type WardenInfo, type WardenKind } from './wardens.ts';
@@ -1188,8 +1189,10 @@ export class Field {
     }
 
     // Breakers go for ships near where they gather, and once they have come in, for everything in the haven.
+    // Round what a Tide left they come all together, as soon as one of them has seen anyone.
+    const roused = this.strays && this.breakers.some((breaker) => breaker.prey !== null || breaker.hull < BREAKER.hull);
     for (const breaker of this.breakers) {
-      const within = breaker.prey !== null ? BREAKER.chase : BREAKER.sight;
+      const within = roused || breaker.prey !== null ? BREAKER.chase : BREAKER.sight;
       const near = ships.filter((ship) => (inHaven(ship) ? this.landed : distance(ship, this.landed ? breaker : breaker.post) <= within));
       const rest = this.landed ? { x: 0, y: 0 } : breaker.post;
       this.hunt(breaker, this.targetOf(breaker, this.landed ? [...near, ...this.batteries, ...this.forts, ...this.militia] : near, BREAKER.range), rest, BREAKER.range, BREAKER.handling, dt);
@@ -1222,7 +1225,9 @@ export class Field {
         const firing = prey !== undefined && distance(prey, hunter) <= range;
         hunter.aim = firing ? prey.id : null;
         if (!firing) continue;
-        hits.push({ on: prey, damage: damage * (1 - (shells?.share ?? 0)) * dt, to, by: hunter.owner });
+        // Breaking into a depot takes them all together as long as it would with nobody watching.
+        const most = this.prize !== null && prey.id === this.prize && this.robbers.includes(hunter as Warden) ? DEPOT_HULL / (SACK_MS / 1000) / this.robbers.length : Infinity;
+        hits.push({ on: prey, damage: Math.min(damage * (1 - (shells?.share ?? 0)), most) * dt, to, by: hunter.owner });
         if (shells) this.shell(hunter, prey, shells, damage, to === 'tide' ? 'tide' : 'wardens', t);
       }
     }

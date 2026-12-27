@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { isFreighter, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
+import { isPatrol, isFreighter, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
 import { Effects, tint } from './effects.ts';
 import { TIDE_COLOR } from './events.ts';
-import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
+import { PATROL_COLOR, RAIDER_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
 import { RENDER_DELAY_MS } from './field.ts';
 import { buildCraft, darkLook, repaint, shipLook, type Craft, type CraftMesh, type Look } from './models.ts';
 import type { Ear, Playing } from './sound.ts';
@@ -197,6 +197,7 @@ export class FieldScene {
   private craftOf(store: GameStore, unit: FieldUnit, setting: Setting): { craft: Craft; look: Look; fins: string } {
     if (unit.id.startsWith('w')) return { craft: `warden-${setting.wardens}`, look: darkLook(STANCE_COLOR[setting.stance]), fins: 'none' };
     if (isBreaker(unit.id)) return { craft: 'breaker', look: darkLook(TIDE_COLOR, 0.4), fins: 'none' };
+    if (isPatrol(unit.id)) return { craft: 'warden-sentry', look: darkLook(PATROL_COLOR), fins: 'none' };
     if (unit.owner === null) return { craft: 'raider', look: darkLook(RAIDER_COLOR), fins: 'none' };
     const owner = store.players.get(unit.owner);
     const look = shipLook(owner?.livery, owner?.color ?? '#ffffff');

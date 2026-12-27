@@ -1,5 +1,6 @@
 import { starvers, isStation, isLaden, stockWords, inAction, CRAFT_GIFT, WARDENS, fleetText, inWords, wardenKindOf, wardenNames, type StarSystem } from '@galaxy/shared';
 import { openingSteps, spareGoals } from './building.ts';
+import { patrolText, sackText } from './dangers.ts';
 import { formatCountdown } from './format.ts';
 import { whoseFreighter } from './freight.ts';
 import { pirateMission } from './pirates.ts';
@@ -41,6 +42,7 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
   const holder = store.players.get(store.holdings.get(id) ?? '') ?? null;
   const people = store.peopleAt(id);
   const guards = store.wardensAt(id);
+  const coming = store.helpComing.get(id) ?? 0;
   const { left: raiders, den } = store.raidersOf(id);
   const wild = store.isWild(id);
   const warlord = store.isWarlords(id);
@@ -67,6 +69,23 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
       tone: 'danger',
       goals: [{ text: breakers === 1 ? 'Destroy the Breaker' : 'Destroy every Breaker', value: breakersText(breakers), state: 'now' }],
     };
+  }
+
+  // A patrol has some of this player's ships.
+  const held = store.me?.patrol;
+  if (held?.system === id) {
+    const { title, text } = patrolText(store)!;
+    if (!held.fighting) return { title, line: `${many(held.left, 'ship')} strong. It turns yours back in ${formatCountdown(Math.max(0, held.until - store.now()))} unless you choose.`, tone: 'danger', goals: [] };
+    return { title, line: text, tone: 'danger', goals: [{ text: 'Destroy the patrol', value: `${held.left} left`, state: 'now' }] };
+  }
+
+  // Raiders after something this player has built here.
+  const sack = store.me?.raid;
+  if (sack?.system === id && enemies.length === 0) {
+    const { title, text } = sackText(store, sack);
+    // In view they shoot until it breaks, so there is no saying when they are done.
+    const line = sack.here ? 'They fire on it until it breaks. Destroy them first.' : `${text}${mine.length === 0 ? ' Send ships here from the galaxy map.' : ''}`;
+    return { title, line, tone: 'danger', goals: [{ text: sack.here ? 'Destroy the raiders' : 'Be ready for them', value: `${sack.left} ${sack.here ? 'left' : 'coming'}`, state: 'now' }] };
   }
 
   // A friend's freighter that raiders have stopped here, unless there is a worse fight to be had.
@@ -147,7 +166,7 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
       tone: 'danger',
       goals: [
         ...inOrder([
-          { text: 'Destroy the wardens', value: `${guards} ${wardenNames(kind, guards)}${hidden ? ', hidden' : ''}`, done: guards === 0 },
+          { text: 'Destroy the wardens', value: `${guards} ${wardenNames(kind, guards)}${hidden ? ', hidden' : ''}${coming > 0 ? `, ${coming} more coming` : ''}`, done: guards === 0 },
           { text: guards > 0 ? 'Then beat the raiders who come' : 'Beat the raiders', value: `${raiders} left`, done: raiders === 0 },
           ...(den ? [{ text: 'Destroy their den', value: 'has guns', done: false }] : []),
           ...(theirFort ? [{ text: 'Destroy the fortress', value: `${Math.ceil(store.fortHull(id))} hull left`, done: false }] : []),

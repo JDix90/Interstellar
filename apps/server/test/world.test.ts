@@ -1299,7 +1299,6 @@ describe('World: wardens and flying a system by hand', () => {
       const { world, clock, run, ada, at, main, works, put, me, rich, account } = settler(store);
       put(built(main, 'city', 1));
       rich();
-      account.stock.food = 400;
       const [farm, mine] = [placeFor(at, 'farm'), placeFor(at, 'mine', [main])];
       const before = account.credits;
       expect(world.raise(ada, at, farm, 'farm')).toEqual({ ok: true });
@@ -1311,15 +1310,16 @@ describe('World: wardens and flying a system by hand', () => {
       expect(world.raise(ada, at, mine, 'mine')).toMatchObject({ ok: false, code: 'busy' });
       run(workMs(1) + 200);
       expect(works()!.works[1]).toEqual(built(farm, 'farm', 1));
-      expect(me().output).toEqual({ ore: expect.closeTo(-upkeepAt([built(farm, 'farm', 1)], 0, []).ore), fuel: expect.closeTo(0), food: expect.closeTo(YIELD - eaten) });
+      // By now the system she started with has gone dark, cut off from here, and the city there takes nothing.
+      expect(me().output).toEqual({ ore: expect.closeTo(-upkeepAt([built(farm, 'farm', 1)], 0, []).ore), fuel: expect.closeTo(0), food: expect.closeTo(YIELD - eaten / 2) });
       const food = stockAt(me(), clock.now).food;
       run(10_000);
-      expect(stockAt(me(), clock.now).food).toBeCloseTo(food + 10 * YIELD, 1);
+      expect(stockAt(me(), clock.now).food).toBeCloseTo(food + 10 * (YIELD - eaten / 2), 1);
       // It goes on making what it did while its next level goes up.
       expect(world.raise(ada, at, farm, 'farm')).toEqual({ ok: true });
-      expect(me().output.food).toBe(YIELD);
+      expect(me().output.food).toBeCloseTo(YIELD - eaten / 2);
       run(workMs(2) + 200);
-      expect(me().output.food).toBeCloseTo(2 * YIELD);
+      expect(me().output.food).toBeCloseTo(2 * YIELD - eaten / 2);
       const later = new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true);
       const bySystem = (w: World) => w.snapshot().works.sort((a, b) => a.system.localeCompare(b.system));
       expect(bySystem(later)).toEqual(bySystem(world));
@@ -1327,7 +1327,8 @@ describe('World: wardens and flying a system by hand', () => {
       expect(later.snapshot().players[0]!.stock.food).toBeCloseTo(me().stock.food);
       // Cleared away, it is gone for good.
       expect(world.raze(ada, at, farm, 'farm')).toEqual({ ok: true });
-      expect([works()!.works.length, me().output.food]).toEqual([1, 0]);
+      expect(works()!.works.length).toBe(1);
+      expect(me().output.food).toBeCloseTo(-eaten / 2);
       expect(world.raze(ada, at, farm, 'farm')).toMatchObject({ ok: false, code: 'no-work' });
       store.close();
     });

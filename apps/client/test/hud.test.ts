@@ -6,7 +6,7 @@ import { GameStore } from '../src/store.ts';
 const pilot = (id: string, name: string, more: Partial<Player> = {}): Player => ({ id, name, color: '#fff', livery: { ...DEFAULT_LIVERY }, online: true, credits: 10, income: 5, stock: { ore: 0, fuel: 0, food: 0 }, output: { ore: 0, fuel: 0, food: 0 }, asOf: 0, capital: 'alpha', watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [], ...more });
 const ship = (id: string, owner: string, at: string, more: Partial<Ship> = {}): Ship => ({ id, owner, at, journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter', ...more });
 const stops: Stop[] = [{ id: 'alpha', at: 0, lane: null }, { id: 'gamma', at: 9000, lane: null }];
-const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob', { capital: 'beta' })], ships: [ship('s1', 'p1', 'alpha')], builds: [], holdings: [{ system: 'alpha', owner: 'p1', defence: 0, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, works: [],
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob', { capital: 'beta' })], ships: [ship('s1', 'p1', 'alpha')], builds: [], holdings: [{ system: 'alpha', owner: 'p1', defence: 0, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, dangers: false, works: [],
   freighters: [],
   piles: [],
   signals: [],
@@ -74,7 +74,7 @@ describe('alerts', () => {
     const now = Date.now();
     const coming = { stops: [{ id: 'gamma', at: now, lane: null }, { id: 'alpha', at: now + 30_000, lane: null }] };
     const seen = (level: number) => alertsOf(storeOf({
-      natives: true,
+      natives: true, dangers: false,
       ships: [ship('s1', 'p1', 'alpha'), ship('x1', 'p2', 'gamma', { journey: coming }), ship('x2', 'p2', 'gamma', { journey: coming, fit: 'lance' })],
       works: [{ system: 'alpha', works: [{ body: ORBIT, kind: 'sensors', level, doneAt: null, hurt: false, mendsAt: null }], guards: 0, returnsAt: null }],
     }), friendly);

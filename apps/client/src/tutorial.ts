@@ -1,4 +1,4 @@
-import { SPARE, DILEMMA_MS, SYSTEMS_EACH, BASE_FLEET, MOST_FLEET, GIFT_COST, MAX_DEFENCE, RELICS, RELOCATE_COST, POPULATIONS, SIGNAL_MS, STOCKPILE_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
+import { FREE_SHIPS, RAID_WARNING_MS, SPARE, DILEMMA_MS, SYSTEMS_EACH, BASE_FLEET, MOST_FLEET, GIFT_COST, MAX_DEFENCE, RELICS, RELOCATE_COST, POPULATIONS, SIGNAL_MS, STOCKPILE_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
 import { formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -86,6 +86,14 @@ export const STEPS: Step[] = [
     body: () => `You need not fight everyone. Open a neutral system where you have a ship and the card at the top left shows how far its people trust you. Gifts of ${GIFT_COST} credits earn trust, and so does clearing raiders from their outskirts, which can even turn an enemy. At full trust they are your allies: they build ships for you, mend them, carry your supply, and their wardens fight beside you. Traders also pay you, shipwrights build for less, and wayfarers chart what is hidden near them. With the raiders there gone you can ask them to join you, at a price, or for nothing if you destroyed the raiders' den yourself. Enemies can be starved out: keep as many ships waiting at the edge as they have wardens, and at least two, and they give up one by one.`,
   },
   {
+    title: 'What it all takes',
+    body: () => `Everything you have uses something up. Mines burn fuel, farms and skimmers wear out ore, cities eat, stations take credits, and so does every ship past your first ${FREE_SHIPS}, with food besides. The bar at the top shows what is left over each minute, amber for a store that will soon run dry and red for one that has. Running out breaks nothing, but slows what needs it. More credits come from fighting and exploring than from sitting still, and a system you cannot use can be abandoned, at the bottom of its card.`,
+  },
+  {
+    title: 'Far from home',
+    body: () => 'Faint rings on the map show how far from home you are. Near your capital there are raiders, foes and friends side by side. Further out most peoples are hostile, their wardens and raiders are tougher, and neighbours send ships to help a people you attack. Patrols may stop your ships on the way: pay what they ask, turn back, or fight. Go far with a real fleet, or hold systems out there: round what you hold is home too.',
+  },
+  {
     title: 'Supply lines',
     body: (pace) => `A system pays only while a chain of your systems links it to your capital, each one a lane or a short jump from the next. The dashes flowing out from your capital show the chain. A system off it has a broken ring: it runs on reserves for ${formatSpan(STOCKPILE_MS * pace)}, then goes dark. A dark system earns nothing, cannot build, loses its defences and is taken as fast as a free one. So grow outwards from what you hold. What each system lives by also works for the whole chain: one that lives by shipbuilding makes ships cheaper, by trade raises what you earn, by farming makes reserves last longer. You can move your capital for ${RELOCATE_COST} credits.`,
   },
@@ -115,7 +123,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Defend what you hold',
-    body: () => `Each defence level is a battery, with guns and a hull of its own. Enemy ships that arrive wait out of reach at the edge; while a battery, a fortress or a city's warden stands they can neither besiege the system nor cut your supply there. One battery beats any one ship, but not most pairs. A system takes up to ${MAX_DEFENCE}, shown as pips under its ring, hollow when damaged: they do not mend by themselves, so repair them. Your first costs ${fortifyCost(0)} credits and each further one costs more.`,
+    body: (pace) => `Each defence level is a battery, with guns and a hull of its own. Enemy ships that arrive wait out of reach at the edge; while a battery, a fortress or a city's warden stands they can neither besiege the system nor cut your supply there. One battery beats any one ship, but not most pairs. A system takes up to ${MAX_DEFENCE}, shown as pips under its ring, hollow when damaged: they do not mend by themselves, so repair them. Your first costs ${fortifyCost(0)} credits and each further one costs more. Raiders come for farms, mines and cities now and then, where little guards them: you have ${formatSpan(RAID_WARNING_MS * pace)}' warning, and batteries or a few ships left there keep most away.`,
     task: 'Select a system you hold and press "Add defences".',
     done: (now, atStart) => now.defences > atStart.defences,
     spot: '#pFortify',

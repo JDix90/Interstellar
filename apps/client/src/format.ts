@@ -23,11 +23,12 @@ export function formatSpan(ms: number): string {
   return count(seconds / 86_400, 'day');
 }
 
-/** Credits earned, per minute, or per hour in a slow game. */
+/** What comes in or goes out, per minute, or per hour in a slow game. */
 export function formatRate(perSecond: number): string {
   const tidy = (value: number) => String(value >= 100 ? Math.round(value) : Math.round(value * 10) / 10);
-  if (perSecond === 0 || perSecond * 60 >= 0.5) return `+${tidy(perSecond * 60)}/min`;
-  return `+${tidy(perSecond * 3600)}/h`;
+  const [sign, size] = [perSecond < 0 ? '−' : '+', Math.abs(perSecond)];
+  if (size < 1e-9 || size * 60 >= 0.5) return `${size < 1e-9 ? '+' : sign}${tidy(size * 60)}/min`;
+  return `${sign}${tidy(size * 3600)}/h`;
 }
 
 /** What a system pays at a server's pace, in words. The unit goes by the pace alone, so that any two systems can be compared. */

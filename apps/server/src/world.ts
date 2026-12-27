@@ -3967,7 +3967,7 @@ export class World {
   }
 
   /** The whole game state, for a player who has just joined. */
-  snapshot(): { signals: Signal[]; governors: Governor[]; wild: Wild[];  players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; works: Works[]; freighters: Freighter[]; piles: Pile[] } {
+  snapshot(): { signals: Signal[]; governors: Governor[]; wild: Wild[];  players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; works: Works[]; freighters: Freighter[]; piles: Pile[] } {
     return {
       signals: [...this.signals.values()].map(publicSignal),
       governors: [...this.governors.values()].map((governor) => structuredClone(governor)),
@@ -3975,6 +3975,7 @@ export class World {
       piles: [...this.piles.values()].map((pile) => structuredClone(pile)),
       works: [...this.works.values()].map((works) => structuredClone(works)),
       natives: this.natives,
+      dangers: this.dangers,
       wild: [...this.wild.values()].map((wild) => ({ ...wild })),
       wardens: this.natives ? [...new Set([...this.wardensLeft.keys(), ...this.starving.keys()])].map((system) => this.wardensOf(system)) : [],
       raiders: this.natives ? [...this.outskirts.keys()].map((system) => this.raidersOf(system)) : [],
@@ -4968,7 +4969,7 @@ export class World {
     const key = `${account.id}|${resource}`;
     if (t - (this.warned.get(key) ?? -Infinity) < paced(SHORT_AGAIN_MS, this.pace)) return;
     this.warned.set(key, t);
-    this.tell(account.id, `You have run out of ${resource}. ${SHORT_MEANS[resource]} Make more of it, bring some in, or keep less that uses it.`, `short-${resource}`);
+    this.keepNews(account.id, `You have run out of ${resource}. ${SHORT_MEANS[resource]} Make more of it, bring some in, or keep less that uses it.`, `short-${resource}`);
   }
 
   /** Credits per second from the systems a player holds that are not dark, and from traders who are their allies, with what the trade on their supply line adds. */
@@ -5046,7 +5047,8 @@ export class World {
     account.troubles.patrol = { owner, system: at, region, left: size, size, toll, until: t + paced(PATROL_MS, this.pace), fighting: false, ships: convoy.map((ship) => ship.id), stoppedAt: t, from: stops[0]!.id, journey: { ...structuredClone(journey!), stops: stops.slice(passed), passed: 0 } };
     this.changedTroubles(account);
     this.supplyStale = true;
-    this.tell(owner, `A patrol of ${size} ships has stopped yours at ${this.placeName(at)}, in ${this.partOf(at)}. It wants ${toll} credits to let ${convoy.length === 1 ? 'it' : 'them'} through.`);
+    // Whoever is here sees that for themselves, as they do raiders coming.
+    this.keepNews(owner, `A patrol of ${size} ships has stopped yours at ${this.placeName(at)}, in ${this.partOf(at)}. It wants ${toll} credits to let ${convoy.length === 1 ? 'it' : 'them'} through.`);
     return true;
   }
 
@@ -5178,7 +5180,7 @@ export class World {
     troubles.raid = { system, from, target, left, comesAt, until: comesAt + paced(SACK_MS, this.pace) };
     this.changedTroubles(account);
     this.reliefStale = true;
-    this.tell(id, `${left} raiders from ${from === system ? 'the den there' : this.placeName(from)} are making for ${this.workName(system, readDepot(target)!)} at ${this.placeName(system)}.`, 'raid');
+    this.keepNews(id, `${left} raiders from ${from === system ? 'the den there' : this.placeName(from)} are making for ${this.workName(system, readDepot(target)!)} at ${this.placeName(system)}.`, 'raid');
   }
 
   /** Raiders get to where they were going, or have had time to do what they came for. */
@@ -5192,7 +5194,7 @@ export class World {
       if (raid.target === '' || this.live.has(system) || this.raidAt(system)) return this.endRaid(account);
       raid.here = true;
       this.changedTroubles(account);
-      return this.tell(id, `Raiders are at ${this.placeName(system)}, after ${this.workName(system, readDepot(raid.target)!)}.`, 'raid');
+      return this.keepNews(id, `Raiders are at ${this.placeName(system)}, after ${this.workName(system, readDepot(raid.target)!)}.`, 'raid');
     }
     if (this.guardsAt(id, system, t) > 0 && this.attended(system, t) && t < raid.comesAt + paced(SACK_MS, this.pace) + LANDFALL_LIMIT_MS) {
       raid.until = t + 1000;
@@ -6236,7 +6238,7 @@ export class World {
     const place = between ? `between ${this.placeName(between[0])} and ${this.placeName(between[1])}` : `at ${this.placeName(at)}`;
     for (const [me, them] of [[attacker, defender], [defender, attacker]] as const) {
       if (me === '' || this.connections.has(me)) continue;
-      const foe = by === 'tide' ? 'the Tide' : them !== '' ? this.nameOf(them) : by === 'wardens' ? 'the wardens' : 'raiders';
+      const foe = by === 'tide' ? 'the Tide' : by === 'patrol' ? 'a patrol' : them !== '' ? this.nameOf(them) : by === 'wardens' ? 'the wardens' : 'raiders';
       if (forces) {
         const [mine, theirs] = me === attacker ? [forces.attacker, forces.defender] : [forces.defender, forces.attacker];
         const toll = ({ ships, lost }: Force) => (lost.length === 0 ? 'nothing' : lost.length === ships.length && ships.length > 1 ? `all ${fleetText(lost)}` : fleetText(lost));

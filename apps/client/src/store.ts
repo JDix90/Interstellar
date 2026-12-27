@@ -1,4 +1,4 @@
-import { reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type Missed, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
+import { reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type Missed, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -63,6 +63,8 @@ export class GameStore {
   readonly piles = new Map<string, Pile>();
   /** Whether free systems are guarded by wardens, and ships are flown by hand round them. */
   natives = false;
+  /** Whether it matters here how far from home a place is. */
+  dangers = false;
   /** Wardens left at systems where that is not what the map seeds. */
   readonly wardens = new Map<string, number>();
   /** When the next warden gives up, at systems whose wardens are being starved out. */
@@ -177,6 +179,13 @@ export class GameStore {
     let sum = this.me?.output ?? noStock();
     for (const { system, output } of this.piles.values()) if (this.holdings.get(system) === this.you) sum = addStock(sum, output);
     return sum;
+  }
+
+  /** What everything this player has uses up each second, which is taken off what they earn and make. */
+  get myUpkeep(): Costs {
+    if (!this.natives || !this.me || this.me.pirate) return noCosts();
+    const held = [...this.holdings].filter(([system, owner]) => owner === this.you && this.supplyOf(system) !== 'dark');
+    return sumCosts([fleetUpkeep(this.myShips.length), ...held.map(([system]) => upkeepAt(this.worksAt(system), this.defences.get(system) ?? 0, this.me!.short))]);
   }
 
   /** What waits in a system to be carried off right now. */
@@ -435,7 +444,9 @@ export class GameStore {
         for (const { system, trust } of message.trust) this.trust.set(system, trust);
         this.field = null;
         this.natives = message.natives;
+        this.dangers = message.dangers;
         this.yields.clear();
+        this.helpComing.clear();
         for (const wardens of message.wardens) this.guard(wardens);
         this.signals.clear();
         for (const signal of message.signals) this.signals.set(signal.id, signal);
@@ -694,7 +705,7 @@ export class GameStore {
     const where = this.systemName(battle.at);
     const mine = battle.attacker === this.you;
     if (!mine && battle.defender !== this.you) return;
-    const them = battle.by === 'tide' ? 'the Tide' : mine && (battle.by === 'wardens' || battle.by === 'raiders') ? `the ${battle.by}` : this.nameOf(mine ? battle.defender : battle.attacker);
+    const them = battle.by === 'tide' ? 'the Tide' : battle.by === 'patrol' ? 'the patrol' : mine && (battle.by === 'wardens' || battle.by === 'raiders') ? `the ${battle.by}` : this.nameOf(mine ? battle.defender : battle.attacker);
     if (battle.forces) {
       const account = this.account(battle, them, mine);
       this.reports.push(account);
@@ -710,6 +721,8 @@ export class GameStore {
         : `Raiders destroyed your ship at ${where}. ${this.gone}`;
     } else if (battle.by === 'tide') {
       this.notice = `The Tide destroyed your ship at ${where}. ${this.gone}`;
+    } else if (battle.by === 'patrol') {
+      this.notice = `The patrol destroyed your ship at ${where}. ${this.gone}`;
     } else if (battle.by === 'wardens') {
       this.notice = `The wardens of ${where} destroyed your ship. ${this.gone}`;
     } else if (battle.by === 'guns') {
@@ -827,8 +840,13 @@ export class GameStore {
     return this.unbroken(system) && hasStation(this.worksAt(system), 'fortress');
   }
 
-  private guard({ system, left, yieldsAt }: Wardens): void {
+  /** How many ships of its friends are still on their way to the help of a people. */
+  readonly helpComing = new Map<string, number>();
+
+  private guard({ system, left, yieldsAt, coming }: Wardens): void {
     this.wardens.set(system, left);
+    if (coming) this.helpComing.set(system, coming);
+    else this.helpComing.delete(system);
     if (yieldsAt === undefined) this.yields.delete(system);
     else this.yields.set(system, yieldsAt);
   }
@@ -838,11 +856,16 @@ export class GameStore {
     return isSignal(place) ? signalAt(ship.journey, this.now()) === place : !ship.journey && ship.at === place;
   }
 
+  /** Where this player is at home: their capital, or a pirate's den. */
+  get home(): { gx: number; gy: number } | null {
+    const home = this.me?.capital ?? this.piracy.mine?.den;
+    return home ? this.placeOf(home) : null;
+  }
+
   /** How far from home a system or a signal is, as an index of REACHES. */
   reachOf(system: string): number {
-    const home = this.me?.capital ?? this.piracy.mine?.den;
-    const [from, to] = [home ? this.placeOf(home) : null, this.placeOf(system)];
-    return from && to && this.natives ? reachFrom(from, to) : 0;
+    const [from, to] = [this.home, this.placeOf(system)];
+    return from && to && this.dangers ? reachFrom(from, to) : 0;
   }
 
   /** The people of a free system, with their trust in this player, or null if it has none. */
