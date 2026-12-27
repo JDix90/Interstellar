@@ -627,6 +627,8 @@ export class World {
   private tideChanged = false;
   /** The moment being played out: the time of the event in hand, or of the call. */
   private clock = 0;
+  /** How many things the last tick had to play out, and when the oldest of them was due. */
+  caughtUp = { events: 0, since: 0 };
   /** Travel hours from a system to every other, worked out once per system asked about. */
   private readonly hoursFrom = new Map<string, Float64Array>();
   /** Credits per second each player earns from the systems they hold that are not dark. */
@@ -804,7 +806,9 @@ export class World {
         this.store.deleteFreighter(saved_.id);
         continue;
       }
-      const waited = Math.max(0, Math.min(down, now() - saved_.since));
+      // One that kept trying to set out does so once now, not once for every time it would have since it was saved.
+      const next = stops[(saved_.journey?.passed ?? 0) + 1]?.at ?? saved_.until;
+      const waited = Math.max(0, Math.min(down, now() - saved_.since), now() - next);
       const freighter: Freighter = { ...saved_, since: saved_.since + waited, until: saved_.until + waited, journey: saved_.journey && { ...saved_.journey, stops: stops.map((stop) => ({ ...stop, at: stop.at + waited })) } };
       this.freighters.set(freighter.id, freighter);
       this.store.saveFreighter(freighter);
@@ -1789,6 +1793,7 @@ export class World {
   /** Brings the game up to the present: arrivals, battles and finished claims. Call it regularly. */
   tick(): void {
     const now = this.now();
+    this.caughtUp = { events: 0, since: now };
     this.advance(now);
     if (this.natives) {
       this.stepFields(now);
@@ -4488,6 +4493,8 @@ export class World {
         run = () => this.goDark(system, at);
       }
       if (!run) break;
+      this.caughtUp.events++;
+      this.caughtUp.since = Math.min(this.caughtUp.since, dueAt);
       this.clock = dueAt;
       run();
       this.settle(dueAt);

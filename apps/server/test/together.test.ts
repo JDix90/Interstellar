@@ -229,6 +229,28 @@ describe('ships that go back and forth while the server is not running', () => {
     store.close();
   });
 
+  it('has a freighter that kept trying to set out try once', () => {
+    const { world, clock, store, again, until, freighter, ada, rival } = patrolling();
+    until(() => !!freighter());
+    // With enemies there it goes on waiting, for as long as they stay.
+    rival(outpost, 'cutter');
+    world.rest();
+    clock.now += DAY;
+    store.saveAlive(clock.now);
+    store.commit();
+    const later = again();
+    const inside = later as unknown as { tendFreighter(freighter: Freighter, t: number): void };
+    const { tendFreighter } = inside;
+    let tries = 0;
+    inside.tendFreighter = function (one, t) {
+      tries += Number(one.owner === ada);
+      tendFreighter.call(this, one, t);
+    };
+    later.tick();
+    expect(tries).toBeLessThanOrEqual(3);
+    store.close();
+  });
+
   it('keeps an escort beside its freighter', () => {
     const { world, clock, store, again, flying, ada, place, until, freighter } = patrolling();
     const guard = place(ada, outpost);
