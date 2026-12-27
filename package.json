@@ -12,6 +12,7 @@
   "scripts": {
     "dev": "npm run dev -w @galaxy/client",
     "dev:phone": "npm run dev -w @galaxy/client -- --host",
+    "checkup": "node --no-warnings scripts/checkup.ts",
     "server": "npm run start -w @galaxy/server",
     "build": "npm run build -w @galaxy/client",
     "start": "node apps/server/src/main.ts --page",

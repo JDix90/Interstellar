@@ -24,6 +24,7 @@ Other commands:
 | `npm start` | The whole game, page and server, at http://localhost:8787. Run `npm run build` first |
 | `npm run restore` | Lists the backups of the game, or goes back to one |
 | `npm run pilots` | Lists the pilots of a running game, or renames or removes one |
+| `npm run checkup` | Looks for what makes the game freeze: whether the running server answers, and how a copy of the save plays |
 | `npm run gen -- 1234` | Regenerates `apps/client/public/galaxy.json` from a seed |
 
 ## Layout
