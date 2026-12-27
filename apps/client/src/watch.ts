@@ -1,4 +1,5 @@
 import type { WebGLRenderer } from 'three';
+import { PAGE, noteObjects } from './trail.ts';
 
 /** How often the page says that it is well, and how long a gap between two frames is worth a word. */
 const BEAT_MS = 2000;
@@ -9,17 +10,18 @@ const STILL_MS = 700;
  * computer: `npm run checkup` reports it. A page that has frozen cannot say so,
  * so what tells is that it stops saying it is well.
  */
-export function watchPage(canvas: HTMLCanvasElement, renderer: WebGLRenderer, where: () => string): void {
+export function watchPage(canvas: HTMLCanvasElement, renderer: WebGLRenderer, objects: Record<string, object>, where: () => string): void {
   // Vite only provides this where it is spelled out.
   const hot = import.meta.hot;
   if (!hot) return;
-  const page = Math.random().toString(36).slice(2, 6);
+  const page = PAGE ?? Math.random().toString(36).slice(2, 6);
+  noteObjects(objects);
   const say = (kind: 'beat' | 'note' | 'gone', text = '') => hot.send('page', { page, kind, text });
   const note = (text: string) => say('note', `${text} (${where()})`);
 
   const gl = renderer.getContext();
   const names = gl.getExtension('WEBGL_debug_renderer_info');
-  note(`opened: ${navigator.userAgent}; drawn by ${names ? gl.getParameter(names.UNMASKED_RENDERER_WEBGL) : 'unknown'}; ${innerWidth}x${innerHeight} at ${devicePixelRatio}`);
+  note(`opened: ${navigator.userAgent}; drawn by ${names ? gl.getParameter(names.UNMASKED_RENDERER_WEBGL) : 'unknown'}; ${innerWidth}x${innerHeight} at ${devicePixelRatio}${PAGE ? '' : '; it CANNOT tell what it was doing if it freezes'}`);
 
   let frames = 0;
   let longest = 0;

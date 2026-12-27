@@ -1,3 +1,4 @@
+import './trail.ts';
 import * as THREE from 'three';
 import {
   FLAGSHIP_CREDITS,
@@ -1991,7 +1992,7 @@ function start(data: GalaxyData): void {
     });
   }
 
-  if (import.meta.env.DEV) watchPage(sceneCanvas, renderer, () => `${closeUp ? 'system' : 'map'}, camera ${activeRig().distance.toFixed(0)} away, ${store.link}`);
+  if (import.meta.env.DEV) watchPage(sceneCanvas, renderer, { store, ships, events, labels, sound, camera: rig, fieldLayer, fieldScene }, () => `${closeUp ? 'system' : 'map'}, camera ${activeRig().distance.toFixed(0)} away, ${store.link}`);
 
   const timer = new THREE.Timer();
   const fieldPoint = new THREE.Vector3();

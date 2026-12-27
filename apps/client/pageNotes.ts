@@ -21,7 +21,18 @@ export function pageNotes(): Plugin {
         if (kind === 'note') notes.push(`${clock(at)} ${page}: ${text}`);
         notes.splice(0, notes.length - MOST_NOTES);
       });
-      server.middlewares.use('/__page', (_req, res) => {
+      server.middlewares.use('/__page', (req, res) => {
+        if (req.method === 'POST') {
+          // From the worker that watches over a page (src/trail.ts).
+          let text = '';
+          req.on('data', (part: Buffer) => (text = (text + part.toString()).slice(0, 4000)));
+          req.on('end', () => {
+            notes.push(`${clock(Date.now())} ${text}`);
+            console.log(`\nThe page ${text}\n`);
+            res.end();
+          });
+          return;
+        }
         const now = Date.now();
         const last = [...pages].slice(-4).map(([page, { at, text, here }]) => {
           const ago = ((now - at) / 1000).toFixed(0);

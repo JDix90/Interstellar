@@ -97,6 +97,10 @@ async function look(): Promise<void> {
     say('page: its server does not answer');
   }
 
+  // How hard the browser is working: a page going round in circles keeps a whole processor busy, and one that is waiting uses none.
+  const busy = ask('ps', ['-Ao', '%cpu=,comm=']).split('\n').filter((line) => /chrome|safari|webkit|firefox|edge|arc|brave/i.test(line)).map((line) => ({ cpu: parseFloat(line), what: /\(([^)]+)\)$/.exec(line)?.[1] ?? line.split('/').pop()! }));
+  say(`browser: ${busy.sort((a, b) => b.cpu - a.cpu).slice(0, 5).map(({ cpu, what }) => `${what.trim()} ${cpu}%`).join(', ') || 'none found'}`);
+
   const save = resolve(process.env.DB_FILE ?? join(root, 'apps/server/data/atlas.db'));
   if (!existsSync(save)) {
     say('save: none found');
