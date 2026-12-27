@@ -111,6 +111,13 @@
 
       <div class="hud-left">
         <ul id="alerts" class="alerts" aria-label="Alerts" aria-live="polite"></ul>
+        <section id="freight" class="battle freight" aria-labelledby="freightTitle" hidden>
+          <button id="freightClose" class="icon" type="button" aria-label="Close">&times;</button>
+          <b id="freightTitle"></b>
+          <p id="freightText"></p>
+          <div><button id="freightAct" class="primary" type="button"></button><button id="freightShow" type="button"></button></div>
+          <p id="freightWhy" class="freight-why"></p>
+        </section>
         <section id="news" class="news" role="status" hidden><p id="newsText"></p><button id="newsClose" class="icon" type="button" aria-label="Dismiss">&times;</button></section>
         <section id="battle" class="battle" role="status" aria-labelledby="battleTitle" hidden>
           <p class="battle-head"><b id="battleTitle"></b><button id="battleDismiss" type="button">Dismiss</button></p>
@@ -194,6 +201,7 @@
             <button type="button" data-order="guard" title="Stay where they are sent">Guard</button>
             <button type="button" data-order="relieve" title="Fly to break any siege of your systems or an ally's">Relieve</button>
             <button type="button" data-order="patrol">Patrol</button>
+            <button type="button" data-order="escort">Escort</button>
           </div>
         </div>
         <ul id="dockGroups" class="dock-groups"></ul>

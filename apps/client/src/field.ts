@@ -17,6 +17,7 @@ import {
   readDepot,
   isBattery,
   isGuard,
+  isFreighter,
   isPost,
   isBreaker,
   strikeOn,
@@ -29,6 +30,7 @@ import {
 } from '@galaxy/shared';
 import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR, drawBox } from './glyphs.ts';
 import type { Box } from './camera.ts';
+import { formatCountdown } from './format.ts';
 import { TIDE_COLOR } from './events.ts';
 import type { FieldScene } from './fieldScene.ts';
 import type { GameStore } from './store.ts';
@@ -107,7 +109,7 @@ export class FieldLayer {
     const { heart } = this;
     if (!heart) return null;
     const off = (enemy: { at: Point }) => Math.hypot(enemy.at.x - heart.x, enemy.at.y - heart.y);
-    const near = this.prey.filter((enemy) => !isDepot(enemy.id) && off(enemy) <= NEAR_ENEMY).sort((a, b) => off(a) - off(b));
+    const near = this.prey.filter((enemy) => !isDepot(enemy.id) && !isFreighter(enemy.id) && off(enemy) <= NEAR_ENEMY).sort((a, b) => off(a) - off(b));
     return near[(near.findIndex((enemy) => enemy.id === current) + 1) % near.length]?.id ?? null;
   }
 
@@ -310,8 +312,9 @@ export class FieldLayer {
       const battery = isBattery(unit.id);
       const guard = isGuard(unit.id);
       const depot = readDepot(unit.id);
-      const what = depot ? depot.kind : battery ? 'battery' : guard ? 'guard' : 'ship';
-      const color = isBreaker(unit.id) ? TIDE_COLOR : unit.id.startsWith('w') ? wardenColor : unit.id.startsWith('r') ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
+      const freighter = isFreighter(unit.id) ? store.freighters.get(unit.id) ?? null : null;
+      const what = depot ? depot.kind : freighter ? unit.id : battery ? 'battery' : guard ? 'guard' : 'ship';
+      const color = isBreaker(unit.id) ? TIDE_COLOR : unit.id.startsWith('w') ? wardenColor : /^[rh]\d+$/.test(unit.id) ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
       const r = solid.reach(unit.id);
       if (this.box ? boxed.has(unit.id) : this.chosen.has(unit.id) && this.chosen.size < mine.length) this.drawChosen(at.x, at.y, Math.max(15, r * 0.95));
       this.drawHull(at.x, at.y + Math.max(13, r * 0.8), unit, color);
@@ -321,9 +324,21 @@ export class FieldLayer {
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
       const pilot = store.players.get(unit.owner)?.name ?? '';
-      const name = depot ? `${WORK_INFO[depot.kind].depot.replace(/^./, (c) => c.toUpperCase())}` : guard ? (unit.owner === store.you ? "Your city's warden" : `${pilot}'s city warden`) : battery ? (unit.owner === store.you ? 'Your battery' : `${pilot}'s battery`) : unit.owner === store.you ? 'You' : pilot;
+      // How long raiders still need to empty one they have stopped.
+      if (freighter?.raid) {
+        const left = Math.min(1, Math.max(0, (freighter.until - store.now()) / (freighter.until - freighter.since)));
+        ctx.strokeStyle = RAIDER_COLOR;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(at.x, at.y, r + 6, -Math.PI / 2, -Math.PI / 2 + left * Math.PI * 2);
+        ctx.stroke();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
+      }
+      const carrier = `${unit.owner === store.you ? 'Your' : `${pilot}'s`} freighter${freighter?.raid ? ` · ${formatCountdown(freighter.until - store.now())}` : ''}`;
+      const name = freighter ? carrier : depot ? `${WORK_INFO[depot.kind].depot.replace(/^./, (c) => c.toUpperCase())}` : guard ? (unit.owner === store.you ? "Your city's warden" : `${pilot}'s city warden`) : battery ? (unit.owner === store.you ? 'Your battery' : `${pilot}'s battery`) : unit.owner === store.you ? 'You' : pilot;
       // A battery's goes below, clear of the ships that fight over it.
-      const y = at.y + (battery || guard || depot ? Math.max(28, r + 12) : -Math.max(16, r * 0.9 + 6));
+      const y = at.y + (battery || guard || depot || freighter ? Math.max(28, r + 12) : -Math.max(16, r * 0.9 + 6));
       ctx.strokeText(name, at.x, y);
       ctx.fillStyle = color;
       ctx.fillText(name, at.x, y);

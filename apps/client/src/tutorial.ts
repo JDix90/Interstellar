@@ -90,8 +90,12 @@ export const STEPS: Step[] = [
     body: (pace) => `A system pays only while a chain of your systems links it to your capital, each one a lane or a short jump from the next. The dashes flowing out from your capital show the chain. A system off it has a broken ring: it runs on reserves for ${formatSpan(STOCKPILE_MS * pace)}, then goes dark. A dark system earns nothing, cannot build, loses its defences and is taken as fast as a free one. So grow outwards from what you hold. What each system lives by also works for the whole chain: shipyards make ships cheaper, trade hubs and banks raise what you earn, farms make reserves last longer. You can move your capital for ${RELOCATE_COST} credits.`,
   },
   {
+    title: 'Freighters',
+    body: () => 'What a system makes has to be carried to your capital. A freighter does it by itself, along your supply line, and goes back for more; only what your capital makes comes straight in. Press a freighter on the map to see what it carries. Now and then raiders stop one: an alert tells you, and you have a little while to fly there and drive them off, or they carry the cargo to their den, where you can win it back. The "Escort" order sends your ships along with one. Rivals\' freighters can be robbed: choose ships, press the freighter, and send them to meet it.',
+  },
+  {
     title: 'Standing orders',
-    body: () => 'This game runs while you are away, so every ship has a standing order. "Guard" stays where it is sent. "Relieve" flies by itself to break any siege of your systems or an ally\'s. "Patrol" shuttles between where the ship is and the system you have selected, fighting what it meets and stopping to claim anything free. The buttons are in the dock, and go to all the ships you have chosen.',
+    body: () => 'This game runs while you are away, so every ship has a standing order. "Guard" stays where it is sent. "Relieve" flies by itself to break any siege of your systems or an ally\'s. "Patrol" shuttles between where the ship is and the system you have selected, fighting what it meets and stopping to claim anything free. "Escort" flies with the freighter of a system of yours. The buttons are in the dock, and go to all the ships you have chosen.',
     task: 'Give any of your ships the "Relieve" or "Patrol" order.',
     done: (now, atStart) => now.standing > atStart.standing,
     spot: '#dockOrders',

@@ -1,5 +1,7 @@
-import { PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type Formation, type Livery, type ServerMessage, type WorkKind } from '@galaxy/shared';
+import { PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type Formation, type Livery, type Order, type ServerMessage, type WorkKind } from '@galaxy/shared';
 import type { GameStore } from './store.ts';
+
+export type OrderKind = Order['kind'];
 
 const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 15_000;
@@ -22,7 +24,10 @@ export interface GameLink {
   ally(playerId: string): void;
   /** `at` is where a break of an alliance starts; it is not needed to withdraw or decline an offer. */
   unally(playerId: string, at?: string): void;
-  order(ship: string, order: 'guard' | 'relieve' | 'patrol', to?: string): void;
+  /** `to` is where a patrol runs to, or the system whose freighter to escort. */
+  order(ship: string, order: OrderKind, to?: string): void;
+  /** Sends docked ships to meet a rival's freighter on its way and rob it. */
+  rob(ships: string[], freighter: string): void;
   /** Moves this player's watch so that one begins at server time `at`. */
   watch(at: number): void;
   /** Has a docked ship take aboard the relic where it is, or set down the one it carries. */
@@ -183,7 +188,8 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
     capital: (at) => send({ type: 'capital', at }),
     ally: (playerId) => send({ type: 'ally', with: playerId }),
     unally: (playerId, at) => send(at ? { type: 'unally', with: playerId, at } : { type: 'unally', with: playerId }),
-    order: (ship, order, to) => send(order === 'patrol' ? { type: 'order', ship, order, to } : { type: 'order', ship, order }),
+    order: (ship, order, to) => send((order === 'patrol' || order === 'escort') && to !== undefined ? { type: 'order', ship, order, to } : { type: 'order', ship, order }),
+    rob: (ships, freighter) => order(ships, { type: 'rob', ships, freighter }),
     watch: (at) => send({ type: 'watch', at }),
     relic: (ship, action) => send({ type: 'relic', ship, action }),
     gift: (at) => send({ type: 'gift', at }),

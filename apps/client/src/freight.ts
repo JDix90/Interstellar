@@ -1,0 +1,70 @@
+import { ROB_SHARE, fleetText, isLaden, stockWords, totalOf, type Freighter, type Ship } from '@galaxy/shared';
+import { formatCountdown } from './format.ts';
+import type { GameStore } from './store.ts';
+import type { Friendly } from './tide.ts';
+
+// What there is to say about a freighter, and to do about it, in words: for
+// the card that opens when one is pressed on the map, and for alerts.
+
+export interface FreightCard {
+  title: string;
+  text: string;
+  /** What the ships chosen can do about it. Null if nothing. */
+  action: { kind: 'escort' | 'rob'; label: string; enabled: boolean; why: string } | null;
+  /** The system it is best looked at in: where it is, or where it is going. */
+  system: string;
+}
+
+/** Whose a freighter is, from this player's side: "your freighter", "Bob's freighter". */
+export const whoseFreighter = (store: GameStore, { owner }: Pick<Freighter, 'owner'>): string => (owner === store.you ? 'your freighter' : `${store.players.get(owner)?.name ?? 'another pilot'}'s freighter`);
+
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** What raiders are doing to a freighter they have stopped. */
+export function raidText(store: GameStore, freighter: Freighter): string {
+  const left = freighter.raid?.left ?? 0;
+  return `${left} ${left === 1 ? 'raider takes' : 'raiders take'} its ${stockWords(freighter.cargo)} in ${formatCountdown(Math.max(0, freighter.until - store.now()))} unless ${left === 1 ? 'it is' : 'they are'} driven off.`;
+}
+
+/** Everything about one freighter. `chosen` are the ships that orders go to. */
+export function freightCard(store: GameStore, freighter: Freighter, chosen: readonly Ship[], friendly: Friendly): FreightCard {
+  const { home, at, journey, cargo, back, raid } = freighter;
+  const name = (system: string) => store.nameOfSystem(system);
+  const now = store.now();
+  const mine = freighter.owner === store.you;
+  const goods = stockWords(cargo);
+  let text: string;
+  let system = at;
+  if (raid) text = `Raiders have stopped it at ${name(at)}. ${raidText(store, freighter)}`;
+  else if (journey) {
+    const to = journey.stops.at(-1)!;
+    system = to.id;
+    text = back ? `On its way back to ${name(to.id)}, empty. There in ${formatCountdown(to.at - now)}.` : `Carrying ${goods} from ${name(home)} to ${name(to.id)}. There in ${formatCountdown(to.at - now)}.`;
+  } else if (isLaden(freighter)) text = `Unloading ${goods} at ${name(at)}.`;
+  else {
+    const waiting = store.waitingAt(home);
+    text = store.darkAt.has(home) ? `Waiting at ${name(home)}: there is no way to the capital.` : `Loading at ${name(home)}, where ${totalOf(waiting) >= 1 ? stockWords(waiting) : 'nothing'} is waiting. It sets out in ${formatCountdown(Math.max(0, freighter.until - now))}.`;
+  }
+
+  const ships = fleetText(chosen.map((ship) => ship.fit));
+  let action: FreightCard['action'] = null;
+  if (mine || friendly(freighter.owner, at)) {
+    const already = chosen.length > 0 && chosen.every((ship) => ship.order.kind === 'escort' && ship.order.of === home);
+    action = {
+      kind: 'escort',
+      label: already ? 'Escorting it' : chosen.length === 0 ? 'Escort it' : `Escort it with ${ships}`,
+      enabled: chosen.length > 0 && !already,
+      why: chosen.length === 0 ? 'Choose ships first.' : 'They fly with it there and back, and fight whoever stops it.',
+    };
+  } else {
+    const docked = chosen.filter((ship) => !ship.journey);
+    const after = chosen.filter((ship) => ship.journey?.prey === freighter.id);
+    const why = after.length > 0 ? `${fleetText(after.map((ship) => ship.fit))} ${after.length === 1 ? 'is' : 'are'} on the way to meet it.`
+      : !journey ? `It is lying at ${name(at)}. Catch it once it sets out, or fly there and fire on it.`
+      : back ? 'It is empty.'
+      : docked.length === 0 ? 'Choose ships that are docked first.'
+      : `They meet it on its way and fight any escort. You keep ${ROB_SHARE === 0.5 ? 'half' : `${ROB_SHARE * 100}%`} of what it carries.`;
+    action = { kind: 'rob', label: docked.length === 0 ? 'Rob it' : `Rob it with ${fleetText(docked.map((ship) => ship.fit))}`, enabled: journey !== null && !back && docked.length > 0 && after.length === 0, why };
+  }
+  return { title: capital(whoseFreighter(store, freighter)), text, action, system };
+}

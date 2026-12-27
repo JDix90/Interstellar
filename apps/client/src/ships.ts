@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { BATTERY, type Build, WATCH_WINDOW_MS, journeyProgress, paced, relicKind, type GalaxyData, type Journey, type Ship } from '@galaxy/shared';
+import { isLaden, BATTERY, type Build, WATCH_WINDOW_MS, journeyProgress, paced, relicKind, type GalaxyData, type Journey, type Ship } from '@galaxy/shared';
 import type { RouteHop } from './overlays.ts';
 import { formatCountdown } from './format.ts';
 import type { Box } from './camera.ts';
-import { RAIDER_COLOR, RELIC_COLOR, drawBox, drawRelic, drawShip, drawSite, STANCE_COLOR } from './glyphs.ts';
+import { drawFreighter, RAIDER_COLOR, RELIC_COLOR, drawBox, drawRelic, drawShip, drawSite, STANCE_COLOR } from './glyphs.ts';
 import { TIDE_COLOR } from './events.ts';
 import type { GameStore } from './store.ts';
 
@@ -69,6 +69,17 @@ export class ShipLayer {
     return best;
   }
 
+  /** Where freighters were last drawn. */
+  private carriers: { id: string; x: number; y: number }[] = [];
+  /** The freighter whose card is open. */
+  freighter: string | null = null;
+
+  /** Id of the freighter under a canvas position, or null. */
+  pickFreighter(x: number, y: number, radius = PICK_RADIUS): string | null {
+    const near = this.carriers.map(({ id, x: fx, y: fy }) => ({ id, d: Math.hypot(fx - x, fy - y) })).sort((a, b) => a.d - b.d)[0];
+    return near && near.d < radius ? near.id : null;
+  }
+
   /** A box being dragged out on the map to choose ships with. */
   box: Box | null = null;
 
@@ -81,6 +92,7 @@ export class ShipLayer {
   /** `convoy` is every ship the next order would go to, `selected` included. */
   draw(camera: THREE.Camera, store: GameStore, selected: string | null, convoy: ReadonlySet<string>, width: number, height: number, dpr: number): void {
     this.drawn = [];
+    this.carriers = [];
     if (store.link !== 'online') return;
     const { ctx } = this;
     const now = store.now();
@@ -250,6 +262,8 @@ export class ShipLayer {
       this.drawBuild(build, p.x - 17 - slot * 20, p.y + 14, 6, store, now);
     }
 
+    this.drawFreighters(camera, store, now, width, height);
+
     /** Ships already drawn at each system, so docked ships fan out instead of stacking. */
     const docked = new Map<string, number>();
     /** Ships already drawn of each convoy, which flies in formation behind the first. */
@@ -269,8 +283,9 @@ export class ShipLayer {
       if (ship.journey) {
         const next = this.project(this.ahead, camera, width, height);
         if (next && Math.hypot(next.x - x, next.y - y) > 0.01) angle = Math.atan2(next.y - y, next.x - x);
-        const n = ship.journey.convoy === undefined ? 0 : (flying.get(ship.journey.convoy) ?? 0);
-        if (ship.journey.convoy !== undefined) flying.set(ship.journey.convoy, n + 1);
+        // Escorts fly behind and beside what they guard.
+        const n = (ship.journey.convoy === undefined ? 0 : (flying.get(ship.journey.convoy) ?? 0)) + Number(ship.order.kind === 'escort');
+        if (ship.journey.convoy !== undefined) flying.set(ship.journey.convoy, (flying.get(ship.journey.convoy) ?? 0) + 1);
         const row = Math.ceil(n / 2);
         const side = n % 2 === 0 ? row : -row;
         x += -Math.cos(angle) * row * 10 - Math.sin(angle) * side * 9;
@@ -490,8 +505,71 @@ export class ShipLayer {
     ctx.fillText(text, x, y + radius + 11);
   }
 
+  /**
+   * Every freighter but those loading at home, where the system's own card
+   * tells of them. One that raiders have stopped is ringed until they are done,
+   * with the time left for its owner to see.
+   */
+  private drawFreighters(camera: THREE.Camera, store: GameStore, now: number, width: number, height: number): void {
+    const { ctx } = this;
+    const lying = new Map<string, number>();
+    for (const freighter of [...store.freighters.values()].sort((a, b) => Number(a.owner === store.you) - Number(b.owner === store.you) || a.id.localeCompare(b.id))) {
+      const { id, at, home, journey, raid } = freighter;
+      const chosen = id === this.freighter;
+      if (!journey && at === home && !raid && !chosen) continue;
+      const owner = store.players.get(freighter.owner);
+      const here = owner && this.locate(freighter, now) ? this.project(this.world, camera, width, height) : null;
+      if (!owner || !here) continue;
+      const own = freighter.owner === store.you;
+      const size = own || chosen ? 6.5 : 5;
+      let { x, y } = here;
+      let angle = 0;
+      if (journey) {
+        const next = this.project(this.ahead, camera, width, height);
+        if (next && Math.hypot(next.x - x, next.y - y) > 0.01) angle = Math.atan2(next.y - y, next.x - x);
+      } else {
+        const slot = lying.get(at) ?? 0;
+        lying.set(at, slot + 1);
+        x += 19 + slot * 17;
+        y += 11;
+      }
+      if (raid) {
+        const left = THREE.MathUtils.clamp((freighter.until - now) / (freighter.until - freighter.since), 0, 1);
+        ctx.strokeStyle = RAIDER_COLOR;
+        ctx.lineWidth = 2;
+        ctx.globalAlpha = 0.3;
+        ctx.beginPath();
+        ctx.arc(x, y, size + 7, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(x, y, size + 7, -Math.PI / 2, -Math.PI / 2 + left * Math.PI * 2);
+        ctx.stroke();
+        if (own) {
+          const text = `Raiders · ${formatCountdown(freighter.until - now)}`;
+          ctx.font = `600 11px ${FONT_FAMILY}`;
+          ctx.textAlign = 'left';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
+          ctx.strokeText(text, x + size + 12, y);
+          ctx.fillStyle = RAIDER_COLOR;
+          ctx.fillText(text, x + size + 12, y);
+          ctx.textAlign = 'center';
+        }
+      } else if (chosen) {
+        ctx.beginPath();
+        ctx.arc(x, y, size + 6, 0, Math.PI * 2);
+        ctx.lineWidth = 1.25;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.stroke();
+      }
+      drawFreighter(ctx, x, y, angle, size, owner.color, own, isLaden(freighter));
+      this.carriers.push({ id, x, y });
+    }
+  }
+
   /** Sets this.world to the ship's position, and this.ahead to a point just in front of it. */
-  private locate(ship: Ship, now: number): boolean {
+  private locate(ship: Pick<Ship, 'at' | 'journey'>, now: number): boolean {
     if (!ship.journey) {
       const index = this.indexById.get(ship.at);
       if (index === undefined) return false;

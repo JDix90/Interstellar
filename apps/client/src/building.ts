@@ -12,6 +12,8 @@ import {
   priceText,
   roomAt,
   shortOf,
+  stockWords,
+  totalOf,
   systemDetail,
   workKindsAt,
   workMs,
@@ -135,7 +137,11 @@ export function stockText(store: GameStore): string {
   const { me } = store;
   if (!me || !store.natives) return '';
   const stock = store.myStock;
-  return `In store: ${RESOURCES.map((resource) => `${Math.floor(stock[resource])} ${resource} (${formatRate(me.output[resource])})`).join(', ')}.`;
+  const making = store.myMaking;
+  const { waiting, aboard } = store.myFreight;
+  const onWay = totalOf(aboard) >= 1 ? ` Your freighters are carrying ${stockWords(aboard)}.` : '';
+  const left = stockWords(waiting) !== 'nothing' ? ` Waiting for them: ${stockWords(waiting)}.` : '';
+  return `In store: ${RESOURCES.map((resource) => `${Math.floor(stock[resource])} ${resource} (${formatRate(making[resource])})`).join(', ')}.${onWay}${left}`;
 }
 
 /** What a player needs besides credits for something, that they do not have. */

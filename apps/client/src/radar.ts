@@ -1,4 +1,4 @@
-import { DEN, FIELD_RADIUS, FITS, HAVEN_RADIUS, isBreaker, isDepot, isPost, type Belt, type FieldUnit, type WardenKind, WARDENS } from '@galaxy/shared';
+import { DEN, FIELD_RADIUS, FITS, HAVEN_RADIUS, isBreaker, isDepot, isFreighter, isPost, type Belt, type FieldUnit, type WardenKind, WARDENS } from '@galaxy/shared';
 import { TIDE_COLOR } from './events.ts';
 import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
 import type { GameStore } from './store.ts';
@@ -143,11 +143,12 @@ export class Radar {
     // This player's ships last, so that nothing hides them.
     for (const unit of [...units].sort((a, b) => Number(a.owner === store.you) - Number(b.owner === store.you))) {
       const own = unit.owner === store.you && !isPost(unit.id);
-      ctx.fillStyle = isBreaker(unit.id) ? TIDE_COLOR : unit.owner !== null ? store.players.get(unit.owner)?.color ?? '#ffffff' : unit.id.startsWith('r') ? RAIDER_COLOR : STANCE_COLOR[stance];
-      // Depots are small squares, so that they are not taken for ships.
-      if (isDepot(unit.id)) {
+      ctx.fillStyle = isBreaker(unit.id) ? TIDE_COLOR : unit.owner !== null ? store.players.get(unit.owner)?.color ?? '#ffffff' : /^[rh]\d+$/.test(unit.id) ? RAIDER_COLOR : STANCE_COLOR[stance];
+      // Depots are small squares, and freighters larger ones, so that they are not taken for ships.
+      if (isDepot(unit.id) || isFreighter(unit.id)) {
         const p = at(unit.x, unit.y);
-        ctx.fillRect(p.x - 1.75, p.y - 1.75, 3.5, 3.5);
+        const side = isDepot(unit.id) ? 3.5 : 5;
+        ctx.fillRect(p.x - side / 2, p.y - side / 2, side, side);
         continue;
       }
       circle(unit.x, unit.y, own ? 3 : 2.4);

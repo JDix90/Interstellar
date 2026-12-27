@@ -57,6 +57,33 @@ export function drawShip(ctx: CanvasRenderingContext2D, x: number, y: number, an
   ctx.restore();
 }
 
+/** A freighter: a blunt cab with its crates in a row behind it. With nothing aboard only their frames show. The cab of one's own is white. */
+export function drawFreighter(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, size: number, color: string, own: boolean, laden: boolean): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.lineWidth = 1;
+  ctx.fillStyle = own ? '#ffffff' : color;
+  ctx.strokeStyle = OUTLINE;
+  ctx.beginPath();
+  ctx.moveTo(size * 1.25, -size * 0.25);
+  ctx.lineTo(size * 1.25, size * 0.25);
+  ctx.lineTo(size * 0.7, size * 0.5);
+  ctx.lineTo(size * 0.7, -size * 0.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = color;
+  for (const from of [0.05, -0.62, -1.29]) {
+    ctx.beginPath();
+    ctx.rect(from * size, -size * 0.5, size * 0.54, size);
+    if (laden) ctx.fill();
+    else ctx.strokeStyle = color;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 /**
  * A relic: the only ornate marks on the map, each its own shape, in gold on a
  * dark disc with a fine ring. `size` is the disc's radius.

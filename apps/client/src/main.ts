@@ -57,6 +57,8 @@ import {
   type Fit,
   type Formation,
   type Point,
+  stockWords,
+  totalOf,
   type GalaxyData,
   type StarSystem,
   type Ship,
@@ -79,11 +81,12 @@ import { FieldLayer, unitsNow } from './field.ts';
 import { FieldScene } from './fieldScene.ts';
 import { SoundBoard } from './sound.ts';
 import { setupPaint } from './paint.ts';
+import { raidText, whoseFreighter } from './freight.ts';
 import { missionOf, type Mission } from './mission.ts';
 import { Radar } from './radar.ts';
 import { setupTutorial } from './tutorial.ts';
 import { fitIcon, setupChronicle, setupGate, setupLayers, setupPanel, setupSearch, setupSystemPanel, type Stat, type Tag } from './ui.ts';
-import { setupHud, setupPopovers } from './hud.ts';
+import { escortable, setupHud, setupPopovers } from './hud.ts';
 
 /** Where the formation last chosen is remembered. */
 const FORMATION_KEY = 'atlas.formation';
@@ -357,6 +360,12 @@ function start(data: GalaxyData): void {
       stats.push({ label: 'Defences', value: `${level} of ${MAX_DEFENCE}`, note: level > 0 && supply === 'dark' ? 'down' : store.batteryHulls.has(selected) ? 'damaged' : level === 0 ? 'none built' : 'batteries', ...(enemy && level > 0 && supply !== 'dark' && { tone: 'danger' as const }) });
       const hurt = works.filter((work) => work.hurt).length;
       if (works.length > 0) stats.push({ label: 'Built', value: String(works.length), note: hurt > 0 ? `${hurt} out of action` : posts > 0 ? `${posts} city ${posts === 1 ? 'warden' : 'wardens'}` : 'on its worlds' });
+      const carrier = store.freighterOf(selected);
+      const waiting = store.waitingAt(selected);
+      if (holder.id === me.id && (carrier || totalOf(waiting) >= 1)) {
+        const state = !carrier || supply !== 'supplied' ? 'cannot be carried off' : carrier.raid ? 'freighter stopped' : carrier.journey ? (carrier.back ? 'freighter coming' : 'freighter away') : carrier.at === selected ? `leaves in ${formatCountdown(Math.max(0, carrier.until - store.now()))}` : 'freighter away';
+        stats.push({ label: 'Waiting', value: stockWords(waiting).replace('nothing', 'Nothing'), note: state, ...(carrier?.raid && { tone: 'danger' as const }) });
+      }
     } else if (store.natives) {
       const hostile = store.isWild(selected) || people?.stance === 'enemy';
       stats.push({ label: 'Wardens', value: guards === 0 ? 'None' : String(guards), note: guards === 0 ? 'left' : `${store.isWild(selected) ? 'wild ' : ''}${wardenNames(kind, guards)}`, ...(hostile && guards > 0 && { tone: 'danger' as const }) });
@@ -372,6 +381,8 @@ function start(data: GalaxyData): void {
     const wild = store.wild.get(selected);
     const wildness = wild ? wildNote(wild) : null;
     if (wildness) tags.push({ text: wildness, tone: 'warn' });
+    if (store.raided(selected).length > 0) tags.push({ text: 'raiders have stopped a freighter here', tone: 'danger' });
+    if (raiders.loot) tags.push({ text: `the raiders' den holds ${stockWords(raiders.loot)}`, tone: 'good' });
     const threat = threatTo(store, selected, friendly);
     if (threat) tags.push({ text: threatNote(threat), tone: threat.wouldHold ? 'warn' : 'danger' });
     panel.setOwner({ text: who, color: raided ? RAIDER_COLOR : holder?.color ?? null, stats, tags });
@@ -582,6 +593,12 @@ function start(data: GalaxyData): void {
     }
   }, 500);
 
+  /** Opens the card of a freighter on the map, or closes it. */
+  function chooseFreighter(id: string | null): void {
+    ships.freighter = id;
+    el('dock').dispatchEvent(new Event('refresh'));
+  }
+
   const flyToShip = (shipId: string | undefined) => {
     const ship = shipId ? store.ships.get(shipId) : undefined;
     const position = ship && ships.worldPosition(ship, store.now());
@@ -630,8 +647,20 @@ function start(data: GalaxyData): void {
       }
     },
     onDecline: (playerId) => game.unally(playerId),
+    freighter: () => ships.freighter,
+    onCloseFreighter: () => chooseFreighter(null),
+    onEscort(home) {
+      for (const ship of chosen) game.order(ship, 'escort', home);
+    },
+    onRob: (freighter) => game.rob([...chosen], freighter),
     onOrder(order) {
-      const to = order === 'patrol' && state.selected >= 0 ? data.systems[state.selected]!.id : undefined;
+      const picked = state.selected >= 0 ? data.systems[state.selected]!.id : null;
+      if (order === 'escort') {
+        const home = escortable(store, store.myShips.filter((ship) => chosen.has(ship.id)), picked);
+        for (const ship of chosen) if (home) game.order(ship, 'escort', home);
+        return;
+      }
+      const to = order === 'patrol' ? picked ?? undefined : undefined;
       for (const ship of store.myShips) {
         // One that is already where a patrol would run to has nowhere to go from there.
         if (chosen.has(ship.id) && !(to && !ship.journey && ship.at === to)) game.order(ship.id, order, to);
@@ -1302,7 +1331,9 @@ function start(data: GalaxyData): void {
     const unseen = store.field?.system === system.id && WARDENS[kind].hides !== null ? guards - seen : 0;
     const known = `${(guards || store.guardsAt(system.id)) === 1 ? `It is a ${wardenNames(kind, 1)}` : `They are ${wardenNames(kind, 2)}`}: ${WARDENS[kind].text}${mine > 0 && guards > 0 && unseen > 0 ? ` ${guards === 1 ? 'It has not been spotted yet.' : seen === 0 ? 'None has been spotted yet.' : `${unseen} not spotted yet.`}` : ''}`;
     const foe = mine > 0 ? foesAt(system.id) : null;
-    el('sysAuto').hidden = foe === null;
+    // Raiders at a friend's freighter can be left to them too.
+    const raid = store.raided(system.id).find((freighter) => friendly(freighter.owner, system.id));
+    el('sysAuto').hidden = foe === null && !(raid && mine > 0);
     el('sysAutoFight').title = `Without you, ${autoText(mine)}`;
     // What can be done with its worlds, once it is this player's.
     const settling = store.natives ? ` ${tap} a world to see what can be built on it.` : '';
@@ -1316,7 +1347,8 @@ function start(data: GalaxyData): void {
     const wreck = wreckText(store.wild.get(system.id));
     const threat = threatTo(store, system.id, friendly);
     const struck = threat !== null && threat.stage !== 'coming' && (holder?.id === store.you || (mine > 0 && friendly(holder!.id, system.id)));
-    if (struck) text = strikeText(threat, mine, `${tap} where ${ships} should fly.`);
+    if (raid && !struck && !foe) text = `Raiders have stopped ${whoseFreighter(store, raid)} here. ${raidText(store, raid)} ${mine > 0 ? `${tap} where ${ships} should fly; firing is automatic. If you do not, whatever is here fights them when the time is up.` : 'Get ships here before then. What they take goes to their den, and whoever destroys that gets it back.'}`;
+    else if (struck) text = strikeText(threat, mine, `${tap} where ${ships} should fly.`);
     else if (foe && foe.batteries > 0) text = `${holder!.name} holds this system with ${foe.batteries} ${foe.batteries === 1 ? 'battery' : 'batteries'}${foe.guards > 0 ? `, ${foe.guards} ${foe.guards === 1 ? 'warden' : 'wardens'} of its cities` : ''}${enemies.length > 0 ? ` and ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly; firing is automatic. A battery fires on whatever comes inside its red ring, so ${foe.batteries === 1 ? 'together you do better than alone' : 'come in from one side and take them one at a time'}. Until ${foe.batteries === 1 ? 'it is' : 'all are'} gone you cannot besiege the system. Lost ships are gone for good.`;
     else if (foe && foe.guards > 0) text = `${holder!.name} holds this system, and ${foe.guards === 1 ? 'a warden of its cities defends' : `${foe.guards} wardens of its cities defend`} it${enemies.length > 0 ? `, with ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${known} ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly; firing is automatic. Until ${foe.guards === 1 ? 'it is' : 'they are'} gone you cannot besiege the system. Whoever takes it gains what is built on its worlds. Lost ships are gone for good.`;
     else if (fighting && siding) text = `${foes} ${foes.includes(' and ') ? 'are' : 'is'} here, and the wardens have taken their side as allies: come inside a red ring and its warden wakes. ${tap} where ${ships} should fly. A ship that is destroyed is gone for good.`;
@@ -1465,7 +1497,7 @@ function start(data: GalaxyData): void {
       return;
     }
     state.hover = rig.dragged && e.buttons ? -1 : labels.pick(e.clientX, e.clientY);
-    sceneCanvas.classList.toggle('pointing', state.hover >= 0 || ships.pick(e.clientX, e.clientY) !== null);
+    sceneCanvas.classList.toggle('pointing', state.hover >= 0 || ships.pick(e.clientX, e.clientY) !== null || ships.pickFreighter(e.clientX, e.clientY) !== null);
   });
   sceneCanvas.addEventListener('pointerleave', () => {
     state.hover = -1;
@@ -1527,7 +1559,11 @@ function start(data: GalaxyData): void {
       showChosen();
       return;
     }
+    // Freighters keep moving while a pilot aims, so a click near one is enough where there is no system.
     const hit = labels.pick(e.clientX, e.clientY, reach);
+    const carrier = ships.pickFreighter(e.clientX, e.clientY, reach) ?? (hit < 0 ? ships.pickFreighter(e.clientX, e.clientY, 32) : null);
+    chooseFreighter(carrier);
+    if (carrier) return;
     if (hit < 0) return;
     select(hit);
   });
@@ -1565,6 +1601,7 @@ function start(data: GalaxyData): void {
     if (e.key !== 'Escape' || document.activeElement instanceof HTMLInputElement || document.querySelector('dialog:modal')) return;
     if (systemRig.dropBox() || rig.dropBox() || popovers.close()) return;
     if (worldCard.showing) return worldCard.close();
+    if (!closeUp && ships.freighter) return chooseFreighter(null);
     if (!closeUp) select(-1);
     else if (closeUp.focus >= 0) focusBody(-1);
     else exitSystem();

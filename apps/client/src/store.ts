@@ -1,4 +1,4 @@
-import { isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
+import { addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -54,6 +54,9 @@ export class GameStore {
   readonly works = new Map<string, Works>();
   /** What this player's cutters have found out about each system's worlds. */
   readonly scans = new Map<string, Scans>();
+  /** Every freighter there is, and what waits in each system to be carried off. */
+  readonly freighters = new Map<string, Freighter>();
+  readonly piles = new Map<string, Pile>();
   /** Whether free systems are guarded by wardens, and ships are flown by hand round them. */
   natives = false;
   /** Wardens left at systems where that is not what the map seeds. */
@@ -136,6 +139,43 @@ export class GameStore {
   get myStock(): Stock {
     const me = this.me;
     return me ? stockAt(me, this.now()) : noStock();
+  }
+
+  /** What all this player's systems together make each second, wherever it has to be carried from. */
+  get myMaking(): Stock {
+    let sum = this.me?.output ?? noStock();
+    for (const { system, output } of this.piles.values()) if (this.holdings.get(system) === this.you) sum = addStock(sum, output);
+    return sum;
+  }
+
+  /** What waits in a system to be carried off right now. */
+  waitingAt(system: string): Stock {
+    const pile = this.piles.get(system);
+    return pile ? pileAt(pile, this.now()) : noStock();
+  }
+
+  /** What is waiting in all this player's systems, and what their freighters have aboard. */
+  get myFreight(): { waiting: Stock; aboard: Stock } {
+    let [waiting, aboard] = [noStock(), noStock()];
+    for (const system of this.piles.keys()) if (this.holdings.get(system) === this.you) waiting = addStock(waiting, this.waitingAt(system), Infinity);
+    for (const freighter of this.freighters.values()) if (freighter.owner === this.you) aboard = addStock(aboard, freighter.cargo, Infinity);
+    return { waiting, aboard };
+  }
+
+  /** The freighter that carries for a system, if one does. */
+  freighterOf(system: string): Freighter | null {
+    const owner = this.holdings.get(system);
+    return [...this.freighters.values()].find((freighter) => freighter.home === system && freighter.owner === owner) ?? null;
+  }
+
+  /** The freighters lying at a system, those with something aboard first. */
+  freightersAt(system: string): Freighter[] {
+    return [...this.freighters.values()].filter((freighter) => !freighter.journey && freighter.at === system).sort((a, b) => Number(isLaden(b)) - Number(isLaden(a)) || a.id.localeCompare(b.id));
+  }
+
+  /** The freighters raiders have stopped at a system, or everywhere. */
+  raided(system?: string): Freighter[] {
+    return [...this.freighters.values()].filter((freighter) => freighter.raid !== null && (system === undefined || freighter.at === system)).sort((a, b) => a.until - b.until);
   }
 
   shipsOf(playerId: string): Ship[] {
@@ -271,6 +311,10 @@ export class GameStore {
         for (const raiders of message.raiders) this.raiders.set(raiders.system, raiders);
         this.works.clear();
         for (const works of message.works) this.works.set(works.system, works);
+        this.freighters.clear();
+        for (const freighter of message.freighters) this.freighters.set(freighter.id, freighter);
+        this.piles.clear();
+        for (const pile of message.piles) this.piles.set(pile.system, pile);
         this.scans.clear();
         for (const scans of message.scans) this.scans.set(scans.system, scans);
         this.wild.clear();
@@ -365,6 +409,9 @@ export class GameStore {
         for (const { system, left } of message.wardens ?? []) this.wardens.set(system, left);
         for (const raiders of message.raiders ?? []) this.raiders.set(raiders.system, raiders);
         for (const works of message.works ?? []) this.works.set(works.system, works);
+        for (const id of message.retired ?? []) this.freighters.delete(id);
+        for (const freighter of message.freighters ?? []) this.freighters.set(freighter.id, freighter);
+        for (const pile of message.piles ?? []) this.piles.set(pile.system, pile);
         for (const wild of message.wild ?? []) this.wild.set(wild.system, wild);
         for (const system of message.tamed ?? []) this.wild.delete(system);
         // Last, as the news above may still name them.

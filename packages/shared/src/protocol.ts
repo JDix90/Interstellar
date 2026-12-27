@@ -1,7 +1,8 @@
 import { type Build, NAME_MAX_LENGTH, type Battle, type Holding, type Player, type Rift, type Ship } from './game.ts';
 import type { ChronicleEntry } from './chronicle.ts';
+import type { Freighter, Pile } from './freight.ts';
 import type { Scans } from './surveys.ts';
-import { isWorkKind, type WorkKind, type Works } from './works.ts';
+import { isWorkKind, type Stock, type WorkKind, type Works } from './works.ts';
 import { FIELD_RADIUS, type FieldView } from './field.ts';
 import { isFit, type Fit } from './fits.ts';
 import { isFormation, type Formation } from './formations.ts';
@@ -13,7 +14,7 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 29;
+export const PROTOCOL_VERSION = 30;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -47,8 +48,10 @@ export type ClientMessage =
    * Breaking one needs `at`: a system I hold or have a ship docked at, where the break starts.
    */
   | { type: 'unally'; with: string; at?: string }
-  /** Give one of my ships a standing order. A patrol runs between where the ship is and `to`. */
-  | { type: 'order'; ship: string; order: 'guard' | 'relieve' | 'patrol'; to?: string }
+  /** Give one of my ships a standing order. A patrol runs between where the ship is and `to`; an escort goes with the freighter of the system it is at. */
+  | { type: 'order'; ship: string; order: 'guard' | 'relieve' | 'patrol' | 'escort'; to?: string }
+  /** Send ships of mine to meet a freighter on its way and rob it, and then home. */
+  | { type: 'rob'; ships: string[]; freighter: string }
   /** Move my watch so that one begins at this server time. Sieges already under way are not affected. */
   | { type: 'watch'; at: number }
   /** Make a system I hold my capital. */
@@ -94,6 +97,8 @@ export interface Raiders {
   system: string;
   left: number;
   den: boolean;
+  /** What they have stolen from freighters and keep in their den, if anything. */
+  loot?: Stock;
 }
 
 export type ErrorCode =
@@ -124,6 +129,9 @@ export type ErrorCode =
   | 'no-presence'
   | 'rift'
   | 'bad-order'
+  | 'unknown-freighter'
+  /** Nothing sent from there would meet it. */
+  | 'too-late'
   | 'no-relic'
   | 'no-ships'
   | 'no-people'
@@ -144,7 +152,7 @@ export type ErrorCode =
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; trust: Trust[]; scans: Scans[] }
+  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; freighters: Freighter[]; piles: Pile[]; trust: Trust[]; scans: Scans[] }
   /**
    * Only what changed. Each player, ship or holding listed replaces the copy
    * the client holds; `gone` lists ships that no longer exist, `rifts` ones
@@ -153,10 +161,11 @@ export type ServerMessage =
    * `freed` lists systems that no longer have a holder; `tide` replaces the Tide.
    * Each relic listed replaces the client's copy of it. `chronicle` lists new entries in the galaxy's history, oldest first.
    * `left` lists players who are no longer in the galaxy, by id.
-   * What is built in each system listed replaces the client's copy of it.
+   * What is built in each system listed, and what waits there to be carried off, replaces the client's copy of it.
+   * Each freighter listed replaces the client's copy of it; `retired` lists the ids of ones there are no more.
    * Each wild system listed replaces the client's copy of it; `tamed` lists those with nothing wild left about them.
    */
-  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; wild?: Wild[]; tamed?: string[]; left?: string[]; works?: Works[] }
+  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; wild?: Wild[]; tamed?: string[]; left?: string[]; works?: Works[]; freighters?: Freighter[]; retired?: string[]; piles?: Pile[] }
   /** What this player sees of the space round the system they are watching, ten times a second while they watch. */
   | ({ type: 'field'; system: string; now: number } & FieldView)
   /** This player can no longer see into the system they are watching: they have no ships there any more, and neither hold it nor have allies there. */
@@ -196,6 +205,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     }
     case 'move':
       return isShipList(message.ships) && isShortString(message.to, 80) ? { type: 'move', ships: message.ships, to: message.to } : null;
+    case 'rob':
+      return isShipList(message.ships) && isShortString(message.freighter, 40) ? { type: 'rob', ships: message.ships, freighter: message.freighter } : null;
     case 'build':
       return isShortString(message.at, 80) && isFit(message.fit) ? { type: 'build', at: message.at, fit: message.fit } : null;
     case 'cancel':
@@ -217,6 +228,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'order': {
       if (!isShortString(message.ship, 40)) return null;
       if (message.order === 'guard' || message.order === 'relieve') return { type: 'order', ship: message.ship, order: message.order };
+      if (message.order === 'escort') return { type: 'order', ship: message.ship, order: 'escort', ...(isShortString(message.to, 80) && { to: message.to }) };
       return message.order === 'patrol' && isShortString(message.to, 80) ? { type: 'order', ship: message.ship, order: 'patrol', to: message.to } : null;
     }
     case 'relic':

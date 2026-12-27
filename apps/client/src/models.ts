@@ -289,6 +289,14 @@ const OTHERS = {
     }
     k.ball([-0.25, 0, 0], [0.32, 0.16, 0.22], ENGINE);
   },
+  // A cab, a long spine, and three crates slung either side of it.
+  freighter: (k: Kit) => {
+    k.loft([[1.42, 0.16, 0.1, 0.12], [1.2, 0.3, 0.24, 0.16], [0.86, 0.32, 0.28, 0.18]], HULL, 0.62).loft([[1.38, 0.12, 0.05, 0], [1.22, 0.2, 0.09, 0], [1.06, 0.18, 0.03, 0]], GLASS, 0.6, 0, 0.16);
+    k.box([-0.12, 0.02, 0], [2.1, 0.16, 0.2], METAL).box([-0.12, 0.12, 0], [1.9, 0.04, 0.07], PILOT);
+    for (const x of [0.5, -0.12, -0.74]) k.pair([x, 0, 0.34], [0.54, 0.4, 0.44], HULL).pair([x, 0.21, 0.34], [0.38, 0.03, 0.28], PLATE).pair([x, 0.02, 0.57], [0.3, 0.06, 0.03], TRIM);
+    k.box([-1.26, 0, 0], [0.34, 0.36, 0.86], PLATE);
+    for (const z of [0.28, 0, -0.28]) k.tube([-1.46, 0, z], 0.12, 0.11, 0.09, ENGINE);
+  },
   battery: (k: Kit) => {
     k.ring([0, -0.16, 0], 1, 0.1, PLATE, 8).ring([0, -0.08, 0], 1, 0.05, PILOT, 8).tube([0, -0.14, 0], 0.24, 0.86, 0.7, HULL, true);
     k.tube([0, 0.12, 0], 0.3, 0.46, 0.34, HULL, true).box([-0.3, 0.14, 0], [0.44, 0.3, 0.5], PLATE);
@@ -361,7 +369,7 @@ const DEPOT: Record<WorkKind, (kit: Kit) => void> = {
 
 // --- Geometry and paint --------------------------------------------------------
 
-export type Craft = Fit | 'raider' | 'breaker' | 'battery' | `warden-${WardenKind}` | `site-${SiteKind}` | `depot-${WorkKind}`;
+export type Craft = Fit | 'freighter' | 'raider' | 'breaker' | 'battery' | `warden-${WardenKind}` | `site-${SiteKind}` | `depot-${WorkKind}`;
 
 const made = new Map<string, THREE.BufferGeometry>();
 
