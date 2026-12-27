@@ -258,6 +258,40 @@ describe('robbing', () => {
     expect(world.sendRaiders(bob, freighter().id)).toEqual({ ok: true });
   });
 
+  it('waits for its next trip where this one has gone by, or is yet to start', () => {
+    const { world, bob, until, freighter, account, inside, deep, den, clock } = nearby();
+    until(() => freighter().back);
+    expect(world.sendRaiders(bob, freighter().id)).toEqual({ ok: true });
+    expect(account().pirate!.prey).toBe(freighter().id);
+    until(() => freighter().raid !== null);
+    expect(world.sendRaiders(bob, freighter().id)).toMatchObject({ ok: false, code: 'busy' });
+    expect(account().pirate!.readyAt).toBeGreaterThan(clock.now);
+    until(() => freighter().raid === null);
+    // They are called off when the freighter is gone.
+    account().pirate!.readyAt = 0;
+    expect(world.sendRaiders(bob, freighter().id)).toEqual({ ok: true });
+    (inside as unknown as { freighters: Map<string, unknown> }).freighters.delete(freighter().id);
+    world.tick();
+    expect(account().pirate!.prey).toBeNull();
+    expect(deep.lairs.get(den)).toBe(bob);
+  });
+
+  it('is called off when the pirate settles down', () => {
+    const { world, bob, until, freighter, deep, place, clock, inside } = nearby();
+    until(() => freighter().journey !== null && !freighter().back && totalOf(freighter().cargo) > 0);
+    expect(world.sendRaiders(bob, freighter().id)).toEqual({ ok: true });
+    until(() => freighter().raid !== null);
+    const cargo = freighter().cargo;
+    const spot = galaxy.systems.map(({ id }) => id).find((id) => !inside.holdings.has(id) && !deep.lairs.has(id))!;
+    const ship = inside.ships.get(place(bob, spot))!;
+    expect(world.settleAt(bob, spot)).toEqual({ ok: true });
+    deep.completeClaim(ship, clock.now);
+    world.tick();
+    // The freighter goes on its way with all it had, and nobody robs it when the time would have been up.
+    expect(freighter()).toMatchObject({ raid: null, cargo });
+    until(() => freighter().back);
+  });
+
   it('comes to nothing where the raiders are beaten', () => {
     const { world, bob, ada, until, freighter, account, place, news } = nearby();
     until(() => freighter().journey !== null && !freighter().back && totalOf(freighter().cargo) > 0);

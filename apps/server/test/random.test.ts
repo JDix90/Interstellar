@@ -72,7 +72,7 @@ import {
   type Tide,
   type Ship,
 } from '@galaxy/shared';
-import { MemoryStore } from '../src/store.ts';
+import { MemoryStore, type Account } from '../src/store.ts';
 import { World } from '../src/world.ts';
 
 // The server's ids are random, and what it does first can depend on them. Here they come from the seed, so that a seed always plays the same game.
@@ -97,20 +97,23 @@ const byId = <T extends { id: string }>(items: T[]) => [...items].sort((a, b) =>
 const sent = (ship: Ship): Ship => (ship.journey ? { ...ship, journey: { ...ship.journey, passed: undefined } } : ship);
 
 /** With `fleets`, everyone starts with nine more ships of all kinds. With `leaving`, someone is removed now and then, and someone new comes. With `empires`, everyone starts with mines in the systems round their first, which freighters serve. */
-function play(seed: number, steps: number, natives = false, fleets = false, leaving = false, empires = false) {
+function play(seed: number, steps: number, natives = false, fleets = false, leaving = false, empires = false, piracy = false) {
   ids.state = seed + 1;
   const rng = createRng(seed);
   const stationsRng = createRng(seed + 1000);
   const signalsRng = createRng(seed + 2000);
   const courtRng = createRng(seed + 3000);
+  const pirateRng = createRng(seed + 4000);
   const governors = new Map<string, Governor>();
   const clock = { now: 5_000_000 };
   const store = new MemoryStore();
   const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives, empires);
   const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), builds: new Map<string, Build>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null, wild: new Map<string, Wild>(), raiders: new Map<string, number>(), works: new Map<string, Works>(), freighters: new Map<string, Freighter>(), piles: new Map<string, Pile>(), loot: new Map<string, Raiders['loot']>(), /** Where there has ever been a shipyard. */ yards: new Set<string>() };
   const signals = new Map<string, Signal>();
-  const counts = { appointed: 0, answered: 0, taken: 0, broke: 0, roles: 0, signals: 0, sent: 0, there: 0, rewarded: 0, joined: 0, starved: 0, forts: 0, stations: 0, abreast: 0, carried: 0, waylaid: 0, saved: 0, robbed: 0, robbing: 0, escorted: 0, raised: 0, grown: 0, struck: 0, mended: 0, levied: 0, avenged: 0, built: 0, unfinished: 0, queued: 0, cancelled: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0 };
+  const counts = { turned: 0, settledDown: 0, sorties: 0, sacked: 0, rehoused: 0, unseen: 0, appointed: 0, answered: 0, taken: 0, broke: 0, roles: 0, signals: 0, sent: 0, there: 0, rewarded: 0, joined: 0, starved: 0, forts: 0, stations: 0, abreast: 0, carried: 0, waylaid: 0, saved: 0, robbed: 0, robbing: 0, escorted: 0, raised: 0, grown: 0, struck: 0, mended: 0, levied: 0, avenged: 0, built: 0, unfinished: 0, queued: 0, cancelled: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0 };
   world.onNews = (_to, text) => {
+    counts.sacked += Number(/^Your den at .* is destroyed|destroyed your den at /.test(text));
+    counts.settledDown += Number(/ your pirate days are over\./.test(text));
     counts.rewarded += Number(/^(Derelict stripped|The settlers are awake|The vault is open|Its engines are running|Recovered from the Tide|The den is destroyed)/.test(text));
     counts.starved += Number(/ has given up\./.test(text));
     counts.forts += Number(/^The warlord's fortress at /.test(text));
@@ -269,6 +272,7 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
       check(world, clock.now, seen, counts, natives);
       players[i] = world.join(undefined, `New${step}`).playerId;
     }
+    if (piracy) turnPirates(world, players, pirateRng, counts, clock.now, step);
     const me = rng.pick(players);
     const state = world.snapshot();
     const mine = state.ships.filter((s) => s.owner === me);
@@ -410,7 +414,7 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
   return { counts, store, world, clock };
 }
 
-function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; builds: Map<string, Build>; holdings: Map<string, Holding>; rifts: Map<string, Rift>; tide: Tide | null; wild: Map<string, Wild>; raiders: Map<string, number>; works: Map<string, Works>; freighters: Map<string, Freighter>; piles: Map<string, Pile>; loot: Map<string, Raiders['loot']>; yards: Set<string> }, counts: { stations: number; abreast: number; raided: number; queued: number; held: number; sieges: number; shared: number; trade: number; fits: number }, natives: boolean): void {
+function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; builds: Map<string, Build>; holdings: Map<string, Holding>; rifts: Map<string, Rift>; tide: Tide | null; wild: Map<string, Wild>; raiders: Map<string, number>; works: Map<string, Works>; freighters: Map<string, Freighter>; piles: Map<string, Pile>; loot: Map<string, Raiders['loot']>; yards: Set<string> }, counts: { stations: number; abreast: number; raided: number; queued: number; held: number; sieges: number; shared: number; trade: number; fits: number; unseen: number }, natives: boolean): void {
   const { players, ships, builds, holdings, rifts, tide, wild } = world.snapshot();
   const player = new Map(players.map((p) => [p.id, p]));
   /** Enemies at a system: different, not allied, and any break between them has got that far. */
@@ -420,6 +424,9 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     return !rift || now >= riftReachesAt(rift, hoursFrom.get(rift.origin)![graph.index.get(at)!]!, 1);
   };
   const holder = new Map(holdings.map((h) => [h.system, h.owner]));
+  const { lairs, accounts } = world as unknown as { lairs: Map<string, string>; accounts: Map<string, Account> };
+  const finders = (pirate: string) => accounts.get(pirate)!.pirate!.known;
+  checkPirates(world, player, lairs, accounts, holder, counts, now);
   const piles = new Map(world.snapshot().piles.map((pile) => [pile.system, pile]));
   expect([...seen.piles].sort()).toEqual([...piles].sort());
   for (const { system, stock, output } of piles.values()) {
@@ -480,7 +487,7 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
   const heldOff = (s: Ship) => armed.has(s.at) && hostile(holder.get(s.at)!, s.owner, s.at);
   /** The free systems whose people are a player's allies. Where the Tide has been there are none, until someone takes it. */
   const guarded = new Map(world.snapshot().wardens.map((w) => [w.system, w.left]));
-  const befriended = (id: string) => new Set(world.trustIn(id).filter((t) => t.trust >= ALLY_TRUST && !holder.has(t.system) && !wild.some((w) => w.system === t.system && !w.taken) && (guarded.get(t.system) ?? size.get(t.system)!.wardens) > 0).map((t) => t.system));
+  const befriended = (id: string) => new Set(player.get(id)!.pirate ? [] : world.trustIn(id).filter((t) => t.trust >= ALLY_TRUST && !holder.has(t.system) && !wild.some((w) => w.system === t.system && !w.taken) && (guarded.get(t.system) ?? size.get(t.system)!.wardens) > 0).map((t) => t.system));
 
   // What a client pieced together from deltas is what the server has.
   expect(byId([...seen.players.values()])).toEqual(byId(players));
@@ -536,7 +543,7 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
   const dark = (system: string) => holdings.some((h) => h.system === system && isDark(h, now));
   for (const build of builds) {
     // Only where its owner could build, and not overdue unless something there holds it up.
-    expect(holder.has(build.at) ? !hostile(holder.get(build.at)!, build.owner, build.at) : befriended(build.owner).has(build.at)).toBe(true);
+    expect(lairs.get(build.at) === build.owner || (holder.has(build.at) ? !hostile(holder.get(build.at)!, build.owner, build.at) : befriended(build.owner).has(build.at))).toBe(true);
     if (build.doneAt > now) continue;
     counts.held++;
     expect(dark(build.at) || ships.some((s) => !s.journey && s.at === build.at && !heldOff(s) && hostile(s.owner, build.owner, build.at))).toBe(true);
@@ -548,7 +555,7 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     const fleet = ships.filter((s) => s.owner === p.id);
     // Lost ships stay lost, but nobody is left with no ships and nowhere to build one.
     const coming = builds.filter((b) => b.owner === p.id);
-    if (fleet.length === 0) expect(holdings.some((h) => h.owner === p.id && !isDark(h, now)) || coming.some((b) => !dark(b.at))).toBe(true);
+    if (fleet.length === 0) expect(holdings.some((h) => h.owner === p.id && !isDark(h, now)) || coming.some((b) => !dark(b.at)) || [...lairs.values()].includes(p.id)).toBe(true);
     expect(fleet.length + coming.length).toBeLessThanOrEqual(natives ? MOST_FLEET : MAX_FLEET);
     const stock = stockAt(p, now);
     for (const resource of RESOURCES) {
@@ -571,7 +578,8 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
       p.capital,
       (system) => (holder.has(system) ? !hostile(holder.get(system)!, p.id, system) : allies.has(system)),
       (system) => {
-        const here = ships.filter((s) => !s.journey && s.at === system && !heldOff(s));
+        // Those at a den that this player has yet to find count for nothing.
+        const here = ships.filter((s) => !s.journey && s.at === system && !heldOff(s) && !(lairs.get(system) === s.owner && !finders(s.owner).includes(p.id) && s.owner !== p.id));
         return here.length > 0 && here.every((s) => hostile(s.owner, p.id, system));
       },
     );
@@ -645,6 +653,104 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     if (natives) counts.shared += Number(shared);
     else expect(shared).toBe(false);
   }
+}
+
+const denSite = (system: string): number | undefined => outskirtsOf(galaxy.seed, system).sites.find((site) => site.kind === 'den')?.id;
+
+/** Now and then someone loses everything. They turn pirate, or do not, and those who have live as pirates do. */
+function turnPirates(world: World, players: string[], rng: ReturnType<typeof createRng>, counts: { turned: number; sorties: number; rehoused: number }, now: number, step: number): void {
+  const inside = world as unknown as { free(system: string, t: number): void; ruined(account: Account, from: string): void; reprice(player: string, t: number): void; relaunch(t: number, ...owners: string[]): void; accounts: Map<string, Account>; lairs: Map<string, string>; ships: Map<string, Ship>; completeClaim(ship: Ship, t: number): void; denFell(system: string, den: { site: number; by: string | null; inside: number }, t: number): void };
+  const { holdings, freighters, ships } = world.snapshot();
+  // Two of them are left alone, so that there is somebody to rob.
+  if (step % 20 === 5) {
+    const victim = rng.pick(players.slice(0, 3));
+    const held = holdings.filter(({ owner }) => owner === victim).map(({ system }) => system);
+    for (const system of held) inside.free(system, now);
+    inside.accounts.get(victim)!.capital = null;
+    inside.reprice(victim, now);
+    if (held.length > 0) inside.ruined(inside.accounts.get(victim)!, held[0]!);
+    inside.relaunch(now, victim);
+    world.tick();
+  }
+  for (const id of players) {
+    const { offer, mine } = world.piracyOf(id);
+    if (offer && rng.next() < 0.3) {
+      if (rng.next() < 0.75) counts.turned += Number(world.takeDen(id, rng.pick(offer.dens)).ok);
+      else world.restart(id);
+    }
+    if (!mine) continue;
+    if (mine.den) world.build(id, mine.den, rng.pick(FIT_IDS));
+    const prey = freighters.filter(({ owner, journey, back }) => owner !== id && journey && !back);
+    counts.sorties += Number(prey.some((freighter) => world.sendRaiders(id, freighter.id).ok));
+    const fleet = ships.filter(({ owner, journey }) => owner === id && !journey);
+    if (rng.next() < 0.01) world.settleAt(id, rng.pick(ships).at);
+    if (mine.settling && fleet.length > 0) world.move(id, fleet.map((ship) => ship.id), mine.settling);
+    // Now and then one has beaten everything where they are, and settles.
+    const ready = world.snapshot().ships.find((ship) => ship.owner === id && !ship.journey && ship.at !== mine.den && !holdings.some(({ system }) => system === ship.at));
+    if (ready && rng.next() < 0.02 && world.settleAt(id, ready.at).ok && inside.ships.get(ready.id)?.at === ready.at && !inside.lairs.has(ready.at)) {
+      inside.completeClaim(inside.ships.get(ready.id)!, now);
+      world.tick();
+      continue;
+    }
+    // One without a den has their ships beat the raiders of another.
+    if (!mine.den && fleet.length > 0) {
+      const { at } = rng.pick(fleet);
+      const den = galaxy.systems.map((s) => s.id).filter((s) => s !== at && denSite(s) !== undefined).sort((a, b) => hoursFrom.get(at)![graph.index.get(a)!]! - hoursFrom.get(at)![graph.index.get(b)!]!).slice(0, 3);
+      world.autofight(id, at);
+      if (world.takeDen(id, at).ok) counts.rehoused++;
+      else if (rng.next() < 0.2) world.move(id, fleet.map((ship) => ship.id), rng.pick(den));
+    }
+  }
+  // Others come upon dens, and fight whatever is there.
+  for (const [den, owner] of [...inside.lairs]) {
+    if (rng.next() < 0.015) {
+      inside.denFell(den, { site: denSite(den)!, by: players.find((id) => id !== owner)!, inside: 0 }, now);
+      world.tick();
+      continue;
+    }
+    if (rng.next() > 0.05) continue;
+    const hunter = ships.find((ship) => ship.owner !== owner && !ship.journey);
+    if (hunter) world.move(hunter.owner, ships.filter((ship) => ship.owner === hunter.owner && ship.at === hunter.at && !ship.journey).map((ship) => ship.id), den);
+    for (const { owner: guest } of ships.filter((ship) => !ship.journey && ship.at === den && ship.owner !== owner)) world.autofight(guest, den);
+  }
+}
+
+/** What has to hold of pirates at all times. */
+function checkPirates(world: World, players: Map<string, Player>, lairs: Map<string, string>, accounts: Map<string, Account>, holder: Map<string, string>, counts: { unseen: number }, now: number): void {
+  const { ships, builds, raiders, freighters } = world.snapshot();
+  expect(new Set(lairs.values()).size).toBe(lairs.size);
+  for (const [den, owner] of lairs) {
+    expect(accounts.get(owner)?.pirate?.den).toBe(den);
+    expect(holder.has(den)).toBe(false);
+    // The den stands.
+    expect(raiders.find(({ system }) => system === den)?.den ?? true).toBe(true);
+  }
+  for (const account of accounts.values()) {
+    const { id, pirate, ruin } = account;
+    const player = players.get(id)!;
+    expect(player.pirate !== undefined).toBe(pirate !== null);
+    if (!pirate) continue;
+    expect([ruin, player.capital, player.income, player.allies, player.offers, [...holder.values()].includes(id)]).toEqual([null, null, 0, [], [], false]);
+    expect(player.pirate).toEqual({ plunder: pirate.plunder, bounty: pirate.bounty });
+    if (pirate.den) expect(lairs.get(pirate.den)).toBe(id);
+    // They build at their den alone, and take only where they mean to settle.
+    for (const build of builds) if (build.owner === id) expect(build.at).toBe(pirate.den);
+    for (const ship of ships) if (ship.owner === id && ship.claim) expect(ship.at).toBe(pirate.settling);
+    if (pirate.den === null) continue;
+    // Whoever has not found the den is told of nothing at it, or on the last hop to it.
+    for (const viewer of [null, ...players.keys()]) {
+      if (viewer === id || (viewer !== null && pirate.known.includes(viewer))) continue;
+      const seen = world.seenBy({ ships, builds }, viewer);
+      expect(seen.builds!.some((build) => build.owner === id)).toBe(false);
+      for (const ship of seen.ships!) {
+        if (ship.owner !== id) continue;
+        expect([ship.at, ...(ship.journey?.stops.map((stop) => stop.id) ?? []), ...(ship.order.kind === 'patrol' ? ship.order.between : [])]).not.toContain(pirate.den);
+        if (ship.journey) expect(ship.journey.stops.at(-1)!.at).toBeGreaterThan(now);
+      }
+      counts.unseen += seen.hidden?.length ?? 0;
+    }
+  }
+  for (const { raid } of freighters) if (raid?.by) expect(accounts.get(raid.by)!.pirate).not.toBeNull();
 }
 
 describe('World: random play', () => {
@@ -735,6 +841,23 @@ describe('World: random play', () => {
     expect(counts.roles).toBeGreaterThan(0);
     if (process.env.COUNTS) console.log(seed, JSON.stringify(counts));
   }, 40_000);
+
+  it.each([[1, 1], [7, 0]])('does so when those who lose everything turn pirate (seed %i)', (seed, settling) => {
+    const { counts, store, world, clock } = play(seed, 400, true, false, false, true, true);
+    if (process.env.COUNTS) console.log(seed, JSON.stringify(counts));
+    expect(counts.turned).toBeGreaterThan(3);
+    expect(counts.sorties).toBeGreaterThan(0);
+    expect(counts.sacked).toBeGreaterThan(0);
+    expect(counts.settledDown).toBeGreaterThanOrEqual(settling);
+    expect(counts.rehoused).toBeGreaterThan(0);
+    expect(counts.unseen).toBeGreaterThan(50);
+    // They are pirates still after a restart, each in the same den.
+    const { lairs, accounts } = world as unknown as { lairs: Map<string, string>; accounts: Map<string, Account> };
+    world.rest();
+    const again = new World(galaxy, store, () => clock.now, () => 0.5, 1, true, true, true, true) as unknown as { lairs: Map<string, string>; accounts: Map<string, Account> };
+    expect([...again.lairs].sort()).toEqual([...lairs].sort());
+    for (const [id, { pirate, ruin }] of accounts) expect([again.accounts.get(id)!.pirate, again.accounts.get(id)!.ruin]).toEqual([pirate, ruin]);
+  }, 60_000);
 
   it('comes back from a restart exactly as it was', () => {
     const { store, world, clock } = play(4, 800);

@@ -76,6 +76,8 @@
           <h2>Pilots</h2>
           <p id="pilotsOnline"></p>
           <ol id="pilotList" class="rows" aria-label="Standings"></ol>
+          <h3 id="piratesTitle" hidden>Pirates, by plunder</h3>
+          <ol id="pirateList" class="rows" aria-labelledby="piratesTitle"></ol>
         </section>
         <section id="chronicle" class="pop chronicle" aria-label="Chronicle" hidden>
           <button class="icon" type="button" aria-label="Close the chronicle">&times;</button>
@@ -125,7 +127,8 @@
           <button id="freightClose" class="icon" type="button" aria-label="Close">&times;</button>
           <b id="freightTitle"></b>
           <p id="freightText"></p>
-          <div><button id="freightAct" class="primary" type="button"></button><button id="freightShow" type="button"></button></div>
+          <div><button id="freightRaid" class="primary" type="button" hidden></button><button id="freightAct" class="primary" type="button"></button><button id="freightShow" type="button"></button></div>
+          <p id="freightRaidWhy" class="freight-why" hidden></p>
           <p id="freightWhy" class="freight-why"></p>
         </section>
         <section id="news" class="news" role="status" hidden><div id="newsText"></div><button id="newsClose" class="icon" type="button" aria-label="Dismiss">&times;</button></section>
@@ -173,6 +176,11 @@
           <button id="pSystem" type="button">Enter system</button>
         </div>
         <p id="pRelic" class="relic" hidden><b></b><span></span></p>
+        <section id="pPirate" class="panel-part" hidden>
+          <h3 id="pPirateTitle"></h3>
+          <p id="pPirateText"></p>
+          <button id="pPirateAct" type="button" hidden></button>
+        </section>
         <section id="pYard" class="panel-part" hidden>
           <h3>Shipyard</h3>
           <div id="pFits" class="fits" hidden>
@@ -250,6 +258,7 @@
               <button id="sysAttack" type="button">Attack them</button>
             </div>
           </div>
+          <div id="sysDen" class="mission-actions" hidden><button id="sysTakeDen" class="primary" type="button">Take over this den</button></div>
           <div id="sysAuto" class="mission-actions" hidden><button id="sysAutoFight" type="button">Let them fight without me</button></div>
           <details id="missionMore">
             <summary>More</summary>
@@ -336,6 +345,25 @@
           <div id="courtMeter" class="trust" role="meter" aria-label="Loyalty" aria-valuemin="0" aria-valuemax="100"><i></i></div>
         </div>
         <ul id="courtDeeds" class="court-deeds"></ul>
+      </div>
+    </dialog>
+
+    <dialog id="fallen" class="paint court fallen" aria-labelledby="fallenTitle">
+      <div class="paint-card">
+        <button class="icon" type="button" aria-label="Decide later">&times;</button>
+        <h2 id="fallenTitle">Your last system has fallen</h2>
+        <p>You keep your ships and stores either way. How do you want to go on?</p>
+        <section aria-labelledby="fallenAgain">
+          <h3 id="fallenAgain">Start again</h3>
+          <p id="fallenStart"></p>
+          <button id="fallenRestart" type="button"></button>
+        </section>
+        <section aria-labelledby="fallenPirate">
+          <h3 id="fallenPirate">Turn pirate</h3>
+          <p>Take over a hidden raider den, and rob freighters with its raiders. You can hold no systems until you settle again.</p>
+          <div id="fallenDens" class="fallen-dens" role="group" aria-label="Which den to take"></div>
+          <button id="fallenTake" type="button"></button>
+        </section>
       </div>
     </dialog>
 

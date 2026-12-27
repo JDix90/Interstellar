@@ -67,6 +67,7 @@ import {
   type StarSystem,
   type Ship,
   SIGNAL_INFO,
+  DEN_BUILD_MS,
   guardedBy,
   hashString,
   isStronghold,
@@ -103,6 +104,7 @@ import { setupTutorial } from './tutorial.ts';
 import { fitIcon, setupChronicle, setupGate, setupLayers, setupPanel, setupSearch, setupSystemPanel, type Stat, type Tag } from './ui.ts';
 import { courtFull, mood, setupCourt } from './court.ts';
 import { setupMissed } from './missed.ts';
+import { pirateChoice, setupFallen } from './pirates.ts';
 import { escortable, latestNews, setupHud, setupPopovers, showNews } from './hud.ts';
 
 /** Where the formation last chosen is remembered. */
@@ -206,6 +208,7 @@ function start(data: GalaxyData): void {
       const ship = store.myShips.find((s) => s.id === selectedShip);
       if (ship && !ship.journey && ship.at === system.id) game.relic(ship.id, store.cargoOf(ship.id) ? 'unload' : 'load');
     },
+    onPirate: (system, act) => (act === 'den' ? game.den(system.id) : game.settle(act === 'settle' ? system.id : null)),
     linkFor: (system) => `${pageUrl}?system=${system.id}`,
   });
 
@@ -238,7 +241,7 @@ function start(data: GalaxyData): void {
   const populations = new Map(data.systems.map((system) => [system.id, guardedBy(data.seed, system)]));
   const strongholds = new Set(data.systems.filter((system) => isStronghold(data.seed, system)).map((system) => system.id));
   store.offHome = ({ gx, gy }) => {
-    const home = data.systems[indexById.get(store.me?.capital ?? '') ?? -1];
+    const home = data.systems[indexById.get(store.me?.capital ?? store.piracy.mine?.den ?? '') ?? -1];
     return home ? Math.hypot(home.gx - gx, home.gy - gy) : 0;
   };
   store.strongholdAt = (system) => strongholds.has(system);
@@ -369,6 +372,7 @@ function start(data: GalaxyData): void {
       panel.setRelic(null);
       panel.setRelicMove(null);
       panel.setRun(null);
+      panel.setPirate(null);
       showCourse(null);
       return;
     }
@@ -380,14 +384,15 @@ function start(data: GalaxyData): void {
     const level = store.defences.get(selected) ?? 0;
     const raiders = store.raidersOf(selected);
     const raided = store.raidersHold(selected);
-    const who = raided ? 'Held by raiders' : !holder ? 'Nobody holds it' : holder.id === me.id ? 'Held by you' : `Held by ${holder.name}${store.relation(holder.id) === 'ally' ? ', your ally' : ''}`;
+    const lair = store.lairAt(selected);
+    const who = lair === me.id ? 'Your den' : lair !== null ? `${store.players.get(lair)?.name ?? 'Another pilot'}'s den` : raided ? 'Held by raiders' : !holder ? 'Nobody holds it' : holder.id === me.id ? 'Held by you' : `Held by ${holder.name}${store.relation(holder.id) === 'ally' ? ', your ally' : ''}`;
     const supply = holder ? store.supplyOf(selected) : 'supplied';
     const guards = store.wardensAt(selected);
     const people = store.peopleAt(selected);
     const works = store.worksAt(selected);
     const kind = wardenKindOf(data.systems[state.selected]!);
     const short = (perSecond: number) => formatRate(perSecond / store.pace);
-    const stats: Stat[] = [{ label: 'Pays', value: supply === 'dark' ? 'Nothing' : short(pays + (holder ? cityPays(works) : 0)), note: supply === 'dark' ? 'gone dark' : 'to its holder' }];
+    const stats: Stat[] = store.lairAt(selected) === me?.id ? [] : [{ label: 'Pays', value: supply === 'dark' ? 'Nothing' : short(pays + (holder ? cityPays(works) : 0)), note: supply === 'dark' ? 'gone dark' : 'to its holder' }];
     if (holder) {
       const posts = store.guardsAt(selected);
       const enemy = holder.id !== me.id && !friendly(holder.id, selected);
@@ -404,7 +409,7 @@ function start(data: GalaxyData): void {
     } else if (store.natives) {
       const hostile = store.isWild(selected) || people?.stance === 'enemy';
       stats.push({ label: 'Wardens', value: guards === 0 ? 'None' : String(guards), note: guards === 0 ? 'left' : `${store.wild.get(selected)?.taken === false ? 'wild ' : ''}${wardenNames(kind, guards)}`, ...(hostile && guards > 0 && { tone: 'danger' as const }) });
-      if (raiders.left > 0 || raiders.den) stats.push({ label: 'Raiders', value: `${raiders.left}${raiders.den ? ' + den' : ''}`, note: raided ? 'hold it' : 'in the outskirts', ...((raided || raiders.den) && { tone: 'danger' as const }) });
+      if (raiders.left > 0 || raiders.den) stats.push({ label: 'Raiders', value: `${raiders.left}${raiders.den ? ' + den' : ''}`, note: raided ? 'hold it' : 'in the outskirts', ...((raided || raiders.den) && !store.raidersAtPeace(selected) && { tone: 'danger' as const }) });
     }
     const tags: Tag[] = [];
     if (holder?.capital === selected) tags.push({ text: holder.id === me.id ? 'your capital' : 'their capital', tone: 'good' });
@@ -423,7 +428,8 @@ function start(data: GalaxyData): void {
     if (raiders.loot) tags.push({ text: `the raiders' den holds ${stockWords(raiders.loot)}`, tone: 'good' });
     const threat = threatTo(store, selected, friendly);
     if (threat) tags.push({ text: threatNote(threat), tone: threat.wouldHold ? 'warn' : 'danger' });
-    panel.setOwner({ text: who, color: raided ? RAIDER_COLOR : holder?.color ?? null, stats, tags });
+    panel.setPirate(store.natives ? pirateChoice(store, selected) : null);
+    panel.setOwner({ text: who, color: lair !== null ? store.players.get(lair)?.color ?? RAIDER_COLOR : raided ? RAIDER_COLOR : holder?.color ?? null, stats, tags });
 
     const fleet = store.myShips;
     const ship = fleet.find((s) => s.id === selectedShip);
@@ -441,7 +447,7 @@ function start(data: GalaxyData): void {
     const dockedHere = ship !== undefined && !ship.journey && ship.at === selected;
     const the = (name: string) => name.replace(/^The/, 'the');
     if (dockedHere && cargo) panel.setRelicMove({ label: `Set ${the(relicKind(cargo.id).name)} down here`, enabled: true });
-    else if (dockedHere && resting) panel.setRelicMove(holder?.id === me.id ? { label: `Take ${the(relicKind(resting.id).name)} aboard`, enabled: true } : { label: `Hold this system to take ${the(relicKind(resting.id).name)}`, enabled: false });
+    else if (dockedHere && resting && !store.piracy.mine) panel.setRelicMove(holder?.id === me.id ? { label: `Take ${the(relicKind(resting.id).name)} aboard`, enabled: true } : { label: `Hold this system to take ${the(relicKind(resting.id).name)}`, enabled: false });
     else panel.setRelicMove(null);
 
     const going = leavingFor(selected);
@@ -454,7 +460,8 @@ function start(data: GalaxyData): void {
     const credits = store.myCredits;
     // Ships can be built and refitted at an ally's system as well as your own, and by peoples who are allies.
     const builders = people?.stance === 'ally' ? people : null;
-    const yard = builders !== null || (holder !== undefined && friendly(holder.id, selected) && supply !== 'dark');
+    const den = lair === me.id;
+    const yard = den || builders !== null || (holder !== undefined && friendly(holder.id, selected) && supply !== 'dark');
     // Ships being built count towards the fleet already.
     const size = fleet.length + store.myBuilds.length;
     const full = size >= store.fleetCapOf(me.id);
@@ -463,8 +470,9 @@ function start(data: GalaxyData): void {
     const contested = store.contested(selected);
     const ifClear = (state: { label: string; enabled: boolean }) => (contested ? { label: `${state.label.split(' · ')[0]!} · enemies are here`, enabled: false } : state);
     const name = FITS[chosenFit].name;
-    const goods = store.goodsAt(selected);
-    const possible = canFit(goods, chosenFit);
+    // A den builds anything its pirate has the stuff for.
+    const goods = den ? {} : store.goodsAt(selected);
+    const possible = den || canFit(goods, chosenFit);
     // What it takes besides credits, and what of that is missing.
     const stuff = store.natives ? FIT_STOCK[chosenFit] : {};
     const missing = lacking(store, stuff);
@@ -476,7 +484,7 @@ function start(data: GalaxyData): void {
       const away = source && (source.steps === 0 ? 'on your supply line but held by an ally' : `${source.steps} ${source.steps === 1 ? 'step' : 'steps'} beyond it`);
       panel.setFits({
         chosen: chosenFit,
-        possible: (fit) => canFit(goods, fit),
+        possible: (fit) => den || canFit(goods, fit),
         need: possible ? (missing.length > 0 ? `You still need ${inWords(missing)} for a ${name}.` : null) : `Needs ${FIT_SOURCE[chosenFit]} on your supply line, held by you or home to allies.${source ? ` The nearest is ${store.nameOfSystem(source.system)}, ${away}.` : ''}`,
         source: source ? `Show ${store.nameOfSystem(source.system)}` : null,
       });
@@ -489,7 +497,7 @@ function start(data: GalaxyData): void {
     else if (full) panel.setBuild({ label: 'Fleet is full', enabled: false });
     else {
       const cost = shipPrice(size, builders?.craft ?? null, goods);
-      panel.setBuild(ifClear({ label: `${ordered.length > 0 ? 'Queue' : 'Build'} a ${name} · ${cost} credits${withStuff} · ${formatCountdown(populations.get(selected)!.buildMs * store.pace)}`, enabled: possible && missing.length === 0 && credits >= cost }));
+      panel.setBuild(ifClear({ label: `${ordered.length > 0 ? 'Queue' : 'Build'} a ${name} · ${cost} credits${withStuff} · ${formatCountdown((den ? DEN_BUILD_MS : populations.get(selected)!.buildMs) * store.pace)}`, enabled: possible && missing.length === 0 && credits >= cost }));
     }
     if (!refittable || ship.fit === chosenFit) panel.setRefit(null);
     else {
@@ -695,6 +703,7 @@ function start(data: GalaxyData): void {
   for (const id of ['paintBtn', 'sysPaint']) el(id).addEventListener('click', () => paint.open(store.ships.get(closeUp ? chosenShips()[0] ?? '' : selectedShip ?? '')?.fit));
 
   setupMissed(store);
+  const showFallen = setupFallen(store, data, { onRestart: () => game.restart(), onDen: (system) => (game.den(system), go(system)) });
   const court = setupCourt(store, {
     onAppoint: (at, name) => game.appoint(at, name),
     onPost: (governor, at) => game.post(governor, at),
@@ -777,6 +786,8 @@ function start(data: GalaxyData): void {
       for (const ship of chosen) game.order(ship, 'escort', home);
     },
     onRob: (freighter) => game.rob([...chosen], freighter),
+    onRaid: (freighter) => game.raid(freighter),
+    onFallen: showFallen,
     onOrder(order) {
       const picked = state.selected >= 0 ? data.systems[state.selected]!.id : null;
       if (order === 'escort') {
@@ -885,14 +896,16 @@ function start(data: GalaxyData): void {
     }
     const warlords = store.warlordsFort(system);
     if (warlords) parts.push('the fortress of a warlord');
-    if (store.raidersHold(system)) parts.push(fleetText(store.raiderForce(system)));
+    // Raiders leave pirates be, but not at the den of another.
+    const lair = store.lairAt(system);
+    if (!store.raidersAtPeace(system) && (store.raidersHold(system) || lair !== null)) parts.push(`${lair !== null ? `${store.players.get(lair)?.name ?? 'another pilot'}'s ` : ''}${fleetText(store.raiderForce(system))}`);
     return parts.length === 0 ? null : { text: inWords(parts), ids, batteries, guards, fort: fort || warlords };
   }
 
   /** A warning, for a free system still guarded, of the raiders who will come for it once its wardens are gone. */
   function raidersToCome(system: string): string {
     const { left, den } = store.raidersOf(system);
-    if (store.holdings.has(system) || store.wardensAt(system) === 0 || (left === 0 && !den)) return '';
+    if (store.raidersAtPeace(system) || store.holdings.has(system) || store.wardensAt(system) === 0 || (left === 0 && !den)) return '';
     const coming = left === 0 ? '' : left === 1 ? 'Once the wardens are gone, the raider in the outskirts will come in for the system. ' : `Once the wardens are gone, the ${left} raiders in the outskirts will come in for the system. `;
     return coming + (den ? 'There is a raider den to destroy too: it has guns, and more raiders inside. ' : '');
   }
@@ -1428,7 +1441,10 @@ function start(data: GalaxyData): void {
     }
     const attack = el<HTMLButtonElement>('sysAttack');
     const asked = Date.now() - attackAskedAt < ATTACK_ASK_MS;
-    attack.hidden = !present || people.stance === 'enemy';
+    // A pirate has nothing to gain by it, but where they mean to settle.
+    const pirate = store.piracy.mine;
+    gift.hidden ||= pirate !== null;
+    attack.hidden = !present || people.stance === 'enemy' || (pirate !== null && pirate.settling !== closeUp!.place.id);
     attack.textContent = asked ? 'Press again to attack' : 'Attack them';
     attack.classList.toggle('sure', asked);
   }
@@ -1442,6 +1458,7 @@ function start(data: GalaxyData): void {
     } else attackAskedAt = Date.now();
     updateField();
   });
+  el('sysTakeDen').addEventListener('click', () => closeUp && game.den(closeUp.place.id));
   // Credits grow, and a press goes stale, without a message to say so.
   setInterval(() => closeUp && updateField(), 500);
 
@@ -1468,7 +1485,7 @@ function start(data: GalaxyData): void {
     el('sysHolder').querySelector('span')!.textContent = signal ? `Near ${store.nameOfSystem(signal.base)}` : 'Faded';
     updateMission(signalMission(store, signal));
     updatePeople('', null, false);
-    el('sysAuto').hidden = true;
+    el('sysAuto').hidden = el('sysDen').hidden = true;
     const note = kind ? SIGNAL_INFO[kind].text : 'Fly round to find out what is here. You see only what is near your ships; ripples off a ship point roughly towards what it has not found.';
     if (el('sysField').textContent !== note) el('sysField').textContent = note;
     el('sysOut').hidden = mine === 0;
@@ -1524,7 +1541,10 @@ function start(data: GalaxyData): void {
     const foe = mine > 0 ? foesAt(system.id) : null;
     // Raiders at a friend's freighter can be left to them too.
     const raid = store.raided(system.id).find((freighter) => friendly(freighter.owner, system.id));
-    el('sysAuto').hidden = foe === null && !(raid && mine > 0);
+    const pirate = store.natives ? pirateChoice(store, system.id) : null;
+    const act = pirate?.act?.kind === 'den' ? pirate.act : null;
+    el('sysDen').hidden = !act?.enabled;
+    el('sysAuto').hidden = foe === null && !(act && mine > 0 && store.raidersOf(system.id).left > 0) && !(raid && mine > 0);
     el('sysAutoFight').title = `Without you, ${autoText(mine)}`;
     // What can be done with its worlds, once it is this player's.
     const settling = store.natives ? ` ${tap} a world to see what can be built on it.` : '';
@@ -1538,7 +1558,10 @@ function start(data: GalaxyData): void {
     const wreck = wreckText(store.wild.get(system.id));
     const threat = threatTo(store, system.id, friendly);
     const struck = threat !== null && threat.stage !== 'coming' && (holder?.id === store.you || (mine > 0 && friendly(holder!.id, system.id)));
-    if (raid && !struck && !foe) text = `Raiders have stopped ${whoseFreighter(store, raid)} here. ${raidText(store, raid)} ${mine > 0 ? `${tap} where ${ships} should fly. If you do not, whatever is here fights them when the time is up.` : 'Get ships here before then. What they take goes to their den, and whoever destroys that gets it back.'}`;
+    const lair = store.lairAt(system.id);
+    if (pirate && pirate.act?.kind === 'settle' && !foe && raided) text = `The raiders here let you be, until you fire on them. ${pirate.text}`;
+    else if (pirate && pirate.act?.kind !== 'settle' && pirate.act?.kind !== 'unsettle' && !(foe && lair === null)) text = `${pirate.title}. ${pirate.text}${lair !== null && lair !== store.you ? denText : ''}`;
+    else if (raid && !struck && !foe) text = `Raiders have stopped ${whoseFreighter(store, raid)} here. ${raidText(store, raid)} ${mine > 0 ? `${tap} where ${ships} should fly. If you do not, whatever is here fights them when the time is up.` : 'Get ships here before then. What they take goes to their den, and whoever destroys that gets it back.'}`;
     else if (struck) text = strikeText(threat, mine, `${tap} where ${ships} should fly.`);
     else if (foe?.fort) text = `${foe.text.replace(/^./, (c) => c.toUpperCase())} ${foe.text.includes(' and ') ? 'defend' : 'defends'} this system. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly. The fortress reaches further than a battery and hits more than twice as hard: come in force, with Bulwarks in front. While it stands you cannot besiege the system.`;
     else if (foe && foe.batteries > 0) text = `${holder!.name} holds this system with ${foe.batteries} ${foe.batteries === 1 ? 'battery' : 'batteries'}${foe.guards > 0 ? `, ${foe.guards} ${foe.guards === 1 ? 'warden' : 'wardens'} of its cities` : ''}${enemies.length > 0 ? ` and ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly. A battery fires on whatever comes inside its red ring, so ${foe.batteries === 1 ? 'together you do better than alone' : 'come in from one side and take them one at a time'}. Until ${foe.batteries === 1 ? 'it is' : 'all are'} gone you cannot besiege the system.`;
@@ -1561,8 +1584,8 @@ function start(data: GalaxyData): void {
     if (note.textContent !== text) note.textContent = text;
     updateMission(missionOf(store, system, friendly));
     const own = el('sysHolder');
-    own.querySelector('i')!.style.background = holder?.color ?? (raided ? RAIDER_COLOR : 'transparent');
-    own.querySelector('span')!.textContent = holder ? (holder.id === store.you ? 'Held by you' : `Held by ${holder.name}`) : raided ? 'Held by raiders' : 'Nobody holds it';
+    own.querySelector('i')!.style.background = holder?.color ?? (lair !== null ? store.players.get(lair)?.color : undefined) ?? (raided ? RAIDER_COLOR : 'transparent');
+    own.querySelector('span')!.textContent = holder ? (holder.id === store.you ? 'Held by you' : `Held by ${holder.name}`) : lair === store.you && lair !== null ? 'Your den' : lair !== null ? `${store.players.get(lair)?.name ?? 'Another pilot'}'s den` : raided ? 'Held by raiders' : 'Nobody holds it';
     updatePeople(system.name, people, mine > 0);
     // On a phone the list of worlds gives way to the ships while there are any to fly.
     document.body.classList.toggle('commanding', mine > 0);
@@ -1884,7 +1907,7 @@ function start(data: GalaxyData): void {
         const v = new THREE.Vector3(main.x + x * FIELD_SCALE, 0, main.z + y * FIELD_SCALE).project(systemCamera);
         return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight };
       },
-      __atlas: { data, rig, systemRig, state, select, routeGraph, enterSystem, exitSystem, enterSignal, goToSignal, focusBody, closeUp: () => closeUp, store, game, ships, labels, events, sound, fieldLayer, chosen: () => chosen, choose, sendTo },
+      __atlas: { data, rig, systemRig, state, select, routeGraph, enterSystem, exitSystem, chooseFreighter, enterSignal, goToSignal, focusBody, closeUp: () => closeUp, store, game, ships, labels, events, sound, fieldLayer, chosen: () => chosen, choose, sendTo },
     });
   }
 

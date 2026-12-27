@@ -1,4 +1,4 @@
-import { type Missed, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
+import { NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type Missed, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -72,6 +72,8 @@ export class GameStore {
   /** Everyone who runs a system for somebody, waits to, or is held captive. */
   readonly governors = new Map<string, Governor>();
   readonly readings = new Map<string, SignalKind>();
+  /** Whether this player can turn pirate, how they stand if they have, and the dens of others they have found. */
+  piracy: Piracy = NO_PIRACY;
   /** Raiders at systems where they are not as the map seeds them. */
   private readonly raiders = new Map<string, Raiders>();
   private readonly seededRaiders = new Map<string, Raiders>();
@@ -98,7 +100,7 @@ export class GameStore {
    * the frame before it so that movement can be smoothed. Times are this
    * device's clock. Changes here do not wake listeners: it is drawn every frame.
    */
-  field: { system: string; at: number; shells: FieldView['shells']; units: Map<string, FieldUnit>; prevAt: number; prev: Map<string, FieldUnit>; roused: boolean; sites: FieldView['sites']; hidden: number; echo: FieldView['echo'];
+  field: { system: string; at: number; shells: FieldView['shells']; units: Map<string, FieldUnit>; prevAt: number; prev: Map<string, FieldUnit>; roused: boolean; truce: boolean; sites: FieldView['sites']; hidden: number; echo: FieldView['echo'];
     /** When this player lost sight of it, with no ship left there, or null while they see it. What is left to draw is the last look. */
     over: number | null } | null = null;
   /** How much slower than the quick game the server runs; see the shared rules. */
@@ -203,6 +205,20 @@ export class GameStore {
   /** The freighters raiders have stopped at a system, or everywhere. */
   raided(system?: string): Freighter[] {
     return [...this.freighters.values()].filter((freighter) => freighter.raid !== null && (system === undefined || freighter.at === system)).sort((a, b) => a.until - b.until);
+  }
+
+  /** Whose den a system has in it, as far as this player knows: a pirate's id, or null. */
+  lairAt(system: string): string | null {
+    if (this.piracy.mine?.den === system) return this.you;
+    return this.piracy.known.find((known) => known.system === system)?.owner ?? null;
+  }
+
+  /** Whether the raiders at a system leave this player alone. They do so for pirates, until fired on or until the pirate means to settle there. */
+  raidersAtPeace(system: string): boolean {
+    const { mine } = this.piracy;
+    const lair = this.lairAt(system);
+    if (!mine || lair !== null) return mine !== null && lair === this.you;
+    return mine.settling !== system && (this.field?.system !== system || this.field.truce);
   }
 
   shipsOf(playerId: string): Ship[] {
@@ -350,6 +366,7 @@ export class GameStore {
 
   /** The most ships a player may have. */
   fleetCapOf(playerId: string): number {
+    if (this.players.get(playerId)?.pirate) return PIRATE_FLEET;
     const anvil = this.relics.get('anvil');
     const levels = [...this.works.values()].reduce((sum, { system, works }) => sum + (this.holdings.get(system) === playerId ? cityLevels(works) : 0), 0);
     return (this.natives ? fleetLimit(levels) : MAX_FLEET) + (anvil && this.wielderOf(anvil) === playerId ? ANVIL_SHIPS : 0);
@@ -424,6 +441,7 @@ export class GameStore {
         for (const governor of message.governors) this.governors.set(governor.id, governor);
         this.readings.clear();
         for (const { id, kind } of message.readings) this.readings.set(id, kind);
+        this.piracy = message.piracy;
         this.chronicle = [...message.chronicle];
         this.battleLog.length = 0;
         if (message.missed.length > 1) this.missed = message.missed;
@@ -443,7 +461,7 @@ export class GameStore {
         this.offset = Math.max(this.offset, message.now - receivedAt);
         const renownBefore = this.me?.renown ?? 0;
         for (const player of message.players ?? []) {
-          this.reportDiplomacy(this.players.get(player.id), player);
+          this.reportDiplomacy(this.players.get(player.id), player, message);
           this.players.set(player.id, player);
         }
         for (const id of message.healed ?? []) this.rifts.delete(id);
@@ -464,7 +482,7 @@ export class GameStore {
           this.reportRelic(this.relics.get(relic.id), relic);
           this.relics.set(relic.id, relic);
         }
-        for (const id of message.gone ?? []) this.ships.delete(id);
+        for (const id of [...(message.gone ?? []), ...(message.hidden ?? [])]) this.ships.delete(id);
         this.reportSupply(message.holdings ?? []);
         const tideBefore = this.tide;
         if (message.tide) this.tide = message.tide;
@@ -493,7 +511,7 @@ export class GameStore {
         // Ships that destroy each other at once are one piece of news, or the second would hide the first.
         for (const battle of message.battles ?? []) {
           const both = battle.by === 'guns' && battle.attacker === this.you && message.battles!.some((other) => other.by === 'guns' && other.at === battle.at && other.attacker === battle.defender && other.defender === this.you);
-          if (both) this.notice = `Your ship and ${this.nameOf(battle.defender)}'s destroyed each other at ${this.systemName(battle.at)}. It is gone for good: build another at a system you or an ally holds.`;
+          if (both) this.notice = `Your ship and ${this.nameOf(battle.defender)}'s destroyed each other at ${this.systemName(battle.at)}. ${this.gone}`;
         }
         // What the Tide has done is bigger news than the cuts and losses that came of it.
         if (fromTide) {
@@ -532,9 +550,10 @@ export class GameStore {
         // What the interface shows of a field in words: who is there, what has been found and what state it is in.
         const gist = (units: Iterable<string>, sites: FieldView['sites'], hidden: number) => `${[...units].join()}|${sites.map((site) => site.id + (site.spent ? 'x' : '')).join()}|${hidden}`;
         const wasRoused = this.field?.roused;
+        const hadTruce = this.field?.truce;
         const before = this.field && gist(this.field.units.keys(), this.field.sites, this.field.hidden);
-        this.field = { system: message.system, at: receivedAt, shells: message.shells, units, prevAt: same ? this.field!.at : receivedAt - 100, prev: same ? this.field!.units : units, roused: message.roused, sites: message.sites, hidden: message.hidden, echo: message.echo, over: null };
-        if (same && wasRoused === message.roused && before === gist(units.keys(), message.sites, message.hidden)) return;
+        this.field = { system: message.system, at: receivedAt, shells: message.shells, units, prevAt: same ? this.field!.at : receivedAt - 100, prev: same ? this.field!.units : units, roused: message.roused, truce: message.truce, sites: message.sites, hidden: message.hidden, echo: message.echo, over: null };
+        if (same && wasRoused === message.roused && hadTruce === message.truce && before === gist(units.keys(), message.sites, message.hidden)) return;
         break;
       }
       case 'unseen':
@@ -544,6 +563,9 @@ export class GameStore {
           const units = new Map([...this.field.units].filter(([id, unit]) => unit.owner !== this.you || isPost(id)).map(([id, unit]) => [id, { ...unit, aim: null, burn: false, mends: null, special: false }]));
           this.field = { ...this.field, at: receivedAt, prevAt: receivedAt - 100, units, prev: units, shells: [], sites: this.field.sites.map((site) => ({ ...site, aim: null, progress: 0 })), roused: false, echo: null, over: receivedAt };
         }
+        break;
+      case 'piracy':
+        this.piracy = { offer: message.offer, mine: message.mine, known: message.known };
         break;
       case 'reading':
         this.readings.set(message.id, message.kind);
@@ -629,14 +651,22 @@ export class GameStore {
     this.notice = `${this.nameOf(after.owner)} is besieging ${this.systemName(after.at)}. It falls in ${formatCountdown(after.claim.doneAt - this.now())} unless the siege is broken.`;
   }
 
+  /** What to say of a ship that is lost: that it stays lost, and where to build another. */
+  private get gone(): string {
+    return `It is gone for good: build another at ${this.me?.pirate ? 'your den' : 'a system you or an ally holds'}.`;
+  }
+
   private nameOf(playerId: string): string {
     return this.players.get(playerId)?.name ?? 'Another pilot';
   }
 
   /** Tells this player when an alliance of theirs starts or ends, or when one is offered. */
-  private reportDiplomacy(before: Player | undefined, after: Player): void {
+  private reportDiplomacy(before: Player | undefined, after: Player, { holdings = [], freed = [] }: { holdings?: Holding[]; freed?: string[] }): void {
     if (!this.you || !before) return;
     if (after.id === this.you && before.capital && !after.capital) {
+      // With nothing left to choose from there is another choice to make, which has a card of its own.
+      const lost = new Set([...freed, ...holdings.filter(({ owner }) => owner !== this.you).map(({ system }) => system)]);
+      if (![...this.holdings].some(([system, owner]) => owner === this.you && !lost.has(system))) return;
       this.notice = 'Your capital has fallen. Choose a system you hold and plant a new one.';
       return;
     }
@@ -675,13 +705,13 @@ export class GameStore {
       const last = this.raidersHold(battle.at) && !this.myShips.some((ship) => !ship.journey && ship.at === battle.at);
       this.notice = last
         ? `Raiders destroyed your last ship at ${where}, and hold the system now. To take it, send more ships.`
-        : `Raiders destroyed your ship at ${where}. It is gone for good: build another at a system you or an ally holds.`;
+        : `Raiders destroyed your ship at ${where}. ${this.gone}`;
     } else if (battle.by === 'tide') {
-      this.notice = `The Tide destroyed your ship at ${where}. It is gone for good: build another at a system you or an ally holds.`;
+      this.notice = `The Tide destroyed your ship at ${where}. ${this.gone}`;
     } else if (battle.by === 'wardens') {
-      this.notice = `The wardens of ${where} destroyed your ship. It is gone for good: build another at a system you or an ally holds.`;
+      this.notice = `The wardens of ${where} destroyed your ship. ${this.gone}`;
     } else if (battle.by === 'guns') {
-      this.notice = mine ? `${them} destroyed your ship at ${where}. It is gone for good: build another at a system you or an ally holds.` : `Your ships destroyed one of ${them}'s at ${where}.`;
+      this.notice = mine ? `${them} destroyed your ship at ${where}. ${this.gone}` : `Your ships destroyed one of ${them}'s at ${where}.`;
     } else {
       this.notice = mine ? `${them}'s defences at ${where} destroyed your ship.` : `Your defences at ${where} destroyed ${them}'s ship.`;
     }
@@ -811,7 +841,8 @@ export class GameStore {
     if (this.wardensAt(system) === 0 || this.isWild(system)) return null;
     const people = peopleOf(this.seed, system, this.economyAt(system));
     const trust = this.trust.get(system) ?? people.trust;
-    return { craft: people.craft, trust, stance: stanceAt(trust) };
+    const stance = stanceAt(trust);
+    return { craft: people.craft, trust, stance: this.me?.pirate ? stanceToPirate(stance, this.lairAt(system) === this.you) : stance };
   }
 
   /** Whether a system's economy works for this player when it is on their supply line. */
@@ -826,7 +857,7 @@ export class GameStore {
 
   /** The systems whose people are this player's allies. */
   get alliedPeoples(): string[] {
-    if (!this.natives) return [];
+    if (!this.natives || this.me?.pirate) return [];
     // Nobody starts out as an ally, so all of them have been heard of from the server.
     return [...this.trust].filter(([system, trust]) => stanceAt(trust) === 'ally' && !this.holdings.has(system) && this.wardens.get(system) !== 0 && !this.isWild(system)).map(([system]) => system);
   }

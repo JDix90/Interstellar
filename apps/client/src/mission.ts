@@ -2,6 +2,7 @@ import { starvers, isStation, isLaden, stockWords, inAction, CRAFT_GIFT, WARDENS
 import { openingSteps, spareGoals } from './building.ts';
 import { formatCountdown } from './format.ts';
 import { whoseFreighter } from './freight.ts';
+import { pirateMission } from './pirates.ts';
 import type { GameStore } from './store.ts';
 import { breakersText, defendersText, threatTo, type Friendly } from './tide.ts';
 
@@ -52,6 +53,9 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
   /** Things to do here that nobody has to. */
   const extras: Goal[] = [];
   if (worth > 0) extras.push({ text: 'Recover the tidewreck', value: `${worth} credits`, state: 'extra' });
+
+  const pirate = pirateMission(store, system, friendly, extras);
+  if (pirate) return pirate;
 
   const threat = threatTo(store, id, friendly);
   if (threat && threat.stage !== 'coming' && (holder?.id === store.you || (mine.length > 0 && friendly(holder!.id, id)))) {

@@ -108,6 +108,49 @@ describe('game server', () => {
     expect((await join('Cy')).welcome.governors[0]).toMatchObject(rumour);
   });
 
+  it('offers a den to whoever has lost everything, and tells nobody else where it is', async () => {
+    const world = new World(galaxy, new MemoryStore(), Date.now, Math.random, 1, true, false, true);
+    server = await startServer({ world, port: 0, host: '127.0.0.1', allowedOrigins: [], tickMs: 20 });
+    const url = `ws://127.0.0.1:${server.port}/ws`;
+    const [ada, bob] = [client(url), client(url)];
+    await Promise.all([ada.opened, bob.opened]);
+    const heard: string[] = [];
+    ada.socket.addEventListener('message', (event) => heard.push(String(event.data)));
+    ada.send({ type: 'hello', version: PROTOCOL_VERSION, name: 'Ada' });
+    bob.send({ type: 'hello', version: PROTOCOL_VERSION, name: 'Bob' });
+    await ada.next('welcome');
+    const { you, piracy } = await bob.next('welcome');
+    expect(piracy).toEqual({ offer: null, mine: null, known: [] });
+    await bob.next('delta', (m) => m.holdings?.some(({ owner }) => owner === you) ?? false);
+    const inside = world as unknown as { ruined(account: unknown, from: string): void; free(system: string, t: number): void; accounts: Map<string, unknown>; holdings: Map<string, string> };
+    const last = [...inside.holdings].find(([, owner]) => owner === you)![0];
+    inside.free(last, Date.now());
+    inside.ruined(inside.accounts.get(you), last);
+    const { offer } = await bob.next('piracy', (m) => m.offer !== null);
+    const den = offer!.dens[0]!;
+    bob.send({ type: 'den', at: den });
+    await bob.next('piracy', (m) => m.mine?.den === den);
+    await ada.next('delta', (m) => m.players?.some((p) => p.id === you && p.pirate !== undefined) ?? false);
+    bob.send({ type: 'build', at: den, fit: 'cutter' });
+    await bob.next('delta', (m) => m.builds?.some((build) => build.at === den) ?? false);
+    // Someone who only now arrives is told no more than the rest.
+    const cat = client(url);
+    await cat.opened;
+    cat.send({ type: 'hello', version: PROTOCOL_VERSION, name: 'Cat' });
+    const welcome = await cat.next('welcome');
+    // The outskirts of a system say nothing of whose den is in them.
+    for (const { ships, builds, chronicle, ...rest } of [welcome]) {
+      expect(ships.some(({ owner }) => owner === you)).toBe(false);
+      expect(builds).toEqual([]);
+      expect(JSON.stringify([chronicle, rest.piracy, rest.players])).not.toContain(`"${den}"`);
+    }
+    const told = heard.map((text) => JSON.parse(text) as ServerMessage).filter((message) => message.type !== 'welcome');
+    for (const message of told) {
+      expect(message.type).not.toBe('piracy');
+      if (message.type === 'delta') expect(JSON.stringify([message.ships, message.builds, message.battles, message.chronicle, message.players])).not.toContain(`"${den}"`);
+    }
+  });
+
   it('answers bad input with errors instead of acting on it', async () => {
     const url = await boot();
     const eve = client(url);

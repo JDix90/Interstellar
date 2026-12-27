@@ -22,6 +22,7 @@ import {
   type StarSystem,
   type SystemDetail,
 } from '@galaxy/shared';
+import type { PirateChoice } from './pirates.ts';
 import type { GameStore } from './store.ts';
 import { bodyColor } from './systemView.ts';
 
@@ -201,6 +202,8 @@ export interface Panel {
   setOwner(owner: { text: string; color: string | null; stats: Stat[]; tags: Tag[] } | null): void;
   /** Who runs the system, and what it builds by itself. Null where there is nothing to decide. */
   setRun(state: { governor: { label: string; text: string } | null; roles: Role[]; role: Role | null; plan: string | null } | null): void;
+  /** What a pirate can do about the system, or what is known of a pirate's den there. */
+  setPirate(choice: PirateChoice | null): void;
   /** Describes the relic resting at the system, or hides the box with null. */
   setRelic(relic: { name: string; text: string } | null): void;
   /** The button that takes a relic aboard the selected ship or sets it down. */
@@ -224,6 +227,7 @@ export function setupPanel(
     onRepair(system: StarSystem): void;
     onCapital(system: StarSystem): void;
     onRelicMove(system: StarSystem): void;
+    onPirate(system: StarSystem, act: NonNullable<PirateChoice['act']>['kind']): void;
     /** The button about whoever runs a system. */
     onGovernor(system: StarSystem): void;
     onRole(system: StarSystem, role: Role | null): void;
@@ -265,6 +269,9 @@ export function setupPanel(
   capital.addEventListener('click', () => current && handlers.onCapital(current));
   const relicMove = el<HTMLButtonElement>('pRelicMove');
   relicMove.addEventListener('click', () => current && handlers.onRelicMove(current));
+  const pirate = el<HTMLButtonElement>('pPirateAct');
+  let pirateAct: PirateChoice['act'] = null;
+  pirate.addEventListener('click', () => current && pirateAct && handlers.onPirate(current, pirateAct.kind));
   const governor = el<HTMLButtonElement>('pGovernor');
   governor.addEventListener('click', () => current && handlers.onGovernor(current));
   const roles = el('pRoles');
@@ -411,6 +418,14 @@ export function setupPanel(
     setRelicMove(state) {
       setButton(relicMove, state);
       tidy();
+    },
+    setPirate(choice) {
+      el('pPirate').hidden = choice === null;
+      pirateAct = choice?.act ?? null;
+      setButton(pirate, pirateAct);
+      if (!choice) return;
+      if (el('pPirateTitle').textContent !== choice.title) el('pPirateTitle').textContent = choice.title;
+      if (el('pPirateText').textContent !== choice.text) el('pPirateText').textContent = choice.text;
     },
     setRun(state) {
       el('pRun').hidden = state === null;
@@ -747,6 +762,7 @@ const CHRONICLE_LABEL: Record<ChronicleKind, string> = {
   governor: 'Governor',
   relic: 'Relic',
   departure: 'Departure',
+  pirate: 'Pirates',
 };
 
 /**

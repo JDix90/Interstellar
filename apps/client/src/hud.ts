@@ -27,6 +27,7 @@ import type { OrderKind } from './net.ts';
 import { formatCountdown, formatRate } from './format.ts';
 import { seenAs, standing } from './court.ts';
 import { NEWS_MS, type BattleReport, type GameStore } from './store.ts';
+import { sortie } from './pirates.ts';
 import { signalCard, signalName } from './signals.ts';
 import { breakersText, defendersText, threatsToMe, type Friendly } from './tide.ts';
 import { fitIcon, keyedList, plural } from './ui.ts';
@@ -96,6 +97,8 @@ export interface Alert {
   /** The governor it is about, and what the button that opens their card says. */
   governor?: string;
   see?: string;
+  /** Whether it is the choice of how to go on after losing everything. */
+  fallen?: boolean;
 }
 
 /** Everything that needs this player's attention, the most pressing first. */
@@ -105,6 +108,12 @@ export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: 
   if (store.link !== 'online' || !me) return [];
   const now = store.now();
   const alerts: Alert[] = [];
+  if (store.piracy.offer) alerts.push({ key: 'fallen', tone: 'warn', title: 'Your last system has fallen', text: 'Start again, or turn pirate.', fallen: true });
+  const den = store.piracy.mine?.den;
+  if (den && store.enemiesAt(den)) {
+    const who = [...new Set([...store.ships.values()].filter((ship) => !ship.journey && ship.at === den && !friendly(ship.owner, den)).map((ship) => store.players.get(ship.owner)?.name ?? 'Another pilot'))].join(' and ');
+    alerts.push({ key: `den|${den}`, tone: 'danger', title: `${who} ${who.includes(' and ') ? 'are' : 'is'} at your den`, text: `If it is destroyed you lose what is stored there.`, system: den, enter: store.myShips.some((ship) => !ship.journey && ship.at === den) });
+  }
   for (const ship of store.ships.values()) {
     if (ship.owner === me.id || !ship.claim || ship.journey || store.holdings.get(ship.at) !== me.id) continue;
     alerts.push({ key: `siege|${ship.at}|${ship.owner}`, tone: 'danger', title: `${store.nameOfSystem(ship.at)} is under siege`, text: `${store.players.get(ship.owner)?.name ?? 'Another pilot'} takes it in ${formatCountdown(ship.claim.doneAt - now)} unless a ship of yours gets there.`, system: ship.at });
@@ -124,6 +133,10 @@ export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: 
   }
   for (const freighter of store.raided()) {
     const mine = freighter.owner === me.id;
+    if (freighter.raid!.by === me.id) {
+      alerts.push({ key: `sortie|${freighter.id}`, tone: 'info', title: `Your raiders have stopped ${whoseFreighter(store, freighter)}`, text: `At ${store.nameOfSystem(freighter.at)}. ${raidText(store, freighter)}`, system: freighter.at });
+      continue;
+    }
     const here = store.myShips.some((ship) => !ship.journey && ship.at === freighter.at);
     if (!mine && !(here && friendly(freighter.owner, freighter.at))) continue;
     alerts.push({ key: `raid|${freighter.id}|${here}`, tone: 'danger', title: `Raiders have stopped ${whoseFreighter(store, freighter)}`, text: `At ${store.nameOfSystem(freighter.at)}. ${raidText(store, freighter)}`, system: freighter.at, enter: here });
@@ -268,6 +281,10 @@ export interface HudHandlers {
   /** Opens the card of a governor. */
   onGovernor(id: string): void;
   onRob(freighter: string): void;
+  /** A pirate sends their raiders after a freighter. */
+  onRaid(freighter: string): void;
+  /** Opens the choice of how to go on. */
+  onFallen(): void;
   /** "Start now" beside the watch was clicked. */
   onWatch(): void;
   friendly: Friendly;
@@ -310,11 +327,13 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     if (input.value.trim()) handlers.onRename(input.value);
     form.hidden = true;
   });
+  const pirates = keyedList(el('pirateList'), handlers.onFind);
   el('watchSet').addEventListener('click', handlers.onWatch);
 
   const renderBar = () => {
     const me = store.link === 'online' ? store.me : null;
     el('topbar').classList.toggle('playing', me !== null);
+    document.body.classList.toggle('pirate', Boolean(me?.pirate));
     if (!me) return;
     const now = store.now();
     const held = store.systemsOf(me.id);
@@ -341,7 +360,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
 
     if (!el('empire').hidden) {
       say(el('empireName'), me.name);
-      say(el('empireStock'), `${stockText(store)}${stockText(store) ? ' ' : ''}You have ${me.renown} Renown.`);
+      say(el('empireStock'), `${stockText(store)}${stockText(store) ? ' ' : ''}${me.pirate ? `You have robbed ${me.pirate.plunder} units since you turned pirate, and there is ${me.pirate.bounty > 0 ? `a bounty of ${me.pirate.bounty} credits` : 'no bounty'} on your den.` : `You have ${me.renown} Renown.`}`);
       const goods = goodsText(store.line.goods, (fit) => FITS[fit].name);
       say(el('empireGoods'), goods.length === 0 ? '' : `Your supply line gives ${goods.join(', ')}.`);
       const relics = store.relicsOf(me.id).map((r) => relicKind(r.id).name.replace(/^The/, 'the'));
@@ -354,8 +373,10 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
       const serving = [...store.governors.values()].filter(({ owner, captor }) => owner === me.id || captor === me.id).sort((a, b) => Number(b.dilemma !== null) - Number(a.dilemma !== null) || a.id.localeCompare(b.id));
       say(el('empireCourtTitle'), most === 0 && serving.length === 0 ? '' : `Governors: ${store.myGovernors.length} of ${most}`);
       court(serving.map((governor) => ({ id: governor.id, color: governor.captor ? '#ff5d5d' : governor.dilemma || governor.leavesAt ? '#ffcf70' : me.color, title: `${governor.name}, ${STRENGTH_INFO[governor.strength].name.toLowerCase()}`, detail: `${governor.dilemma ? 'Waiting for your decision · ' : ''}${standing(store, governor)}`, dim: false })));
-      say(el('empireSystemsTitle'), mine.length === 0 ? 'You hold no systems yet' : `Your ${plural(mine.length, 'system')}`);
-      systems(
+      say(el('empireSystemsTitle'), me.pirate ? (store.piracy.mine?.den ? 'Your den' : 'You have no den: find one on the map, and beat its raiders') : mine.length === 0 ? 'You hold no systems yet' : `Your ${plural(mine.length, 'system')}`);
+      const lair = store.piracy.mine?.den;
+      if (me.pirate) systems(lair ? [{ id: lair, color: me.color, title: nameOf(lair), detail: plural(store.raidersOf(lair).left, 'raider') }] : []);
+      else systems(
         mine
           .map((system) => ({ system, name: nameOf(system), capital: me.capital === system, supply: store.supplyOf(system), pays: store.populationAt(system).pays + cityPays(store.worksAt(system)) }))
           .sort((a, b) => Number(b.capital) - Number(a.capital) || Number(b.supply !== 'supplied') - Number(a.supply !== 'supplied') || b.pays - a.pays || a.name.localeCompare(b.name))
@@ -373,7 +394,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
       // Everyone who holds something, has banked Renown or is here now: most Renown first, then biggest holdings.
       const ranked = [...store.players.values()]
         .map((p) => ({ p, systems: store.systemsOf(p.id) }))
-        .filter(({ p, systems }) => systems > 0 || p.renown > 0 || p.online || store.relation(p.id) !== 'none')
+        .filter(({ p, systems }) => !p.pirate && (systems > 0 || p.renown > 0 || p.online || store.relation(p.id) !== 'none'))
         .sort((a, b) => b.p.renown - a.p.renown || b.systems - a.systems || a.p.name.localeCompare(b.p.name))
         .slice(0, MAX_STANDINGS);
       standings(
@@ -388,11 +409,15 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
             detail: `${breaking ? 'Alliance breaking · ' : PACT_NOTE[relation]}${p.renown} Renown · ${plural(systems, 'system')} · ${plural(store.shipsOf(p.id).length, 'ship')}${relics ? ` · ${plural(relics, 'relic')}` : ''}${p.online ? '' : ' · away'}`,
             dim: !p.online,
             // No new alliance can be made with someone while a break with them is still spreading.
-            action: p.id === me.id || breaking ? null : PACT[relation],
+            action: p.id === me.id || breaking || me.pirate ? null : PACT[relation],
             second: relation === 'invited' ? { label: 'Decline', hint: 'Turn down their offer of an alliance' } : null,
           };
         }),
       );
+      // Pirates have a list of their own, by what they have robbed.
+      const plunder = [...store.players.values()].filter((p) => p.pirate).sort((a, b) => b.pirate!.plunder - a.pirate!.plunder || a.name.localeCompare(b.name)).slice(0, MAX_STANDINGS);
+      el('piratesTitle').hidden = plunder.length === 0;
+      pirates(plunder.map((p) => ({ id: p.id, color: p.color, title: p.id === me.id ? `${p.name} (you)` : p.name, detail: `${p.pirate!.plunder} plundered · ${p.pirate!.bounty > 0 ? `${p.pirate!.bounty} credits on their den` : 'no bounty'}${p.online ? '' : ' · away'}`, dim: !p.online })));
     }
   };
 
@@ -417,7 +442,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     if (key !== alertsBuilt) {
       alertsBuilt = key;
       list.replaceChildren(
-        ...alerts.map(({ system, signal, from, enter, governor, see }) => {
+        ...alerts.map(({ system, signal, from, enter, governor, see, fallen }) => {
           const item = document.createElement('li');
           item.append(document.createElement('b'), document.createElement('span'));
           const button = (label: string, press: () => void) => {
@@ -431,6 +456,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
           if (signal) button('Show', () => handlers.onSignal(signal));
           if (system && enter) button('Fly there', () => handlers.onEnter(system));
           if (system) button('Show', () => handlers.onGo(system));
+          if (fallen) button('Choose', handlers.onFallen);
           if (governor) button(see!, () => handlers.onGovernor(governor));
           if (from) {
             button('Accept', () => handlers.onPact(from));
@@ -453,7 +479,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
   const act = el<HTMLButtonElement>('freightAct');
   el('freightClose').addEventListener('click', handlers.onCloseFreighter);
   /** What the card is about, in words, and what its buttons do. */
-  const cardNow = (): { title: string; text: string; action: { label: string; enabled: boolean; why: string; press(): void } | null; show: { label: string; press(): void } | null } | null => {
+  const cardNow = (): { title: string; text: string; action: { label: string; enabled: boolean; why: string; press(): void } | null; show: { label: string; press(): void } | null; second?: { label: string; enabled: boolean; why: string; press(): void } | null } | null => {
     if (store.link !== 'online') return null;
     const ships = store.myShips.filter((ship) => handlers.chosen().has(ship.id));
     const signal = store.signals.get(handlers.signal() ?? '');
@@ -465,15 +491,24 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     if (!freighter) return null;
     const { title, text, action, system } = freightCard(store, freighter, ships, handlers.friendly);
     const press = () => (action?.kind === 'rob' ? handlers.onRob(freighter.id) : handlers.onEscort(freighter.home));
-    return { title, text, action: action && { ...action, press }, show: { label: `Show ${nameOf(system)}`, press: () => handlers.onGo(system) } };
+    const raid = sortie(store, freighter);
+    return { title, text, action: action && { ...action, press }, second: raid && { ...raid, press: () => handlers.onRaid(freighter.id) }, show: { label: `Show ${nameOf(system)}`, press: () => handlers.onGo(system) } };
   };
   el('freightShow').addEventListener('click', () => cardNow()?.show?.press());
   act.addEventListener('click', () => cardNow()?.action?.press());
+  const raidAct = el<HTMLButtonElement>('freightRaid');
+  raidAct.addEventListener('click', () => cardNow()?.second?.press());
   const renderFreight = () => {
     const card = cardNow();
     freight.hidden = card === null;
     if (!card) return;
-    const { title, text, action, show } = card;
+    const { title, text, action, show, second = null } = card;
+    raidAct.hidden = el('freightRaidWhy').hidden = second === null;
+    if (second) {
+      say(raidAct, second.label);
+      raidAct.disabled = !second.enabled;
+      say(el('freightRaidWhy'), second.why);
+    }
     say(el('freightTitle'), title);
     say(el('freightText'), text);
     el('freightShow').hidden = show === null;

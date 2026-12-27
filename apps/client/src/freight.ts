@@ -1,4 +1,4 @@
-import { ROB_SHARE, fleetText, isLaden, stockWords, totalOf, type Freighter, type Ship } from '@galaxy/shared';
+import { PIRATE_SHARE, ROB_SHARE, fleetText, isLaden, stockWords, totalOf, type Freighter, type Ship } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 import type { GameStore } from './store.ts';
 import type { Friendly } from './tide.ts';
@@ -22,8 +22,11 @@ const capital = (text: string): string => text.charAt(0).toUpperCase() + text.sl
 
 /** What raiders are doing to a freighter they have stopped. */
 export function raidText(store: GameStore, freighter: Freighter): string {
-  const left = freighter.raid?.left ?? 0;
-  return `${left} ${left === 1 ? 'raider takes' : 'raiders take'} its ${stockWords(freighter.cargo)} ${freighter.until > store.now() ? `in ${formatCountdown(freighter.until - store.now())}` : 'any moment'} unless ${left === 1 ? 'it is' : 'they are'} driven off.`;
+  const { left = 0, by } = freighter.raid ?? {};
+  const when = freighter.until > store.now() ? `in ${formatCountdown(freighter.until - store.now())}` : 'any moment';
+  if (by !== undefined && by === store.you) return `They have its ${stockWords(freighter.cargo)} ${when}, unless somebody beats them.`;
+  const whose = by === undefined ? '' : ` flying for ${store.players.get(by)?.name ?? 'a pirate'}`;
+  return `${left} ${left === 1 ? 'raider' : 'raiders'}${whose} ${left === 1 ? 'takes' : 'take'} its ${stockWords(freighter.cargo)} ${when} unless ${left === 1 ? 'it is' : 'they are'} driven off.`;
 }
 
 /** Everything about one freighter. `chosen` are the ships that orders go to. */
@@ -35,7 +38,7 @@ export function freightCard(store: GameStore, freighter: Freighter, chosen: read
   const goods = stockWords(cargo);
   let text: string;
   let system = at;
-  if (raid) text = `Raiders have stopped it at ${name(at)}. ${raidText(store, freighter)}`;
+  if (raid) text = `${raid.by === store.you ? 'Your raiders' : 'Raiders'} have stopped it at ${name(at)}. ${raidText(store, freighter)}`;
   else if (journey) {
     const to = journey.stops.at(-1)!;
     system = to.id;
@@ -58,12 +61,13 @@ export function freightCard(store: GameStore, freighter: Freighter, chosen: read
     };
   } else {
     const docked = chosen.filter((ship) => !ship.journey);
+    const share = store.me?.pirate ? PIRATE_SHARE : ROB_SHARE;
     const after = chosen.filter((ship) => ship.journey?.prey === freighter.id);
     const why = after.length > 0 ? `${fleetText(after.map((ship) => ship.fit))} ${after.length === 1 ? 'is' : 'are'} on the way to meet it.`
       : !journey ? `It is lying at ${name(at)}. Catch it once it sets out, or fly there and fire on it.`
       : back ? 'It is empty.'
       : docked.length === 0 ? 'Choose ships that are docked first.'
-      : `They meet it on its way and fight any escort. You keep ${ROB_SHARE === 0.5 ? 'half' : `${ROB_SHARE * 100}%`} of what it carries.`;
+      : `They meet it on its way and fight any escort. You keep ${share === 1 ? 'all' : share === 0.5 ? 'half' : `${share * 100}%`} of what it carries.`;
     action = { kind: 'rob', label: docked.length === 0 ? 'Rob it' : `Rob it with ${fleetText(docked.map((ship) => ship.fit))}`, enabled: journey !== null && !back && docked.length > 0 && after.length === 0, why };
   }
   return { title: capital(whoseFreighter(store, freighter)), text, action, system };

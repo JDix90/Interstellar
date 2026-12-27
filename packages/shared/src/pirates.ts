@@ -72,7 +72,8 @@ export function shipSeenFromAfar(ship: Ship, den: string, now: number): Ship | n
   const order: Order = ship.order.kind === 'patrol' && ship.order.between.includes(den) ? { kind: 'guard' } : ship.order;
   if (!journey) return ship.at === den ? null : order === ship.order ? ship : { ...ship, order };
   const { stops } = journey;
-  if (stops.every(({ id }) => id !== den)) return order === ship.order ? ship : { ...ship, order };
+  // One that turned round on its way still has where it last docked with it.
+  if (stops.every(({ id }) => id !== den)) return order === ship.order && ship.at !== den ? ship : { ...ship, order, at: ship.at === den ? stops[0]!.id : ship.at };
   // The stretch it is on now that does not touch the den.
   const passed = stops.filter((stop) => stop.at <= now).length - 1;
   const before = stops.slice(0, passed + 1).map(({ id }) => id).lastIndexOf(den);
@@ -81,4 +82,12 @@ export function shipSeenFromAfar(ship: Ship, den: string, now: number): Ship | n
   if (seen.length < 2 || now < seen[0]!.at || now >= seen.at(-1)!.at) return null;
   const { passed: _, ...rest }: Journey = journey;
   return { ...ship, at: seen[0]!.id, journey: { ...rest, stops: seen }, order, claim: null };
+}
+
+/** The systems within some hops of one, itself included. `next` gives those one hop away. */
+export function hopsWithin(from: string, hops: number, next: (system: string) => readonly string[]): Set<string> {
+  const found = new Set([from]);
+  // Whatever is added while this runs is one hop further out, so each round takes only what was there before it.
+  for (let hop = 0; hop < hops; hop++) for (const id of [...found]) for (const other of next(id)) found.add(other);
+  return found;
 }
