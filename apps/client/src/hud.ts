@@ -3,7 +3,8 @@ import {
   NAME_MAX_LENGTH,
   WATCH_CYCLE_MS,
   WATCH_WINDOW_MS,
-  colonyPays,
+  RESOURCES,
+  cityPays,
   fleetText,
   goodsText,
   nextWatch,
@@ -13,6 +14,7 @@ import {
   type GalaxyData,
   type Ship,
 } from '@galaxy/shared';
+import { stockText } from './building.ts';
 import { formatCountdown, formatRate } from './format.ts';
 import type { BattleReport, GameStore } from './store.ts';
 import { breakersText, defendersText, threatsToMe, type Friendly } from './tide.ts';
@@ -221,6 +223,13 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     const held = store.systemsOf(me.id);
     say(el('barCredits'), String(Math.floor(store.myCredits)));
     say(el('barRate'), formatRate(me.income));
+    el('topbar').classList.toggle('stocked', store.natives);
+    const stock = store.myStock;
+    for (const resource of RESOURCES) {
+      const id = `bar${resource.charAt(0).toUpperCase()}${resource.slice(1)}`;
+      say(el(id), String(Math.floor(stock[resource])));
+      say(el(`${id}Rate`), me.output[resource] > 0 ? formatRate(me.output[resource]) : '');
+    }
     say(el('barSystems'), String(held));
     say(el('barShips'), `${store.myShips.length}/${store.fleetCapOf(me.id)}`);
     say(el('barRenown'), String(me.renown));
@@ -233,6 +242,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
 
     if (!el('empire').hidden) {
       say(el('empireName'), me.name);
+      say(el('empireStock'), `${stockText(store)}${stockText(store) ? ' ' : ''}You have ${me.renown} Renown.`);
       const goods = goodsText(store.line.goods, (fit) => FITS[fit].name);
       say(el('empireGoods'), goods.length === 0 ? '' : `Your supply line gives ${goods.join(', ')}.`);
       const relics = store.relicsOf(me.id).map((r) => relicKind(r.id).name.replace(/^The/, 'the'));
@@ -244,7 +254,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
       say(el('empireSystemsTitle'), mine.length === 0 ? 'You hold no systems yet' : `Your ${plural(mine.length, 'system')}`);
       systems(
         mine
-          .map((system) => ({ system, name: nameOf(system), capital: me.capital === system, supply: store.supplyOf(system), pays: store.populationAt(system).pays + colonyPays(store.colonies.get(system)?.worlds ?? []) }))
+          .map((system) => ({ system, name: nameOf(system), capital: me.capital === system, supply: store.supplyOf(system), pays: store.populationAt(system).pays + cityPays(store.worksAt(system)) }))
           .sort((a, b) => Number(b.capital) - Number(a.capital) || Number(b.supply !== 'supplied') - Number(a.supply !== 'supplied') || b.pays - a.pays || a.name.localeCompare(b.name))
           .map(({ system, name, capital, supply, pays }) => {
             const level = store.defences.get(system) ?? 0;

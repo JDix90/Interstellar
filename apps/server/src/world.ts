@@ -3,21 +3,49 @@ import {
   ANVIL_SHIPS,
   BATTERY,
   GUARD_MS,
-  MAX_COLONIES,
-  MAX_COLONY_GUARDS,
-  POPULATIONS,
   SCAN_MS,
   beltOf,
-  canSettle,
-  colonyCost,
-  colonyGuards,
-  colonyPays,
-  growMs,
   hasSettlers,
+  FIT_STOCK,
+  MAX_GUARDS,
+  MAX_LEVEL,
+  MEND_MS,
+  RAID_CREDITS,
+  RAID_STOCK,
+  RESOURCES,
+  START_CREDITS,
+  START_STOCK,
+  STOCK_CAP,
+  WORK_INFO,
+  WORK_YIELDS,
+  cityGuards,
+  cityLevels,
+  cityPays,
+  depotId,
+  depotPost,
+  fleetLimit,
+  inAction,
+  isPlace,
+  noStock,
+  readDepot,
+  resourcesAt,
+  roomAt,
+  shortOf,
+  stockAt,
+  stockRefund,
+  workKindsAt,
+  workMs,
+  workPrice,
+  workersOf,
+  workersUsed,
+  yieldsOf,
+  type Price,
+  type Stock,
+  type Work,
+  type WorkKind,
+  type Works,
   isGuard,
-  largestColony,
   systemDetail,
-  type Colonies,
   type Scans,
   type StarSystem,
   UNDER_FIRE_MS,
@@ -154,7 +182,7 @@ export type Outcome = { ok: true } | { ok: false; code: ErrorCode; message: stri
 
 /** What changed since the last delta. */
 export interface Delta {
-  colonies?: Colonies[];
+  works?: Works[];
   players?: Player[];
   /** Ids of players who are no longer in the galaxy. */
   left?: string[];
@@ -255,8 +283,8 @@ export class World {
   /** What the map seeds in the outskirts of each system asked about so far. */
   private readonly plans = new Map<string, Outskirts>();
   private readonly systems = new Map<string, StarSystem>();
-  /** The colonies of each system that has or has had any. */
-  private readonly colonies = new Map<string, Colonies>();
+  /** What is built in each system where anything is or has been. */
+  private readonly works = new Map<string, Works>();
   /** The worlds each player has scanned, as `player|system`, and the scan each has under way. */
   private readonly surveys = new Map<string, number[]>();
   private readonly scanning = new Map<string, { system: string; body: number; doneAt: number }>();
@@ -340,10 +368,12 @@ export class World {
   private readonly hoursFrom = new Map<string, Float64Array>();
   /** Credits per second each player earns from the systems they hold that are not dark. */
   private readonly income = new Map<string, number>();
+  /** Resources each player gets each second. */
+  private readonly output = new Map<string, Stock>();
   /** Open connections per player; someone with two tabs open counts twice. */
   private readonly connections = new Map<string, number>();
   /** What has changed since the last delta went out. */
-  private touched = { players: new Set<string>(), ships: new Set<string>(), builds: new Set<string>(), unbuilt: [] as string[], holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[], relics: new Set<RelicPower>(), chronicle: [] as ChronicleEntry[], wardens: new Set<string>(), raiders: new Set<string>(), wild: new Set<string>(), colonies: new Set<string>(), left: [] as string[] };
+  private touched = { players: new Set<string>(), ships: new Set<string>(), builds: new Set<string>(), unbuilt: [] as string[], holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[], relics: new Set<RelicPower>(), chronicle: [] as ChronicleEntry[], wardens: new Set<string>(), raiders: new Set<string>(), wild: new Set<string>(), works: new Set<string>(), left: [] as string[] };
 
   /** `tides` is false for a game without the Tide, true for one where it keeps the game's pace, or a pace of its own. */
   constructor(galaxy: GalaxyData, store: Store, now: () => number = Date.now, random: () => number = Math.random, pace = 1, tides: boolean | number = true, relics = true, natives = false) {
@@ -366,7 +396,7 @@ export class World {
     // By how many live there first, so that everyone starts out earning the same, and then by prominence.
     const groups = new Map<number, string[]>();
     for (const system of galaxy.systems) {
-      const rank = startRank(this.population.get(system.id)!) * 10 + system.tier;
+      const rank = startRank(this.population.get(system.id)!, natives ? resourcesAt(galaxy.seed, system).length : null) * 10 + system.tier;
       groups.set(rank, [...(groups.get(rank) ?? []), system.id]);
     }
     this.starts = [...groups].sort(([a], [b]) => a - b).map(([, systems]) => systems);
@@ -383,8 +413,12 @@ export class World {
     for (const outskirts of saved.outskirts) {
       if (this.tierOf.has(outskirts.system)) this.outskirts.set(outskirts.system, outskirts);
     }
-    for (const colonies of saved.colonies) {
-      if (this.tierOf.has(colonies.system)) this.colonies.set(colonies.system, colonies);
+    for (const { system, works: list, guards, returnsAt } of saved.works) {
+      if (!this.systems.has(system)) continue;
+      const detail = systemDetail(this.seed, this.systems.get(system)!);
+      const works = list.filter((work) => isPlace(detail, work.body));
+      // A save from when there were colonies may have more wardens than what they have become puts up.
+      this.works.set(system, { system, works, guards: Math.min(guards, cityGuards(works)), returnsAt });
     }
     for (const { player, system, bodies } of saved.surveys) this.surveys.set(`${player}|${system}`, bodies);
     for (const { player, system, found } of saved.charts) this.charts.set(`${player}|${system}`, found);
@@ -473,6 +507,7 @@ export class World {
     for (const id of this.accounts.keys()) {
       this.networks.set(id, this.networkOf(id, this.supplyOf(id, blockers, t)));
       this.income.set(id, this.earningsOf(id));
+      this.output.set(id, this.outputOf(id));
     }
     // Nobody holds a system that is still guarded: saves from before wardens existed.
     for (const system of this.holdings.keys()) {
@@ -647,7 +682,8 @@ export class World {
         createdAt: now,
         seenAt: now,
         acted: false,
-        credits: 0,
+        credits: this.natives ? START_CREDITS : 0,
+        stock: this.natives ? { ...START_STOCK } : noStock(),
         asOf: now,
         allies: [],
         offers: [],
@@ -872,7 +908,8 @@ export class World {
       const yard = this.yard(playerId, ship.at, fit, now);
       if ('refused' in yard) return yard.refused;
       const cost = refitPrice(yard.builders?.craft ?? null, yard.goods);
-      if (!this.pay(account, cost, now)) return fail('too-poor', `A refit costs ${cost} credits.`);
+      const missing = this.spend(account, { credits: cost, ...this.stockFor(fit) }, now);
+      if (missing.length > 0) return fail('too-poor', `You still need ${inWords(missing)} for that refit.`);
       // It is as damaged after as before.
       const kept = this.hulls.get(ship.id);
       if (kept) this.hulls.set(ship.id, { hull: (kept.hull / FITS[ship.fit].hull) * FITS[fit].hull, at: kept.at });
@@ -899,10 +936,11 @@ export class World {
       const yard = this.yard(playerId, at, fit, now);
       if ('refused' in yard) return yard.refused;
       const fleet = this.fleetOf(playerId).length + this.buildsOf(playerId).length;
-      const most = MAX_FLEET + (this.wields(playerId, 'anvil') ? ANVIL_SHIPS : 0);
-      if (fleet >= most) return fail('fleet-full', `Your fleet can have at most ${most} ships.`);
+      const most = this.fleetLimitOf(playerId);
+      if (fleet >= most) return fail('fleet-full', `Your fleet can have at most ${most} ships.${this.natives ? ' Larger cities let you have more.' : ''}`);
       const cost = shipPrice(fleet, yard.builders?.craft ?? null, yard.goods);
-      if (!this.pay(account, cost, now)) return fail('too-poor', `Your next ship costs ${cost} credits.`);
+      const missing = this.spend(account, { credits: cost, ...this.stockFor(fit) }, now);
+      if (missing.length > 0) return fail('too-poor', `You still need ${inWords(missing)} for a ${FITS[fit].name}.`);
       // A yard works on one ship of each pilot's at a time: this one starts when the last of theirs there is done.
       const queue = this.queueOf(playerId, at);
       const startedAt = Math.max(now, ...queue.map((build) => build.doneAt));
@@ -946,6 +984,7 @@ export class World {
         this.touched.builds.add(other.id);
       }
       this.earn(playerId, cancelRefund(build), now);
+      this.gatherStock(playerId, stockRefund(this.stockFor(build.fit)), now);
       return { ok: true };
     })();
     this.finish(now);
@@ -1290,7 +1329,7 @@ export class World {
       // Clearing a system's wardens lets the ships there claim it at once.
       this.advance(now);
     }
-    if (this.natives) this.tendColonies(now);
+    if (this.natives) this.tendWorks(now);
     if (now >= this.damageDue) this.keepDamage(now);
     if (now >= this.rollCallDue) this.rollCall(now);
     this.finish(now);
@@ -1586,7 +1625,8 @@ export class World {
       if (den !== null) for (const player of new Set((docked.get(system) ?? []).map((ship) => ship.owner))) this.chart(player, system, [den]);
       this.stormField(system, field);
       field.arm(holder ?? null, holder === undefined || this.dark.has(system) ? [] : this.defences.get(system) ?? [], batteryPosts(this.seed, system, MAX_DEFENCE));
-      field.levy(holder ?? null, holder === undefined ? 0 : this.colonies.get(system)?.guards ?? 0, wardenPosts(this.seed, `${system}|colonies`, MAX_COLONY_GUARDS));
+      field.levy(holder ?? null, holder === undefined ? 0 : this.works.get(system)?.guards ?? 0, wardenPosts(this.seed, `${system}|cities`, MAX_GUARDS));
+      field.supply(holder ?? null, holder === undefined ? [] : this.worksAt(system).filter(inAction).map((work) => ({ id: depotId(work), ...depotPost(this.seed, system, work) })));
       for (const ship of docked.get(system) ?? []) {
         if (field.has(ship.id)) continue;
         const hull = this.hullAt(ship, t);
@@ -1639,6 +1679,7 @@ export class World {
         if (events.lostBatteries.length > 0) this.batteriesFell(system, events.lostBatteries);
         else if ((this.wear.get(system) ?? Infinity) <= t) this.recordWear(system);
         if (events.lostGuards.length > 0) this.guardsFell(system, events.lostGuards, t);
+        if (events.lostDepots.length > 0) this.depotsFell(system, events.lostDepots, t);
         this.explore(system, events, t);
         const losers = new Set<string>();
         for (const { id, to, by } of lostShips) {
@@ -1769,45 +1810,46 @@ export class World {
   /** What still defends a system, by itself, after a loss. */
   private standsText(system: string): string {
     const batteries = this.dark.has(system) ? 0 : this.defences.get(system)?.length ?? 0;
-    const guards = this.colonies.get(system)?.guards ?? 0;
+    const guards = this.works.get(system)?.guards ?? 0;
     if (batteries + guards === 0) return 'None is left, so a siege can begin.';
-    const parts = [batteries > 0 && `${batteries} ${batteries === 1 ? 'battery' : 'batteries'}`, guards > 0 && `${guards} of its colonies' wardens`].filter((part) => part !== false);
+    const parts = [batteries > 0 && `${batteries} ${batteries === 1 ? 'battery' : 'batteries'}`, guards > 0 && `${guards} of its cities' wardens`].filter((part) => part !== false);
     return `${upperFirst(inWords(parts))} ${batteries + guards === 1 ? 'is' : 'are'} left.`;
   }
 
-  /** The wardens of a system's colonies, as fighters, with the hull each has now. */
+  /** The wardens of a system's cities, as fighters, with the hull each has now. */
   private levyAt(system: string): { id: string; hull: number; fit: WardenKind }[] {
     const fit = this.wardenKind.get(system)!;
     const inField = this.fields.get(system)?.levied ?? [];
-    const up = inField.length > 0 ? inField : Array.from({ length: this.holdings.has(system) ? this.colonies.get(system)?.guards ?? 0 : 0 }, (_, i) => ({ id: `c${i}`, hull: WARDENS[fit].hull }));
+    const up = inField.length > 0 ? inField : Array.from({ length: this.holdings.has(system) ? this.works.get(system)?.guards ?? 0 : 0 }, (_, i) => ({ id: `c${i}`, hull: WARDENS[fit].hull }));
     return up.map((guard) => ({ ...guard, fit }));
   }
 
-  /** Records a change to a system's colonies, and has them put up another warden in time if any is missing. */
-  private changeColonies(system: string, change: Partial<Colonies>, t: number): void {
-    const before = this.colonies.get(system) ?? { system, worlds: [], guards: 0, returnsAt: null };
+  /** Records a change to what is built in a system, and has its cities put up another warden in time if any is missing. */
+  private changeWorks(system: string, change: Partial<Works>, t: number): void {
+    const before = this.works.get(system) ?? { system, works: [], guards: 0, returnsAt: null };
     const after = { ...before, ...change };
     const held = this.holdings.has(system);
-    after.guards = held ? Math.min(after.guards, colonyGuards(after.worlds)) : 0;
-    if (!held || after.guards >= colonyGuards(after.worlds)) after.returnsAt = null;
+    const most = held ? cityGuards(after.works) : 0;
+    after.guards = Math.min(after.guards, most);
+    if (after.guards >= most) after.returnsAt = null;
     else after.returnsAt ??= t + paced(GUARD_MS, this.pace);
-    this.colonies.set(system, after);
-    this.store.saveColonies(after);
-    this.touched.colonies.add(system);
+    this.works.set(system, after);
+    this.store.saveWorks(after);
+    this.touched.works.add(system);
     // Whether there are any at all decides what enemies there can do.
     if (before.guards > 0 !== after.guards > 0) this.supplyStale = this.claimsStale = this.reliefStale = true;
   }
 
-  /** Wardens of a system's colonies have been destroyed in its field, by the players listed. */
+  /** Wardens of a system's cities have been destroyed in its field, by the players listed. */
   private guardsFell(system: string, by: readonly (string | null)[], t: number): void {
-    this.changeColonies(system, { guards: this.fields.get(system)!.levied.length }, t);
+    this.changeWorks(system, { guards: this.fields.get(system)!.levied.length }, t);
     const rest = this.standsText(system);
-    for (const player of new Set(by)) if (player !== null) this.onNews(player, `You destroyed a warden of the colonies at ${this.placeName(system)}. ${rest}`);
-    this.onNews(this.holdings.get(system)!, `${by[0] ? this.nameOf(by[0]) : 'The Tide'} destroyed a warden of your colonies at ${this.placeName(system)}. ${rest} They will put up another.`);
+    for (const player of new Set(by)) if (player !== null) this.onNews(player, `You destroyed a warden of the cities at ${this.placeName(system)}. ${rest}`);
+    this.onNews(this.holdings.get(system)!, `${by[0] ? this.nameOf(by[0]) : 'The Tide'} destroyed a warden of your cities at ${this.placeName(system)}. ${rest} They will put up another.`);
   }
 
-  /** Finishes scans, and has colonies grow and make up the wardens they have lost, while no enemy is there. */
-  private tendColonies(now: number): void {
+  /** Finishes scans and building, and has cities make up the wardens they have lost and damage mend while no enemy is there. */
+  private tendWorks(now: number): void {
     for (const [player, scan] of this.scanning) {
       const { system, body, doneAt } = scan;
       const cutter = this.dockedAt(system).some((ship) => ship.owner === player && ship.fit === 'cutter');
@@ -1820,30 +1862,23 @@ export class World {
       } else this.onNews(player, `The scan at ${this.placeName(system)} was broken off: there is no Cutter there any more.`);
       this.onScans(player, this.scansAt(player, system));
     }
-    for (const colonies of [...this.colonies.values()]) {
-      const { system } = colonies;
+    for (const { system, works } of [...this.works.values()]) {
       const holder = this.holdings.get(system);
       if (holder === undefined) continue;
-      if (colonies.worlds.some((world) => world.growsAt !== null && world.growsAt <= now)) {
-        const most = largestColony(this.systems.get(system)!);
-        const worlds = colonies.worlds.map((world) => {
-          let { size, growsAt } = world;
-          while (growsAt !== null && growsAt <= now) growsAt = ++size >= most ? null : growsAt + paced(growMs(size), this.pace);
-          if (size !== world.size) this.onNews(holder, `${this.worldName(system, world.body)} has grown: ${POPULATIONS[size]!.name.toLowerCase()} live there now.`);
-          return { ...world, size, growsAt };
-        });
-        this.changeColonies(system, { worlds }, now);
+      const built = works.filter((work) => work.doneAt !== null && work.doneAt <= now);
+      const quiet = !this.live.has(system) && !this.enemiesAt(holder, system, now);
+      const mended = quiet ? works.filter((work) => work.mendsAt !== null && work.mendsAt <= now) : [];
+      if (built.length + mended.length > 0) {
+        this.changeWorks(system, {
+          works: works.map((work) => ({ ...work, ...(built.includes(work) && { level: work.level + 1, doneAt: null }), ...(mended.includes(work) && { hurt: false, mendsAt: null }) })),
+        }, now);
         this.reprice(holder, now);
+        for (const work of built) this.onNews(holder, `${upperFirst(this.workName(system, work))} ${work.level === 0 ? 'is finished' : `has reached level ${work.level + 1}`}.`);
+        if (mended.length > 0) this.onNews(holder, mended.length === 1 ? `${upperFirst(this.workName(system, mended[0]!))} is working again.` : `What was damaged at ${this.placeName(system)} is working again.`);
       }
-      const { returnsAt, guards } = this.colonies.get(system)!;
-      if (returnsAt === null || returnsAt > now || this.live.has(system)) continue;
-      if (this.dockedAt(system).some((ship) => this.hostile(ship.owner, holder, system, now))) continue;
-      this.changeColonies(system, { guards: guards + 1, returnsAt: null }, now);
+      const { returnsAt, guards } = this.works.get(system)!;
+      if (returnsAt !== null && returnsAt <= now && quiet) this.changeWorks(system, { guards: guards + 1, returnsAt: null }, now);
     }
-  }
-
-  private worldName(system: string, body: number): string {
-    return systemDetail(this.seed, this.systems.get(system)!).bodies[body]!.name;
   }
 
   private scansAt(playerId: string, system: string): Scans {
@@ -1881,52 +1916,113 @@ export class World {
     return outcome;
   }
 
-  /** Founds a colony on a world a player has scanned, in a system they hold. */
-  colonise(playerId: string, at: string, body: number): Outcome {
+  /**
+   * Builds something on a world of a system a player holds, or in its belt, or
+   * its next level. It is paid for at once, and goes up in time.
+   */
+  raise(playerId: string, at: string, body: number, kind: WorkKind): Outcome {
     const now = this.now();
     this.advance(now);
     const outcome = ((): Outcome => {
       const account = this.accounts.get(playerId);
-      if (!account) return fail('not-joined', 'Join before founding a colony.');
+      if (!account) return fail('not-joined', 'Join before building.');
       const system = this.systems.get(at);
       if (!system) return fail('unknown-system', 'That system is not on the map.');
-      if (!this.natives) return fail('no-colony', 'There are no colonies in this galaxy.');
-      if (this.holdings.get(at) !== playerId) return fail('not-yours', 'You can only found colonies in a system you hold.');
-      if (!systemDetail(this.seed, system).bodies[body]) return fail('no-world', 'There is no such world there.');
-      if (!this.surveys.get(`${playerId}|${at}`)?.includes(body)) return fail('not-scanned', 'Have a Cutter scan that world first.');
-      if (!hasSettlers(system)) return fail('no-colony', 'Too few people live in that system to settle another world. It takes millions.');
-      if (!canSettle(this.seed, system, body)) return fail('no-colony', 'Nobody could live on that world.');
-      const worlds = this.colonies.get(at)?.worlds ?? [];
-      if (worlds.some((world) => world.body === body)) return fail('no-colony', 'There is a colony on that world already.');
-      if (worlds.length >= MAX_COLONIES) return fail('no-colony', `A system can have ${MAX_COLONIES} colonies, and that one has them.`);
+      if (!this.natives) return fail('no-work', 'Nothing can be built on worlds in this galaxy.');
+      if (this.holdings.get(at) !== playerId) return fail('not-yours', 'You can only build in a system you hold.');
+      const detail = systemDetail(this.seed, system);
+      if (!isPlace(detail, body)) return fail('no-world', 'There is no such world there.');
+      const { name } = WORK_INFO[kind];
+      if (!workKindsAt(this.seed, system, body).includes(kind)) return fail('no-work', kind === 'city' ? 'Nobody could live on that world.' : `A ${name.toLowerCase()} cannot be built there.`);
+      const works = this.worksAt(at);
+      const work = works.find((other) => other.body === body && other.kind === kind);
+      if (!work && works.filter((other) => other.body === body).length >= roomAt(detail, body)) return fail('no-work', 'There is no room left on that world.');
+      if (work?.hurt) return fail('no-work', 'It is out of action. It has to mend first.');
+      if (works.some((other) => other.doneAt !== null)) return fail('busy', 'Something is being built in that system already. One at a time.');
+      if (work && work.level >= MAX_LEVEL) return fail('no-work', 'It is as large as it can be.');
+      if (!work && kind === 'city' && !detail.bodies[body]!.main) {
+        if (!this.surveys.get(`${playerId}|${at}`)?.includes(body)) return fail('not-scanned', 'Have a Cutter scan that world first.');
+        if (!hasSettlers(system, works)) return fail('no-work', 'Too few people live there to settle another world. It takes millions, or a city of level 2.');
+      }
+      if (kind !== 'city' && workersUsed(works) >= workersOf(this.population.get(at)!, works)) return fail('no-workers', 'There are no workers to spare there. A larger city would bring more.');
       if (this.dark.has(at)) return fail('cut-off', 'That system is cut off from your capital and has gone dark.');
-      if (this.live.has(at) || this.dockedAt(at).some((ship) => this.hostile(ship.owner, playerId, at, now))) return fail('contested', 'Settlers will not set out while there are enemies in the system.');
-      const cost = colonyCost(this.coloniesOf(playerId));
-      if (!this.pay(account, cost, now)) return fail('too-poor', `Your next colony costs ${cost} credits.`);
-      this.changeColonies(at, { worlds: [...worlds, { body, size: 0, growsAt: largestColony(system) > 0 ? now + paced(growMs(0), this.pace) : null }] }, now);
-      this.reprice(playerId, now);
-      this.onNews(playerId, `Settlers have founded a colony on ${this.worldName(at, body)}. It will grow by itself, and put up wardens to defend the system.`);
+      if (this.live.has(at) || this.enemiesAt(playerId, at, now)) return fail('contested', 'Nothing can be built while there are enemies in the system.');
+      const level = (work?.level ?? 0) + 1;
+      const missing = this.spend(account, workPrice(kind, level), now);
+      if (missing.length > 0) return fail('too-poor', `You still need ${inWords(missing)}.`);
+      const doneAt = now + paced(workMs(level), this.pace);
+      this.changeWorks(at, { works: work ? works.map((other) => (other === work ? { ...work, doneAt } : other)) : [...works, { body, kind, level: 0, doneAt, hurt: false, mendsAt: null }] }, now);
       return { ok: true };
     })();
     this.finish(now);
     return outcome;
   }
 
-  /** How many colonies there are in the systems a player holds. */
-  private coloniesOf(playerId: string): number {
-    return [...this.colonies.values()].reduce((sum, { system, worlds }) => sum + (this.holdings.get(system) === playerId ? worlds.length : 0), 0);
+  /** Clears away something a player has built, finished or not. Nothing is given back for it. */
+  raze(playerId: string, at: string, body: number, kind: WorkKind): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before clearing anything away.');
+      if (this.holdings.get(at) !== playerId) return fail('not-yours', 'You can only clear away what is in a system you hold.');
+      const works = this.worksAt(at);
+      const work = works.find((other) => other.body === body && other.kind === kind);
+      if (!work) return fail('no-work', 'There is no such thing there.');
+      this.changeWorks(at, { works: works.filter((other) => other !== work) }, now);
+      this.reprice(playerId, now);
+      return { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  private worksAt(system: string): Work[] {
+    return this.works.get(system)?.works ?? [];
+  }
+
+  /** The most ships a player can have. */
+  private fleetLimitOf(playerId: string): number {
+    let levels = 0;
+    for (const [system, { works }] of this.works) if (this.holdings.get(system) === playerId) levels += cityLevels(works);
+    return (this.natives ? fleetLimit(levels) : MAX_FLEET) + (this.wields(playerId, 'anvil') ? ANVIL_SHIPS : 0);
+  }
+
+  /** Depots have been destroyed in a system's field: what they belonged to is out of action, and whoever did it carries off what was there. */
+  private depotsFell(system: string, lost: FieldEvents['lostDepots'], t: number): void {
+    const holder = this.holdings.get(system);
+    if (holder === undefined) return;
+    for (const { id, by } of lost) {
+      const at = readDepot(id)!;
+      const work = this.worksAt(system).find((other) => other.body === at.body && other.kind === at.kind);
+      if (!work) continue;
+      this.changeWorks(system, { works: this.worksAt(system).map((other) => (other === work ? { ...work, hurt: true, mendsAt: t + paced(MEND_MS, this.pace) } : other)) }, t);
+      const what = `the ${WORK_INFO[work.kind].depot} of ${this.workName(system, work)}`;
+      this.onNews(holder, `${by === null ? 'Someone' : this.nameOf(by)} destroyed ${what}. It is out of action until it mends.`);
+      if (by === null) continue;
+      const resource = WORK_YIELDS[work.kind];
+      if (resource) this.gatherStock(by, { [resource]: RAID_STOCK * work.level }, t);
+      else this.earn(by, RAID_CREDITS * work.level, t);
+      this.onNews(by, `You destroyed ${what}, and carried off ${resource ? `${RAID_STOCK * work.level} ${resource}` : `${RAID_CREDITS * work.level} credits`}.`);
+    }
+    this.reprice(holder, t);
+  }
+
+  /** "the mine on Tarsus II". */
+  private workName(system: string, { body, kind }: Pick<Work, 'body' | 'kind'>): string {
+    const world = systemDetail(this.seed, this.systems.get(system)!).bodies[body];
+    return `the ${WORK_INFO[kind].name.toLowerCase()} ${world ? `on ${world.name}` : `in the asteroid belt at ${this.placeName(system)}`}`;
   }
 
   /**
    * Whether a player's ships at a system are held off by its batteries, or by
-   * the wardens of its colonies: they
+   * the wardens of its cities: they
    * wait at its edge, and until those are gone they neither besiege it,
    * stop its supply nor hold up anything there. Without natives nobody can
    * wait: arriving ships fight at once.
    */
   private heldOff(playerId: string, system: string, t = this.clock): boolean {
     const holder = this.holdings.get(system);
-    return this.natives && holder !== undefined && ((this.defences.has(system) && !this.dark.has(system)) || (this.colonies.get(system)?.guards ?? 0) > 0) && this.hostile(playerId, holder, system, t);
+    return this.natives && holder !== undefined && ((this.defences.has(system) && !this.dark.has(system)) || (this.works.get(system)?.guards ?? 0) > 0) && this.hostile(playerId, holder, system, t);
   }
 
   /** What came of ships being in the outskirts: things found, stripped, read and destroyed. */
@@ -2044,9 +2140,9 @@ export class World {
   }
 
   /** The whole game state, for a player who has just joined. */
-  snapshot(): { wild: Wild[];  players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; colonies: Colonies[] } {
+  snapshot(): { wild: Wild[];  players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; works: Works[] } {
     return {
-      colonies: [...this.colonies.values()].map((colonies) => structuredClone(colonies)),
+      works: [...this.works.values()].map((works) => structuredClone(works)),
       natives: this.natives,
       wild: [...this.wild.values()].map((wild) => ({ ...wild })),
       wardens: this.natives ? [...this.wardensLeft].map(([system, left]) => ({ system, left })) : [],
@@ -2320,7 +2416,7 @@ export class World {
 
   /** Whether anything stands between breakers that have come in and a system: a lit battery, or a ship of its defenders that is not off in the outskirts. */
   private defended(system: string, t: number): boolean {
-    return (this.defences.has(system) && !this.dark.has(system)) || (this.colonies.get(system)?.guards ?? 0) > 0 || this.defendersOf(system, t).some((ship) => !this.roaming(ship));
+    return (this.defences.has(system) && !this.dark.has(system)) || (this.works.get(system)?.guards ?? 0) > 0 || this.defendersOf(system, t).some((ship) => !this.roaming(ship));
   }
 
   /** Works out at once how a system's ships and batteries do against the breakers there. */
@@ -2384,8 +2480,8 @@ export class World {
       this.fields.get(system)?.arm(null, [], []);
       this.setDefence(system, stood);
     }
-    const colonies = this.colonies.get(system);
-    if (colonies && colonies.guards < colonyGuards(colonies.worlds)) this.changeColonies(system, { guards: colonyGuards(colonies.worlds) }, t);
+    const works = this.works.get(system);
+    if (works && works.guards < cityGuards(works.works)) this.changeWorks(system, { guards: cityGuards(works.works) }, t);
     const worth = RENOWN_BY_TIER[this.tierOf.get(system) ?? 0] ?? 0;
     const reward = (account: Account, renown: number): number => {
       const gain = this.wields(account.id, 'crown') ? Math.ceil(renown * CROWN_RENOWN) : renown;
@@ -2413,9 +2509,6 @@ export class World {
     const lostCapital = holder.capital === system;
     if (lostCapital) holder.capital = null;
     this.free(system, t);
-    // The Tide leaves only a few outposts of its colonies.
-    const colonies = this.colonies.get(system);
-    if (colonies) this.changeColonies(system, { worlds: colonies.worlds.map((world) => ({ ...world, size: 0 })) }, t);
     if (this.natives) {
       const { pays } = this.population.get(system)!;
       // Whatever was still there from an earlier Tide is swept up with the rest.
@@ -2426,6 +2519,11 @@ export class World {
     this.relaunch(t, holder.id);
     if (lostCapital) this.record('capital', `The Tide took ${this.placeName(system)}, ${holder.name}'s capital.`, system, holder.id);
     this.endStrike(strike, 'fell', t);
+  }
+
+  /** What is built in a system once it has been fought over: all of it out of action, and what was not finished gone. */
+  private damaged(system: string, mendsAt: number | null): Work[] {
+    return this.worksAt(system).filter((work) => work.level > 0).map((work) => ({ ...work, doneAt: null, hurt: true, mendsAt }));
   }
 
   /** Leaves a system with no holder: its batteries are gone and its wardens are back. */
@@ -2439,9 +2537,8 @@ export class World {
     this.store.deleteHolding(system);
     this.touched.holdings.add(system);
     if (this.natives) this.setWardens(system, this.population.get(system)!.wardens);
-    // Colonies stay, but with nobody to answer to they neither grow nor fight.
-    const colonies = this.colonies.get(system);
-    if (colonies) this.changeColonies(system, { worlds: colonies.worlds.map((world) => ({ ...world, growsAt: null })), guards: 0 }, t);
+    // What is built stays, but does nothing until somebody holds the system and it has mended.
+    if (this.works.has(system)) this.changeWorks(system, { works: this.damaged(system, null), guards: 0 }, t);
     // The space round it is made afresh, with the wardens in it.
     const field = this.fields.get(system);
     for (const id of field?.shipIds() ?? []) this.keepHull(id, field!.hullOf(id)!, t);
@@ -2598,7 +2695,7 @@ export class World {
       if (posted.some((post) => !isGuard(post.id))) this.setDefence(at, standing.filter((post) => !isGuard(post.id)).map((gun) => left.get(gun.id)!));
       if (posted.some((post) => isGuard(post.id))) {
         this.fields.get(at)?.settle('militia', left);
-        this.changeColonies(at, { guards: standing.filter((post) => isGuard(post.id)).length }, t);
+        this.changeWorks(at, { guards: standing.filter((post) => isGuard(post.id)).length }, t);
       }
     }
     if (garrison === 'wardens' && b.lost.length > 0) this.wardensFell(at, posted.length - b.lost.length, [us], t);
@@ -2788,15 +2885,27 @@ export class World {
     if (!account) return;
     this.settleCredits(account, t);
     this.income.set(owner, this.earningsOf(owner));
+    this.output.set(owner, this.outputOf(owner));
     this.store.saveAccount(account);
     this.touched.players.add(owner);
+  }
+
+  /** Resources per second from what a player has built in systems that are not dark. */
+  private outputOf(owner: string): Stock {
+    const total = noStock();
+    for (const [system, { works }] of this.works) {
+      if (this.holdings.get(system) !== owner || this.dark.has(system)) continue;
+      const yields = yieldsOf(this.population.get(system)!, works);
+      for (const resource of RESOURCES) total[resource] += yields[resource] / this.pace;
+    }
+    return total;
   }
 
   /** Credits per second from the systems a player holds that are not dark, and from traders who are their allies, with what the trade on their supply line adds. */
   private earningsOf(owner: string): number {
     let total = 0;
     for (const [system, holder] of this.holdings) {
-      if (holder === owner && !this.dark.has(system)) total += this.yieldOf(system) + colonyPays(this.colonies.get(system)?.worlds ?? []) / this.pace;
+      if (holder === owner && !this.dark.has(system)) total += this.yieldOf(system) + cityPays(this.worksAt(system)) / this.pace;
     }
     for (const system of this.alliedPeoples(owner)) {
       if (this.peopleAt(system)?.craft === 'traders') total += this.yieldOf(system) * TRADE_SHARE;
@@ -2942,12 +3051,9 @@ export class World {
     // A player's first system, or their first after losing their capital, becomes their capital.
     const winner = this.accounts.get(ship.owner)!;
     if (winner.capital === null) winner.capital = ship.at;
-    // Those who live in its colonies stay, and work and fight for whoever holds it now.
-    const colonies = this.colonies.get(ship.at);
-    if (colonies) {
-      const most = largestColony(this.systems.get(ship.at)!);
-      this.changeColonies(ship.at, { worlds: colonies.worlds.map((world) => ({ ...world, growsAt: world.size >= most ? null : world.growsAt ?? t + paced(growMs(world.size), this.pace) })), guards: 0, returnsAt: null }, t);
-    }
+    // What is built there is theirs now. Taken by force, or by the Tide before them, it has to mend first.
+    const mendsAt = t + paced(MEND_MS, this.pace);
+    if (this.works.has(ship.at)) this.changeWorks(ship.at, { works: previous ? this.damaged(ship.at, mendsAt) : this.worksAt(ship.at).map((work) => ({ ...work, mendsAt: work.hurt ? mendsAt : null })), guards: 0, returnsAt: null }, t);
     if (previous) this.reprice(previous, t);
     this.reprice(ship.owner, t);
     if (previous) this.relaunch(t, previous);
@@ -3028,6 +3134,11 @@ export class World {
     const ship: Ship = { id: newShipId(t), owner, at: pick(candidates), journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' };
     // Whoever starts somewhere new finds it unguarded.
     if (!this.holdings.has(ship.at) && this.wardensAt(ship.at) > 0) this.scatter(ship.at, t, []);
+    // And with a small city to begin with.
+    const main = systemDetail(this.seed, this.systems.get(ship.at)!).bodies.findIndex((body) => body.main);
+    if (this.natives && !this.holdings.has(ship.at) && !this.worksAt(ship.at).some((work) => work.kind === 'city' && work.body === main)) {
+      this.changeWorks(ship.at, { works: [...this.worksAt(ship.at), { body: main, kind: 'city', level: 1, doneAt: null, hurt: false, mendsAt: null }] }, t);
+    }
     this.ships.set(ship.id, ship);
     this.beginClaim(ship, t);
     // Nor do its raiders come for it.
@@ -3108,10 +3219,11 @@ export class World {
     this.touched.ships.add(ship.id);
   }
 
-  /** Moves a player's credit count up to time `t`. */
+  /** Moves a player's count of credits and resources up to time `t`. */
   private settleCredits(account: Account, t: number): void {
     const earned = ((this.income.get(account.id) ?? 0) * Math.max(0, t - account.asOf)) / 1000;
     account.credits = Math.min(CREDIT_CAP, account.credits + earned);
+    account.stock = stockAt({ stock: account.stock, output: this.output.get(account.id) ?? noStock(), asOf: account.asOf }, t);
     account.asOf = Math.max(account.asOf, t);
   }
 
@@ -3124,6 +3236,32 @@ export class World {
     this.store.saveAccount(account);
     this.touched.players.add(account.id);
     return true;
+  }
+
+  /** Takes a price in credits and resources from a player if they have all of it. If not, takes nothing and says what is missing. */
+  private spend(account: Account, price: Price, t: number): string[] {
+    const output = this.output.get(account.id) ?? noStock();
+    const credits = creditsAt({ credits: account.credits, income: this.income.get(account.id) ?? 0, asOf: account.asOf }, t);
+    const missing = shortOf(price, credits, stockAt({ stock: account.stock, output, asOf: account.asOf }, t));
+    if (missing.length > 0 || !this.pay(account, price.credits, t)) return missing;
+    for (const resource of RESOURCES) account.stock[resource] -= price[resource] ?? 0;
+    this.store.saveAccount(account);
+    return [];
+  }
+
+  /** What a ship costs beside credits. */
+  private stockFor(fit: Fit): Partial<Stock> {
+    return this.natives ? FIT_STOCK[fit] : {};
+  }
+
+  /** Gives a player resources. */
+  private gatherStock(playerId: string, stock: Partial<Stock>, t: number): void {
+    const account = this.accounts.get(playerId);
+    if (!account) return;
+    this.settleCredits(account, t);
+    for (const resource of RESOURCES) account.stock[resource] = Math.max(account.stock[resource], Math.min(STOCK_CAP, account.stock[resource] + (stock[resource] ?? 0)));
+    this.store.saveAccount(account);
+    this.touched.players.add(playerId);
   }
 
   private yieldOf(system: string): number {
@@ -3156,6 +3294,8 @@ export class World {
       online: this.connections.has(account.id),
       credits: account.credits,
       income: this.income.get(account.id) ?? 0,
+      stock: { ...account.stock },
+      output: { ...(this.output.get(account.id) ?? noStock()) },
       asOf: account.asOf,
       capital: account.capital,
       watch: account.watch,
@@ -3167,12 +3307,12 @@ export class World {
   }
 
   private clearTouched(): void {
-    this.touched = { players: new Set(), ships: new Set(), builds: new Set(), unbuilt: [], holdings: new Set(), gone: [], battles: [], rifts: [], healed: [], relics: new Set(), chronicle: [], wardens: new Set(), raiders: new Set(), wild: new Set(), colonies: new Set(), left: [] };
+    this.touched = { players: new Set(), ships: new Set(), builds: new Set(), unbuilt: [], holdings: new Set(), gone: [], battles: [], rifts: [], healed: [], relics: new Set(), chronicle: [], wardens: new Set(), raiders: new Set(), wild: new Set(), works: new Set(), left: [] };
   }
 
   /** Sends out everything changed since the last call, as one delta. */
   private flush(): void {
-    const { players, ships, builds, unbuilt, holdings, gone, battles, rifts, healed, relics, chronicle, wardens, raiders, wild, colonies, left } = this.touched;
+    const { players, ships, builds, unbuilt, holdings, gone, battles, rifts, healed, relics, chronicle, wardens, raiders, wild, works, left } = this.touched;
     this.clearTouched();
     // Nobody is told of anything that a crash could still undo.
     this.store.commit();
@@ -3199,7 +3339,7 @@ export class World {
     if (stillWild.length) delta.wild = stillWild.map((system) => ({ ...this.wild.get(system)! }));
     if (tamed.length) delta.tamed = tamed;
     if (wardens.size) delta.wardens = [...wardens].map((system) => ({ system, left: this.wardensAt(system) }));
-    if (colonies.size) delta.colonies = [...colonies].map((system) => structuredClone(this.colonies.get(system)!));
+    if (works.size) delta.works = [...works].map((system) => structuredClone(this.works.get(system)!));
     if (raiders.size) delta.raiders = [...raiders].map((system) => this.raidersOf(system));
     if (Object.keys(delta).length > 0) this.onDelta(delta);
   }

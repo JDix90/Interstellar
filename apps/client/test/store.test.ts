@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { FieldUnit, Fit, Player, ServerMessage, Ship } from '@galaxy/shared';
-import { ALLY_TRUST, DEFAULT_LIVERY, peopleOf } from '@galaxy/shared';
+import { BASE_FLEET, type Work, ALLY_TRUST, DEFAULT_LIVERY, peopleOf } from '@galaxy/shared';
 import { tideStatus, wildNote, wreckText } from '../src/tide.ts';
 import { GameStore } from '../src/store.ts';
 
-const ada: Player = { id: 'p1', name: 'Ada', color: '#fff', livery: { ...DEFAULT_LIVERY }, online: true, credits: 10, income: 5, asOf: 0, capital: null, watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] };
-const bob: Player = { id: 'p2', name: 'Bob', color: '#000', livery: { ...DEFAULT_LIVERY }, online: true, credits: 0, income: 0, asOf: 0, capital: null, watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] };
+const ada: Player = { id: 'p1', name: 'Ada', color: '#fff', livery: { ...DEFAULT_LIVERY }, online: true, credits: 10, income: 5, stock: { ore: 0, fuel: 0, food: 0 }, output: { ore: 0, fuel: 0, food: 0 }, asOf: 0, capital: null, watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] };
+const bob: Player = { id: 'p2', name: 'Bob', color: '#000', livery: { ...DEFAULT_LIVERY }, online: true, credits: 0, income: 0, stock: { ore: 0, fuel: 0, food: 0 }, output: { ore: 0, fuel: 0, food: 0 }, asOf: 0, capital: null, watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] };
 const adaShip: Ship = { id: 's1', owner: 'p1', at: 'alpha', journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' };
 const bobShip: Ship = { id: 's2', owner: 'p2', at: 'beta', journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' };
-const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], builds: [], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, colonies: [], scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, strikes: [], last: null } };
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], builds: [], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, works: [], scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, strikes: [], last: null } };
 
 describe('GameStore', () => {
   it('takes the whole state from a welcome and tells listeners', () => {
@@ -364,7 +364,7 @@ describe('GameStore', () => {
   });
 });
 
-describe('GameStore: worlds, colonies and what is out of sight', () => {
+describe('GameStore: worlds, cities and what is out of sight', () => {
   const unit = (id: string, owner: string | null) => ({ id, owner, x: 0, y: 0, heading: 0, hull: 50, max: 100, aim: 's2', special: false }) as unknown as FieldUnit;
   const frame = (units: FieldUnit[]): ServerMessage => ({ type: 'field', system: 'alpha', units, shells: [], roused: true, sites: [], hidden: 2, echo: null }) as unknown as ServerMessage;
 
@@ -383,14 +383,16 @@ describe('GameStore: worlds, colonies and what is out of sight', () => {
     expect(store.field!.units.has('s1')).toBe(true);
   });
 
-  it('knows of colonies and their wardens, which hold off a siege even where the batteries are down', () => {
+  it('knows of cities and their wardens, which hold off a siege even where the batteries are down', () => {
     const store = new GameStore();
-    store.apply({ ...welcome, natives: true, colonies: [{ system: 'alpha', worlds: [{ body: 1, size: 0, growsAt: 9 }], guards: 1, returnsAt: null }], scans: [{ system: 'alpha', bodies: [1], scanning: null }] }, 0);
-    expect([store.guardsAt('alpha'), store.coloniesOf('p1'), store.coloniesOf('p2'), store.heldOff('p2', 'alpha'), store.heldOff('p1', 'alpha')]).toEqual([1, 1, 0, true, false]);
+    const city: Work = { body: 1, kind: 'city', level: 2, doneAt: null, hurt: false, mendsAt: null };
+    store.apply({ ...welcome, natives: true, works: [{ system: 'alpha', works: [city], guards: 1, returnsAt: null }], scans: [{ system: 'alpha', bodies: [1], scanning: null }] }, 0);
+    // Each level lets its holder have one more ship.
+    expect([store.guardsAt('alpha'), store.fleetCapOf('p1'), store.fleetCapOf('p2'), store.heldOff('p2', 'alpha'), store.heldOff('p1', 'alpha')]).toEqual([1, BASE_FLEET + 2, BASE_FLEET, true, false]);
     store.apply({ type: 'delta', now: 0, holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: 1 }] }, 0);
     expect(store.heldOff('p2', 'alpha')).toBe(true);
-    store.apply({ type: 'delta', now: 0, colonies: [{ system: 'alpha', worlds: [{ body: 1, size: 0, growsAt: 9 }], guards: 0, returnsAt: 5 }] }, 0);
-    expect(store.heldOff('p2', 'alpha')).toBe(false);
+    store.apply({ type: 'delta', now: 0, works: [{ system: 'alpha', works: [{ ...city, hurt: true, mendsAt: 9 }], guards: 0, returnsAt: 5 }] }, 0);
+    expect([store.heldOff('p2', 'alpha'), store.fleetCapOf('p1')]).toEqual([false, BASE_FLEET]);
     store.apply({ type: 'scans', system: 'alpha', bodies: [1], scanning: { body: 2, doneAt: 50 } }, 0);
     expect(store.scans.get('alpha')).toEqual({ system: 'alpha', bodies: [1], scanning: { body: 2, doneAt: 50 } });
   });

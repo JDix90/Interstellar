@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LIVERY, type Player, type ServerMessage, type Ship, type StarSystem, type Stance } from '@galaxy/shared';
+import { DEFAULT_LIVERY, generateGalaxy, resourcesAt, systemDetail, workKindsAt, type Work, type WorkKind, type Player, type ServerMessage, type Ship, type StarSystem, type Stance } from '@galaxy/shared';
 import { missionOf } from '../src/mission.ts';
 import { GameStore } from '../src/store.ts';
 
 const system = { id: 'alpha', name: 'Alpha', economy: 'mining', position: { x: 0, y: 0 } } as unknown as StarSystem;
-const pilot = (id: string, name: string): Player => ({ id, name, color: '#fff', livery: { ...DEFAULT_LIVERY }, online: true, credits: 10, income: 5, asOf: 0, capital: 'home', watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] });
+const pilot = (id: string, name: string): Player => ({ id, name, color: '#fff', livery: { ...DEFAULT_LIVERY }, online: true, credits: 10, income: 5, stock: { ore: 0, fuel: 0, food: 0 }, output: { ore: 0, fuel: 0, food: 0 }, asOf: 0, capital: 'home', watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] });
 const ship = (id: string, owner: string, at = 'alpha', more: Partial<Ship> = {}): Ship => ({ id, owner, at, journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter', ...more });
-const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob')], ships: [ship('s1', 'p1')], builds: [], holdings: [], rifts: [], relics: [], chronicle: [], natives: true, colonies: [], scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000_000, startAt: 70_000_000, strikes: [], last: null } };
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob')], ships: [ship('s1', 'p1')], builds: [], holdings: [], rifts: [], relics: [], chronicle: [], natives: true, works: [], scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000_000, startAt: 70_000_000, strikes: [], last: null } };
 
 /** A store with what is at the system set out plainly. */
 function storeOf({ wardens = 0, raiders = 0, den = false, stance = null as Stance | null, trust = 0, ...more }: Partial<Omit<typeof welcome, 'wardens' | 'raiders' | 'trust'>> & { wardens?: number; raiders?: number; den?: boolean; stance?: Stance | null; trust?: number }): GameStore {
@@ -19,7 +19,7 @@ function storeOf({ wardens = 0, raiders = 0, den = false, stance = null as Stanc
   return store;
 }
 const friendly = (owner: string) => owner === 'p1';
-const look = (store: GameStore, room = 0) => missionOf(store, system, friendly, room);
+const look = (store: GameStore) => missionOf(store, system, friendly);
 const steps = (store: GameStore) => look(store).goals.map((goal) => [goal.text, goal.value, goal.state]);
 const holding = (owner: string, defence = 0) => [{ system: 'alpha', owner, defence, darkAt: null }];
 
@@ -61,10 +61,30 @@ describe("another pilot's system", () => {
 
 describe('a system with nobody to fight', () => {
   it('offers what can be done in it, without calling for it', () => {
-    const mine = look(storeOf({ holdings: holding('p1'), raiders: 2 }), 1);
+    const real = generateGalaxy(7, 200).systems[3]!;
+    const store = storeOf({ holdings: [{ system: real.id, owner: 'p1', defence: 0, darkAt: null }], ships: [ship('s1', 'p1', real.id)], raiders: 2 });
+    const mine = missionOf(store, real, friendly, 7);
     expect(mine.tone).toBe('good');
-    expect(mine.goals.map((goal) => goal.text)).toEqual(['Settle one of its worlds', 'Clear out the raiders']);
+    expect(mine.goals.map((goal) => goal.text)).toContain('Clear out the raiders');
     expect(mine.goals.every((goal) => goal.state === 'extra')).toBe(true);
+  });
+
+  it('starts a new pilot off building up their capital, a step at a time', () => {
+    const galaxy = generateGalaxy(7, 200);
+    const home = galaxy.systems.find((s) => resourcesAt(galaxy.seed, s).length === 3)!;
+    const detail = systemDetail(galaxy.seed, home);
+    const main = detail.bodies.findIndex((body) => body.main);
+    const place = (kind: 'farm' | 'mine') => [...detail.bodies, null].findIndex((_, i) => workKindsAt(galaxy.seed, home, i).includes(kind));
+    const work = (body: number, kind: WorkKind, level: number, doneAt: number | null = null): Work => ({ body, kind, level, doneAt, hurt: false, mendsAt: null });
+    const at = (works: Work[]) => {
+      const store = storeOf({ players: [{ ...pilot('p1', 'Ada'), capital: home.id }], ships: [ship('s1', 'p1', home.id)], holdings: [{ system: home.id, owner: 'p1', defence: 0, darkAt: null }], works: [{ system: home.id, works, guards: 0, returnsAt: null }] });
+      const mission = missionOf(store, home, friendly, galaxy.seed);
+      return { title: mission.title, goals: mission.goals.map((goal) => `${goal.text}: ${goal.state}`) };
+    };
+    const city = work(main, 'city', 1);
+    expect(at([city])).toMatchObject({ title: 'Build up your home', goals: ['Build a farm: now', 'Build a mine: next', 'Grow your city to level 2: next', 'Take another system: next'] });
+    expect(at([city, work(place('farm'), 'farm', 1)]).goals.slice(0, 2)).toEqual(['Build a farm: done', 'Build a mine: now']);
+    expect(at([work(main, 'city', 2), work(place('farm'), 'farm', 1), work(place('mine'), 'mine', 1)]).goals.at(-1)).toBe('Take another system: now');
   });
 
   it('tells neutral peoples from allied ones', () => {

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DEFAULT_LIVERY, HULL_PAINTS, MARKS, TRIM_PAINTS, type Fit, type Livery, type SiteKind, type WardenKind } from '@galaxy/shared';
+import { DEFAULT_LIVERY, HULL_PAINTS, MARKS, TRIM_PAINTS, type Fit, type Livery, type SiteKind, type WorkKind, type WardenKind } from '@galaxy/shared';
 
 // Everything that flies or stands in a system, built from simple solids:
 // matte hulls with lit trim, in the manner of Pyxis. Shapes are made in code
@@ -333,9 +333,35 @@ const SITE: Record<SiteKind, (kit: Kit) => void> = {
   },
 };
 
+/** Where what a world makes is landed: a ring to dock at, with something in it that says which it is. */
+const DEPOT: Record<WorkKind, (kit: Kit) => void> = {
+  // Berths round a lit tower.
+  city: (k) => {
+    k.ring([0, 0, 0], 1.05, 0.1, PLATE, 20).ring([0, 0.09, 0], 1.05, 0.04, PILOT, 20).tube([0, 0.1, 0], 0.9, 0.3, 0.16, HULL, true, 8).ball([0, 0.62, 0], [0.18, 0.18, 0.18], TRIM);
+    spokes(6, (a) => k.box([Math.cos(a) * 0.66, 0, Math.sin(a) * 0.66], [0.8, 0.09, 0.12], HULL, a).box([Math.cos(a) * 1.22, 0.02, Math.sin(a) * 1.22], [0.26, 0.16, 0.24], TRIM, a));
+  },
+  // Three domes on a frame.
+  farm: (k) => {
+    k.ring([0, -0.06, 0], 0.95, 0.07, PLATE, 18);
+    spokes(3, (a) => k.box([Math.cos(a) * 0.45, -0.06, Math.sin(a) * 0.45], [0.8, 0.1, 0.14], HULL, a).tube([Math.cos(a) * 0.72, 0, Math.sin(a) * 0.72], 0.14, 0.4, 0.4, HULL, true, 10).ball([Math.cos(a) * 0.72, 0.1, Math.sin(a) * 0.72], [0.34, 0.26, 0.34], TRIM, 8));
+    k.box([0, 0.02, 0], [0.34, 0.2, 0.34], PILOT);
+  },
+  // Hoppers either side of a boom.
+  mine: (k) => {
+    k.box([0, 0, 0], [2, 0.18, 0.24], HULL).box([0, 0.12, 0], [1.6, 0.05, 0.1], PILOT);
+    for (const x of [-0.62, 0, 0.62]) k.pair([x, -0.02, 0.5], [0.46, 0.42, 0.5], PLATE).pair([x, 0.21, 0.5], [0.34, 0.05, 0.36], METAL).pair([x, 0, 0.77], [0.2, 0.08, 0.05], TRIM);
+    k.box([1.06, 0.12, 0], [0.24, 0.4, 0.5], HULL).box([1.12, 0.3, 0], [0.1, 0.08, 0.4], TRIM);
+  },
+  // Four round tanks.
+  skimmer: (k) => {
+    for (const [x, z] of [[0.5, 0.5], [0.5, -0.5], [-0.5, 0.5], [-0.5, -0.5]] as const) k.ball([x, 0, z], [0.44, 0.44, 0.44], HULL, 10).ring([x, 0, z], 0.46, 0.05, TRIM, 14);
+    k.box([0, 0, 0], [1.3, 0.12, 0.16], PLATE).box([0, 0, 0], [0.16, 0.12, 1.3], PLATE).tube([0, 0.1, 0], 0.5, 0.18, 0.12, PILOT, true, 8);
+  },
+};
+
 // --- Geometry and paint --------------------------------------------------------
 
-export type Craft = Fit | 'raider' | 'breaker' | 'battery' | `warden-${WardenKind}` | `site-${SiteKind}`;
+export type Craft = Fit | 'raider' | 'breaker' | 'battery' | `warden-${WardenKind}` | `site-${SiteKind}` | `depot-${WorkKind}`;
 
 const made = new Map<string, THREE.BufferGeometry>();
 
@@ -350,6 +376,7 @@ export function shapeOf(craft: Craft, fins = 'none'): THREE.BufferGeometry {
       addFins(kit, craft as Fit, fins);
     } else if (craft.startsWith('warden-')) WARDEN[craft.slice(7) as WardenKind](kit);
     else if (craft.startsWith('site-')) SITE[craft.slice(5) as SiteKind](kit);
+    else if (craft.startsWith('depot-')) DEPOT[craft.slice(6) as WorkKind](kit);
     else OTHERS[craft as keyof typeof OTHERS](kit);
     made.set(key, (geometry = kit.done()));
   }

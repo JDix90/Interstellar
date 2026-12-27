@@ -1,4 +1,4 @@
-import { GIFT_COST, MAX_DEFENCE, REFIT_COST, RELICS, RELOCATE_COST, POPULATIONS, STOCKPILE_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
+import { BASE_FLEET, MOST_FLEET, GIFT_COST, MAX_DEFENCE, REFIT_COST, RELICS, RELOCATE_COST, POPULATIONS, STOCKPILE_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
 import { formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -8,6 +8,8 @@ export interface Progress {
   systems: number;
   /** Ships they have, or are having built. */
   ships: number;
+  /** What they have built on worlds, or are building. */
+  works: number;
   /** Defence levels this player owns. */
   defences: number;
   /** Ships of theirs with a standing order other than to guard. */
@@ -33,13 +35,20 @@ export interface Step {
 export const STEPS: Step[] = [
   {
     title: 'Your first system',
-    body: () => 'The dart in your colour is your ship. It starts at a system nobody guards, which is yours as soon as it docks. A ring in your colour marks a system you hold, and the double ring is your capital.',
+    body: () => 'The dart in your colour is your ship. It starts at a system nobody guards, which is yours as soon as it docks. A ring in your colour marks a system you hold, and the double ring is your capital. A small city of yours stands on its main world.',
     task: 'Wait for your ship to take its first system.',
     done: (now) => now.systems >= 1,
   },
   {
+    title: 'Build up your worlds',
+    body: () => `Select your capital, press "Enter system", then click a world, or its name in the list on the right, to see what can be built on it. Farms on green worlds grow food, mines dig ore, and skimmers over gas giants draw fuel; the bar along the top shows how much you have. Each needs workers, who live in cities. Cities also pay you, let you have more ships (${BASE_FLEET} without any, ${MOST_FLEET} at most) and from level 2 put up wardens. Everything has three levels, and a system builds one thing at a time. To build a city on another world, scan it with a Cutter first. Enemies can fly in and destroy the depots of what you have built, which stops it until it mends.`,
+    task: 'Enter your capital and build a farm or a mine.',
+    done: (now, atStart) => now.works > atStart.works,
+    spot: '#pSystem',
+  },
+  {
     title: 'Build a second ship',
-    body: (pace) => `Credits buy ships, at a system you hold. Your next one costs ${shipCost(1)}, and each after it more. Your systems pay slowly, so go out for credits too: raiders, their dens and derelicts all pay when you fly into a system. Order several ships at one system and they are built one after another. Each takes from ${formatSpan(POPULATIONS.at(-1)!.buildMs * pace)} where most people live to ${formatSpan(POPULATIONS[0]!.buildMs * pace)} at the smallest outposts. Two ships together can take what one cannot; where raiders have a den, bring four or more. A Cutter does a bit of everything and can be built anywhere. Runners explore, Lances hit hard, Bulwarks draw fire and Tenders mend, but each of those needs the right system on your supply line: the panel names the nearest. A docked ship can be refitted later for ${REFIT_COST} credits. New ships show up in the dock along the bottom, by where they are.`,
+    body: (pace) => `Credits buy ships, at a system you hold. Your next one costs ${shipCost(1)}, and each after it more. Your systems pay slowly, so go out for credits too: raiders, their dens and derelicts all pay when you fly into a system. Order several ships at one system and they are built one after another. Each takes from ${formatSpan(POPULATIONS.at(-1)!.buildMs * pace)} where most people live to ${formatSpan(POPULATIONS[0]!.buildMs * pace)} at the smallest outposts. Two ships together can take what one cannot; where raiders have a den, bring four or more. A Cutter does a bit of everything and can be built anywhere, for credits alone; the others also take ore or fuel. Runners explore, Lances hit hard, Bulwarks draw fire and Tenders mend, but each of those needs the right system on your supply line: the panel names the nearest. A docked ship can be refitted later for ${REFIT_COST} credits. New ships show up in the dock along the bottom, by where they are.`,
     task: 'Select a system you hold, choose a fit and press "Build".',
     done: (now, atStart) => now.ships > atStart.ships,
     spot: '#pBuild',
@@ -75,10 +84,6 @@ export const STEPS: Step[] = [
   {
     title: 'Win them over',
     body: () => `You need not fight everyone. Open a neutral system where you have a ship and the card at the top left shows how far its people trust you. Gifts of ${GIFT_COST} credits earn trust, and so does clearing raiders from their outskirts, which can even turn an enemy. At full trust they are your allies: they build ships for you, mend them, carry your supply, and their wardens fight beside you. Traders also pay you, shipwrights build for less, and wayfarers chart what is hidden near them. Their system is still theirs, and anyone else can attack it.`,
-  },
-  {
-    title: 'Settle other worlds',
-    body: () => 'Click any world in a system, or its name in the list on the right, to see what is known of it. With a Cutter there you can scan it, which takes a few seconds and tells you whether people could live there. In a system you hold whose main world has millions of people or more, you can then found a colony on it. It starts as a few outposts and grows by itself, pays you, and puts up wardens that help defend the system. A system can have two.',
   },
   {
     title: 'Supply lines',
@@ -135,6 +140,7 @@ export function progressOf(store: GameStore, selectedSystem: string | null): Pro
   return {
     systems: me ? store.systemsOf(me) : 0,
     ships: fleet.length + store.myBuilds.length,
+    works: me ? [...store.works.values()].reduce((sum, { system, works }) => sum + (store.holdings.get(system) === me ? works.length : 0), 0) : 0,
     defences: me ? store.defenceLevelsOf(me) : 0,
     standing: fleet.filter((ship) => ship.order.kind !== 'guard').length,
     moving: fleet.some((ship) => ship.journey !== null),

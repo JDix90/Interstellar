@@ -11,7 +11,10 @@ import {
   SPACING,
   WARDENS,
   breakerMuster,
-  MAX_COLONY_GUARDS,
+  MAX_GUARDS,
+  WORK_INFO,
+  isDepot,
+  readDepot,
   isBattery,
   isGuard,
   isPost,
@@ -104,7 +107,7 @@ export class FieldLayer {
     const { heart } = this;
     if (!heart) return null;
     const off = (enemy: { at: Point }) => Math.hypot(enemy.at.x - heart.x, enemy.at.y - heart.y);
-    const near = this.prey.filter((enemy) => off(enemy) <= NEAR_ENEMY).sort((a, b) => off(a) - off(b));
+    const near = this.prey.filter((enemy) => !isDepot(enemy.id) && off(enemy) <= NEAR_ENEMY).sort((a, b) => off(a) - off(b));
     return near[(near.findIndex((enemy) => enemy.id === current) + 1) % near.length]?.id ?? null;
   }
 
@@ -205,8 +208,8 @@ export class FieldLayer {
         this.ring(project, post.x, post.y, aggro);
       });
     }
-    // The same for the wardens of an enemy's colonies.
-    wardenPosts(seed, `${system}|colonies`, MAX_COLONY_GUARDS).forEach((post, i) => {
+    // The same for the wardens of an enemy's cities.
+    wardenPosts(seed, `${system}|cities`, MAX_GUARDS).forEach((post, i) => {
       const guard = units.find((unit) => unit.id === `c${i}`);
       if (!guard || guard.owner === store.you || store.relation(guard.owner!) === 'ally') return;
       ctx.strokeStyle = 'rgba(255, 93, 93, 0.35)';
@@ -306,7 +309,8 @@ export class FieldLayer {
     for (const { unit, at } of placed.values()) {
       const battery = isBattery(unit.id);
       const guard = isGuard(unit.id);
-      const what = battery ? 'battery' : guard ? 'guard' : 'ship';
+      const depot = readDepot(unit.id);
+      const what = depot ? depot.kind : battery ? 'battery' : guard ? 'guard' : 'ship';
       const color = isBreaker(unit.id) ? TIDE_COLOR : unit.id.startsWith('w') ? wardenColor : unit.id.startsWith('r') ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
       const r = solid.reach(unit.id);
       if (this.box ? boxed.has(unit.id) : this.chosen.has(unit.id) && this.chosen.size < mine.length) this.drawChosen(at.x, at.y, Math.max(15, r * 0.95));
@@ -317,9 +321,9 @@ export class FieldLayer {
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
       const pilot = store.players.get(unit.owner)?.name ?? '';
-      const name = guard ? (unit.owner === store.you ? "Your colony's warden" : `${pilot}'s colony warden`) : battery ? (unit.owner === store.you ? 'Your battery' : `${pilot}'s battery`) : unit.owner === store.you ? 'You' : pilot;
+      const name = depot ? `${WORK_INFO[depot.kind].depot.replace(/^./, (c) => c.toUpperCase())}` : guard ? (unit.owner === store.you ? "Your city's warden" : `${pilot}'s city warden`) : battery ? (unit.owner === store.you ? 'Your battery' : `${pilot}'s battery`) : unit.owner === store.you ? 'You' : pilot;
       // A battery's goes below, clear of the ships that fight over it.
-      const y = at.y + (battery || guard ? Math.max(28, r + 12) : -Math.max(16, r * 0.9 + 6));
+      const y = at.y + (battery || guard || depot ? Math.max(28, r + 12) : -Math.max(16, r * 0.9 + 6));
       ctx.strokeText(name, at.x, y);
       ctx.fillStyle = color;
       ctx.fillText(name, at.x, y);

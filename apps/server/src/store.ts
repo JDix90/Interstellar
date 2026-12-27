@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
-import { POPULATIONS, RELICS, isFit, readLivery, type Livery, type Build, type ChronicleEntry, type ChronicleKind, type Claim, type Colonies, type Colony, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
+import { RELICS, isFit, readLivery, type Livery, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
 
 /** A saved player. The token itself is never stored, only its hash. */
 export interface Account {
@@ -17,6 +17,7 @@ export interface Account {
   acted: boolean;
   /** Credits held at the moment `asOf`; see creditsAt() in the shared rules. */
   credits: number;
+  stock: Stock;
   asOf: number;
   renown: number;
   tideRenown: number;
@@ -98,7 +99,7 @@ export interface Saved {
   trust: SavedTrust[];
   outskirts: SavedOutskirts[];
   charts: Chart[];
-  colonies: Colonies[];
+  works: Works[];
   surveys: SavedSurvey[];
   tide: SavedTide | null;
   accounts: Account[];
@@ -143,7 +144,7 @@ export interface Store {
   deleteWild(system: string): void;
   saveOutskirts(outskirts: SavedOutskirts): void;
   saveChart(chart: Chart): void;
-  saveColonies(colonies: Colonies): void;
+  saveWorks(works: Works): void;
   saveSurvey(survey: SavedSurvey): void;
   saveTrust(trust: SavedTrust): void;
   saveChronicle(entry: ChronicleEntry): void;
@@ -170,7 +171,7 @@ export class MemoryStore implements Store {
   readonly trust = new Map<string, SavedTrust>();
   readonly chronicle: ChronicleEntry[] = [];
   readonly damage = new Map<string, Damage>();
-  readonly colonies = new Map<string, Colonies>();
+  readonly works = new Map<string, Works>();
   readonly surveys = new Map<string, SavedSurvey>();
   aliveAt: number | null = null;
   tide: SavedTide | null = null;
@@ -186,7 +187,7 @@ export class MemoryStore implements Store {
       wardens: [...this.wardens].map(([system, left]) => ({ system, left })),
       wild: [...this.wild.values()].map((wild) => ({ ...wild })),
       outskirts: [...this.outskirts.values()].map((outskirts) => structuredClone(outskirts)),
-      colonies: [...this.colonies.values()].map((colonies) => structuredClone(colonies)),
+      works: [...this.works.values()].map((works) => structuredClone(works)),
       surveys: [...this.surveys.values()].map((survey) => structuredClone(survey)),
       charts: [...this.charts.values()].map((chart) => structuredClone(chart)),
       trust: [...this.trust.values()].map((trust) => ({ ...trust })),
@@ -279,8 +280,8 @@ export class MemoryStore implements Store {
     this.charts.set(`${chart.player}|${chart.system}`, structuredClone(chart));
   }
 
-  saveColonies(colonies: Colonies): void {
-    this.colonies.set(colonies.system, structuredClone(colonies));
+  saveWorks(works: Works): void {
+    this.works.set(works.system, structuredClone(works));
   }
 
   saveSurvey(survey: SavedSurvey): void {
@@ -300,13 +301,28 @@ export class MemoryStore implements Store {
   close(): void {}
 }
 
-function parseColonies(text: unknown): Colony[] {
+/** What is built in a system. Colonies, as they were kept before there were cities, become cities as large as they had grown. */
+function parseWorks(text: unknown): Work[] {
   try {
-    const worlds = JSON.parse(String(text)) as Colony[];
-    return Array.isArray(worlds) ? worlds.filter((world) => Number.isInteger(world.body) && POPULATIONS[world.size] !== undefined && (world.growsAt === null || typeof world.growsAt === 'number')) : [];
+    const list = JSON.parse(String(text)) as (Work & { size?: number })[];
+    if (!Array.isArray(list)) return [];
+    const works = list.map((work): Work => (work.size === undefined ? work : { body: work.body, kind: 'city', level: Math.min(MAX_LEVEL, Math.max(1, work.size)), doneAt: null, hurt: false, mendsAt: null }));
+    const when = (value: unknown) => value === null || typeof value === 'number';
+    return works.filter((work) => Number.isInteger(work.body) && isWorkKind(work.kind) && Number.isInteger(work.level) && work.level >= 0 && work.level <= MAX_LEVEL && when(work.doneAt) && when(work.mendsAt));
   } catch {
     return [];
   }
+}
+
+function parseStock(text: unknown): Stock {
+  const stock = noStock();
+  try {
+    const saved = JSON.parse(String(text)) as Partial<Stock> | null;
+    for (const resource of RESOURCES) if (Number.isFinite(saved?.[resource])) stock[resource] = Math.max(0, saved![resource]!);
+  } catch {
+    // Accounts from before there were resources have none.
+  }
+  return stock;
 }
 
 function parseClaim(text: unknown): Claim | null {
@@ -441,6 +457,7 @@ export class SqliteStore implements Store {
     // Nothing says whether pilots from before this was kept ever did anything, so they are taken to have.
     this.addColumn('accounts', 'acted', 'INTEGER NOT NULL DEFAULT 1');
     this.addColumn('accounts', 'livery', 'TEXT');
+    this.addColumn('accounts', 'stock', 'TEXT');
     this.db.exec('CREATE TABLE IF NOT EXISTS alive (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS tide (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL);');
     this.db.exec(`
@@ -499,13 +516,14 @@ export class SqliteStore implements Store {
 
   load(): Saved {
     const accounts = this.db
-      .prepare('SELECT id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted, livery FROM accounts ORDER BY created_at')
+      .prepare('SELECT id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted, livery, stock FROM accounts ORDER BY created_at')
       .all()
       .map((row) => ({
         id: String(row.id),
         name: String(row.name),
         color: String(row.color),
         livery: parseLivery(row.livery),
+        stock: parseStock(row.stock),
         tokenHash: String(row.token_hash),
         createdAt: Number(row.created_at),
         // Those from before this was kept have their time away counted from now.
@@ -602,10 +620,11 @@ export class SqliteStore implements Store {
       .prepare('SELECT player, system, found FROM charts')
       .all()
       .map((row) => ({ player: String(row.player), system: String(row.system), found: parseNumbers(row.found) }));
-    const colonies = this.db
+    // Kept in the table that colonies were in.
+    const works = this.db
       .prepare('SELECT system, worlds, guards, returns_at FROM colonies')
       .all()
-      .map((row) => ({ system: String(row.system), worlds: parseColonies(row.worlds), guards: Number(row.guards), returnsAt: row.returns_at === null ? null : Number(row.returns_at) }));
+      .map((row) => ({ system: String(row.system), works: parseWorks(row.worlds), guards: Number(row.guards), returnsAt: row.returns_at === null ? null : Number(row.returns_at) }));
     const surveys = this.db
       .prepare('SELECT player, system, bodies FROM surveys')
       .all()
@@ -619,18 +638,18 @@ export class SqliteStore implements Store {
       .all()
       .map((row) => ({ ship: String(row.ship), hull: row.hull === null ? null : Number(row.hull), at: Number(row.at), shaken: Number(row.shaken) }));
     const alive = this.db.prepare('SELECT at FROM alive WHERE id = 1').get();
-    return { aliveAt: alive ? Number(alive.at) : null, damage, accounts, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, outskirts, charts, colonies, surveys, trust };
+    return { aliveAt: alive ? Number(alive.at) : null, damage, accounts, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, outskirts, charts, works, surveys, trust };
   }
 
   saveAccount(account: Account): void {
     this.write(
-      `INSERT INTO accounts (id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted, livery) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO accounts (id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted, livery, stock) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET name = excluded.name, color = excluded.color, credits = excluded.credits,
          as_of = excluded.as_of, allies = excluded.allies, offers = excluded.offers, capital = excluded.capital, watch = excluded.watch,
-         renown = excluded.renown, tide_renown = excluded.tide_renown, seen_at = excluded.seen_at, acted = excluded.acted, livery = excluded.livery`,
+         renown = excluded.renown, tide_renown = excluded.tide_renown, seen_at = excluded.seen_at, acted = excluded.acted, livery = excluded.livery, stock = excluded.stock`,
       account.id, account.name, account.color, account.tokenHash, account.createdAt, account.credits, account.asOf,
       JSON.stringify(account.allies), JSON.stringify(account.offers), account.capital, account.watch, account.renown, account.tideRenown,
-      account.seenAt, Number(account.acted), JSON.stringify(account.livery),
+      account.seenAt, Number(account.acted), JSON.stringify(account.livery), JSON.stringify(account.stock),
     );
   }
 
@@ -726,8 +745,8 @@ export class SqliteStore implements Store {
     this.write('INSERT INTO charts (player, system, found) VALUES (?, ?, ?) ON CONFLICT (player, system) DO UPDATE SET found = excluded.found', player, system, JSON.stringify(found));
   }
 
-  saveColonies({ system, worlds, guards, returnsAt }: Colonies): void {
-    this.write('INSERT OR REPLACE INTO colonies (system, worlds, guards, returns_at) VALUES (?, ?, ?, ?)', system, JSON.stringify(worlds), guards, returnsAt === null ? null : Math.round(returnsAt));
+  saveWorks({ system, works, guards, returnsAt }: Works): void {
+    this.write('INSERT OR REPLACE INTO colonies (system, worlds, guards, returns_at) VALUES (?, ?, ?, ?)', system, JSON.stringify(works), guards, returnsAt === null ? null : Math.round(returnsAt));
   }
 
   saveSurvey({ player, system, bodies }: SavedSurvey): void {

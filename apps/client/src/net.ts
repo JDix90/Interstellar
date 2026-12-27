@@ -1,4 +1,4 @@
-import { PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type Formation, type Livery, type ServerMessage } from '@galaxy/shared';
+import { PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type Formation, type Livery, type ServerMessage, type WorkKind } from '@galaxy/shared';
 import type { GameStore } from './store.ts';
 
 const RETRY_MIN_MS = 1000;
@@ -35,9 +35,10 @@ export interface GameLink {
   /** Mends the batteries of a system this player holds. */
   repair(at: string): void;
   rename(name: string): void;
-  /** Has a Cutter of this player's scan a world of the system it is at, or founds a colony on one it has scanned. */
+  /** Has a Cutter of this player's scan a world of the system it is at, or builds something on one, or clears it away. */
   scan(at: string, body: number): void;
-  colonise(at: string, body: number): void;
+  raise(at: string, body: number, kind: WorkKind): void;
+  raze(at: string, body: number, kind: WorkKind): void;
   /** Paints all this player's ships. */
   paint(livery: Livery): void;
   /** Starts watching the space round a system, or stops (null). Asked again by itself after a reconnection. */
@@ -190,7 +191,8 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
     autofight: (at) => send({ type: 'autofight', at }),
     repair: (at) => send({ type: 'repair', at }),
     scan: (at, body) => send({ type: 'scan', at, body }),
-    colonise: (at, body) => send({ type: 'colonise', at, body }),
+    raise: (at, body, kind) => send({ type: 'raise', at, body, kind }),
+    raze: (at, body, kind) => send({ type: 'raze', at, body, kind }),
     rename: (name) => send({ type: 'rename', name }),
     paint: (livery) => send({ type: 'paint', livery }),
     view: (system) => {

@@ -1,4 +1,4 @@
-import { isPost, type Colonies, type Scans, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
+import { isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -50,8 +50,8 @@ export class GameStore {
   readonly relics = new Map<RelicPower, Relic>();
   /** The Tide rising or under way. */
   tide: Tide | null = null;
-  /** The colonies of each system that has had any. */
-  readonly colonies = new Map<string, Colonies>();
+  /** What is built in each system where anything is or has been. */
+  readonly works = new Map<string, Works>();
   /** What this player's cutters have found out about each system's worlds. */
   readonly scans = new Map<string, Scans>();
   /** Whether free systems are guarded by wardens, and ships are flown by hand round them. */
@@ -132,6 +132,12 @@ export class GameStore {
     return me ? creditsAt(me, this.now()) : 0;
   }
 
+  /** What this player has of each resource right now. */
+  get myStock(): Stock {
+    const me = this.me;
+    return me ? stockAt(me, this.now()) : noStock();
+  }
+
   shipsOf(playerId: string): Ship[] {
     return [...this.ships.values()].filter((s) => s.owner === playerId).sort((a, b) => a.id.localeCompare(b.id));
   }
@@ -160,14 +166,14 @@ export class GameStore {
     return darkAt === undefined ? 'supplied' : this.now() >= darkAt ? 'dark' : 'cut';
   }
 
-  /** How many wardens of its colonies defend a system. */
-  guardsAt(system: string): number {
-    return this.holdings.has(system) ? this.colonies.get(system)?.guards ?? 0 : 0;
+  /** What is built on the worlds of a system. */
+  worksAt(system: string): readonly Work[] {
+    return this.works.get(system)?.works ?? [];
   }
 
-  /** How many colonies there are in the systems a player holds. */
-  coloniesOf(playerId: string): number {
-    return [...this.colonies.values()].reduce((sum, { system, worlds }) => sum + (this.holdings.get(system) === playerId ? worlds.length : 0), 0);
+  /** How many wardens of its cities defend a system. */
+  guardsAt(system: string): number {
+    return this.holdings.has(system) ? this.works.get(system)?.guards ?? 0 : 0;
   }
 
   /** Whether any ship hostile to this player is docked at a system. */
@@ -213,7 +219,8 @@ export class GameStore {
   /** The most ships a player may have. */
   fleetCapOf(playerId: string): number {
     const anvil = this.relics.get('anvil');
-    return MAX_FLEET + (anvil && this.wielderOf(anvil) === playerId ? ANVIL_SHIPS : 0);
+    const levels = [...this.works.values()].reduce((sum, { system, works }) => sum + (this.holdings.get(system) === playerId ? cityLevels(works) : 0), 0);
+    return (this.natives ? fleetLimit(levels) : MAX_FLEET) + (anvil && this.wielderOf(anvil) === playerId ? ANVIL_SHIPS : 0);
   }
 
   /** How this player stands with another: allied, an offer waiting either way, or nothing. */
@@ -262,8 +269,8 @@ export class GameStore {
         this.raiders.clear();
         this.seededRaiders.clear();
         for (const raiders of message.raiders) this.raiders.set(raiders.system, raiders);
-        this.colonies.clear();
-        for (const colonies of message.colonies) this.colonies.set(colonies.system, colonies);
+        this.works.clear();
+        for (const works of message.works) this.works.set(works.system, works);
         this.scans.clear();
         for (const scans of message.scans) this.scans.set(scans.system, scans);
         this.wild.clear();
@@ -357,7 +364,7 @@ export class GameStore {
         if (message.chronicle?.length) this.chronicle = [...this.chronicle, ...message.chronicle].slice(-CHRONICLE_SENT);
         for (const { system, left } of message.wardens ?? []) this.wardens.set(system, left);
         for (const raiders of message.raiders ?? []) this.raiders.set(raiders.system, raiders);
-        for (const colonies of message.colonies ?? []) this.colonies.set(colonies.system, colonies);
+        for (const works of message.works ?? []) this.works.set(works.system, works);
         for (const wild of message.wild ?? []) this.wild.set(wild.system, wild);
         for (const system of message.tamed ?? []) this.wild.delete(system);
         // Last, as the news above may still name them.
@@ -410,7 +417,7 @@ export class GameStore {
     else this.defences.delete(system);
   }
 
-  /** Whether a pilot's ships at a system are held off by its batteries or its colonies' wardens: there, but doing it no harm until those are gone. */
+  /** Whether a pilot's ships at a system are held off by its batteries or its cities' wardens: there, but doing it no harm until those are gone. */
   heldOff(owner: string, system: string): boolean {
     const holder = this.holdings.get(system);
     if (!this.natives || holder === undefined || holder === owner) return false;

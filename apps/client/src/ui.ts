@@ -495,7 +495,7 @@ export interface SystemPanel {
   hide(): void;
   /** Marks the followed world in the list, or none with -1. */
   setFocus(body: number): void;
-  /** A word or two beside each world: its colony, or that it has been scanned. */
+  /** A few words beside each world, and the belt after the last: what is built there, or that it has been scanned. */
   setMarks(marks: readonly { text: string; good: boolean }[]): void;
 }
 
@@ -524,6 +524,7 @@ export function setupSystemPanel(handlers: { onBack(): void; onFocus(body: numbe
       const kinds = detail.stars.map((star) => star.kind.toLowerCase());
       el('sysMeta').textContent = kinds[0]!.replace(/^./, (c) => c.toUpperCase()) + kinds.slice(1).map((kind) => `, ${kind}`).join('');
       list.replaceChildren();
+      let belt: HTMLButtonElement | null = null;
       buttons = detail.bodies.map((body, i) => {
         const button = document.createElement('button');
         button.type = 'button';
@@ -542,14 +543,23 @@ export function setupSystemPanel(handlers: { onBack(): void; onFocus(body: numbe
         item.append(button);
         list.append(item);
         if (i === detail.beltAfter) {
-          const belt = document.createElement('li');
-          belt.className = 'belt';
-          belt.textContent = 'Asteroid belt';
+          belt = document.createElement('button');
+          belt.type = 'button';
           belt.title = 'Its rocks wear down ships that fly through it, all but Bulwarks';
-          list.append(belt);
+          const rocks = document.createElement('i');
+          rocks.className = 'rocks';
+          const what = document.createElement('span');
+          what.textContent = 'Asteroid belt';
+          belt.append(rocks, what, document.createElement('small'));
+          belt.addEventListener('click', () => handlers.onFocus(detail.bodies.length));
+          const row = document.createElement('li');
+          row.append(belt);
+          list.append(row);
         }
         return button;
       });
+      // It comes after the last world in number, wherever it lies.
+      if (belt) buttons.push(belt);
       setFocus(-1);
       setOpen(false);
       el<HTMLDetailsElement>('missionMore').open = false;

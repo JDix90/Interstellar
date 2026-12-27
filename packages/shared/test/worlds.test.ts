@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BELT_HALF, FIELD_RADIUS, FITS, FIT_IDS, POPULATIONS, ROCK_DAMAGE, beltOf, canSettle, colonyGuards, generateGalaxy, hasSettlers, inBelt, largestColony, populationOf, surveyOf, systemDetail, Field, type Fit } from '../src/index.ts';
+import { type Work, BELT_HALF, FIELD_RADIUS, FITS, FIT_IDS, POPULATIONS, ROCK_DAMAGE, beltOf, canSettle, generateGalaxy, hasSettlers, inBelt, populationOf, surveyOf, systemDetail, Field, type Fit } from '../src/index.ts';
 
 const galaxy = generateGalaxy(20261223, 800);
 const details = galaxy.systems.map((system) => ({ system, detail: systemDetail(galaxy.seed, system) }));
@@ -73,7 +73,7 @@ describe('asteroid belts', () => {
   });
 });
 
-describe('surveys and colonies', () => {
+describe('surveys', () => {
   it('find the same on a world every time, and only solid, bearable, empty worlds fit to settle', () => {
     for (const { system, detail } of details) {
       detail.bodies.forEach((body, i) => {
@@ -91,13 +91,14 @@ describe('surveys and colonies', () => {
     for (const { system } of details) expect(hasSettlers(system)).toBe(POPULATIONS.indexOf(populationOf(system)) >= 3);
     const some = big.filter(({ system, detail }) => detail.bodies.some((_, i) => canSettle(galaxy.seed, system, i)));
     expect(some.length).toBeGreaterThan(big.length * 0.7);
-    // Always smaller than the main world.
-    for (const { system } of big) expect(largestColony(system)).toBeLessThan(POPULATIONS.indexOf(populationOf(system)));
-    expect(colonyGuards([{ body: 0, size: 0, growsAt: null }, { body: 3, size: 3, growsAt: null }])).toBe(3);
+    // A city of level 2 sends settlers out of anywhere.
+    const small = details.find(({ system }) => !hasSettlers(system))!.system;
+    const city = (level: number): Work => ({ body: 0, kind: 'city', level, doneAt: null, hurt: false, mendsAt: null });
+    expect([hasSettlers(small, [city(1)]), hasSettlers(small, [city(2)])]).toEqual([false, true]);
   });
 });
 
-describe('the wardens of colonies in a field', () => {
+describe('the wardens of cities in a field', () => {
   const post = [{ x: 20, y: 0 }];
   const enemies = (a: string, b: string) => a !== b;
   it('chase and shoot their holder\'s enemies, and are nobody else\'s', () => {

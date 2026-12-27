@@ -17,7 +17,7 @@ export interface Threat {
   /** The ships and batteries that would meet them, and whether they would win if nobody flew them. */
   ships: Ship[];
   batteries: number;
-  /** Wardens of its colonies, by kind. */
+  /** Wardens of its cities, by kind. */
   guards: WardenKind[];
   wouldHold: boolean;
   /** Time until what comes next: breakers gathering, or coming in. */
