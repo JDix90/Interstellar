@@ -44,7 +44,14 @@ export const TRIM_PAINTS: readonly Paint[] = [
   { id: 'violet', name: 'Violet', color: '#b380ff' },
   { id: 'white', name: 'White hot', color: '#fff7e6' },
   { id: 'tideglass', name: 'Tideglass', color: '#8ff5ff', earned: 'Hold a system against the Tide' },
+  { id: 'storyteller', name: 'Storyteller', color: '#ff9ee0', earned: 'Publish part of a season’s story, and see that season out' },
+  { id: 'ashlight', name: 'Ashlight', color: '#ff7f5c', earned: 'Back breaking the Heart when a season ends' },
+  { id: 'keeper', name: 'Keeper’s green', color: '#4dffb0', earned: 'Back harnessing the Heart when a season ends' },
+  { id: 'stillwater', name: 'Stillwater', color: '#7da2ff', earned: 'Back leaving the Heart be when a season ends' },
 ];
+
+/** The trim that is there for anyone with Renown, and kept from one season to the next. The other earned ones are given out as a season ends. */
+export const TIDE_TRIM = 'tideglass';
 
 export const MARKS = [
   { id: 'plain', name: 'Plain' },
@@ -79,7 +86,8 @@ export const isLivery = (value: unknown): value is Livery =>
   typeof value === 'object' && value !== null && (Object.keys(CHOICES) as (keyof Livery)[]).every((part) => CHOICES[part].some(({ id }) => id === (value as Record<string, unknown>)[part]));
 
 /** What a player still has to do to wear a livery, or null if they may. */
-export function liveryBar(livery: Livery, player: { renown: number }): string | null {
+export function liveryBar(livery: Livery, player: { renown: number; trims?: readonly string[] }): string | null {
   const earned = TRIM_PAINTS.find((paint) => paint.id === livery.trim)?.earned;
-  return earned && player.renown <= 0 ? earned : null;
+  if (!earned || player.trims?.includes(livery.trim)) return null;
+  return livery.trim === TIDE_TRIM && player.renown > 0 ? null : earned;
 }

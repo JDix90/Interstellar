@@ -11,7 +11,7 @@ import {
 } from '@galaxy/shared';
 import { ADMIN_PATH, type Admin } from './admin.ts';
 import { Gate } from './gate.ts';
-import { servePage, type Page } from './page.ts';
+import { MAP_PATH, servePage, type Page } from './page.ts';
 import type { Outcome, World } from './world.ts';
 
 const HELLO_TIMEOUT_MS = 5000;
@@ -35,6 +35,8 @@ export interface ServerOptions {
   allowedOrigins: string[];
   /** The built page, if this server is to deliver that too. */
   page?: Page;
+  /** The map this is played on, for pages that come from elsewhere: see mapPage(). */
+  map?: Page;
   /** Who may come in. Without one, anyone may, within the limits for each address. */
   gate?: Gate;
   /** What whoever runs the game can do, if anything. */
@@ -76,6 +78,12 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     // For a host to ask whether the server is well.
     const health = request.url === '/health';
     if (admin && request.url === ADMIN_PATH) return admin.handle(request, response);
+    // The map this is played on, which is a new one each season.
+    if (options.map && request.url === MAP_PATH) {
+      // It is no secret, and the page may come from somewhere else.
+      response.setHeader('access-control-allow-origin', '*');
+      return servePage(options.map, request, response);
+    }
     if (options.page && !health) return servePage(options.page, request, response);
     // Anyone who opens the address in a browser gets a plain answer rather than an error.
     response.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
@@ -92,6 +100,8 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       sessions.size < MAX_CONNECTIONS && gate.allows(gate.addressOf(req)) && (!origin || options.allowedOrigins.includes(origin) || sameHost(origin, req.headers.host)),
   });
 
+  /** Once it is closing nothing more reaches the world: its save may be shut before the last connection is. */
+  let closing = false;
   const pass = (socket: WebSocket, text: string) => {
     if (socket.readyState !== socket.OPEN) return;
     if (socket.bufferedAmount > MAX_WAITING) socket.terminate();
@@ -133,6 +143,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
   world.onNews = (playerId, text) => tell(playerId, { type: 'news', text });
   world.onUnseen = (playerId, system) => tell(playerId, { type: 'unseen', system });
   world.onScans = (playerId, scans) => tell(playerId, { type: 'scans', ...scans });
+  world.onFound = (playerId, fragment, from) => tell(playerId, { type: 'found', fragment, from });
   world.onReading = (playerId, reading) => tell(playerId, { type: 'reading', ...reading });
   world.onPiracy = (playerId, piracy) => tell(playerId, { type: 'piracy', ...piracy });
   world.onTrust = (playerId, trust) => tell(playerId, { type: 'trust', ...trust });
@@ -154,10 +165,11 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       clearTimeout(helloTimer);
       gate.exit(address);
       sessions.delete(socket);
-      if (session.playerId) world.leave(session.playerId);
+      if (session.playerId && !closing) world.leave(session.playerId);
     });
 
     socket.on('message', (data, isBinary) => {
+      if (closing) return;
       const now = Date.now();
       session.allowance = Math.min(RATE_BURST, session.allowance + ((now - session.refilledAt) / 1000) * RATE_PER_SECOND);
       session.refilledAt = now;
@@ -181,10 +193,14 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         const joined = world.join(message.token, message.name);
         session.playerId = joined.playerId;
         const { governors, ...state } = world.snapshot();
-        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, now: Date.now(), pace: world.pace, ...world.seenBy(state, joined.playerId), governors: governors.map((governor) => governorSeenBy(governor, joined.playerId)), readings: world.readingsOf(joined.playerId), trust: world.trustIn(joined.playerId), scans: world.scansOf(joined.playerId), missed: world.takeMissed(joined.playerId), piracy: world.piracyOf(joined.playerId) });
+        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, now: Date.now(), pace: world.pace, ...world.seenBy(state, joined.playerId), governors: governors.map((governor) => governorSeenBy(governor, joined.playerId)), readings: world.readingsOf(joined.playerId), trust: world.trustIn(joined.playerId), scans: world.scansOf(joined.playerId), missed: world.takeMissed(joined.playerId), piracy: world.piracyOf(joined.playerId), found: world.foundBy(joined.playerId) });
       }
 
       if (!session.playerId) return refuse(socket, 'not-joined', 'Say hello first.');
+      if (message.type === 'past') {
+        const season = world.past(message.season);
+        return season ? send(socket, { type: 'past', season }) : refuse(socket, 'no-story', 'There is nothing to read about that season.');
+      }
       const playerId = session.playerId;
       const outcome = ((): Outcome => {
         switch (message.type) {
@@ -274,6 +290,16 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
             return world.govern(playerId, message.governor, message.act);
           case 'rename':
             return world.rename(playerId, message.name);
+          case 'share':
+            return world.share(playerId, message.fragment, message.with);
+          case 'publish':
+            return world.publish(playerId, message.fragment);
+          case 'back':
+            return world.back(playerId, message.ending);
+          case 'onward':
+            return world.onward(playerId);
+          case 'call':
+            return world.call(playerId, message.at);
           case 'paint':
             return world.paint(playerId, message.livery);
         }
@@ -314,6 +340,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         port: (http.address() as AddressInfo).port,
         close: () =>
           new Promise<void>((done) => {
+            closing = true;
             clearInterval(tick);
             clearInterval(heartbeat);
             for (const socket of sessions.keys()) socket.terminate();

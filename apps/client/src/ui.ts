@@ -1,7 +1,7 @@
 import { RIFT_COLOR, TIDE_COLOR } from './events.ts';
 import { formatAgo } from './format.ts';
 import type { GreatAct, GreatPanel } from './greatworks.ts';
-import { RELIC_COLOR, SIGNAL_COLOR, drawShip } from './glyphs.ts';
+import { RELIC_COLOR, HEART_COLOR, SIGNAL_COLOR, drawShip } from './glyphs.ts';
 import {
   PARTS,
   ROLE_INFO,
@@ -204,6 +204,8 @@ export interface Panel {
   /** The button that makes this system the player's capital. */
   setCapital(state: { label: string; enabled: boolean } | null): void;
   /** The button that gives the system up, or why it cannot be. */
+  /** The button that calls the Tide to the system, for whoever holds the Heart. */
+  setCall(state: { label: string; enabled: boolean; why: string } | null): void;
   setAbandon(state: { enabled: boolean; why: string } | null): void;
   /** Says who holds the system, what matters most about it in figures, and anything else in a few words each. Null hides it all when not in a game. */
   setOwner(owner: { text: string; color: string | null; stats: Stat[]; tags: Tag[] } | null): void;
@@ -236,6 +238,8 @@ export function setupPanel(
     onRepair(system: StarSystem): void;
     onCapital(system: StarSystem): void;
     onAbandon(system: StarSystem): void;
+  /** Calls the Tide to a system. */
+  onCall(system: StarSystem): void;
     onRelicMove(system: StarSystem): void;
     onPirate(system: StarSystem, act: NonNullable<PirateChoice['act']>['kind']): void;
     /** The button about whoever runs a system. */
@@ -278,6 +282,8 @@ export function setupPanel(
   repair.addEventListener('click', () => current && handlers.onRepair(current));
   const capital = el<HTMLButtonElement>('pCapital');
   capital.addEventListener('click', () => current && handlers.onCapital(current));
+  const call = el<HTMLButtonElement>('pCallAct');
+  call.addEventListener('click', () => current && handlers.onCall(current));
   const abandon = el<HTMLButtonElement>('pAbandon');
   /** Giving a system up takes a second press, in time. */
   let sure: { system: string; until: number } | null = null;
@@ -462,6 +468,13 @@ export function setupPanel(
     setCapital(state) {
       setButton(capital, state);
       tidy();
+    },
+    setCall(state) {
+      el('pCall').hidden = state === null;
+      if (!state) return;
+      setButton(call, state);
+      const why = el('pCallWhy');
+      if (why.textContent !== state.why) why.textContent = state.why;
     },
     setAbandon(state) {
       abandon.hidden = state === null;
@@ -860,6 +873,7 @@ const CHRONICLE_LABEL: Record<ChronicleKind, string> = {
   departure: 'Departure',
   pirate: 'Pirates',
   great: 'Great work',
+  story: 'The story',
 };
 
 /**
@@ -885,6 +899,7 @@ export function setupChronicle(store: GameStore, seenKey: string, onGo: (entry: 
     if (entry.kind === 'betrayal') return RIFT_COLOR;
     if (entry.kind === 'relic') return RELIC_COLOR;
     if (entry.kind === 'discovery') return SIGNAL_COLOR;
+    if (entry.kind === 'story') return HEART_COLOR;
     return store.players.get(entry.who ?? '')?.color ?? '';
   };
 

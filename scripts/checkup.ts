@@ -40,11 +40,11 @@ function play(file: string, start: number): void {
       return (value as (...args: unknown[]) => unknown).apply(this, args);
     };
   }
-  const galaxy = validateGalaxy(JSON.parse(readFileSync(join(root, 'apps/client/public/galaxy.json'), 'utf8')));
   let now = start;
   let from = performance.now();
   const store = new SqliteStore(file);
-  const world = new World(galaxy, store, () => now, Math.random, 1, SLOW_TIDE_PACE, true, true, true, true);
+  const galaxy = store.galaxy() ?? validateGalaxy(JSON.parse(readFileSync(join(root, 'apps/client/public/galaxy.json'), 'utf8')));
+  const world = new World(galaxy, store, () => now, Math.random, 1, SLOW_TIDE_PACE, true, true, true, true, true);
   const { players, ships, holdings, freighters } = world.snapshot();
   say(`  loaded in ${(performance.now() - from).toFixed(0)} ms: ${players.length} pilots, ${ships.length} ships, ${holdings.length} systems held, ${freighters.length} freighters`);
   const orders = new Map<string, number>();

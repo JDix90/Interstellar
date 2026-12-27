@@ -32,7 +32,7 @@ export function threatTo(store: GameStore, system: string, friendly: Friendly): 
   const holder = store.holdings.get(system);
   if (!strike || holder === undefined) return null;
   const now = store.now();
-  const breakers = strike.breakers ?? breakersFor(store.systemsOf(holder), store.relicsOf(holder).some((relic) => relic.id === 'anchor'));
+  const breakers = strike.breakers ?? breakersFor(store.systemsOf(holder), store.relicsOf(holder).some((relic) => relic.id === 'anchor'), store.season?.after === 'leave');
   // An enemy's system is defended by whoever is a friend of theirs, which only they can be sure of.
   const defends = (ship: Ship) => (friendly(holder, system) ? friendly(ship.owner, system) : ship.owner === holder);
   const ships = [...store.ships.values()].filter((ship) => !ship.journey && ship.at === system && defends(ship));
@@ -46,6 +46,12 @@ export function threatTo(store: GameStore, system: string, friendly: Friendly): 
   const wouldHold = defenders.length > 0 && holdAgainst(defenders, Array.from({ length: breakers }, (_, i): Fighter => ({ id: `t${i}`, fit: 'breaker', hull: BREAKER.hull }))).held;
   const stage = strike.breakers === null ? 'coming' : now < strike.landsAt ? 'gathering' : 'in';
   return { strike, stage, breakers, ships, batteries, fort, guards, wouldHold, left: Math.max(0, (stage === 'coming' ? strike.gathersAt : strike.landsAt) - now) };
+}
+
+/** Who says when the Tide comes, in a season after one that gave the Heart a master. */
+export function callerOf(store: GameStore): string | null {
+  const home = store.season?.home;
+  return home && store.supplyOf(home) !== 'dark' ? store.holdings.get(home) ?? null : null;
 }
 
 export const breakersText = (count: number): string => fleetText(Array(count).fill('breaker'));
@@ -75,6 +81,11 @@ export function tideStatus(store: GameStore, friendly: Friendly): { text: string
   const { tide } = store;
   if (!tide || tide.tremorAt >= Number.MAX_SAFE_INTEGER) return { text: '', clock: '', near: false };
   const now = store.now();
+  const caller = callerOf(store);
+  if (tide.origin === null && caller !== null) {
+    const rests = tide.tremorAt > now;
+    return { text: `${caller === store.you ? 'You hold' : `${store.players.get(caller)?.name ?? 'Another pilot'} holds`} the Heart, so the Tide comes when ${caller === store.you ? 'you call it: select a system that somebody holds' : 'they call it'}.${rests ? ` It has to rest for ${formatCountdown(tide.tremorAt - now)} first.` : ''}`, clock: '', near: false };
+  }
   if (tidePhase(tide, now) === 'calm' || tide.origin === null) return { text: `Calm. A tremor will show what Tide ${tide.n} is coming for in ${formatCountdown(tide.tremorAt - now)}.`, clock: ` · tremor in ${formatCountdown(tide.tremorAt - now)}`, near: false };
   const threats = threatsToMe(store, friendly);
   const from = `Tide ${tide.n} comes from ${store.nameOfSystem(tide.origin)}.`;

@@ -370,7 +370,7 @@ button:hover {
   line-height: 1.4;
 }
 
-.paint-actions .primary {
+:is(.paint-actions, .season-foot) .primary {
   padding: 8px 20px;
   color: var(--route);
   border-color: var(--route);

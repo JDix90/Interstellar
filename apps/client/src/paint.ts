@@ -76,7 +76,7 @@ export function setupPaint(store: GameStore, onSave: (livery: Livery) => void): 
       const button = document.createElement('button');
       button.type = 'button';
       button.setAttribute('aria-pressed', String(option.id === chosen));
-      const locked = option.earned !== undefined && (store.me?.renown ?? 0) <= 0;
+      const locked = option.earned !== undefined && liveryBar({ ...DEFAULT_LIVERY, trim: option.id }, store.me ?? { renown: 0 }) !== null;
       if (option.color) {
         button.className = 'swatch';
         button.style.setProperty('--paint', option.color);

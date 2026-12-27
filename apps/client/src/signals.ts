@@ -1,7 +1,8 @@
-import { ARK_MS, LOST_MS, SIGNAL_INFO, fleetText, signalAhead, signalAt, type Ship, type Signal, type SignalKind, type StarSystem } from '@galaxy/shared';
+import { ARK_MS, ENDING_INFO, HOLD_MOST, LOST_MS, SIGNAL_INFO, fleetText, isBreaker, signalAhead, signalAt, type Ship, type Signal, type SignalKind, type StarSystem } from '@galaxy/shared';
 import { reachNote } from './dangers.ts';
 import { formatCountdown } from './format.ts';
 import type { Mission } from './mission.ts';
+import { holdingText, weightsNow, weightsText } from './story.ts';
 import type { GameStore } from './store.ts';
 
 // What there is to say about a signal, and to do about it, in words: for the
@@ -30,10 +31,11 @@ export function signalCard(store: GameStore, signal: Signal, chosen: readonly Sh
   const now = store.now();
   const kind = store.readings.get(signal.id);
   const mine = store.myShips.filter((ship) => signalAt(ship.journey, now) === signal.id);
-  const fades = `It fades in ${formatCountdown(Math.max(0, signal.until - now))}.`;
+  const heart = kind === 'heart';
+  const fades = `It ${heart ? 'is settled' : 'fades'} in ${formatCountdown(Math.max(0, signal.until - now))}.`;
   const reach = reachNote(store, signal.id);
   const far = reach ? ` ${reach.name}: ${reach.far ? 'patrols are likely on the way there, and whatever is out there is tough' : 'a patrol may stop your ships on the way'}.` : '';
-  const text = kind ? `${SIGNAL_INFO[kind].text}${far} ${fades}` : `Something is out there in empty space, near ${store.nameOfSystem(signal.base)}. Send ships to find out what, and fly them yourself once they are there.${far} ${fades}`;
+  const text = heart && store.season?.heart ? `${weightsText(weightsNow(store))}. ${holdingText(store)} ${fades}` : kind ? `${SIGNAL_INFO[kind].text}${far} ${fades}` : `Something is out there in empty space, near ${store.nameOfSystem(signal.base)}. Send ships to find out what, and fly them yourself once they are there.${far} ${fades}`;
   const going = chosen.filter((ship) => signalAhead(ship.journey, now)?.id !== signal.id);
   const ships = fleetText(going.map((ship) => ship.fit));
   const trip = going.length > 0 ? tripTo(signal, going) : null;
@@ -45,7 +47,7 @@ export function signalCard(store: GameStore, signal: Signal, chosen: readonly Sh
     send: {
       label: chosen.length === 0 ? 'Send ships' : going.length === 0 ? (mine.length > 0 ? 'Your ships are there' : 'On their way') : `Send ${ships}${trip === null ? '' : ` · ${formatCountdown(trip)}`}`,
       enabled: going.length > 0 && !late,
-      why: chosen.length === 0 ? 'Choose ships first.' : late ? 'It will have faded before they get there.' : going.length > 0 ? 'When it fades they come back to the nearest system by themselves.' : '',
+      why: chosen.length === 0 ? 'Choose ships first.' : late ? `It will have ${heart ? 'been settled' : 'faded'} before they get there.` : going.length > 0 ? 'When it fades they come back to the nearest system by themselves.' : '',
     },
   };
 }
@@ -58,18 +60,41 @@ const GOAL: Record<SignalKind, string> = {
   lost: `Keep a ship beside it for ${LOST_MS / 1000} seconds`,
   muster: 'Destroy the den',
   remnant: 'Destroy the Breakers',
+  heart: 'Beat its Breakers',
 };
+
+/** What there is to do beside the Heart: say what for, beat its Breakers and hold it. */
+function heartMission(store: GameStore, signal: Signal): Mission {
+  const { season } = store;
+  const title = SIGNAL_INFO.heart.name;
+  if (!season?.heart || season.over) return { title, line: 'It is settled. Your ships will come back by themselves.', tone: 'calm', goals: [] };
+  const { backed, held, holding } = season.heart;
+  const mine = backed[store.you ?? ''] ?? null;
+  const line = `${weightsText(weightsNow(store))}. Settled in ${formatCountdown(Math.max(0, signal.until - store.now()))}.`;
+  if (!store.myShips.some((ship) => signalAt(ship.journey, store.now()) === signal.id)) return { title, line, tone: 'calm', goals: [] };
+  const breakers = [...(store.field?.system === signal.id ? store.field.units.keys() : [])].filter(isBreaker).length;
+  const ours = holding !== null && holding === mine;
+  return {
+    title, line, tone: breakers > 0 ? 'danger' : ours ? 'good' : 'calm',
+    goals: [
+      { text: 'Say what should be done with it', value: mine ? ENDING_INFO[mine].name.toLowerCase() : '', state: mine ? 'done' : 'now' },
+      { text: GOAL.heart, value: breakers > 0 ? `${breakers} in sight` : '', state: breakers > 0 ? 'now' : 'done' },
+      { text: 'Keep your ships inside its ring', value: mine ? `${held[mine]} of ${HOLD_MOST}${ours ? ', holding' : ''}` : '', state: mine && held[mine] >= HOLD_MOST ? 'done' : breakers > 0 || !mine ? 'next' : 'now' },
+    ],
+  };
+}
 
 /** What there is for this player to do at the signal in view. */
 export function signalMission(store: GameStore, signal: Signal | undefined): Mission {
   if (!signal) return { title: 'The signal has faded', line: 'Your ships are on their way back by themselves.', tone: 'calm', goals: [] };
   const kind = store.readings.get(signal.id);
+  if (kind === 'heart') return heartMission(store, signal);
   const left = `Fades in ${formatCountdown(Math.max(0, signal.until - store.now()))}.`;
   const field = store.field?.system === signal.id ? store.field : null;
   if (!store.myShips.some((ship) => signalAt(ship.journey, store.now()) === signal.id)) return { title: signalName(store, signal), line: `None of your ships are here. ${left}`, tone: 'calm', goals: [] };
   if (!kind) return { title: 'Something is out here', line: left, tone: 'calm', goals: [{ text: 'Find out what it is', value: 'follow the ripples', state: 'now' }] };
   const units = field ? [...field.units.values()] : [];
-  const breakers = units.filter((unit) => unit.id.startsWith('b')).length;
+  const breakers = units.filter((unit) => isBreaker(unit.id)).length;
   const raiders = units.filter((unit) => /^[rh]\d+$/.test(unit.id)).length;
   const sites = field?.sites ?? [];
   const open = sites.filter((site) => !site.spent);

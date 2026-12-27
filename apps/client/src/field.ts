@@ -8,6 +8,7 @@ import {
   SHELL_RADIUS,
   HAVEN_RADIUS,
   FITS,
+  HEART_REACH,
   SITE_INFO,
   SPACING,
   WARDENS,
@@ -41,7 +42,7 @@ import {
   type WardenKind,
 } from '@galaxy/shared';
 import { denToTake } from './pirates.ts';
-import { PATROL_COLOR, RAIDER_COLOR, SITE_COLOR, STANCE_COLOR, drawBox } from './glyphs.ts';
+import { HEART_COLOR, PATROL_COLOR, RAIDER_COLOR, SITE_COLOR, STANCE_COLOR, drawBox } from './glyphs.ts';
 import type { Box } from './camera.ts';
 import { formatCountdown } from './format.ts';
 import { TIDE_COLOR } from './events.ts';
@@ -421,10 +422,30 @@ export class FieldLayer {
     ctx.fillText(name, p.x, y);
   }
 
+  /** How near something ships have to be, as a ring round it. */
+  private drawReach(at: Point, radius: number, color: string, project: Project): void {
+    const { ctx } = this;
+    ctx.beginPath();
+    for (let i = 0; i <= 48; i++) {
+      const a = (i / 48) * Math.PI * 2;
+      const p = project(at.x + Math.cos(a) * radius, at.y + Math.sin(a) * radius);
+      if (i === 0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
+    }
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([6, 6]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+  }
+
   /** Structures this player has found: a name, and how far along they are with using it. */
   private drawSites(sites: readonly Site[], project: Project, solid: FieldScene): void {
     const { ctx } = this;
     for (const site of sites) {
+      if (site.kind === 'heart') this.drawReach(site, HEART_REACH, HEART_COLOR, project);
       const p = project(site.x, site.y, solid.height(`d${site.id}`));
       const r = Math.max(14, solid.reach(`d${site.id}`));
       ctx.globalAlpha = site.spent ? 0.5 : 1;

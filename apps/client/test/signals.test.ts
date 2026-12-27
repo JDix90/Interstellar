@@ -11,7 +11,7 @@ const at = (id: string): Ship['journey'] => detour({ stops: [{ id: 'alpha', at: 
 const ship = (id: string, journey: Ship['journey'] = null): Ship => ({ id, owner: 'p1', at: 'alpha', journey, claim: null, order: { kind: 'guard' }, fit: 'lance' });
 const storeOf = (ships: Ship[], signals: Signal[], readings: { id: string; kind: SignalKind }[] = [], more: Partial<Extract<ServerMessage, { type: 'welcome' }>> = {}): GameStore => {
   const store = new GameStore((id) => id);
-  store.apply({ type: 'welcome', you: 'p1', token: 't', now: T, pace: 1, players: [pilot('p1', 'Ada')], ships, builds: [], holdings: [], rifts: [], relics: [], chronicle: [], natives: true, dangers: false, works: [], greats: [], freighters: [], piles: [], signals, governors: [], readings, scans: [], missed: [], piracy: { offer: null, mine: null, known: [] }, wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: T + 5e7, startAt: T + 7e7, strikes: [], last: null }, ...more });
+  store.apply({ type: 'welcome', map: 0, season: null, found: [], you: 'p1', token: 't', now: T, pace: 1, players: [pilot('p1', 'Ada')], ships, builds: [], holdings: [], rifts: [], relics: [], chronicle: [], natives: true, dangers: false, works: [], greats: [], freighters: [], piles: [], signals, governors: [], readings, scans: [], missed: [], piracy: { offer: null, mine: null, known: [] }, wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: T + 5e7, startAt: T + 7e7, strikes: [], last: null }, ...more });
   store.now = () => T;
   return store;
 };
@@ -66,7 +66,7 @@ describe('what to do at a signal', () => {
 
   it('is to beat the Breakers before the wreck they are round', () => {
     const store = storeOf([ship('s1', at('x_1'))], [signal('x_1')], [{ id: 'x_1', kind: 'remnant' }]);
-    see(store, [{ kind: 'wreck', spent: false, progress: 0 }], ['b0', 'b1']);
+    see(store, [{ kind: 'wreck', spent: false, progress: 0 }], ['t0', 't1']);
     expect(signalMission(store, signal('x_1')).goals.map((goal) => goal.state)).toEqual(['now', 'next']);
     see(store, [{ kind: 'wreck', spent: false, progress: 0 }]);
     expect(signalMission(store, signal('x_1')).goals.map((goal) => goal.state)).toEqual(['done', 'now']);

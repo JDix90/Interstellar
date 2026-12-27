@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
-import { PARTS, isGreatKind, type GreatWork, type Patrol, type Raid, type Hideout, type Pirate, CREEDS, DILEMMA_KINDS, GOVERNOR_STRENGTHS, isRole, type Governor, SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Pile, readLivery, type Livery, type Missed, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
+import { PARTS, isGreatKind, validateGalaxy, type GalaxyData, type PastSeason, type Season, type GreatWork, type Patrol, type Raid, type Hideout, type Pirate, CREEDS, DILEMMA_KINDS, GOVERNOR_STRENGTHS, isRole, type Governor, SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Pile, readLivery, type Livery, type Missed, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
 
 /** A saved player. The token itself is never stored, only its hash. */
 export interface Account {
@@ -33,6 +33,8 @@ export interface Account {
   offers: string[];
   /** Set once they have lost everything, until they choose how to go on: the last system they lost, and the one they have been given a ship at, if any. */
   ruin: { from: string; start: string | null } | null;
+  /** Trims earned in seasons that are over. */
+  trims: string[];
   /** What they have run into, if anything. */
   troubles: Troubles;
   /** How they stand as a pirate, if they are one. */
@@ -79,6 +81,32 @@ export interface SavedOutskirts {
   loot: Stock | null;
   /** Who destroyed the den, if someone has. */
   rescuer: string | null;
+}
+
+/** The story as the server keeps it. */
+export interface SavedStory {
+  season: Season;
+  /** The fragments each player knows that were not public when they learnt them, by id. */
+  found: Record<string, number[]>;
+  /** When each fragment was first known to anybody. */
+  firstAt: Record<string, number>;
+  /** When each player was last here, by the clock on the wall. */
+  seen: Record<string, number>;
+  /** Players who have not been here since this galaxy began, and have nothing in it yet. */
+  away: string[];
+  /** When Breakers next come out of the Heart, or 0 before anyone has been there, and how long it has been held since that last counted. */
+  waveAt: number;
+  heldMs: number;
+}
+
+/** What it takes to go on in a new galaxy. */
+export interface Turn {
+  galaxy: GalaxyData;
+  past: PastSeason;
+  story: SavedStory;
+  /** Everyone, as they start out in it. */
+  accounts: Account[];
+  chronicle: ChronicleEntry;
 }
 
 /** A signal, with what the server alone knows of it. */
@@ -177,6 +205,7 @@ export interface Saved {
   wild: Wild[];
   /** The latest entries of the chronicle, oldest first. */
   chronicle: ChronicleEntry[];
+  story: SavedStory | null;
 }
 
 /**
@@ -190,6 +219,12 @@ export interface Store {
   saveAccount(account: Account): void;
   /** Forgets a player, and what peoples think of them and what they have found. Their ships and systems must have gone first. */
   deleteAccount(id: string): void;
+  saveStory(story: SavedStory): void;
+  /** The galaxy this is played in, if it is not the first one, and what was written of an earlier season. */
+  galaxy(): GalaxyData | null;
+  past(season: number): PastSeason | null;
+  /** Puts everyone in a new galaxy, with nothing left of the old one but what was written of it. */
+  turn(turn: Turn): void;
   saveAlive(at: number): void;
   saveShip(ship: Ship): void;
   deleteShip(id: string): void;
@@ -255,9 +290,13 @@ export class MemoryStore implements Store {
   readonly missed = new Map<string, SavedMissed>();
   aliveAt: number | null = null;
   tide: SavedTide | null = null;
+  story: SavedStory | null = null;
+  map: GalaxyData | null = null;
+  readonly seasons = new Map<number, PastSeason>();
 
   load(): Saved {
     return {
+      story: structuredClone(this.story),
       accounts: [...this.accounts.values()].map((account) => structuredClone(account)),
       ships: [...this.ships.values()].map((ship) => structuredClone(ship)),
       builds: [...this.builds.values()].map((build) => ({ ...build })),
@@ -292,6 +331,27 @@ export class MemoryStore implements Store {
     this.accounts.delete(id);
     this.missed.delete(id);
     for (const map of [this.trust, this.charts, this.surveys]) for (const [key, { player }] of map) if (player === id) map.delete(key);
+  }
+
+  saveStory(story: SavedStory): void {
+    this.story = structuredClone(story);
+  }
+
+  galaxy(): GalaxyData | null {
+    return this.map && structuredClone(this.map);
+  }
+
+  past(season: number): PastSeason | null {
+    return structuredClone(this.seasons.get(season)) ?? null;
+  }
+
+  turn({ galaxy, past, story, accounts, chronicle }: Turn): void {
+    const { aliveAt, seasons } = this;
+    Object.assign(this, new MemoryStore(), { aliveAt, seasons, map: structuredClone(galaxy) });
+    this.seasons.set(past.n, structuredClone(past));
+    this.saveStory(story);
+    for (const account of accounts) this.saveAccount(account);
+    this.saveChronicle(chronicle);
   }
 
   saveAlive(at: number): void {
@@ -494,7 +554,7 @@ function parseStock(text: unknown): Stock {
 function parseSignal(text: unknown): SavedSignal | null {
   try {
     const saved = JSON.parse(String(text)) as SavedSignal;
-    return SIGNAL_KINDS.includes(saved.kind) && [saved.gx, saved.gy, saved.startedAt, saved.until].every(Number.isFinite) && Array.isArray(saved.known) ? { ...saved, secret: Number.isFinite(saved.secret) ? saved.secret : 0 } : null;
+    return (saved.kind === 'heart' || SIGNAL_KINDS.includes(saved.kind)) && [saved.gx, saved.gy, saved.startedAt, saved.until].every(Number.isFinite) && Array.isArray(saved.known) ? { ...saved, secret: Number.isFinite(saved.secret) ? saved.secret : 0 } : null;
   } catch {
     return null;
   }
@@ -515,6 +575,17 @@ function parseGreat(text: unknown): GreatWork | null {
     const saved = JSON.parse(String(text)) as GreatWork;
     if (typeof saved.system !== 'string' || !isGreatKind(saved.kind) || !Number.isInteger(saved.parts) || !Array.isArray(saved.givers) || !Array.isArray(saved.builders)) return null;
     return { ...saved, parts: Math.max(0, Math.min(PARTS, saved.parts)), stock: parseStock(JSON.stringify(saved.stock)) };
+  } catch {
+    return null;
+  }
+}
+
+/** The story as it was saved, or null if that cannot be read. */
+function parseStory(text: unknown): SavedStory | null {
+  try {
+    const saved = JSON.parse(String(text)) as SavedStory;
+    if (!Number.isInteger(saved.season.n) || !Array.isArray(saved.season.published) || ![saved.found, saved.firstAt, saved.seen].every((map) => typeof map === 'object' && map !== null) || !Array.isArray(saved.away)) return null;
+    return saved;
   } catch {
     return null;
   }
@@ -601,6 +672,9 @@ function parseJourney(text: unknown): Journey | null {
     return null;
   }
 }
+
+/** What a new galaxy leaves as it is. */
+const KEPT_TABLES = new Set(['accounts', 'alive', 'galaxy', 'seasons', 'story']);
 
 export class SaveInUse extends Error {}
 
@@ -711,6 +785,10 @@ export class SqliteStore implements Store {
     this.db.exec('CREATE TABLE IF NOT EXISTS signals (id TEXT PRIMARY KEY, state TEXT NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS greats (system TEXT PRIMARY KEY, state TEXT NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS governors (id TEXT PRIMARY KEY, state TEXT NOT NULL);');
+    this.db.exec('CREATE TABLE IF NOT EXISTS story (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL);');
+    this.db.exec('CREATE TABLE IF NOT EXISTS galaxy (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL);');
+    this.db.exec('CREATE TABLE IF NOT EXISTS seasons (n INTEGER PRIMARY KEY, state TEXT NOT NULL);');
+    this.addColumn('accounts', 'trims', "TEXT NOT NULL DEFAULT '[]'");
     this.addColumn('colonies', 'role', 'TEXT');
     this.addColumn('outskirts', 'loot', 'TEXT');
     this.addColumn('outskirts', 'rescuer', 'TEXT');
@@ -746,7 +824,7 @@ export class SqliteStore implements Store {
 
   load(): Saved {
     const accounts = this.db
-      .prepare('SELECT id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted, livery, stock, raid_due, ruin, troubles, pirate FROM accounts ORDER BY created_at')
+      .prepare('SELECT id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted, livery, stock, raid_due, ruin, troubles, pirate, trims FROM accounts ORDER BY created_at')
       .all()
       .map((row) => ({
         id: String(row.id),
@@ -772,6 +850,7 @@ export class SqliteStore implements Store {
         renown: Number(row.renown),
         tideRenown: Number(row.tide_renown),
         ruin: parseRuin(row.ruin),
+        trims: parseIds(row.trims),
         troubles: parseTroubles(row.troubles),
         pirate: parsePirate(row.pirate),
       }));
@@ -882,19 +961,19 @@ export class SqliteStore implements Store {
       .all()
       .map((row) => ({ ship: String(row.ship), hull: row.hull === null ? null : Number(row.hull), at: Number(row.at), shaken: Number(row.shaken) }));
     const alive = this.db.prepare('SELECT at FROM alive WHERE id = 1').get();
-    return { aliveAt: alive ? Number(alive.at) : null, damage, accounts, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, outskirts, charts, works, freighters, piles, signals, governors, greats, surveys, missed, trust };
+    return { aliveAt: alive ? Number(alive.at) : null, damage, accounts, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, outskirts, charts, works, freighters, piles, signals, governors, greats, surveys, missed, trust, story: parseStory(this.db.prepare('SELECT state FROM story WHERE id = 1').get()?.state) };
   }
 
   saveAccount(account: Account): void {
     this.write(
-      `INSERT INTO accounts (id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted, livery, stock, raid_due, ruin, troubles, pirate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO accounts (id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted, livery, stock, raid_due, ruin, troubles, pirate, trims) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET name = excluded.name, color = excluded.color, credits = excluded.credits,
          as_of = excluded.as_of, allies = excluded.allies, offers = excluded.offers, capital = excluded.capital, watch = excluded.watch,
-         renown = excluded.renown, tide_renown = excluded.tide_renown, seen_at = excluded.seen_at, acted = excluded.acted, livery = excluded.livery, stock = excluded.stock, raid_due = excluded.raid_due, ruin = excluded.ruin, troubles = excluded.troubles, pirate = excluded.pirate`,
+         renown = excluded.renown, tide_renown = excluded.tide_renown, seen_at = excluded.seen_at, acted = excluded.acted, livery = excluded.livery, stock = excluded.stock, raid_due = excluded.raid_due, ruin = excluded.ruin, troubles = excluded.troubles, pirate = excluded.pirate, trims = excluded.trims`,
       account.id, account.name, account.color, account.tokenHash, account.createdAt, account.credits, account.asOf,
       JSON.stringify(account.allies), JSON.stringify(account.offers), account.capital, account.watch, account.renown, account.tideRenown,
       account.seenAt, Number(account.acted), JSON.stringify(account.livery), JSON.stringify(account.stock), Math.round(account.raidDue),
-      account.ruin && JSON.stringify(account.ruin), JSON.stringify(account.troubles), account.pirate && JSON.stringify(account.pirate),
+      account.ruin && JSON.stringify(account.ruin), JSON.stringify(account.troubles), account.pirate && JSON.stringify(account.pirate), JSON.stringify(account.trims),
     );
   }
 
@@ -904,6 +983,44 @@ export class SqliteStore implements Store {
     this.write('DELETE FROM surveys WHERE player = ?', id);
     this.write('DELETE FROM missed WHERE player = ?', id);
     this.write('DELETE FROM accounts WHERE id = ?', id);
+  }
+
+  saveStory(story: SavedStory): void {
+    this.write('INSERT OR REPLACE INTO story (id, state) VALUES (1, ?)', JSON.stringify(story));
+  }
+
+  galaxy(): GalaxyData | null {
+    const row = this.db.prepare('SELECT state FROM galaxy WHERE id = 1').get();
+    return row ? validateGalaxy(JSON.parse(String(row.state))) : null;
+  }
+
+  past(season: number): PastSeason | null {
+    const row = this.db.prepare('SELECT state FROM seasons WHERE n = ?').get(season);
+    return row ? (JSON.parse(String(row.state)) as PastSeason) : null;
+  }
+
+  /** All of it at once: a server that stops halfway starts again in the old galaxy, with the season still over. */
+  turn({ galaxy, past, story, accounts, chronicle }: Turn): void {
+    this.commit();
+    try {
+      this.turnAll({ galaxy, past, story, accounts, chronicle });
+    } catch (error) {
+      if (this.pending) this.db.exec('ROLLBACK');
+      this.pending = false;
+      throw error;
+    }
+  }
+
+  private turnAll({ galaxy, past, story, accounts, chronicle }: Turn): void {
+    for (const row of this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()) {
+      if (!KEPT_TABLES.has(String(row.name))) this.write(`DELETE FROM "${String(row.name)}"`);
+    }
+    this.write('INSERT OR REPLACE INTO galaxy (id, state) VALUES (1, ?)', JSON.stringify(galaxy));
+    this.write('INSERT OR REPLACE INTO seasons (n, state) VALUES (?, ?)', past.n, JSON.stringify(past));
+    this.saveStory(story);
+    for (const account of accounts) this.saveAccount(account);
+    this.saveChronicle(chronicle);
+    this.commit();
   }
 
   saveAlive(at: number): void {

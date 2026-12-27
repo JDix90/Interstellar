@@ -71,6 +71,7 @@
           <button class="icon" type="button" aria-label="Close">&times;</button>
           <h2>The Tide</h2>
           <p id="tideText"></p>
+          <button id="tideHeart" class="primary" type="button" hidden>Choose what to do with the Heart</button>
         </section>
         <section id="pilots" class="pop" aria-label="Pilots" hidden>
           <button class="icon" type="button" aria-label="Close">&times;</button>
@@ -83,9 +84,23 @@
         <section id="chronicle" class="pop chronicle" aria-label="Chronicle" hidden>
           <button class="icon" type="button" aria-label="Close the chronicle">&times;</button>
           <h2>Chronicle</h2>
-          <p>Newest first. Press one to go where it happened.</p>
-          <ol id="chronicleList"></ol>
-          <p id="chronicleEmpty" hidden>Nothing has happened yet.</p>
+          <div class="pop-tabs" role="tablist" aria-label="Chronicle" hidden>
+            <button id="chronicleTab" type="button" role="tab" aria-selected="true" aria-controls="chronicleNews">News</button>
+            <button id="storyTab" type="button" role="tab" aria-selected="false" aria-controls="storyPage" tabindex="-1">Story</button>
+          </div>
+          <div id="chronicleNews">
+            <p>Newest first. Press one to go where it happened.</p>
+            <ol id="chronicleList"></ol>
+            <p id="chronicleEmpty" hidden>Nothing has happened yet.</p>
+          </div>
+          <div id="storyPage" class="story" hidden>
+            <p id="storyLine"></p>
+            <p id="storyRule" class="story-rule"></p>
+            <button id="storyAct" class="primary" type="button" hidden></button>
+            <ol id="storyChapters"></ol>
+            <h3 id="storyPastTitle" hidden>Earlier seasons</h3>
+            <ul id="storyPast" class="story-past" aria-labelledby="storyPastTitle"></ul>
+          </div>
         </section>
         <section id="keys" class="pop keys" aria-label="Controls" hidden>
           <button class="icon" type="button" aria-label="Close">&times;</button>
@@ -217,6 +232,11 @@
           <div id="pRoles" class="roles" role="group" aria-label="What this system builds by itself"></div>
           <p id="pRoleText"></p>
         </section>
+        <section id="pCall" class="panel-part" hidden>
+          <h3>The Heart</h3>
+          <button id="pCallAct" type="button"></button>
+          <p id="pCallWhy"></p>
+        </section>
         <button id="pAbandon" class="abandon" type="button" hidden></button>
         <details id="pMore" class="panel-part">
           <summary>About this system</summary>
@@ -273,6 +293,7 @@
             <button id="sysPatrolFight" type="button">Fight</button>
             <button id="sysTurnBack" type="button">Turn back</button>
           </div>
+          <div id="sysHeart" class="mission-actions" hidden><button id="sysChoose" class="primary" type="button"></button></div>
           <div id="sysDen" class="mission-actions" hidden><button id="sysTakeDen" class="primary" type="button">Take over this den</button></div>
           <div id="sysAuto" class="mission-actions" hidden><button id="sysAutoFight" type="button">Let them fight without me</button></div>
           <details id="missionMore">
@@ -346,6 +367,31 @@
         <h2 id="missedTitle">While you were away</h2>
         <ol id="missedList" class="missed-list"></ol>
         <button id="missedClose" class="primary" type="button" autofocus>Carry on</button>
+      </div>
+    </dialog>
+
+    <dialog id="heart" class="paint court heart" aria-labelledby="heartTitle">
+      <div class="paint-card">
+        <button class="icon" type="button" aria-label="Close">&times;</button>
+        <h2 id="heartTitle">The Heart of the Tide</h2>
+        <p id="heartText"></p>
+        <ul id="heartChoices" class="court-deeds"></ul>
+        <p id="heartHeld"></p>
+        <p id="heartClock" class="court-clock"></p>
+        <div class="heart-acts"><button id="heartShow" type="button">Show it on the map</button></div>
+      </div>
+    </dialog>
+
+    <dialog id="season" class="paint court season" aria-labelledby="seasonTitle">
+      <div class="paint-card">
+        <button class="icon" type="button" aria-label="Close">&times;</button>
+        <h2 id="seasonTitle"></h2>
+        <p id="seasonDone" class="season-done"></p>
+        <div id="seasonBody"></div>
+        <div class="season-foot">
+          <button id="seasonGo" class="primary" type="button" autofocus></button>
+          <p id="seasonClock"></p>
+        </div>
       </div>
     </dialog>
 
