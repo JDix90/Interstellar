@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ROLES,
   candidatesAt,
@@ -75,6 +75,13 @@ import {
 import { MemoryStore } from '../src/store.ts';
 import { World } from '../src/world.ts';
 
+// The server's ids are random, and what it does first can depend on them. Here they come from the seed, so that a seed always plays the same game.
+const ids = vi.hoisted(() => ({ state: 1 }));
+vi.mock('node:crypto', async (original) => ({
+  ...(await original<typeof import('node:crypto')>()),
+  randomBytes: (size: number) => Buffer.from(Array.from({ length: size }, () => (ids.state = (ids.state * 48271) % 2147483647) >>> 8 & 255)),
+}));
+
 // Players doing random things, sensible or not, for a long time. After every
 // step the game must still obey its own rules, and a client that only ever saw
 // the deltas must hold exactly what the server holds.
@@ -91,6 +98,7 @@ const sent = (ship: Ship): Ship => (ship.journey ? { ...ship, journey: { ...ship
 
 /** With `fleets`, everyone starts with nine more ships of all kinds. With `leaving`, someone is removed now and then, and someone new comes. With `empires`, everyone starts with mines in the systems round their first, which freighters serve. */
 function play(seed: number, steps: number, natives = false, fleets = false, leaving = false, empires = false) {
+  ids.state = seed + 1;
   const rng = createRng(seed);
   const stationsRng = createRng(seed + 1000);
   const signalsRng = createRng(seed + 2000);
@@ -372,10 +380,13 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
           else world.post(me, governor.id, post);
         }
       }
-      const away = mine.find((s) => signalAt(s.journey, clock.now));
+      // What they did above can have ended a signal, so where their ships are is asked again.
+      const away = world.snapshot().ships.find((s) => s.owner === me && signalAt(s.journey, clock.now));
       if (away) {
         const id = signalAt(away.journey, clock.now)!;
-        const heart = signalHeart((galaxy.seed ^ (world as unknown as { signals: Map<string, { secret: number }> }).signals.get(id)!.secret) >>> 0, id);
+        const known = (world as unknown as { signals: Map<string, { secret: number }> }).signals.get(id);
+        expect(known, 'a ship is at a signal that is no longer there').toBeDefined();
+        const heart = signalHeart((galaxy.seed ^ known!.secret) >>> 0, id);
         counts.there++;
         world.view(me, id);
         world.steer(me, id, heart.x, heart.y);
@@ -706,8 +717,7 @@ describe('World: random play', () => {
     expect(owners.filter((id) => !here.has(id))).toEqual([]);
   }, 20_000);
 
-  // Only in the first does a shipyard come to build two of one pilot's ships at once.
-  it.each([[5, 1], [6, 0]])('does so with freighters flying between what everyone holds (seed %i)', (seed, abreast) => {
+  it.each([6, 10])('does so with freighters flying between what everyone holds (seed %i)', (seed) => {
     const { counts } = play(seed, 700, true, false, false, true);
     expect(counts.carried).toBeGreaterThan(100);
     expect(counts.waylaid).toBeGreaterThan(5);
@@ -716,7 +726,7 @@ describe('World: random play', () => {
     expect(counts.robbed).toBeGreaterThan(20);
     expect(counts.escorted).toBeGreaterThan(0);
     expect(counts.stations).toBeGreaterThan(0);
-    expect(counts.abreast).toBeGreaterThanOrEqual(abreast);
+    expect(counts.abreast).toBeGreaterThan(0);
     expect(counts.signals).toBeGreaterThan(2);
     expect(counts.sent).toBeGreaterThan(5);
     expect(counts.there).toBeGreaterThan(5);
