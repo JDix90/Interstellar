@@ -250,6 +250,14 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
             return world.abandon(playerId, message.at);
           case 'raze':
             return world.raze(playerId, message.at, message.body, message.kind);
+          case 'great':
+            return world.begin(playerId, message.at, message.kind);
+          case 'aid':
+            return world.aid(playerId, message.at, message.on);
+          case 'gate':
+            return world.setGate(playerId, message.at, message);
+          case 'dismantle':
+            return world.dismantle(playerId, message.at);
           case 'role':
             return world.setRole(playerId, message.at, message.role);
           case 'appoint':

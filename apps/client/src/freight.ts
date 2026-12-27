@@ -1,4 +1,4 @@
-import { PIRATE_SHARE, ROB_SHARE, fleetText, isLaden, stockWords, totalOf, type Freighter, type Ship } from '@galaxy/shared';
+import { GREAT_INFO, PIRATE_SHARE, ROB_SHARE, fleetText, isLaden, stockWords, totalOf, type Freighter, type Ship } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 import type { GameStore } from './store.ts';
 import type { Friendly } from './tide.ts';
@@ -42,8 +42,9 @@ export function freightCard(store: GameStore, freighter: Freighter, chosen: read
   else if (journey) {
     const to = journey.stops.at(-1)!;
     system = to.id;
-    text = back ? `On its way back to ${name(to.id)}, empty. There in ${formatCountdown(to.at - now)}.` : `Carrying ${goods} from ${name(home)} to ${name(to.id)}. There in ${formatCountdown(to.at - now)}.`;
-  } else if (isLaden(freighter)) text = at === store.me?.capital || store.supplyOf(at) === 'supplied' ? `Unloading ${goods} at ${name(at)}.` : `Waiting at ${name(at)} with ${goods}: there is no way to the capital.`;
+    text = freighter.to && !back ? `Taking ${goods} from ${name(home)} to the ${GREAT_INFO[store.greats.get(freighter.to)?.kind ?? 'gate'].name.toLowerCase()} being built at ${name(freighter.to)}. ${to.id === freighter.to ? 'There' : `At ${name(to.id)}`} in ${formatCountdown(to.at - now)}.` : back ? `On its way back to ${name(to.id)}, empty. There in ${formatCountdown(to.at - now)}.` : `Carrying ${goods} from ${name(home)} to ${name(to.id)}. There in ${formatCountdown(to.at - now)}.`;
+  } else if (freighter.to) text = isLaden(freighter) ? (at === freighter.to ? `Unloading ${goods} at ${name(at)}.` : `Waiting at ${name(at)} with ${goods}: there is no way on.`) : freighter.until > now ? `Loading materials at ${name(at)} for ${name(freighter.to)}. It sets out in ${formatCountdown(freighter.until - now)}.` : `Waiting at ${name(at)} until there is enough in store for ${name(freighter.to)}.`;
+  else if (isLaden(freighter)) text = at === store.me?.capital || store.supplyOf(at) === 'supplied' ? `Unloading ${goods} at ${name(at)}.` : `Waiting at ${name(at)} with ${goods}: there is no way to the capital.`;
   else {
     const waiting = store.waitingAt(home);
     text = store.darkAt.has(home) ? `Waiting at ${name(home)}: there is no way to the capital.` : `Loading at ${name(home)}, where ${totalOf(waiting) >= 1 ? stockWords(waiting) : 'nothing'} is waiting. ${freighter.until > now ? `It sets out in ${formatCountdown(freighter.until - now)}.` : store.contested(home) ? 'It cannot leave while enemies are there.' : 'It sets out once there is more to carry.'}`;

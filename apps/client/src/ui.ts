@@ -1,7 +1,9 @@
 import { RIFT_COLOR, TIDE_COLOR } from './events.ts';
 import { formatAgo } from './format.ts';
+import type { GreatAct, GreatPanel } from './greatworks.ts';
 import { RELIC_COLOR, SIGNAL_COLOR, drawShip } from './glyphs.ts';
 import {
+  PARTS,
   ROLE_INFO,
   type Role,
   BODY_LABEL,
@@ -160,6 +162,9 @@ function fitFigures(fit: Fit): string {
   return `Hull ${hull}, guns ${damage} at range ${range}, speed ${handling.speed}${journeys}.`;
 }
 
+/** Every kind there is to build. The last of them only shows where there is a great yard. */
+const FITS_SHOWN: Fit[] = [...FIT_IDS, 'flagship'];
+
 /** One figure about a system: what it is, how much, and more about it. */
 export interface Stat {
   label: string;
@@ -189,7 +194,7 @@ export interface Panel {
    * `need` says what the chosen one lacks here, and `source` labels the button
    * that shows the nearest system with it.
    */
-  setFits(state: { chosen: Fit; keep: string; possible(fit: Fit): boolean; need: string | null; source: string | null } | null): void;
+  setFits(state: { chosen: Fit; flagship: boolean; keep: string; possible(fit: Fit): boolean; need: string | null; source: string | null } | null): void;
   /** The button that changes the selected ship's fit to the one chosen. */
   setRefit(state: { label: string; enabled: boolean } | null): void;
   /** Sets the "add defences" button, or hides it with null where this player cannot fortify. */
@@ -204,6 +209,8 @@ export interface Panel {
   setOwner(owner: { text: string; color: string | null; stats: Stat[]; tags: Tag[] } | null): void;
   /** Who runs the system, and what it builds by itself. Null where there is nothing to decide. */
   setRun(state: { governor: { label: string; text: string } | null; roles: Role[]; role: Role | null; plan: string | null } | null): void;
+  /** The great work there, or one that could be, and what can be done about it. */
+  setGreat(state: GreatPanel | null): void;
   /** What a pirate can do about the system, or what is known of a pirate's den there. */
   setPirate(choice: PirateChoice | null): void;
   /** Describes the relic resting at the system, or hides the box with null. */
@@ -234,6 +241,7 @@ export function setupPanel(
     /** The button about whoever runs a system. */
     onGovernor(system: StarSystem): void;
     onRole(system: StarSystem, role: Role | null): void;
+    onGreat(system: StarSystem, act: GreatAct): void;
     linkFor(system: StarSystem): string;
   },
 ): Panel {
@@ -256,7 +264,7 @@ export function setupPanel(
   const fits = el('pFits');
   const fitSource = el<HTMLButtonElement>('pFitSource');
   fitSource.addEventListener('click', handlers.onSource);
-  const fitButtons = FIT_IDS.map((fit) => {
+  const fitButtons = FITS_SHOWN.map((fit) => {
     const button = document.createElement('button');
     button.type = 'button';
     button.append(fitIcon(fit), FITS[fit].name);
@@ -295,6 +303,24 @@ export function setupPanel(
   const governor = el<HTMLButtonElement>('pGovernor');
   governor.addEventListener('click', () => current && handlers.onGovernor(current));
   const roles = el('pRoles');
+  /** What can be done about a great work, and which of that is about to be, if it is pressed again in time. */
+  let greatButtons: GreatPanel['buttons'] = [];
+  let greatSure: { i: number; until: number } | null = null;
+  const nameGreat = () => {
+    [...el('pGreatActs').children].forEach((child, i) => {
+      const { label, enabled, why, sure: ask, act } = greatButtons[i]!;
+      const asking = greatSure?.i === i && greatSure.until > Date.now();
+      setButton(child as HTMLButtonElement, { label: asking ? ask! : label, enabled });
+      child.classList.toggle('sure', asking);
+      child.classList.toggle('quiet', act.do === 'dismantle');
+      (child as HTMLElement).title = why;
+    });
+    // What each kind is for has to be known before one is chosen, on a phone too.
+    const kinds = greatButtons.filter(({ act }) => act.do === 'begin');
+    const told = kinds.length === 0 ? '' : greatSure && greatSure.until > Date.now() ? greatButtons[greatSure.i]!.why : 'Press one to read what it does.';
+    if (el('pGreatWhy').textContent !== told) el('pGreatWhy').textContent = told;
+    el('pGreatWhy').hidden = told === '';
+  };
   const relic = el('pRelic');
   const owner = el('pOwner');
   const setButton = (button: HTMLButtonElement, state: { label: string; enabled: boolean } | null) => {
@@ -410,7 +436,8 @@ export function setupPanel(
       tidy();
       if (state === null) return;
       fitButtons.forEach((button, i) => {
-        const fit = FIT_IDS[i]!;
+        const fit = FITS_SHOWN[i]!;
+        button.hidden = fit === 'flagship' && !state.flagship;
         const possible = state.possible(fit);
         button.setAttribute('aria-pressed', String(fit === state.chosen));
         button.classList.toggle('lacking', !possible);
@@ -478,6 +505,47 @@ export function setupPanel(
       for (const button of roles.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.role === (state.role ?? '')));
       const text = state.roles.length === 0 ? '' : state.role === null ? 'Give it a role and it builds by itself, from what you have to spare.' : `${ROLE_INFO[state.role].text} ${state.plan ?? ''}`;
       if (el('pRoleText').textContent !== text) el('pRoleText').textContent = text;
+    },
+    setGreat(state) {
+      el('pGreat').hidden = state === null;
+      if (!state) return;
+      if (el('pGreatTitle').textContent !== state.title) el('pGreatTitle').textContent = state.title;
+      if (el('pGreatText').textContent !== state.text) el('pGreatText').textContent = state.text;
+      el('pGreatText').classList.toggle('need', state.tone === 'hurt');
+      const bar = el('pGreatBar');
+      bar.hidden = state.bar === null;
+      if (state.bar) {
+        const { parts, share } = state.bar;
+        bar.setAttribute('aria-valuenow', String(parts));
+        bar.setAttribute('aria-valuetext', `${parts} of ${PARTS} parts`);
+        [...bar.children].forEach((part, i) => (part as HTMLElement).style.setProperty('--done', `${Math.round((i < parts ? 1 : i === parts ? share : 0) * 100)}%`));
+      }
+      greatButtons = state.buttons;
+      const box = el('pGreatActs');
+      const key = `${current?.id}|${state.buttons.map(({ act }) => JSON.stringify(act)).join()}`;
+      if (box.dataset.key !== key) {
+        box.dataset.key = key;
+        greatSure = null;
+        box.replaceChildren(
+          ...state.buttons.map((_, i) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.addEventListener('click', () => {
+              const { act, sure: ask } = greatButtons[i]!;
+              if (!current) return;
+              if (ask && !(greatSure !== null && greatSure.i === i && greatSure.until > Date.now())) greatSure = { i, until: Date.now() + 4000 };
+              else {
+                greatSure = null;
+                handlers.onGreat(current, act);
+              }
+              nameGreat();
+            });
+            return button;
+          }),
+        );
+        box.classList.toggle('kinds', state.buttons.some(({ act }) => act.do === 'begin'));
+      }
+      nameGreat();
     },
     setRelic(state) {
       relic.hidden = state === null;
@@ -790,6 +858,7 @@ const CHRONICLE_LABEL: Record<ChronicleKind, string> = {
   relic: 'Relic',
   departure: 'Departure',
   pirate: 'Pirates',
+  great: 'Great work',
 };
 
 /**

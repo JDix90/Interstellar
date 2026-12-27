@@ -1767,3 +1767,77 @@ body.pirate .topbar span:has(> #barSystems) {
     display: none;
   }
 }
+
+/* A great work: five parts, filling one after another. */
+.great h3 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--great, #ffe6a3);
+}
+
+.great p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.great p.need {
+  color: #ffb27a;
+}
+
+.great .great-why {
+  color: var(--muted);
+}
+
+.great-bar {
+  display: flex;
+  gap: 4px;
+}
+
+.great-bar[hidden] {
+  display: none;
+}
+
+.great-bar i {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, #ffe6a3 var(--done, 0%), rgba(255, 230, 163, 0.18) var(--done, 0%));
+}
+
+.great-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.great-acts:empty {
+  display: none;
+}
+
+.great-acts button {
+  flex: 1 1 auto;
+  min-height: 40px;
+  padding: 6px 10px;
+}
+
+.great-acts button.sure {
+  color: #ffe6a3;
+  border-color: currentcolor;
+}
+
+.great-acts button.quiet {
+  flex: 0 0 auto;
+  min-height: 0;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--muted);
+  background: none;
+  border-color: transparent;
+}
+
+.great-acts button.quiet.sure {
+  color: #ff8a8a;
+  border-color: currentcolor;
+}

@@ -1,4 +1,4 @@
-import { FREE_SHIPS, RAID_WARNING_MS, SPARE, DILEMMA_MS, SYSTEMS_EACH, BASE_FLEET, MOST_FLEET, GIFT_COST, MAX_DEFENCE, RELICS, RELOCATE_COST, POPULATIONS, SIGNAL_MS, STOCKPILE_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
+import { GREAT_CITY, PARTS, PART_MS, FREE_SHIPS, RAID_WARNING_MS, SPARE, DILEMMA_MS, SYSTEMS_EACH, BASE_FLEET, MOST_FLEET, GIFT_COST, MAX_DEFENCE, RELICS, RELOCATE_COST, POPULATIONS, SIGNAL_MS, STOCKPILE_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
 import { formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -108,6 +108,10 @@ export const STEPS: Step[] = [
   {
     title: 'Let others run it',
     body: (pace) => `You need not build everything yourself. Select a system other than your capital and give it a role, under "Who runs it": it then builds mines, farms, skimmers or batteries by itself, once you have ${SPARE.credits} credits and ${SPARE.ore} of each resource to spare. For every ${SYSTEMS_EACH} systems you hold you can also appoint a governor to one with a city. Each has a strength that only they bring, and now and then one asks you to decide something. Answer within ${formatSpan(DILEMMA_MS * pace)}: choices they agree with make them loyal, and one with no loyalty left takes the system with them.`,
+  },
+  {
+    title: 'Great works',
+    body: (pace) => `Once a system of yours has a city of level ${GREAT_CITY}, select it on the map to begin a great work there. You can have one. A gate lets ships cross between two far systems in moments. A lighthouse turns the Tide aside from every system near it. A great yard builds a flagship, a match for four ordinary ships. Each rises in ${PARTS} parts of at least ${formatSpan(PART_MS * pace)}. Freighters bring the materials from your capital, and from any ally who presses "Send materials". Everyone sees it on the map, and enemies can put it out of action. Whoever takes the system takes the work.`,
   },
   {
     title: 'Standing orders',

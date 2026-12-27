@@ -122,7 +122,7 @@ export const BASE_FLEET = 6;
 export const MOST_FLEET = 20;
 
 /** What a ship costs beside credits, by its fit. Cutters cost nothing else, so that a pilot who has lost everything can start again. */
-export const FIT_STOCK: Record<Fit, Partial<Stock>> = { cutter: {}, runner: { fuel: 10 }, lance: { ore: 10, fuel: 15 }, bulwark: { ore: 30 }, tender: { ore: 15, fuel: 5 } };
+export const FIT_STOCK: Record<Fit, Partial<Stock>> = { cutter: {}, runner: { fuel: 10 }, lance: { ore: 10, fuel: 15 }, bulwark: { ore: 30 }, tender: { ore: 15, fuel: 5 }, flagship: { ore: 400, fuel: 300, food: 100 } };
 
 /** What of a ship's resources cancelling it gives back. */
 export const stockRefund = (stock: Partial<Stock>): Partial<Stock> => Object.fromEntries(Object.entries(stock).map(([resource, amount]) => [resource, Math.floor(amount * CANCEL_SHARE)]));

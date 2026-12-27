@@ -24,8 +24,8 @@ export interface Belt {
   radius: number;
 }
 
-/** Damage each kind of ship takes for every unit it flies through a belt. A bulwark's plating shrugs it off. */
-export const ROCK_DAMAGE: Record<Fit, number> = { cutter: 0.4, runner: 0.75, lance: 0.75, bulwark: 0, tender: 0.5 };
+/** Damage each kind of ship takes for every unit it flies through a belt. The plating of a bulwark or a flagship shrugs it off. */
+export const ROCK_DAMAGE: Record<Fit, number> = { cutter: 0.4, runner: 0.75, lance: 0.75, bulwark: 0, tender: 0.5, flagship: 0 };
 /** Slower than this a ship only drifts with the rocks. */
 export const ROCK_SPEED = 1;
 

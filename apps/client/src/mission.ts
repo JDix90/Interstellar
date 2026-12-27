@@ -1,4 +1,4 @@
-import { starvers, isStation, isLaden, stockWords, inAction, CRAFT_GIFT, WARDENS, fleetText, inWords, wardenKindOf, wardenNames, type StarSystem } from '@galaxy/shared';
+import { GREAT_INFO, PARTS, isFinished, starvers, isStation, isLaden, stockWords, inAction, CRAFT_GIFT, WARDENS, fleetText, inWords, wardenKindOf, wardenNames, type StarSystem } from '@galaxy/shared';
 import { openingSteps, spareGoals } from './building.ts';
 import { patrolText, sackText } from './dangers.ts';
 import { formatCountdown } from './format.ts';
@@ -55,6 +55,14 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
   /** Things to do here that nobody has to. */
   const extras: Goal[] = [];
   if (worth > 0) extras.push({ text: 'Recover the tidewreck', value: `${worth} credits`, state: 'extra' });
+
+  const great = store.greats.get(id);
+  if (great && holder && !great.hurt) {
+    const name = GREAT_INFO[great.kind].name.toLowerCase();
+    if (!friendly(holder.id, id)) {
+      if (mine.length > 0) extras.push({ text: `Put the ${name} out of action`, value: 'click it', state: 'extra' });
+    } else if (!isFinished(great)) extras.push({ text: `Part ${great.parts + 1} of ${PARTS} of the ${name}`, value: great.doneAt !== null ? formatCountdown(Math.max(0, great.doneAt - store.now())) : 'needs materials', state: 'extra' });
+  }
 
   const pirate = pirateMission(store, system, friendly, extras);
   if (pirate) return pirate;

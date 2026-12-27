@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import {
+  FLAGSHIP_CREDITS,
+  FLAGSHIP_MS,
+  FLAGSHIP_WORTH,
+  greatInAction,
+  withGates,
   SPECIALS,
   SPACING,
   FORMATIONS,
@@ -78,6 +83,7 @@ import {
   signalAhead,
   type Signal,
 } from '@galaxy/shared';
+import { greatNote, greatPanel, letsMeThrough, myGreat } from './greatworks.ts';
 import { OrbitRig } from './camera.ts';
 import { friendsNote, patrolText, reachNote, shipUpkeepText } from './dangers.ts';
 import { RAIDER_COLOR, SIGNAL_COLOR } from './glyphs.ts';
@@ -206,6 +212,17 @@ function start(data: GalaxyData): void {
       else court.offer(system.id);
     },
     onRole: (system, role) => game.role(system.id, role),
+    onGreat(system, act) {
+      if (act.do === 'begin') game.great(system.id, act.kind);
+      else if (act.do === 'aid') game.aid(system.id, act.on);
+      else if (act.do === 'open') game.gate(system.id, { open: act.open });
+      else if (act.do === 'dismantle') game.dismantle(system.id);
+      else {
+        const gate = myGreat(store);
+        const from = [...store.greats.values()].find(({ kind, system: at }) => kind === 'gate' && store.holdings.get(at) === store.you) ?? gate;
+        if (from) game.gate(from.system, { to: system.id });
+      }
+    },
     onRelicMove(system) {
       const ship = store.myShips.find((s) => s.id === selectedShip);
       if (ship && !ship.journey && ship.at === system.id) game.relic(ship.id, store.cargoOf(ship.id) ? 'unload' : 'load');
@@ -274,6 +291,15 @@ function start(data: GalaxyData): void {
   store.friendly = friendly;
   store.near = (system) => routeGraph.edges[routeGraph.index.get(system)!]!.map((edge) => routeGraph.ids[edge.to]!);
 
+  /** The route graph with whatever gates this player has the use of, as the server reckons their journeys. */
+  let gated: { key: string; graph: typeof routeGraph } = { key: '', graph: routeGraph };
+  function graphNow(): typeof routeGraph {
+    const gates = [...store.greats.values()].filter((great) => letsMeThrough(store, great, friendly)).map((great) => [great.system, great.to!.system] as const);
+    const key = gates.join();
+    if (key !== gated.key) gated = { key, graph: withGates(routeGraph, gates) };
+    return gated.graph;
+  }
+
   /** The nearest system that would make the chosen fit possible, while it is not. */
   let fitSource: string | null = null;
 
@@ -339,7 +365,7 @@ function start(data: GalaxyData): void {
     let first: { path: string[]; lanes: (string | null)[] } | null = null;
     for (const at of new Set(going.map((ship) => ship.at))) {
       const group = going.filter((ship) => ship.at === at);
-      const journey = planJourney(routeGraph, at, system, 0, blockades, store.pace * compass * (store.hasUse(at, 'relay') ? RELAY_TIME : 1) * Math.max(...group.map((ship) => FITS[ship.fit].travel)));
+      const journey = planJourney(graphNow(), at, system, 0, blockades, store.pace * compass * (store.hasUse(at, 'relay') ? RELAY_TIME : 1) * Math.max(...group.map((ship) => FITS[ship.fit].travel)));
       if (!journey) return null;
       ms = Math.max(ms, journey.stops.at(-1)!.at);
       first ??= { path: journey.stops.map((stop) => stop.id), lanes: journey.stops.map((stop) => stop.lane) };
@@ -373,6 +399,7 @@ function start(data: GalaxyData): void {
       panel.setRepair(null);
       panel.setCapital(null);
       panel.setAbandon(null);
+      panel.setGreat(null);
       panel.setRelic(null);
       panel.setRelicMove(null);
       panel.setRun(null);
@@ -425,6 +452,8 @@ function start(data: GalaxyData): void {
     if (!holder && works.some((work) => work.body !== ORBIT)) tags.push({ text: 'has been built on' });
     const stations = store.warlordsFort(selected) ? null : orbitNote(works);
     if (stations) tags.push({ text: `in orbit: ${stations}`, ...(holder && friendly(holder.id, selected) && { tone: 'good' as const }) });
+    const great = greatNote(store, selected);
+    if (great) tags.push({ text: great, tone: store.greats.get(selected)!.hurt ? 'warn' : 'good' });
     const wild = store.wild.get(selected);
     const wildness = wild ? wildNote(wild) : null;
     if (wildness) tags.push({ text: wildness, tone: 'warn' });
@@ -439,6 +468,7 @@ function start(data: GalaxyData): void {
     if (me.raid?.system === selected) tags.push({ text: me.raid.here ? 'raiders are breaking in' : `raiders in ${formatCountdown(Math.max(0, me.raid.comesAt - store.now()))}`, tone: 'danger' });
     if (me.patrol?.system === selected) tags.push({ text: me.patrol.fighting ? 'you are fighting a patrol here' : 'a patrol holds your ships here', tone: 'danger' });
     panel.setAbandon(holder?.id === me.id && me.capital !== selected ? { enabled: !store.contested(selected) && me.raid?.system !== selected, why: store.contested(selected) ? 'Not while enemies are here' : 'Its people have it back, and bear you no grudge. What you built stays behind.' } : null);
+    panel.setGreat(greatPanel(store, selected, friendly));
     panel.setPirate(store.natives ? pirateChoice(store, selected) : null);
     panel.setOwner({ text: who, color: lair !== null ? store.players.get(lair)?.color ?? RAIDER_COLOR : raided ? RAIDER_COLOR : holder?.color ?? null, stats, tags });
 
@@ -474,8 +504,16 @@ function start(data: GalaxyData): void {
     const den = lair === me.id;
     const yard = den || builders !== null || (holder !== undefined && friendly(holder.id, selected) && supply !== 'dark');
     // Ships being built count towards the fleet already.
-    const size = fleet.length + store.myBuilds.length;
-    const full = size >= store.fleetCapOf(me.id);
+    const count = fleet.length + store.myBuilds.length;
+    const size = store.myFleetWorth;
+    // A flagship takes a great yard of one's own, and there is only ever one.
+    const slips = store.greats.get(selected);
+    const slip = holder?.id === me.id && supply !== 'dark' && slips?.kind === 'yard' && greatInAction(slips);
+    if (chosenFit === 'flagship' && !slip) chosenFit = 'cutter';
+    const flagship = chosenFit === 'flagship';
+    const afloat = [...fleet, ...store.myBuilds].some((other) => other.fit === 'flagship');
+    const cap = store.fleetCapOf(me.id);
+    const full = size >= cap;
     const ordered = store.queueOf(me.id, selected);
     const refittable = yard && dockedHere;
     const contested = store.contested(selected);
@@ -495,7 +533,8 @@ function start(data: GalaxyData): void {
       const away = source && (source.steps === 0 ? 'on your supply line but held by an ally' : `${source.steps} ${source.steps === 1 ? 'step' : 'steps'} beyond it`);
       panel.setFits({
         chosen: chosenFit,
-        keep: me.pirate || !store.natives ? '' : shipUpkeepText(size, store.pace),
+        flagship: slip,
+        keep: me.pirate || !store.natives ? '' : flagship ? `Counts as ${FLAGSHIP_WORTH} ships, to keep and towards the most you can have.` : shipUpkeepText(size, store.pace),
         possible: (fit) => den || canFit(goods, fit),
         need: possible ? (missing.length > 0 ? `You still need ${inWords(missing)} for a ${name}.` : null) : `Needs ${FIT_SOURCE[chosenFit]} on your supply line, held by you or home to allies.${source ? ` The nearest is ${store.nameOfSystem(source.system)}, ${away}.` : ''}`,
         source: source ? `Show ${store.nameOfSystem(source.system)}` : null,
@@ -508,10 +547,12 @@ function start(data: GalaxyData): void {
     if (!yard) panel.setBuild(null);
     else if (full) panel.setBuild({ label: 'Fleet is full', enabled: false });
     else {
-      const cost = shipPrice(size, builders?.craft ?? null, goods);
-      panel.setBuild(ifClear({ label: `${ordered.length > 0 ? 'Queue' : 'Build'} a ${name} · ${cost} credits${withStuff} · ${formatCountdown((den ? DEN_BUILD_MS : populations.get(selected)!.buildMs) * store.pace)}`, enabled: possible && missing.length === 0 && credits >= cost }));
+      const cost = flagship ? FLAGSHIP_CREDITS : shipPrice(count, builders?.craft ?? null, goods);
+      if (flagship && afloat) panel.setBuild({ label: 'You have a flagship already', enabled: false });
+      else if (flagship && size + FLAGSHIP_WORTH > cap) panel.setBuild({ label: `No room: a flagship counts as ${FLAGSHIP_WORTH} ships`, enabled: false });
+      else panel.setBuild(ifClear({ label: `${ordered.length > 0 ? 'Queue' : 'Build'} a ${name} · ${cost} credits${withStuff} · ${formatCountdown((flagship ? FLAGSHIP_MS : den ? DEN_BUILD_MS : populations.get(selected)!.buildMs) * store.pace)}`, enabled: possible && missing.length === 0 && credits >= cost }));
     }
-    if (!refittable || ship.fit === chosenFit) panel.setRefit(null);
+    if (!refittable || ship.fit === chosenFit || flagship || ship.fit === 'flagship') panel.setRefit(null);
     else {
       const which = fleet.length > 1 ? `the ${FITS[ship.fit].name}` : 'your ship';
       const cost = store.hasUse(selected, 'drydock') ? 0 : refitPrice(builders?.craft ?? null, goods);
@@ -628,11 +669,11 @@ function start(data: GalaxyData): void {
       const holder = store.holdings.get(system);
       return holder !== undefined ? friendly(holder, system) : allies.has(system);
     };
-    const tree = supplyTree(routeGraph, me.capital, held, (system) => blockaded.has(system));
+    const tree = supplyTree(graphNow(), me.capital, held, (system) => blockaded.has(system));
     // The Lantern supplies from where it rests, as a second capital would.
     const lantern = store.relics.get('lantern');
     if (lantern && lantern.carrier === null && store.holdings.get(lantern.at) === me.id) {
-      for (const [system, from] of supplyTree(routeGraph, lantern.at, held, (system) => blockaded.has(system))) {
+      for (const [system, from] of supplyTree(graphNow(), lantern.at, held, (system) => blockaded.has(system))) {
         if (!tree.has(system)) tree.set(system, from);
       }
     }
@@ -792,7 +833,7 @@ function start(data: GalaxyData): void {
         const pace = store.pace * compass * Math.max(...going.filter((ship) => ship.at === at).map((ship) => FITS[ship.fit].travel));
         const relay = store.hasUse(at, 'relay') ? RELAY_TIME : 1;
         if (at === signal.base) return out * pace * relay;
-        return (planJourney(routeGraph, at, signal.base, 0, store.blockades, pace * relay)?.stops.at(-1)!.at ?? Infinity) + out * pace;
+        return (planJourney(graphNow(), at, signal.base, 0, store.blockades, pace * relay)?.stops.at(-1)!.at ?? Infinity) + out * pace;
       }));
     },
     onExplore: explore,

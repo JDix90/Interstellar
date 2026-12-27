@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
-import { type Patrol, type Raid, type Hideout, type Pirate, CREEDS, DILEMMA_KINDS, GOVERNOR_STRENGTHS, isRole, type Governor, SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Pile, readLivery, type Livery, type Missed, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
+import { PARTS, isGreatKind, type GreatWork, type Patrol, type Raid, type Hideout, type Pirate, CREEDS, DILEMMA_KINDS, GOVERNOR_STRENGTHS, isRole, type Governor, SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Pile, readLivery, type Livery, type Missed, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
 
 /** A saved player. The token itself is never stored, only its hash. */
 export interface Account {
@@ -162,6 +162,7 @@ export interface Saved {
   piles: Pile[];
   signals: SavedSignal[];
   governors: Governor[];
+  greats: GreatWork[];
   surveys: SavedSurvey[];
   missed: SavedMissed[];
   tide: SavedTide | null;
@@ -211,6 +212,8 @@ export interface Store {
   saveFreighter(freighter: Freighter): void;
   deleteFreighter(id: string): void;
   saveSignal(signal: SavedSignal): void;
+  saveGreat(great: GreatWork): void;
+  deleteGreat(system: string): void;
   saveGovernor(governor: Governor): void;
   deleteGovernor(id: string): void;
   deleteSignal(id: string): void;
@@ -247,6 +250,7 @@ export class MemoryStore implements Store {
   readonly piles = new Map<string, Pile>();
   readonly signals = new Map<string, SavedSignal>();
   readonly governors = new Map<string, Governor>();
+  readonly greats = new Map<string, GreatWork>();
   readonly surveys = new Map<string, SavedSurvey>();
   readonly missed = new Map<string, SavedMissed>();
   aliveAt: number | null = null;
@@ -268,6 +272,7 @@ export class MemoryStore implements Store {
       piles: [...this.piles.values()].map((pile) => structuredClone(pile)),
       signals: [...this.signals.values()].map((signal) => structuredClone(signal)),
       governors: [...this.governors.values()].map((governor) => structuredClone(governor)),
+      greats: [...this.greats.values()].map((great) => structuredClone(great)),
       surveys: [...this.surveys.values()].map((survey) => structuredClone(survey)),
       missed: [...this.missed.values()].map((missed) => structuredClone(missed)),
       charts: [...this.charts.values()].map((chart) => structuredClone(chart)),
@@ -368,6 +373,14 @@ export class MemoryStore implements Store {
 
   deleteFreighter(id: string): void {
     this.freighters.delete(id);
+  }
+
+  saveGreat(great: GreatWork): void {
+    this.greats.set(great.system, structuredClone(great));
+  }
+
+  deleteGreat(system: string): void {
+    this.greats.delete(system);
   }
 
   saveGovernor(governor: Governor): void {
@@ -493,6 +506,17 @@ function parseMissed(text: unknown): SavedMissed['news'] {
     return Array.isArray(saved) ? saved.filter((item) => typeof item?.text === 'string' && Number.isFinite(item.at)) : [];
   } catch {
     return [];
+  }
+}
+
+/** A great work as it was saved, or null if that cannot be read. */
+function parseGreat(text: unknown): GreatWork | null {
+  try {
+    const saved = JSON.parse(String(text)) as GreatWork;
+    if (typeof saved.system !== 'string' || !isGreatKind(saved.kind) || !Number.isInteger(saved.parts) || !Array.isArray(saved.givers) || !Array.isArray(saved.builders)) return null;
+    return { ...saved, parts: Math.max(0, Math.min(PARTS, saved.parts)), stock: parseStock(JSON.stringify(saved.stock)) };
+  } catch {
+    return null;
   }
 }
 
@@ -685,6 +709,7 @@ export class SqliteStore implements Store {
     this.db.exec('CREATE TABLE IF NOT EXISTS freighters (id TEXT PRIMARY KEY, state TEXT NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS piles (system TEXT PRIMARY KEY, stock TEXT NOT NULL, output TEXT NOT NULL, as_of INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS signals (id TEXT PRIMARY KEY, state TEXT NOT NULL);');
+    this.db.exec('CREATE TABLE IF NOT EXISTS greats (system TEXT PRIMARY KEY, state TEXT NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS governors (id TEXT PRIMARY KEY, state TEXT NOT NULL);');
     this.addColumn('colonies', 'role', 'TEXT');
     this.addColumn('outskirts', 'loot', 'TEXT');
@@ -836,6 +861,7 @@ export class SqliteStore implements Store {
       .all()
       .map((row) => ({ system: String(row.system), works: parseWorks(row.worlds), guards: Number(row.guards), returnsAt: row.returns_at === null ? null : Number(row.returns_at), ...(isRole(row.role) && { role: row.role }) }));
     const freighters = this.db.prepare('SELECT state FROM freighters').all().map((row) => parseFreighter(row.state)).filter((freighter) => freighter !== null);
+    const greats = this.db.prepare('SELECT state FROM greats').all().map((row) => parseGreat(row.state)).filter((great) => great !== null);
     const governors = this.db.prepare('SELECT state FROM governors').all().map((row) => parseGovernor(row.state)).filter((governor) => governor !== null);
     const signals = this.db.prepare('SELECT state FROM signals').all().map((row) => parseSignal(row.state)).filter((signal) => signal !== null);
     const piles = this.db
@@ -856,7 +882,7 @@ export class SqliteStore implements Store {
       .all()
       .map((row) => ({ ship: String(row.ship), hull: row.hull === null ? null : Number(row.hull), at: Number(row.at), shaken: Number(row.shaken) }));
     const alive = this.db.prepare('SELECT at FROM alive WHERE id = 1').get();
-    return { aliveAt: alive ? Number(alive.at) : null, damage, accounts, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, outskirts, charts, works, freighters, piles, signals, governors, surveys, missed, trust };
+    return { aliveAt: alive ? Number(alive.at) : null, damage, accounts, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, outskirts, charts, works, freighters, piles, signals, governors, greats, surveys, missed, trust };
   }
 
   saveAccount(account: Account): void {
@@ -963,6 +989,14 @@ export class SqliteStore implements Store {
 
   saveChart({ player, system, found }: Chart): void {
     this.write('INSERT INTO charts (player, system, found) VALUES (?, ?, ?) ON CONFLICT (player, system) DO UPDATE SET found = excluded.found', player, system, JSON.stringify(found));
+  }
+
+  saveGreat(great: GreatWork): void {
+    this.write('INSERT OR REPLACE INTO greats (system, state) VALUES (?, ?)', great.system, JSON.stringify(great));
+  }
+
+  deleteGreat(system: string): void {
+    this.write('DELETE FROM greats WHERE system = ?', system);
   }
 
   saveGovernor(governor: Governor): void {

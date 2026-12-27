@@ -1,5 +1,6 @@
 import {
   ORBIT,
+  hasGreatCity,
   inWords,
   STATION_KINDS,
   isStation,
@@ -38,6 +39,7 @@ import {
 } from '@galaxy/shared';
 import { shortNote, usesNote } from './dangers.ts';
 import { formatCountdown, formatRate } from './format.ts';
+import { myGreat } from './greatworks.ts';
 import type { GameStore } from './store.ts';
 
 // What can be built on the worlds of a system, and what has been, in words:
@@ -244,5 +246,6 @@ export function spareGoals(store: GameStore, seed: number, system: StarSystem): 
   const orbit = roomAt(detail, ORBIT, works);
   const stations = works.filter((work) => work.body === ORBIT).length;
   if (orbit >= 2 && stations < Math.min(orbit, STATION_KINDS.length)) goals.push({ text: 'Build a station in orbit', value: `room for ${orbit - stations}` });
+  if (hasGreatCity(works) && !store.greats.has(system.id) && !myGreat(store)) goals.push({ text: 'Begin a great work', value: 'from the galaxy map' });
   return goals;
 }

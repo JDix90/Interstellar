@@ -15,6 +15,12 @@ import {
   MAX_GUARDS,
   WORK_INFO,
   isDepot,
+  GREAT_ID,
+  GREAT_INFO,
+  PARTS,
+  RING_ID,
+  isFinished,
+  isGreat,
   isFortress,
   FORTRESS,
   type WorkKind,
@@ -331,7 +337,8 @@ export class FieldLayer {
       const guard = isGuard(unit.id);
       const depot = readDepot(unit.id);
       const freighter = isFreighter(unit.id) ? store.freighters.get(unit.id) ?? null : null;
-      const what = depot ? depot.kind : freighter ? unit.id : battery ? 'battery' : guard ? 'guard' : 'ship';
+      const wonder = unit.id === GREAT_ID ? store.greats.get(system) : undefined;
+      const what = isGreat(unit.id) ? unit.id : depot ? depot.kind : freighter ? unit.id : battery ? 'battery' : guard ? 'guard' : 'ship';
       const color = isBreaker(unit.id) ? TIDE_COLOR : isPatrol(unit.id) ? PATROL_COLOR : unit.id.startsWith('w') ? wardenColor : /^[rh]\d+$/.test(unit.id) ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
       const r = solid.reach(unit.id);
       if (depot && (unit.owner === store.you || store.relation(unit.owner!) === 'ally')) this.built.push({ ...depot, x: at.x, y: at.y, r });
@@ -366,9 +373,10 @@ export class FieldLayer {
         ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
       }
       const carrier = `${unit.owner === store.you ? 'Your' : `${pilot}'s`} freighter${freighter?.raid ? ` · ${formatCountdown(freighter.until - store.now())}` : ''}`;
-      const name = freighter ? carrier : depot ? `${WORK_INFO[depot.kind].depot.replace(/^./, (c) => c.toUpperCase())}` : guard ? (unit.owner === store.you ? "Your city's warden" : `${pilot}'s city warden`) : battery ? (unit.owner === store.you ? 'Your battery' : `${pilot}'s battery`) : unit.owner === store.you ? 'You' : pilot;
+      const great = unit.id === RING_ID ? 'Gate ring' : wonder ? `${GREAT_INFO[wonder.kind].name}${isFinished(wonder) ? '' : ` · ${wonder.parts} of ${PARTS} parts`}` : null;
+      const name = great ?? (freighter ? carrier : depot ? `${WORK_INFO[depot.kind].depot.replace(/^./, (c) => c.toUpperCase())}` : guard ? (unit.owner === store.you ? "Your city's warden" : `${pilot}'s city warden`) : battery ? (unit.owner === store.you ? 'Your battery' : `${pilot}'s battery`) : unit.owner === store.you ? 'You' : pilot);
       // A battery's goes below, clear of the ships that fight over it.
-      const y = at.y + (battery || guard || depot || freighter ? Math.max(28, r + 12) : -Math.max(16, r * 0.9 + 6));
+      const y = at.y + (battery || guard || depot || freighter || great ? Math.max(28, r + 12) : -Math.max(16, r * 0.9 + 6));
       ctx.strokeText(name, at.x, y);
       ctx.fillStyle = color;
       ctx.fillText(name, at.x, y);

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DEFAULT_LIVERY, HULL_PAINTS, MARKS, TRIM_PAINTS, type Fit, type Livery, type SiteKind, type WorkKind, type WardenKind } from '@galaxy/shared';
+import { DEFAULT_LIVERY, HULL_PAINTS, MARKS, TRIM_PAINTS, type Fit, type GreatKind, type Livery, type SiteKind, type WorkKind, type WardenKind } from '@galaxy/shared';
 
 // Everything that flies or stands in a system, built from simple solids:
 // matte hulls with lit trim, in the manner of Pyxis. Shapes are made in code
@@ -145,6 +145,7 @@ const FIN_SPOT: Record<Fit, readonly [x: number, y: number, z: number, size: num
   lance: [-0.7, 0.15, 0.24, 1],
   bulwark: [-0.7, 0.26, 0.5, 1.15],
   tender: [-0.6, 0.24, 0.28, 0.95],
+  flagship: [-1.05, 0.34, 0.3, 1.1],
 };
 
 const SHIPS: Record<Fit, (kit: Kit) => void> = {
@@ -198,6 +199,15 @@ const SHIPS: Record<Fit, (kit: Kit) => void> = {
     k.loft([[0.76, 0.08, 0.05, 0], [0.54, 0.15, 0.1, 0], [0.38, 0.12, 0.03, 0]], GLASS, 0.6, 0, 0.16);
     k.pair([-0.5, 0, 0.42], [0.5, 0.2, 0.18], PLATE);
     k.tube([-0.82, 0, 0.42], 0.12, 0.09, 0.08, ENGINE).tube([-0.82, 0, -0.42], 0.12, 0.09, 0.08, ENGINE);
+  },
+  // A long prow, a hull like a city block with turrets down both sides, and a tower.
+  flagship: (k) => {
+    k.loft([[1.95, 0.05, 0.05, 0.04], [1.2, 0.26, 0.17, 0.12], [0.45, 0.36, 0.26, 0.18], [-0.7, 0.42, 0.3, 0.22], [-1.35, 0.34, 0.22, 0.17]], HULL, 0.62);
+    k.wings([[0.35, 0.34], [-0.05, 0.86], [-1.2, 0.92], [-1.05, 0.38]], -0.03, 0.16, HULL);
+    k.pair([-0.62, 0.07, 0.82], [1, 0.05, 0.1], PILOT).box([0.85, 0.2, 0], [1, 0.05, 0.12], TRIM).pair([-0.55, 0.06, 0.6], [0.8, 0.03, 0.07], TRIM);
+    for (const [x, z] of [[0.62, 0.34], [0.05, 0.5], [-0.4, 0.7], [-0.9, 0.7]] as const) k.pair([x, 0.12, z], [0.2, 0.13, 0.2], PLATE).pair([x + 0.2, 0.15, z], [0.32, 0.05, 0.05], METAL);
+    k.box([-0.5, 0.4, 0], [0.62, 0.26, 0.4], PLATE).box([-0.42, 0.62, 0], [0.36, 0.22, 0.26], HULL).box([-0.23, 0.64, 0], [0.03, 0.1, 0.24], GLASS).box([-0.52, 0.86, 0], [0.05, 0.3, 0.05], METAL);
+    for (const z of [0.62, 0.22, -0.22, -0.62]) k.tube([-1.38, 0, z], 0.16, 0.14, 0.12, ENGINE);
   },
 };
 
@@ -428,9 +438,76 @@ const DEPOT: Record<WorkKind, (kit: Kit) => void> = {
   },
 };
 
+/** An upright ring to fly through, facing along x, from one angle to another. */
+function hoop(k: Kit, x: number, r: number, thick: number, deep: number, part: Part, from: number, to: number): void {
+  const steps = Math.max(2, Math.round(((to - from) / Math.PI) * 14));
+  const at = (dx: number, reach: number, a: number): V3 => [x + dx, Math.sin(a) * reach, Math.cos(a) * reach];
+  for (let i = 0; i < steps; i++) {
+    const [a, b] = [from + ((to - from) * i) / steps, from + ((to - from) * (i + 1)) / steps];
+    for (const [d0, r0, d1, r1] of [[deep, r, deep, r + thick], [deep, r + thick, -deep, r + thick], [-deep, r + thick, -deep, r], [-deep, r, deep, r]] as const) k.quad(at(d0, r0, a), at(d0, r0, b), at(d1, r1, b), at(d1, r1, a), part);
+  }
+  for (const a of [from, to]) k.quad(at(deep, r, a), at(deep, r + thick, a), at(-deep, r + thick, a), at(-deep, r, a), part);
+}
+
+/** One of the five arcs of a gate's ring, with a pylon where it meets the next. */
+function gateArc(k: Kit, i: number): void {
+  const [from, to] = [(i / 5) * Math.PI * 2 - Math.PI / 2 + 0.03, ((i + 1) / 5) * Math.PI * 2 - Math.PI / 2 - 0.03];
+  hoop(k, 0, 0.92, 0.17, 0.11, HULL, from, to);
+  hoop(k, 0, 0.88, 0.04, 0.05, TRIM, from + 0.04, to - 0.04);
+  hoop(k, 0.12, 0.98, 0.05, 0.02, PILOT, from + 0.12, to - 0.12);
+  const a = (from + to) / 2;
+  k.box([0, Math.sin(a) * 1.13, Math.cos(a) * 1.13], [0.34, 0.16, 0.26], PLATE, 0, Math.PI / 2 - a - Math.PI / 2);
+}
+
+/** Great works, by how many of their five parts are up. Before the first there is a frame with lamps on it. */
+const GREAT: Record<GreatKind, (kit: Kit, parts: number) => void> = {
+  // A ring in five arcs.
+  gate: (k, parts) => {
+    k.box([0, -1.2, 0], [0.7, 0.12, 0.8], PLATE).box([0, -1.12, 0], [0.5, 0.04, 0.1], TRIM);
+    for (let i = 0; i < 5; i++) {
+      if (i < parts) gateArc(k, i);
+      else {
+        // Where an arc will go: a thin rail.
+        hoop(k, 0, 1, 0.025, 0.02, METAL, (i / 5) * Math.PI * 2 - Math.PI / 2, ((i + 1) / 5) * Math.PI * 2 - Math.PI / 2);
+      }
+    }
+  },
+  // A foot, two lengths of tower, a gallery, and the lamp.
+  lighthouse: (k, parts) => {
+    k.tube([0, -1.15, 0], 0.12, 0.62, 0.5, PLATE, true, 8);
+    if (parts < 5) for (const [x, z] of [[0.4, 0.4], [-0.4, 0.4], [0.4, -0.4], [-0.4, -0.4]] as const) k.box([x, -0.1, z], [0.035, 2.1, 0.035], METAL).box([x, 0.95, z], [0.07, 0.07, 0.07], TRIM);
+    if (parts >= 1) {
+      k.tube([0, -0.95, 0], 0.3, 0.52, 0.34, HULL, true, 8).ring([0, -1.05, 0], 0.62, 0.05, TRIM, 16);
+      spokes(4, (a) => k.box([Math.cos(a) * 0.62, -1.02, Math.sin(a) * 0.62], [0.5, 0.14, 0.16], HULL, a));
+    }
+    if (parts >= 2) k.tube([0, -0.5, 0], 0.62, 0.34, 0.27, HULL, true, 8).ring([0, -0.2, 0], 0.29, 0.04, PILOT, 12);
+    if (parts >= 3) k.tube([0, 0.12, 0], 0.62, 0.27, 0.21, HULL, true, 8).ring([0, 0.42, 0], 0.23, 0.04, PILOT, 12);
+    if (parts >= 4) {
+      k.tube([0, 0.5, 0], 0.12, 0.24, 0.46, PLATE, true, 10).ring([0, 0.58, 0], 0.5, 0.045, TRIM, 18);
+      spokes(5, (a) => k.box([Math.cos(a) * 0.36, 0.8, Math.sin(a) * 0.36], [0.05, 0.44, 0.05], METAL, a));
+    }
+    if (parts >= 5) k.ball([0, 0.8, 0], [0.24, 0.24, 0.24], TRIM, 12).tube([0, 1.08, 0], 0.16, 0.42, 0.08, HULL, true, 10).tube([0, 1.28, 0], 0.26, 0.03, 0.02, METAL, true, 6);
+  },
+  // A keel with five arches over it.
+  yard: (k, parts) => {
+    k.box([0, -0.5, 0], [2.7, 0.12, 0.3], PLATE);
+    for (let i = 0; i < 5; i++) {
+      const x = -1.15 + i * 0.575;
+      if (i >= parts) {
+        for (const z of [-0.8, 0.8]) k.box([x, -0.05, z], [0.03, 0.9, 0.03], METAL).box([x, 0.42, z], [0.06, 0.06, 0.06], TRIM);
+        k.box([x, -0.5, 0], [0.04, 0.03, 1.6], METAL);
+        continue;
+      }
+      k.box([x, -0.5, 0], [0.22, 0.16, 1.76], HULL).pair([x, -0.02, 0.86], [0.2, 0.96, 0.14], HULL).box([x, 0.5, 0], [0.2, 0.14, 1.86], HULL);
+      k.pair([x, 0, 0.95], [0.08, 0.7, 0.03], PILOT).box([x, 0.41, 0], [0.08, 0.04, 1.3], TRIM).pair([x, 0.22, 0.6], [0.07, 0.07, 0.4], METAL).pair([x, 0.22, 0.38], [0.1, 0.1, 0.06], TRIM);
+    }
+    if (parts >= 5) k.pair([0, 0.6, 0.7], [2.6, 0.08, 0.16], PLATE).pair([0, 0.65, 0.7], [2.4, 0.03, 0.06], PILOT).box([-1.42, 0, 0], [0.14, 1, 1.3], PLATE).box([-1.34, 0.1, 0], [0.03, 0.2, 1], TRIM);
+  },
+};
+
 // --- Geometry and paint --------------------------------------------------------
 
-export type Craft = Fit | 'freighter' | 'raider' | 'breaker' | 'battery' | `warden-${WardenKind}` | `site-${SiteKind}` | `depot-${WorkKind}`;
+export type Craft = Fit | 'freighter' | 'raider' | 'breaker' | 'battery' | `warden-${WardenKind}` | `site-${SiteKind}` | `depot-${WorkKind}` | `great-${GreatKind}-${number}` | 'great-ring';
 
 const made = new Map<string, THREE.BufferGeometry>();
 
@@ -445,7 +522,11 @@ export function shapeOf(craft: Craft, fins = 'none'): THREE.BufferGeometry {
       addFins(kit, craft as Fit, fins);
     } else if (craft.startsWith('warden-')) WARDEN[craft.slice(7) as WardenKind](kit);
     else if (craft.startsWith('site-')) SITE[craft.slice(5) as SiteKind](kit);
-    else if (craft.startsWith('depot-')) DEPOT[craft.slice(6) as WorkKind](kit);
+    else if (craft === 'great-ring') GREAT.gate(kit, 5);
+    else if (craft.startsWith('great-')) {
+      const [, kind, parts] = craft.split('-');
+      GREAT[kind as GreatKind](kit, Number(parts));
+    } else if (craft.startsWith('depot-')) DEPOT[craft.slice(6) as WorkKind](kit);
     else OTHERS[craft as keyof typeof OTHERS](kit);
     made.set(key, (geometry = kit.done()));
   }

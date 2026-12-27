@@ -1,4 +1,4 @@
-import type { Fit } from './fits.ts';
+import { FIT_IDS, type Fit } from './fits.ts';
 import type { StarSystem } from './schema.ts';
 
 // What systems are good for. Each has an economy, listed among its facts, and
@@ -40,6 +40,7 @@ export const FIT_NEEDS: Record<Fit, readonly Economy[]> = {
   lance: ['Research'],
   bulwark: ['Ore mining'],
   tender: ['Salvage'],
+  flagship: [],
 };
 
 /** What to call a system with one of the economies a fit needs. */
@@ -49,6 +50,7 @@ export const FIT_SOURCE: Record<Fit, string> = {
   lance: 'a research system',
   bulwark: 'an ore mining system',
   tender: 'a salvage system',
+  flagship: 'a great yard',
 };
 
 export const canFit = (goods: Goods, fit: Fit): boolean => FIT_NEEDS[fit].length === 0 || FIT_NEEDS[fit].some((economy) => (goods[economy] ?? 0) > 0);
@@ -110,7 +112,7 @@ export function goodsAt(line: SupplyLine | undefined, system: string, own: Econo
 
 /** What a supply line gives, as short phrases. Empty if it gives nothing. */
 export function goodsText(goods: Goods, nameOf: (fit: Fit) => string): string[] {
-  const text = (Object.keys(FIT_NEEDS) as Fit[]).filter((fit) => fit !== 'cutter' && canFit(goods, fit)).map((fit) => `${nameOf(fit)}s`);
+  const text = FIT_IDS.filter((fit) => fit !== 'cutter' && canFit(goods, fit)).map((fit) => `${nameOf(fit)}s`);
   if (shipShare(goods) < 1) text.push(`ships ${percent(1 - shipShare(goods))} cheaper`);
   if (defenceShare(goods) < 1) text.push(`defences ${percent(1 - defenceShare(goods))} cheaper`);
   if (tradeShare(goods) > 1) text.push(`earnings up ${percent(tradeShare(goods) - 1)}`);

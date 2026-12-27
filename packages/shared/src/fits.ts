@@ -17,7 +17,7 @@ export interface Handling {
   turn: number;
 }
 
-export type Fit = 'cutter' | 'runner' | 'lance' | 'bulwark' | 'tender';
+export type Fit = 'cutter' | 'runner' | 'lance' | 'bulwark' | 'tender' | 'flagship';
 
 export interface FitInfo {
   name: string;
@@ -92,9 +92,28 @@ export const FITS: Record<Fit, FitInfo> = {
     sensors: 45,
     travel: 1,
   },
+  flagship: {
+    name: 'Flagship',
+    text: 'Worth a small fleet, and slow. Mends the ship beside it that needs it most, and does twice the damage to whatever stands still.',
+    hull: 480,
+    damage: 26,
+    range: 32,
+    standoff: 22,
+    handling: { speed: 8, engine: 3.2, thrusters: 2.8, turn: 1 },
+    sensors: 60,
+    travel: 1.5,
+  },
 };
 
-export const FIT_IDS = Object.keys(FITS) as Fit[];
+/** What a ship can be built or refitted as at any yard. A flagship takes a great yard, and is never anything else: see greatworks.ts. */
+export const FIT_IDS = (Object.keys(FITS) as Fit[]).filter((fit) => fit !== 'flagship');
+/** How many ships one counts for, towards the most a pilot can have and what their fleet costs to keep. */
+export const FLAGSHIP_WORTH = 4;
+export const shipsWorth = (fits: readonly { fit: Fit }[]): number => fits.reduce((sum, { fit }) => sum + (fit === 'flagship' ? FLAGSHIP_WORTH : 1), 0);
+/** How much harder one hits batteries, fortresses, dens, depots and great works. */
+export const SIEGE_DAMAGE = 2;
+/** Whether a ship mends others beside it. */
+export const mends = (fit: string): boolean => fit === 'tender' || fit === 'flagship';
 export const isFit = (value: unknown): value is Fit => typeof value === 'string' && Object.hasOwn(FITS, value);
 
 /** What changing a ship's fit costs. */

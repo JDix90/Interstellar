@@ -1,5 +1,5 @@
 import type { Box } from './camera.ts';
-import type { Fit, RelicPower, SiteKind, Stance } from '@galaxy/shared';
+import type { Fit, GreatKind, RelicPower, SiteKind, Stance } from '@galaxy/shared';
 
 // The small drawn signs of the star chart: one for a ship, one for each relic.
 // Everything is line-work on the 2D canvas, so it reads at any zoom and needs
@@ -27,6 +27,7 @@ const HULLS: Record<Fit, readonly (readonly [number, number])[]> = {
   lance: [[1.45, 0.16], [0.1, 0.24], [-0.25, 0.62], [-0.85, 0.62], [-0.6, 0], [-0.85, -0.62], [-0.25, -0.62], [0.1, -0.24], [1.45, -0.16]],
   bulwark: [[0.85, 0.42], [0.45, 0.92], [-0.8, 0.92], [-0.95, 0.4], [-0.95, -0.4], [-0.8, -0.92], [0.45, -0.92], [0.85, -0.42]],
   tender: [[0.95, 0.28], [0.35, 0.68], [-0.5, 0.68], [-0.85, 0.35], [-0.85, -0.35], [-0.5, -0.68], [0.35, -0.68], [0.95, -0.28]],
+  flagship: [[1.9, 0.12], [1.1, 0.4], [0.5, 0.42], [0.2, 0.8], [-0.5, 0.95], [-1.3, 0.8], [-1.1, 0.3], [-1.45, 0.2], [-1.45, -0.2], [-1.1, -0.3], [-1.3, -0.8], [-0.5, -0.95], [0.2, -0.8], [0.5, -0.42], [1.1, -0.4], [1.9, -0.12]],
 };
 
 /** A ship: the shape of its fit pointing along `angle`, in its owner's colour. This player's own are outlined in white. */
@@ -59,6 +60,39 @@ export function drawShip(ctx: CanvasRenderingContext2D, x: number, y: number, an
     ctx.stroke();
   }
   ctx.restore();
+}
+
+/** The sign of a great work, in the colour set: a ring, a tower with its beams, or a slip with a hull in it. */
+export function drawGreat(ctx: CanvasRenderingContext2D, x: number, y: number, kind: GreatKind): void {
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  if (kind === 'gate') {
+    ctx.ellipse(x, y, 3.6, 6, 0, 0, Math.PI * 2);
+    ctx.moveTo(x, y - 2.5);
+    ctx.lineTo(x, y + 2.5);
+  } else if (kind === 'lighthouse') {
+    ctx.moveTo(x - 3, y + 6);
+    ctx.lineTo(x - 1.4, y - 1.5);
+    ctx.lineTo(x + 1.4, y - 1.5);
+    ctx.lineTo(x + 3, y + 6);
+    ctx.closePath();
+    ctx.moveTo(x + 2.5, y - 4);
+    ctx.lineTo(x + 7, y - 6);
+    ctx.moveTo(x - 2.5, y - 4);
+    ctx.lineTo(x - 7, y - 6);
+    ctx.moveTo(x + 1.6, y - 4);
+    ctx.arc(x, y - 4, 1.6, 0, Math.PI * 2);
+  } else {
+    ctx.moveTo(x - 6, y - 5);
+    ctx.lineTo(x - 6, y + 5);
+    ctx.lineTo(x + 6, y + 5);
+    ctx.lineTo(x + 6, y - 5);
+    ctx.moveTo(x, y - 5);
+    ctx.lineTo(x + 2.6, y + 1.5);
+    ctx.lineTo(x - 2.6, y + 1.5);
+    ctx.closePath();
+  }
+  ctx.stroke();
 }
 
 /** A freighter: a blunt cab with its crates in a row behind it. With nothing aboard only their frames show. The cab of one's own is white. */
