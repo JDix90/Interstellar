@@ -1,6 +1,7 @@
-import { inAction, CRAFT_GIFT, WARDENS, fleetText, inWords, wardenKindOf, wardenNames, type StarSystem } from '@galaxy/shared';
+import { isLaden, stockWords, inAction, CRAFT_GIFT, WARDENS, fleetText, inWords, wardenKindOf, wardenNames, type StarSystem } from '@galaxy/shared';
 import { openingSteps, spareGoals } from './building.ts';
 import { formatCountdown } from './format.ts';
+import { whoseFreighter } from './freight.ts';
 import type { GameStore } from './store.ts';
 import { breakersText, threatTo, type Friendly } from './tide.ts';
 
@@ -61,6 +62,17 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
     };
   }
 
+  // A friend's freighter that raiders have stopped here, unless there is a worse fight to be had.
+  const raid = store.raided(id).find((freighter) => friendly(freighter.owner, id));
+  if (raid && enemies.length === 0 && (!holder || friendly(holder.id, id))) {
+    return {
+      title: `Save ${whoseFreighter(store, raid)}`,
+      line: `Raiders take its ${stockWords(raid.cargo)} in ${formatCountdown(Math.max(0, raid.until - store.now()))}.${mine.length === 0 ? ' Send ships here from the galaxy map.' : ''}`,
+      tone: 'danger',
+      goals: [{ text: 'Destroy the raiders', value: `${raid.raid!.left} left`, state: 'now' }, ...extras],
+    };
+  }
+
   /** A system of this player's with nobody in it to fight: what to build. */
   const own = (line: string): Mission => {
     const steps = openingSteps(store, seed, system);
@@ -98,6 +110,7 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
         ]),
         ...extras,
         ...(store.worksAt(id).some(inAction) ? [{ text: 'Rob its depots', value: 'click one', state: 'extra' as const }] : []),
+        ...(store.freightersAt(id).some((freighter) => !friendly(freighter.owner, id) && (isLaden(freighter) || freighter.home === id)) ? [{ text: 'Rob the freighter here', value: 'click it', state: 'extra' as const }] : []),
       ],
     };
   }

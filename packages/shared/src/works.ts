@@ -222,8 +222,8 @@ export function depotPost(seed: number, systemId: string, { body, kind }: Pick<W
 
 /** Whether a unit in a field is the warden of a city, by its id. */
 export const isGuard = (id: string): boolean => /^c\d+$/.test(id);
-/** Whether a unit in a field belongs to a system's holder but is no ship: a battery, a city's warden or a depot. */
-export const isPost = (id: string): boolean => /^[bc]\d+$/.test(id) || isDepot(id);
+/** Whether a unit in a field belongs to a pilot but is not a ship they command: a battery, a city's warden, a depot or a freighter. */
+export const isPost = (id: string): boolean => /^([bc]\d+$|f_)/.test(id) || isDepot(id);
 
 /** What each kind is called, and what it is for. */
 export const WORK_INFO: Record<WorkKind, { name: string; depot: string; text: string }> = {

@@ -34,8 +34,9 @@ import { findRoute, hopHours, type RouteGraph } from './route.ts';
 // a ship to fight the besieger. Dark systems get no such protection.
 //
 // Standing orders: each ship has one. 'guard' stays put. 'relieve' flies to
-// the nearest siege of a system its owner or an ally holds. 'patrol' shuttles
-// between two systems. Ships of hostile players that cross on the same hop
+// the nearest siege of a system its owner or an ally holds, or to a freighter of theirs that
+// raiders have stopped. 'patrol' shuttles between two systems. 'escort' flies
+// with one system's freighter, there and back: see freight.ts. Ships of hostile players that cross on the same hop
 // fight, and both are lost, so a patrol sweeps its route.
 //
 // Breaking an alliance does not take effect everywhere at once. It starts at
@@ -109,7 +110,7 @@ export interface Player {
   credits: number;
   /** Credits earned each second from the systems held. */
   income: number;
-  /** Resources held at the moment `asOf`, and what comes in each second. Use stockAt() for the amounts now. */
+  /** Resources held at the moment `asOf`, and what comes in each second without having to be carried. Use stockAt() for the amounts now. */
   stock: Stock;
   output: Stock;
   /** Server time `credits` and `stock` were counted, in milliseconds. */
@@ -143,6 +144,8 @@ export interface Stop {
 }
 
 export interface Journey {
+  /** The freighter these ships have gone to rob, until they have met it. */
+  prey?: string;
   /** At least two stops: where it left from, then each system on the way. */
   stops: Stop[];
   /**
@@ -172,7 +175,9 @@ export type Order =
   /** Flies to the nearest siege of a system its owner or an ally holds. */
   | { kind: 'relieve' }
   /** Shuttles between two systems until it is given another order or starts a claim. */
-  | { kind: 'patrol'; between: [string, string] };
+  | { kind: 'patrol'; between: [string, string] }
+  /** Flies with the freighter of a system, and waits for it there. */
+  | { kind: 'escort'; of: string };
 
 export interface Ship {
   id: string;

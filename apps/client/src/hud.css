@@ -533,6 +533,42 @@ body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn) {
   color: var(--muted);
 }
 
+.freight {
+  border-left: 3px solid var(--accent);
+}
+
+.freight > b {
+  display: block;
+  padding-right: 32px;
+}
+
+.freight > #freightText {
+  padding-right: 32px;
+}
+
+@media (pointer: coarse) {
+  .freight > :is(b, #freightText) {
+    padding-right: 44px;
+  }
+}
+
+.freight div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.freight div button {
+  padding: 5px 12px;
+  font-size: 12px;
+}
+
+.freight .freight-why {
+  margin-top: 6px;
+  font-size: 12px;
+}
+
 .battle dl {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -649,6 +685,12 @@ body:has(#tutorial:not([hidden])) .hint {
   grid-auto-columns: minmax(0, 1fr);
   grid-auto-flow: column;
   gap: 6px;
+}
+
+/* Four side by side are too narrow for what they say. */
+.stats:has(> :nth-child(4)) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-flow: row;
 }
 
 .stats > div {
@@ -1077,18 +1119,27 @@ body.barred :is(.tutorial, .standoff, .dock) {
 
 /* --- Narrower windows ----------------------------------------------------------------- */
 
-@media (max-width: 1360px) {
+/* The bar holds all it can: first the names beside its signs go, then the units, then how fast things come in. */
+@media (max-width: 1760px) {
   .bar-icon span,
   .topbar h1 span {
     display: none;
   }
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 1600px) {
+  .bar-stats span:not(.stock, :first-child) small {
+    display: none;
+  }
+}
+
+@media (max-width: 1360px) {
   .bar-stats small {
     display: none;
   }
+}
 
+@media (max-width: 1080px) {
   .hud {
     grid-template-columns: minmax(0, 270px) minmax(0, 1fr) minmax(0, 310px);
   }

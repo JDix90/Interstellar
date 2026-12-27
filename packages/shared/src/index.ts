@@ -12,6 +12,7 @@ export * from './works.ts';
 export * from './game.ts';
 export * from './protocol.ts';
 export * from './supply.ts';
+export * from './freight.ts';
 export * from './breakers.ts';
 export * from './tide.ts';
 export * from './relics.ts';

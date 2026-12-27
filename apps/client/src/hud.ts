@@ -15,6 +15,8 @@ import {
   type Ship,
 } from '@galaxy/shared';
 import { stockText } from './building.ts';
+import { freightCard, raidText, whoseFreighter } from './freight.ts';
+import type { OrderKind } from './net.ts';
 import { formatCountdown, formatRate } from './format.ts';
 import type { BattleReport, GameStore } from './store.ts';
 import { breakersText, defendersText, threatsToMe, type Friendly } from './tide.ts';
@@ -77,6 +79,8 @@ export interface Alert {
   text: string;
   /** The system it is about. */
   system?: string;
+  /** Whether this player has ships there to fly. */
+  enter?: boolean;
   /** Who offers an alliance. */
   from?: string;
 }
@@ -91,6 +95,12 @@ export function alertsOf(store: GameStore, friendly: Friendly): Alert[] {
   for (const ship of store.ships.values()) {
     if (ship.owner === me.id || !ship.claim || ship.journey || store.holdings.get(ship.at) !== me.id) continue;
     alerts.push({ key: `siege|${ship.at}|${ship.owner}`, tone: 'danger', title: `${store.nameOfSystem(ship.at)} is under siege`, text: `${store.players.get(ship.owner)?.name ?? 'Another pilot'} takes it in ${formatCountdown(ship.claim.doneAt - now)} unless a ship of yours gets there.`, system: ship.at });
+  }
+  for (const freighter of store.raided()) {
+    const mine = freighter.owner === me.id;
+    const here = store.myShips.some((ship) => !ship.journey && ship.at === freighter.at);
+    if (!mine && !(here && friendly(freighter.owner, freighter.at))) continue;
+    alerts.push({ key: `raid|${freighter.id}|${here}`, tone: 'danger', title: `Raiders have stopped ${whoseFreighter(store, freighter)}`, text: `At ${store.nameOfSystem(freighter.at)}. ${raidText(store, freighter)}`, system: freighter.at, enter: here });
   }
   for (const threat of threatsToMe(store, friendly)) {
     const { strike, stage, breakers, left, wouldHold } = threat;
@@ -108,6 +118,14 @@ export function alertsOf(store: GameStore, friendly: Friendly): Alert[] {
     if (store.relation(player.id) === 'invited') alerts.push({ key: `offer|${player.id}`, tone: 'info', title: `${player.name} offers an alliance`, text: 'Allies do not fight, and pass on each other\'s supply.', from: player.id });
   }
   return alerts;
+}
+
+/** The system whose freighter some ships would escort: the one selected on the map, or else the one they are all at. Null if none carries from there. */
+export function escortable(store: GameStore, ships: readonly Ship[], selected: string | null): string | null {
+  const at = ships[0]?.journey ? null : ships[0]?.at ?? null;
+  const own = (system: string | null) => (system !== null && store.holdings.get(system) === store.you && store.freighterOf(system) ? system : null);
+  if (ships.length === 0) return null;
+  return own(selected) ?? (ships.every((ship) => !ship.journey && ship.at === at) ? own(at) : null);
 }
 
 /** The Tide in a few words for the bar along the top. */
@@ -170,13 +188,18 @@ export interface HudHandlers {
   onFind(playerId: string): void;
   onPact(playerId: string): void;
   onDecline(playerId: string): void;
-  onOrder(order: 'guard' | 'relieve' | 'patrol'): void;
+  onOrder(order: OrderKind): void;
+  /** The freighter whose card is open, if one is. */
+  freighter(): string | null;
+  onCloseFreighter(): void;
+  onEscort(home: string): void;
+  onRob(freighter: string): void;
   /** "Start now" beside the watch was clicked. */
   onWatch(): void;
   friendly: Friendly;
   /** What the Tide means for this player now, in sentences. */
   tideText(): string;
-  /** The system selected on the map, which a patrol would run to. */
+  /** The system selected on the map, which a patrol would run to, or whose freighter an escort would go with. */
   selectedSystem(): string | null;
 }
 
@@ -225,10 +248,11 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     say(el('barRate'), formatRate(me.income));
     el('topbar').classList.toggle('stocked', store.natives);
     const stock = store.myStock;
+    const making = store.myMaking;
     for (const resource of RESOURCES) {
       const id = `bar${resource.charAt(0).toUpperCase()}${resource.slice(1)}`;
       say(el(id), String(Math.floor(stock[resource])));
-      say(el(`${id}Rate`), me.output[resource] > 0 ? formatRate(me.output[resource]) : '');
+      say(el(`${id}Rate`), making[resource] > 0 ? formatRate(making[resource]) : '');
     }
     say(el('barSystems'), String(held));
     say(el('barShips'), `${store.myShips.length}/${store.fleetCapOf(me.id)}`);
@@ -302,7 +326,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     if (key !== alertsBuilt) {
       alertsBuilt = key;
       list.replaceChildren(
-        ...alerts.map(({ system, from }) => {
+        ...alerts.map(({ system, from, enter }) => {
           const item = document.createElement('li');
           item.append(document.createElement('b'), document.createElement('span'));
           const button = (label: string, press: () => void) => {
@@ -312,6 +336,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
             made.addEventListener('click', press);
             item.append(made);
           };
+          if (system && enter) button('Fly there', () => handlers.onEnter(system));
           if (system) button('Show', () => handlers.onGo(system));
           if (from) {
             button('Accept', () => handlers.onPact(from));
@@ -327,6 +352,40 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
       say(item.children[0]!, alert.title);
       say(item.children[1]!, alert.text);
     });
+  };
+
+  // --- The freighter chosen on the map ---
+  const freight = el('freight');
+  const act = el<HTMLButtonElement>('freightAct');
+  el('freightClose').addEventListener('click', handlers.onCloseFreighter);
+  const freightNow = () => {
+    const freighter = store.link === 'online' ? store.freighters.get(handlers.freighter() ?? '') : undefined;
+    return freighter ? { freighter, card: freightCard(store, freighter, store.myShips.filter((ship) => handlers.chosen().has(ship.id)), handlers.friendly) } : null;
+  };
+  el('freightShow').addEventListener('click', () => {
+    const now = freightNow();
+    if (now) handlers.onGo(now.card.system);
+  });
+  act.addEventListener('click', () => {
+    const now = freightNow();
+    if (!now?.card.action) return;
+    if (now.card.action.kind === 'rob') handlers.onRob(now.freighter.id);
+    else handlers.onEscort(now.freighter.home);
+  });
+  const renderFreight = () => {
+    const now = freightNow();
+    freight.hidden = now === null;
+    if (!now) return;
+    const { title, text, action, system } = now.card;
+    say(el('freightTitle'), title);
+    say(el('freightText'), text);
+    say(el('freightShow'), `Show ${nameOf(system)}`);
+    act.hidden = action === null;
+    el('freightWhy').hidden = action === null;
+    if (!action) return;
+    say(act, action.label);
+    act.disabled = !action.enabled;
+    say(el('freightWhy'), action.why);
   };
 
   // --- News, and how battles out of sight went ---
@@ -373,7 +432,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
   const cards = el('dockGroups');
   let dockBuilt = '';
   const orderButtons = [...dock.querySelectorAll<HTMLButtonElement>('button[data-order]')];
-  for (const button of orderButtons) button.addEventListener('click', () => handlers.onOrder(button.dataset.order as 'guard' | 'relieve' | 'patrol'));
+  for (const button of orderButtons) button.addEventListener('click', () => handlers.onOrder(button.dataset.order as OrderKind));
   el('dockAll').addEventListener('click', () => handlers.onChoose(new Set(store.myShips.map((ship) => ship.id)), false));
 
   const buildDock = (groups: Group[]) => {
@@ -454,13 +513,13 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
         const button = row.children[n] as HTMLButtonElement;
         button.setAttribute('aria-pressed', String(chosen.has(ship.id)));
         const cargo = store.cargoOf(ship.id);
-        const order = ship.order.kind === 'relieve' ? 'relieves sieges' : ship.order.kind === 'patrol' ? `patrols ${nameOf(ship.order.between[0])} to ${nameOf(ship.order.between[1])}` : 'on guard';
+        const order = ship.order.kind === 'relieve' ? 'relieves sieges' : ship.order.kind === 'escort' ? `escorts the freighter of ${nameOf(ship.order.of)}` : ship.order.kind === 'patrol' ? `patrols ${nameOf(ship.order.between[0])} to ${nameOf(ship.order.between[1])}` : 'on guard';
         const label = `${FITS[ship.fit].name} ${fleet.indexOf(ship) + 1}, ${order}${cargo ? `, carrying ${relicKind(cargo.id).name.replace(/^The/, 'the')}` : ''}`;
         if (button.title !== label) {
           button.title = label;
           button.setAttribute('aria-label', label);
         }
-        say(button.querySelector('i')!, `${cargo ? '◆' : ''}${ship.order.kind === 'relieve' ? 'R' : ship.order.kind === 'patrol' ? 'P' : ''}`);
+        say(button.querySelector('i')!, `${cargo ? '◆' : ''}${ship.order.kind === 'relieve' ? 'R' : ship.order.kind === 'escort' ? 'E' : ship.order.kind === 'patrol' ? 'P' : ''}`);
       });
       group.builds.forEach((build, n) => {
         const ghost = row.children[group.ships.length + n] as HTMLElement;
@@ -482,6 +541,11 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     for (const button of orderButtons) {
       const kind = button.dataset.order!;
       button.setAttribute('aria-pressed', String(picked.length > 0 && picked.every((ship) => ship.order.kind === kind)));
+      if (kind === 'escort') {
+        const home = escortable(store, picked, target);
+        button.disabled = home === null;
+        button.title = home === null ? 'Escort: first select a system of yours that a freighter carries from' : `Fly with the freighter of ${nameOf(home)}, there and back, and fight whoever stops it`;
+      }
       if (kind !== 'patrol') continue;
       button.disabled = target === null || there;
       button.title = button.disabled ? 'Patrol: first select the system they should fly to and from' : `Fly back and forth between where they are and ${nameOf(target!)}`;
@@ -491,6 +555,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
   const render = () => {
     renderBar();
     renderAlerts();
+    renderFreight();
     renderNews();
     renderDock();
   };

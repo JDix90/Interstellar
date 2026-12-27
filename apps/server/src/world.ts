@@ -7,6 +7,32 @@ import {
   beltOf,
   hasSettlers,
   FIT_STOCK,
+  FREIGHT_TRAVEL,
+  LEAST_LOAD,
+  LOAD_MS,
+  LOOT_CAP,
+  MS_PER_TRAVEL_HOUR,
+  RAIDER,
+  RAID_GAP_MS,
+  RAID_MS,
+  RETRY_MS,
+  ROB_SHARE,
+  UNLOAD_MS,
+  addStock,
+  berthOf,
+  comingIn,
+  isLaden,
+  journeyAlong,
+  loadFrom,
+  pileAt,
+  raidGap,
+  raidersFor,
+  shareOf,
+  stockWords,
+  supplyPath,
+  totalOf,
+  type Freighter,
+  type Pile,
   MAX_GUARDS,
   MAX_LEVEL,
   MEND_MS,
@@ -183,6 +209,11 @@ export type Outcome = { ok: true } | { ok: false; code: ErrorCode; message: stri
 /** What changed since the last delta. */
 export interface Delta {
   works?: Works[];
+  freighters?: Freighter[];
+  /** Ids of freighters there are no more. */
+  retired?: string[];
+  /** What waits in systems to be carried off, where that is no longer what it was going to be. */
+  piles?: Pile[];
   players?: Player[];
   /** Ids of players who are no longer in the galaxy. */
   left?: string[];
@@ -237,6 +268,10 @@ export const IDLER_MS = 2 * 86_400_000;
 const DAMAGE_MS = 2000;
 /** How often the damage batteries are taking is saved and sent out. */
 const WEAR_MS = 1000;
+/** How long before a freighter that has been robbed at home comes back in, in real time. */
+const FLED_MS = 8000;
+/** How far clear of either end of a hop ships sent after a freighter aim to meet it. */
+const MEET_MS = 100;
 const newShipId = (t: number) => `s_${Math.floor(t).toString(36).padStart(9, '0')}${randomBytes(4).toString('hex')}`;
 const fail = (code: ErrorCode, message: string): Outcome => ({ ok: false, code, message });
 
@@ -285,6 +320,13 @@ export class World {
   private readonly systems = new Map<string, StarSystem>();
   /** What is built in each system where anything is or has been. */
   private readonly works = new Map<string, Works>();
+  /** Every freighter, by id, and what waits in systems to be carried off. */
+  private readonly freighters = new Map<string, Freighter>();
+  private readonly piles = new Map<string, Pile>();
+  /** For each player, the way supply takes to every system it reaches: from their capital, and from the Lantern if they have it. */
+  private readonly feeds = new Map<string, Map<string, string | null>[]>();
+  /** Set when a freighter may have to be made, retired or accompanied. */
+  private freightStale = false;
   /** The worlds each player has scanned, as `player|system`, and the scan each has under way. */
   private readonly surveys = new Map<string, number[]>();
   private readonly scanning = new Map<string, { system: string; body: number; doneAt: number }>();
@@ -373,7 +415,7 @@ export class World {
   /** Open connections per player; someone with two tabs open counts twice. */
   private readonly connections = new Map<string, number>();
   /** What has changed since the last delta went out. */
-  private touched = { players: new Set<string>(), ships: new Set<string>(), builds: new Set<string>(), unbuilt: [] as string[], holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[], relics: new Set<RelicPower>(), chronicle: [] as ChronicleEntry[], wardens: new Set<string>(), raiders: new Set<string>(), wild: new Set<string>(), works: new Set<string>(), left: [] as string[] };
+  private touched = { players: new Set<string>(), ships: new Set<string>(), builds: new Set<string>(), unbuilt: [] as string[], holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[], relics: new Set<RelicPower>(), chronicle: [] as ChronicleEntry[], wardens: new Set<string>(), raiders: new Set<string>(), wild: new Set<string>(), works: new Set<string>(), freighters: new Set<string>(), retired: [] as string[], piles: new Set<string>(), left: [] as string[] };
 
   /** `tides` is false for a game without the Tide, true for one where it keeps the game's pace, or a pace of its own. */
   constructor(galaxy: GalaxyData, store: Store, now: () => number = Date.now, random: () => number = Math.random, pace = 1, tides: boolean | number = true, relics = true, natives = false) {
@@ -420,6 +462,7 @@ export class World {
       // A save from when there were colonies may have more wardens than what they have become puts up.
       this.works.set(system, { system, works, guards: Math.min(guards, cityGuards(works)), returnsAt });
     }
+    for (const pile of saved.piles) if (this.systems.has(pile.system)) this.piles.set(pile.system, pile);
     for (const { player, system, bodies } of saved.surveys) this.surveys.set(`${player}|${system}`, bodies);
     for (const { player, system, found } of saved.charts) this.charts.set(`${player}|${system}`, found);
     for (const { player, system, trust } of saved.trust) {
@@ -430,6 +473,7 @@ export class World {
     const down = saved.aliveAt === null ? 0 : Math.max(0, now() - saved.aliveAt);
     for (const account of saved.accounts) {
       account.seenAt = Math.min(now(), account.seenAt + down);
+      account.raidDue += down;
       // Saved at once, with the time below, or the next restart would take the time down for time away.
       this.store.saveAccount(account);
       this.accounts.set(account.id, account);
@@ -465,7 +509,7 @@ export class World {
       // Skip ships the current map cannot place, such as after the map data changed.
       const placed = this.tierOf.has(ship.at) && (ship.journey?.stops.every((s) => this.tierOf.has(s.id)) ?? true);
       if (!placed || !this.accounts.has(ship.owner)) continue;
-      const order: Order = ship.order?.kind === 'patrol' && !ship.order.between.every((id) => this.tierOf.has(id)) ? { kind: 'guard' } : ship.order ?? { kind: 'guard' };
+      const order: Order = (ship.order?.kind === 'patrol' && !ship.order.between.every((id) => this.tierOf.has(id))) || (ship.order?.kind === 'escort' && !this.tierOf.has(ship.order.of)) ? { kind: 'guard' } : ship.order ?? { kind: 'guard' };
       this.ships.set(ship.id, { ...ship, claim: ship.claim ?? null, order });
     }
     for (const { ship: id, hull, at, shaken } of saved.damage) {
@@ -477,6 +521,18 @@ export class World {
       this.savedDamage.set(id, { hull, at, shaken });
       if (hull !== null) this.hulls.set(id, { hull: Math.min(FITS[ship.fit].hull, Math.max(1, hull)), at });
       if (shaken > 0) this.shaken.set(id, shaken);
+    }
+    // Freighters waited while the server was down, wherever they were.
+    for (const saved_ of saved.freighters) {
+      const stops = saved_.journey?.stops ?? [];
+      const { raid } = saved_;
+      if (!natives || !this.accounts.has(saved_.owner) || ![saved_.home, saved_.at, ...(raid ? [raid.from] : []), ...stops.map((stop) => stop.id)].every((id) => this.tierOf.has(id))) {
+        this.store.deleteFreighter(saved_.id);
+        continue;
+      }
+      const freighter: Freighter = { ...saved_, since: saved_.since + down, until: saved_.until + down, journey: saved_.journey && { ...saved_.journey, stops: stops.map((stop) => ({ ...stop, at: stop.at + down })) } };
+      this.freighters.set(freighter.id, freighter);
+      this.store.saveFreighter(freighter);
     }
     for (const build of saved.builds) {
       if (this.accounts.has(build.owner) && this.tierOf.has(build.at)) this.builds.set(build.id, build);
@@ -508,6 +564,7 @@ export class World {
       this.networks.set(id, this.networkOf(id, this.supplyOf(id, blockers, t)));
       this.income.set(id, this.earningsOf(id));
       this.output.set(id, this.outputOf(id));
+      this.stack(id, t);
     }
     // Nobody holds a system that is still guarded: saves from before wardens existed.
     for (const system of this.holdings.keys()) {
@@ -621,6 +678,7 @@ export class World {
     for (const build of this.buildsOf(id)) this.dropBuild(build);
     for (const ship of this.fleetOf(id)) this.destroy(ship);
     for (const system of systems) this.free(system, t);
+    for (const freighter of [...this.freighters.values()]) if (freighter.owner === id) this.retire(freighter);
     // The Tide has no quarrel with a system nobody holds.
     for (const strike of [...this.tide.strikes]) {
       if (strike.outcome === null && strike.breakers !== null && systems.includes(strike.system)) this.endStrike(strike, 'passed', t);
@@ -637,7 +695,7 @@ export class World {
       this.supplyStale = true;
     }
     if (account.acted) this.record('departure', `${account.name} ${how} the galaxy.${systems.length > 0 ? ` ${systems.length === 1 ? 'The system' : `The ${systems.length} systems`} they held ${systems.length === 1 ? 'is' : 'are'} free.` : ''}`, account.capital ?? systems[0] ?? null, null);
-    for (const map of [this.accounts, this.trust, this.networks, this.income, this.viewing, this.scanning, this.sighted]) map.delete(id);
+    for (const map of [this.accounts, this.trust, this.networks, this.feeds, this.income, this.output, this.viewing, this.scanning, this.sighted]) map.delete(id);
     this.idByTokenHash.delete(account.tokenHash);
     for (const key of [...this.charts.keys()]) if (key.startsWith(`${id}|`)) this.charts.delete(key);
     for (const key of [...this.surveys.keys()]) if (key.startsWith(`${id}|`)) this.surveys.delete(key);
@@ -690,6 +748,7 @@ export class World {
         capital: null,
         renown: 0,
         tideRenown: 0,
+        raidDue: now,
         watch: now % paced(WATCH_CYCLE_MS, this.pace),
       };
       this.accounts.set(account.id, account);
@@ -782,8 +841,8 @@ export class World {
           this.fly(group, redirected);
         }
         for (const ship of group) {
-          // An order given by hand ends a patrol.
-          if (ship.order.kind === 'patrol') ship.order = { kind: 'guard' };
+          // An order given by hand ends a patrol, or an escort.
+          if (ship.order.kind === 'patrol' || ship.order.kind === 'escort') ship.order = { kind: 'guard' };
           this.changed(ship);
         }
       }
@@ -840,7 +899,8 @@ export class World {
 
   /**
    * Gives a ship its standing order. A patrol runs between where the ship is,
-   * or is heading, and `to`, and starts at once.
+   * or is heading, and `to`, and starts at once. An escort goes with the
+   * freighter of the system `to`, or else of the one where the ship is, or is heading.
    */
   setOrder(playerId: string, shipId: string, kind: Order['kind'], to?: string): Outcome {
     const now = this.now();
@@ -849,13 +909,21 @@ export class World {
       if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before giving orders.');
       const ship = this.ships.get(shipId);
       if (!ship || ship.owner !== playerId) return fail('unknown-ship', 'That ship is not yours to command.');
-      if (kind !== 'patrol') {
+      if (kind === 'guard' || kind === 'relieve') {
         ship.order = { kind };
         this.changed(ship);
         return { ok: true };
       }
       const stops = ship.journey?.stops;
       const base = stops ? stops[stops.length - 1]!.id : ship.at;
+      if (kind === 'escort') {
+        const freighter = this.freighterOf(to ?? base);
+        if (!freighter) return fail('bad-order', 'No freighter carries from there. Choose a system that makes something, away from your capital.');
+        if (freighter.owner !== playerId && this.hostile(freighter.owner, playerId, freighter.home, now)) return fail('bad-order', 'That freighter belongs to a rival.');
+        ship.order = { kind: 'escort', of: freighter.home };
+        this.changed(ship);
+        return { ok: true };
+      }
       if (!to || !this.tierOf.has(to)) return fail('unknown-system', 'That system is not on the map.');
       if (to === base) return fail('bad-order', 'A patrol needs two different systems.');
       ship.order = { kind: 'patrol', between: [base, to] };
@@ -1058,6 +1126,12 @@ export class World {
       let left = here.filter((ship) => ship.owner === playerId);
       if (left.length === 0) return fail('no-ships', 'You have no ships there to fight.');
       if (this.natives) this.syncFields(now);
+      const raided = this.raidAt(at);
+      const robbers = raided && !this.hostile(raided.owner, playerId, at, now) ? raided : null;
+      if (robbers) {
+        this.settleRaid(robbers, now);
+        left = left.filter((ship) => this.ships.has(ship.id));
+      }
       const holder = this.holdings.get(at);
       const armed = this.heldOff(playerId, at, now) ? holder : undefined;
       const enemies = here.filter((ship) => this.hostile(ship.owner, playerId, at, now));
@@ -1071,6 +1145,7 @@ export class World {
         foes.push(() => (this.raidersHold(at) && this.raidersAt(at) > 0 ? this.fight(left, [], at, now, { passing: false, stand: 'b', garrison: 'raiders' }) : null));
         foes.push(() => (this.raidersHold(at) && this.denAt(at) !== null ? this.fight(left, [], at, now, { passing: false, stand: 'b', garrison: 'den' }) : null));
       }
+      if (robbers && (foes.length === 0 || left.length === 0)) return { ok: true };
       if (foes.length === 0) return fail('no-enemy', 'There is nobody there to fight.');
       for (const meet of foes) {
         const fled = meet()?.attacker.fled ?? false;
@@ -1533,7 +1608,8 @@ export class World {
   }
 
   private raidersOf(system: string): Raiders {
-    return { system, left: this.raidersAt(system), den: this.denAt(system) !== null };
+    const loot = this.outskirts.get(system)?.loot;
+    return { system, left: this.raidersAt(system), den: this.denAt(system) !== null, ...(loot && { loot }) };
   }
 
   /** What raiders have at a system, in words. */
@@ -1626,6 +1702,9 @@ export class World {
       this.stormField(system, field);
       field.arm(holder ?? null, holder === undefined || this.dark.has(system) ? [] : this.defences.get(system) ?? [], batteryPosts(this.seed, system, MAX_DEFENCE));
       field.levy(holder ?? null, holder === undefined ? 0 : this.works.get(system)?.guards ?? 0, wardenPosts(this.seed, `${system}|cities`, MAX_GUARDS));
+      const raid = this.raidAt(system);
+      field.haul(this.freightAt(system, t).map((freighter) => ({ id: freighter.id, owner: freighter.owner, ...comingIn(berthOf(this.seed, freighter.id), t - freighter.since) })));
+      field.waylay(raid?.raid?.left ?? 0, raid ? berthOf(this.seed, raid.id) : { x: 0, y: 0 });
       field.supply(holder ?? null, holder === undefined ? [] : this.worksAt(system).filter(inAction).map((work) => ({ id: depotId(work), ...depotPost(this.seed, system, work) })));
       for (const ship of docked.get(system) ?? []) {
         if (field.has(ship.id)) continue;
@@ -1669,7 +1748,7 @@ export class World {
       this.syncFields(t);
       for (const [playerId, system] of this.viewing) this.fields.get(system)?.attend(playerId, t);
       for (const [system, field] of this.fields) {
-        if (field.shipCount === 0 && !this.live.has(system)) continue;
+        if (field.shipCount === 0 && !this.live.has(system) && !this.raidAt(system)) continue;
         const changed = this.outskirts.get(system);
         if (changed && this.raidersDue(changed, t)) this.restock(system);
         const events = field.step(t, (a, b) => this.hostile(a, b, system, t), (player) => this.stance(player, system) ?? 'enemy');
@@ -1680,6 +1759,8 @@ export class World {
         else if ((this.wear.get(system) ?? Infinity) <= t) this.recordWear(system);
         if (events.lostGuards.length > 0) this.guardsFell(system, events.lostGuards, t);
         if (events.lostDepots.length > 0) this.depotsFell(system, events.lostDepots, t);
+        if (events.lostHaulers.length > 0) this.haulersFell(system, events.lostHaulers, t);
+        if (events.lostRobbers.length > 0) this.robbersFell(system, events.lostRobbers, t);
         this.explore(system, events, t);
         const losers = new Set<string>();
         for (const { id, to, by } of lostShips) {
@@ -1754,11 +1835,13 @@ export class World {
   /** A den has been destroyed, by whose ships, with so many raiders still inside. It may have been the last thing between them and the system. */
   private denFell(system: string, { site, by, inside }: { site: number; by: string | null; inside: number }, t: number): void {
     const held = this.raidersHold(system);
-    this.changeOutskirts(system, { gone: site, crew: null, out: this.fields.get(system)?.sorties ?? [], downedAt: t });
+    const { loot = null } = this.outskirts.get(system) ?? {};
+    this.changeOutskirts(system, { loot: null, gone: site, crew: null, out: this.fields.get(system)?.sorties ?? [], downedAt: t });
     if (by !== null) {
       this.earn(by, DEN_BOUNTY, t);
       const lost = inside === 0 ? '' : ` ${inside === 1 ? 'One raider was' : `${inside} raiders were`} still inside.`;
-      this.onNews(by, `Raider den destroyed: ${DEN_BOUNTY} credits.${lost} No more will come out of it.${this.addTrust(by, system, DEN_TRUST, t)}`);
+      if (loot) this.gatherStock(by, loot, t);
+      this.onNews(by, `Raider den destroyed: ${DEN_BOUNTY} credits${loot ? `, and ${stockWords(loot)} they had stolen` : ''}.${lost} No more will come out of it.${this.addTrust(by, system, DEN_TRUST, t)}`);
     }
     if (held && !this.raidersHold(system)) this.openClaims(system, t, by);
   }
@@ -2099,8 +2182,8 @@ export class World {
   }
 
   /** Records a change to a system's outskirts: a structure gone, or which raiders are down. */
-  private changeOutskirts(system: string, change: { gone?: number; downed?: number[]; downedAt?: number; crew?: number | null; out?: number[] }): void {
-    const before = this.outskirts.get(system) ?? { system, gone: [], downed: [], downedAt: 0, crew: null, out: [] };
+  private changeOutskirts(system: string, change: { gone?: number; downed?: number[]; downedAt?: number; crew?: number | null; out?: number[]; loot?: Stock | null }): void {
+    const before = this.outskirts.get(system) ?? { system, gone: [], downed: [], downedAt: 0, crew: null, out: [], loot: null };
     const after: SavedOutskirts = {
       system,
       gone: change.gone === undefined ? before.gone : [...before.gone, change.gone],
@@ -2108,6 +2191,7 @@ export class World {
       downedAt: change.downedAt ?? before.downedAt,
       crew: change.crew === undefined ? before.crew : change.crew,
       out: change.out ?? before.out,
+      loot: change.loot === undefined ? before.loot : change.loot,
     };
     this.outskirts.set(system, after);
     this.store.saveOutskirts(after);
@@ -2140,8 +2224,10 @@ export class World {
   }
 
   /** The whole game state, for a player who has just joined. */
-  snapshot(): { wild: Wild[];  players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; works: Works[] } {
+  snapshot(): { wild: Wild[];  players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; works: Works[]; freighters: Freighter[]; piles: Pile[] } {
     return {
+      freighters: [...this.freighters.values()].map((freighter) => structuredClone(freighter)),
+      piles: [...this.piles.values()].map((pile) => structuredClone(pile)),
       works: [...this.works.values()].map((works) => structuredClone(works)),
       natives: this.natives,
       wild: [...this.wild.values()].map((wild) => ({ ...wild })),
@@ -2176,6 +2262,13 @@ export class World {
           else this.arrive(this.convoyOf(ship), at);
         };
       }
+      // After any ships that are due, so that those flying with one deal first with whatever is in its way.
+      for (const freighter of this.freighters.values()) {
+        const at = freighter.journey ? freighter.journey.stops[(freighter.journey.passed ?? 0) + 1]!.at : freighter.until;
+        if (at > now || at >= dueAt) continue;
+        dueAt = at;
+        run = () => this.tendFreighter(freighter, at);
+      }
       for (const build of this.builds.values()) {
         // One that has had to wait is finished the moment nothing stops it.
         const at = Math.max(build.doneAt, this.clock);
@@ -2201,6 +2294,11 @@ export class World {
         dueAt = crossing.at;
         run = () => this.cross(crossing.first, crossing.second, crossing.at);
       }
+      const meeting = this.nextMeeting(Math.min(now, dueAt));
+      if (meeting && meeting.at < dueAt) {
+        dueAt = meeting.at;
+        run = () => this.meet(meeting.freighter, meeting.ship, meeting.at);
+      }
       // Reserves running out. On a tie this goes first, so that a system's
       // holder is never counted as paid past the moment it went dark.
       for (const [system, at] of this.darkAt) {
@@ -2222,6 +2320,9 @@ export class World {
     if (this.claimsStale) this.settleClaims(t);
     if (this.reliefStale) this.dispatchRelief(t);
     // Lighting up a system with batteries can open the way to more; each time round lights at least one.
+    while (this.supplyStale) this.resupply(t);
+    if (!this.freightStale) return;
+    this.settleFreight(t);
     while (this.supplyStale) this.resupply(t);
   }
 
@@ -2537,6 +2638,9 @@ export class World {
     this.store.deleteHolding(system);
     this.touched.holdings.add(system);
     if (this.natives) this.setWardens(system, this.population.get(system)!.wardens);
+    // What waited there to be carried off stays too, for whoever takes it.
+    const pile = this.piles.get(system);
+    if (pile) this.setPile(system, pileAt(pile, t), noStock(), t);
     // What is built stays, but does nothing until somebody holds the system and it has mended.
     if (this.works.has(system)) this.changeWorks(system, { works: this.damaged(system, null), guards: 0 }, t);
     // The space round it is made afresh, with the wardens in it.
@@ -2732,7 +2836,8 @@ export class World {
    * Sends ships whose standing order is to relieve sieges. Each siege of a
    * system gets as many as there are besiegers, less any friendly ships
    * already on their way, taking the nearest that are free. Systems the Tide
-   * is about to come in on are relieved in the same way.
+   * is about to come in on are relieved in the same way, and so are freighters
+   * that raiders have stopped.
    */
   private dispatchRelief(t: number): void {
     const besieged = new Map<string, Ship[]>();
@@ -2749,11 +2854,14 @@ export class World {
     const sieges = [...besieged].sort(([x, xs], [y, ys]) => endOf(xs) - endOf(ys) || x.localeCompare(y));
     // Then systems where breakers are gathering, less what their batteries can deal with.
     const struck = this.tide.strikes.filter((strike) => strike.outcome === null && strike.breakers !== null && this.holdings.has(strike.system));
+    // And then freighters that raiders have stopped.
+    const raids = [...this.freighters.values()].filter((freighter) => freighter.raid && this.holdings.has(freighter.at));
     const calls: [string, number, string | null][] = [
       ...sieges.map(([system, besiegers]): [string, number, string] => [system, besiegers.length, besiegers[0]!.owner]),
       ...struck.map(({ system, breakers }): [string, number, null] => [system, breakers! - (this.dark.has(system) ? 0 : this.gunsAt(system).length) - this.levyAt(system).length, null]),
+      ...raids.map(({ at, raid }): [string, number, null] => [at, raid!.left, null]),
     ];
-    const threatened = new Set(struck.map((strike) => strike.system));
+    const threatened = new Set([...struck.map((strike) => strike.system), ...raids.map((freighter) => freighter.at)]);
     for (const [system, wanted, enemy] of calls) {
       const holder = this.holdings.get(system)!;
       const willFight = (owner: string) => !this.hostile(owner, holder, system, t) && (enemy === null || this.hostile(owner, enemy, system, t));
@@ -2787,6 +2895,7 @@ export class World {
    */
   private resupply(t: number): void {
     this.supplyStale = false;
+    this.freightStale = true;
     const blockers = this.dockedOwners();
     const held = new Map<string, string[]>();
     for (const [system, holder] of this.holdings) {
@@ -2795,14 +2904,16 @@ export class World {
       else held.set(holder, [system]);
     }
     for (const owner of this.accounts.keys()) {
+      const hubs = this.hubsOf(owner);
       const supplied = this.supplyOf(owner, blockers, t);
+      const moved = this.hubsOf(owner).join() !== hubs.join();
       const before = this.networks.get(owner);
       const after = this.networkOf(owner, supplied);
       this.networks.set(owner, after);
       if (before) this.tellOfFits(owner, before.goods, after.goods);
       // A system just cut off has whatever stores it had laid in while it was linked.
       const reserves = paced(STOCKPILE_MS, this.pace) * reserveShare(before?.goods ?? {});
-      let relit = tradeShare(before?.goods ?? {}) !== tradeShare(after.goods);
+      let relit = moved || tradeShare(before?.goods ?? {}) !== tradeShare(after.goods);
       for (const system of held.get(owner) ?? []) {
         const cut = this.darkAt.has(system);
         if (supplied.has(system) === !cut) continue;
@@ -2835,7 +2946,7 @@ export class World {
     return owners;
   }
 
-  /** The systems a player's capital supplies, given whose ships are docked where. */
+  /** The systems a player's capital supplies, given whose ships are docked where. Notes the way to each. */
   private supplyOf(owner: string, blockers: ReadonlyMap<string, string[]>, t: number): Set<string> {
     const { capital } = this.accounts.get(owner)!;
     const friendly = (system: string) => {
@@ -2848,13 +2959,14 @@ export class World {
       const here = blockers.get(system) ?? [];
       return here.some((other) => this.hostile(other, owner, system, t)) && here.every((other) => this.hostile(other, owner, system, t));
     };
-    const supplied = new Set(supplyTree(this.graph, capital !== null && this.holdings.get(capital) === owner ? capital : null, friendly, blockaded).keys());
+    const feeds = [supplyTree(this.graph, capital !== null && this.holdings.get(capital) === owner ? capital : null, friendly, blockaded)];
     // The Lantern supplies from where it rests, as a second capital would.
     const lantern = this.relics.get('lantern');
     if (lantern && lantern.carrier === null && this.holdings.get(lantern.at) === owner) {
-      for (const system of supplyTree(this.graph, lantern.at, friendly, blockaded).keys()) supplied.add(system);
+      feeds.push(supplyTree(this.graph, lantern.at, friendly, blockaded));
     }
-    return supplied;
+    this.feeds.set(owner, feeds);
+    return new Set(feeds.flatMap((feed) => [...feed.keys()]));
   }
 
   /** Whether a system's economy works for a player when it is on their supply line. */
@@ -2886,15 +2998,17 @@ export class World {
     this.settleCredits(account, t);
     this.income.set(owner, this.earningsOf(owner));
     this.output.set(owner, this.outputOf(owner));
+    this.stack(owner, t);
     this.store.saveAccount(account);
     this.touched.players.add(owner);
   }
 
-  /** Resources per second from what a player has built in systems that are not dark. */
+  /** Resources per second that reach a player's stores without being carried: from what they have built at their capital. The rest is in piles. */
   private outputOf(owner: string): Stock {
     const total = noStock();
-    for (const [system, { works }] of this.works) {
-      if (this.holdings.get(system) !== owner || this.dark.has(system)) continue;
+    for (const system of this.hubsOf(owner)) {
+      const works = this.worksAt(system);
+      if (works.length === 0 || this.dark.has(system)) continue;
       const yields = yieldsOf(this.population.get(system)!, works);
       for (const resource of RESOURCES) total[resource] += yields[resource] / this.pace;
     }
@@ -2947,6 +3061,7 @@ export class World {
   /** A convoy reaches its destination. Whatever nothing destroys docks, and starts a claim. */
   private arrive(convoy: Ship[], t: number): void {
     const at = convoy[0]!.journey!.stops.at(-1)!.id;
+    if (convoy[0]!.journey!.prey) this.onNews(convoy[0]!.owner, `Your ships are back at ${this.placeName(at)}. They did not meet the freighter.`);
     for (const ship of convoy) {
       ship.at = at;
       ship.journey = null;
@@ -3054,6 +3169,9 @@ export class World {
     // What is built there is theirs now. Taken by force, or by the Tide before them, it has to mend first.
     const mendsAt = t + paced(MEND_MS, this.pace);
     if (this.works.has(ship.at)) this.changeWorks(ship.at, { works: previous ? this.damaged(ship.at, mendsAt) : this.worksAt(ship.at).map((work) => ({ ...work, mendsAt: work.hurt ? mendsAt : null })), guards: 0, returnsAt: null }, t);
+    const waiting = this.piles.get(ship.at);
+    const found = waiting ? pileAt(waiting, t) : noStock();
+    if (totalOf(found) >= LEAST_LOAD && previous) this.onNews(ship.owner, `${stockWords(found)} was waiting at ${this.placeName(ship.at)}. It is yours now.`);
     if (previous) this.reprice(previous, t);
     this.reprice(ship.owner, t);
     if (previous) this.relaunch(t, previous);
@@ -3214,6 +3332,7 @@ export class World {
     this.supplyStale = true;
     this.reliefStale = true;
     this.claimsStale = true;
+    this.freightStale = true;
     this.ships.set(ship.id, ship);
     this.store.saveShip(ship);
     this.touched.ships.add(ship.id);
@@ -3264,6 +3383,507 @@ export class World {
     this.touched.players.add(playerId);
   }
 
+  // Freighters: see freight.ts for what they do.
+
+  /** The systems whose output needs no carrying: a player's capital, and where the Lantern rests if it is theirs. */
+  private hubsOf(owner: string): string[] {
+    return (this.feeds.get(owner) ?? []).flatMap((feed) => [...feed].filter(([, next]) => next === null).map(([system]) => system));
+  }
+
+  /** The freighter that carries for a system, if there is one. */
+  private freighterOf(home: string): Freighter | undefined {
+    return [...this.freighters.values()].find((freighter) => freighter.home === home && this.holdings.get(home) === freighter.owner);
+  }
+
+  /** The freighter that raiders have stopped at a system, if they have one there. */
+  private raidAt(system: string): Freighter | null {
+    for (const freighter of this.freighters.values()) if (freighter.raid && freighter.at === system) return freighter;
+    return null;
+  }
+
+  /** The freighters lying at a system. One that has just been robbed there has fled for a moment. */
+  private freightAt(system: string, t: number): Freighter[] {
+    return [...this.freighters.values()].filter((freighter) => !freighter.journey && freighter.at === system && freighter.since <= t);
+  }
+
+  private setPile(system: string, stock: Stock, output: Stock, t: number): void {
+    const pile: Pile = { system, stock, output, asOf: t };
+    this.piles.set(system, pile);
+    this.store.savePile(pile);
+    this.touched.piles.add(system);
+  }
+
+  /** Brings what waits in a player's systems up to date with what is made there. At their capital nothing waits: it goes into their stores. */
+  private stack(owner: string, t: number): void {
+    if (!this.natives) return;
+    const hubs = this.hubsOf(owner);
+    for (const [system, { works }] of this.works) {
+      if (this.holdings.get(system) !== owner) continue;
+      const pile = this.piles.get(system);
+      const output = noStock();
+      if (!hubs.includes(system) && !this.dark.has(system)) {
+        const yields = yieldsOf(this.population.get(system)!, works);
+        for (const resource of RESOURCES) output[resource] = yields[resource] / this.pace;
+      }
+      if (!pile && totalOf(output) === 0) continue;
+      const waiting = pile ? pileAt(pile, t) : noStock();
+      if (hubs.includes(system)) {
+        if (totalOf(waiting) === 0 && totalOf(pile!.output) === 0) continue;
+        this.setPile(system, noStock(), noStock(), t);
+        this.gatherStock(owner, waiting, t);
+      } else if (!pile || RESOURCES.some((resource) => pile.output[resource] !== output[resource])) this.setPile(system, waiting, output, t);
+      this.freightStale = true;
+    }
+  }
+
+  /** Whether a system has anything for a freighter to carry, now or in time. */
+  private hasFreight(owner: string, system: string): boolean {
+    if (this.holdings.get(system) !== owner || this.hubsOf(owner).includes(system)) return false;
+    return totalOf(yieldsOf(this.population.get(system)!, this.worksAt(system))) > 0 || totalOf(this.piles.get(system)?.stock ?? {}) >= LEAST_LOAD;
+  }
+
+  /** Makes and retires freighters, so that there is one for each system with something to carry, and sees to the ships that escort them. */
+  private settleFreight(t: number): void {
+    this.freightStale = false;
+    if (!this.natives) return;
+    const served = new Set<string>();
+    for (const freighter of [...this.freighters.values()]) {
+      const { owner, home, at, journey } = freighter;
+      if (this.hasFreight(owner, home) && !served.has(home)) {
+        served.add(home);
+        continue;
+      }
+      // One with something aboard delivers that first.
+      if (isLaden(freighter) || (this.holdings.get(home) === owner && (journey || at !== home) && !this.hubsOf(owner).includes(home))) continue;
+      this.retire(freighter);
+    }
+    for (const [system] of this.piles) {
+      const owner = this.holdings.get(system);
+      if (owner === undefined || served.has(system) || !this.hasFreight(owner, system)) continue;
+      const account = this.accounts.get(owner)!;
+      const first = ![...this.freighters.values()].some((other) => other.owner === owner);
+      if (first) {
+        account.raidDue = Math.max(account.raidDue, t + paced(RAID_GAP_MS, this.pace));
+        this.store.saveAccount(account);
+      }
+      this.changedFreighter({ id: newId('f'), owner, home: system, at: system, journey: null, cargo: noStock(), back: false, since: t, until: t + paced(LOAD_MS, this.pace), raid: null });
+      if (first) this.onNews(owner, `A freighter now carries what ${this.placeName(system)} makes to your capital. Raiders may try to stop it on its way.`);
+    }
+    // Ships that escort one go back to where it sets out from if they have lost it, and wait for it there.
+    for (const ship of [...this.ships.values()]) {
+      if (ship.order.kind !== 'escort') continue;
+      const freighter = this.freighterOf(ship.order.of);
+      if (!freighter || this.hostile(freighter.owner, ship.owner, freighter.home, t)) {
+        ship.order = { kind: 'guard' };
+        this.changed(ship);
+      } else if (!ship.journey && !ship.claim && ship.at !== freighter.home && ship.at !== (freighter.journey?.stops.at(-1)!.id ?? freighter.at) && !this.roaming(ship)) this.depart([ship], freighter.home, t);
+    }
+    this.freightStale = false;
+  }
+
+  private changedFreighter(freighter: Freighter): void {
+    this.freighters.set(freighter.id, freighter);
+    this.store.saveFreighter(freighter);
+    this.touched.freighters.add(freighter.id);
+    this.freightStale = true;
+  }
+
+  private retire(freighter: Freighter): void {
+    this.freighters.delete(freighter.id);
+    this.store.deleteFreighter(freighter.id);
+    this.touched.freighters.delete(freighter.id);
+    this.touched.retired.push(freighter.id);
+  }
+
+  /** The way from a system to where its holder's supply comes from, or null if it is cut off. */
+  private wayIn(owner: string, from: string): string[] | null {
+    for (const feed of this.feeds.get(owner) ?? []) {
+      const path = supplyPath(feed, from);
+      if (path) return path;
+    }
+    return null;
+  }
+
+  /** The next thing happens to a freighter: it reaches a stop, or whatever it was doing at a system is done. */
+  private tendFreighter(freighter: Freighter, t: number): void {
+    const { journey, owner, home } = freighter;
+    if (journey) {
+      journey.passed = (journey.passed ?? 0) + 1;
+      const { id: at } = journey.stops[journey.passed]!;
+      freighter.at = at;
+      const last = journey.passed + 1 >= journey.stops.length;
+      if (last) freighter.journey = null;
+      freighter.since = freighter.until = t;
+      if (isLaden(freighter)) {
+        const here = this.dockedAt(at).filter((ship) => !this.roaming(ship));
+        // As with supply, one friendly ship there holds the way open.
+        const robber = here.some((ship) => !this.hostile(ship.owner, owner, at, t)) ? undefined : here.find((ship) => this.hostile(ship.owner, owner, at, t) && (this.shaken.get(ship.id) ?? 0) <= t && !this.heldOff(ship.owner, at, t));
+        if (robber) return this.takeCargo(freighter, robber.owner, t);
+        if (this.waylaid(freighter, journey.stops.slice(journey.passed).map((stop) => stop.id), t)) return;
+      }
+      if (!last) return this.store.saveFreighter(freighter);
+      return this.sendOn(freighter, t);
+    }
+    if (freighter.raid) return this.raidDue(freighter, t);
+    if (isLaden(freighter) && this.hubsOf(owner).includes(freighter.at)) {
+      this.gatherStock(owner, freighter.cargo, t);
+      freighter.cargo = noStock();
+      return this.sendOn(freighter, t);
+    }
+    if (!isLaden(freighter) && freighter.at === home) {
+      // It has had time to load. With no way through, enemies there, or next to nothing to carry, it goes on waiting.
+      const pile = this.piles.get(home);
+      const cargo = loadFrom(pile ? pileAt(pile, t) : noStock());
+      const way = this.wayIn(owner, home);
+      if (!way || way.length < 2 || this.dark.has(home) || this.contested(owner, home, t) || totalOf(cargo) < LEAST_LOAD) {
+        freighter.until = t + paced(RETRY_MS, this.pace);
+        return;
+      }
+      const left = pileAt(pile!, t);
+      for (const resource of RESOURCES) left[resource] -= cargo[resource];
+      this.setPile(home, left, pile!.output, t);
+      freighter.cargo = cargo;
+      if (this.waylaid(freighter, way, t)) return;
+    }
+    if (isLaden(freighter) && !this.wayIn(owner, freighter.at) && !this.strandedAmong(freighter, t)) {
+      // Still nowhere to take it.
+      freighter.until = t + paced(RETRY_MS, this.pace);
+      return;
+    }
+    this.sendOn(freighter, t);
+  }
+
+  /** The enemy who holds the system a freighter is at, if one does. */
+  private strandedAmong({ owner, at }: Freighter, t: number): string | null {
+    const holder = this.holdings.get(at);
+    return holder !== undefined && this.hostile(holder, owner, at, t) ? holder : null;
+  }
+
+  /** Has a freighter at a system do what comes next: unload, load, or set out for wherever it does either. */
+  private sendOn(freighter: Freighter, t: number): void {
+    const { owner, home, at } = freighter;
+    freighter.raid = null;
+    freighter.journey = null;
+    freighter.since = t;
+    const laden = isLaden(freighter);
+    freighter.back = !laden;
+    let journey: Journey | null = null;
+    const pace = this.pace * FREIGHT_TRAVEL;
+    if (laden) {
+      const way = this.wayIn(owner, at);
+      if (way?.length === 1) freighter.until = t + paced(UNLOAD_MS, this.pace);
+      else {
+        // With no way on, whoever has the system it is at has its cargo too, if they are an enemy.
+        const captor = way ? null : this.strandedAmong(freighter, t);
+        if (captor) return this.takeCargo(freighter, captor, t);
+        journey = way && journeyAlong(this.graph, way, t, pace);
+        if (!journey) {
+          // Nowhere to take it, for now.
+          freighter.until = t + paced(RETRY_MS, this.pace);
+          return this.changedFreighter(freighter);
+        }
+      }
+    } else if (at === home) {
+      freighter.back = false;
+      freighter.until = t + paced(LOAD_MS, this.pace);
+    } else {
+      const way = this.wayIn(owner, home);
+      const from = way?.indexOf(at) ?? -1;
+      journey = (from > 0 ? journeyAlong(this.graph, way!.slice(0, from + 1).reverse(), t, pace) : null) ?? planJourney(this.graph, at, home, t, undefined, pace);
+    }
+    if (journey) {
+      freighter.journey = journey;
+      freighter.until = journey.stops.at(-1)!.at;
+      const escort = this.dockedAt(at).filter((ship) => ship.order.kind === 'escort' && ship.order.of === home && !this.roaming(ship) && !this.hostile(ship.owner, owner, at, t));
+      for (const pilot of new Set(escort.map((ship) => ship.owner))) this.setOut(escort.filter((ship) => ship.owner === pilot), journey, t);
+    }
+    this.changedFreighter(freighter);
+  }
+
+  /** Ships flying with a freighter that is under way: they left the last stop with it and reach the next with it. */
+  private flyingWith({ home, journey }: Freighter): Ship[] {
+    const at = journey?.stops.at(-1)!;
+    return !journey ? [] : [...this.ships.values()].filter((ship) => ship.order.kind === 'escort' && ship.order.of === home && ship.journey?.stops.at(-1)!.id === at.id && ship.journey.stops.at(-1)!.at === at.at);
+  }
+
+  /**
+   * Has raiders stop a laden freighter at the system it is at, if it is time
+   * they did and its owner holds that. `ahead` are the systems left on its
+   * way, that one first: they choose any of those they could, as likely as another.
+   */
+  private waylaid(freighter: Freighter, ahead: readonly string[], t: number): boolean {
+    const account = this.accounts.get(freighter.owner)!;
+    if (t < account.raidDue) return false;
+    const exposed = (system: string) => this.holdings.get(system) === freighter.owner && !this.live.has(system) && !this.raidAt(system) && !this.enemiesAt(freighter.owner, system, t) && this.densBy(system).length > 0;
+    const at = freighter.at;
+    if (!exposed(at) || this.random() * ahead.filter(exposed).length >= 1) return false;
+    const dens = this.densBy(at);
+    const from = dens[Math.floor(this.random() * dens.length)]!;
+    account.raidDue = t + paced(raidGap(dens.length, this.random), this.pace);
+    this.store.saveAccount(account);
+    // Those flying with it stop too.
+    for (const ship of this.flyingWith(freighter)) {
+      ship.at = at;
+      ship.journey = null;
+      this.changed(ship);
+    }
+    const left = raidersFor(freighter.cargo);
+    Object.assign(freighter, { journey: null, raid: { from, left }, since: t, until: t + paced(RAID_MS, this.pace) });
+    this.changedFreighter(freighter);
+    this.reliefStale = true;
+    this.onNews(freighter.owner, `${left === 1 ? 'A raider' : `${left} raiders`} from ${from === at ? 'the den there' : this.placeName(from)} stopped your freighter at ${this.placeName(at)}, with ${stockWords(freighter.cargo)} aboard. Drive them off before they empty it.`);
+    return true;
+  }
+
+  /** The systems with a raider den from which a system can be reached: itself, and those next to it. */
+  private densBy(system: string): string[] {
+    const near = this.graph.edges[this.graph.index.get(system)!]!.map((edge) => this.graph.ids[edge.to]!);
+    return [...new Set([system, ...near])].filter((other) => this.denAt(other) !== null);
+  }
+
+  /** Raiders have had time to empty a freighter. If somebody is there fighting them for it, they need longer. */
+  private raidDue(freighter: Freighter, t: number): void {
+    const { at, since } = freighter;
+    if (this.defended(at, t) && this.attended(at, t) && t < since + paced(RAID_MS, this.pace) + LANDFALL_LIMIT_MS) {
+      freighter.until = t + 1000;
+      return this.store.saveFreighter(freighter);
+    }
+    this.settleRaid(freighter, t);
+  }
+
+  /** Works out at once how whatever is at a system does against raiders who have stopped a freighter there. If they are not beaten, they have its cargo. */
+  private settleRaid(freighter: Freighter, t: number): void {
+    const { at, owner, raid } = freighter;
+    const field = this.fields.get(at);
+    const holder = this.holdings.get(at);
+    const ships = this.dockedAt(at).filter((ship) => !this.hostile(ship.owner, owner, at, t) && !this.roaming(ship));
+    const ours = holder !== undefined && !this.hostile(holder, owner, at, t);
+    const guns = ours && !this.dark.has(at) ? this.gunsAt(at) : [];
+    const guards = ours ? this.levyAt(at) : [];
+    const defenders = [...ships.map((ship) => ({ id: ship.id, fit: ship.fit, hull: this.hullAt(ship, t) })), ...guns.map((gun) => ({ ...gun, fit: 'battery' as const })), ...guards];
+    if (defenders.length === 0) return this.robbedByRaiders(freighter, t);
+    const here = field?.waylaying ?? [];
+    const raiders = here.length === raid!.left ? here : Array.from({ length: raid!.left }, (_, i) => ({ id: `h${i}`, hull: RAIDER.hull }));
+    const { left, a } = settleBattle(raiders.map((raider) => ({ ...raider, fit: 'raider' as const })), defenders, 'b');
+    const lost: Fit[] = [];
+    for (const ship of ships) {
+      const hull = left.get(ship.id);
+      if (hull !== undefined) this.setHull(ship, hull, t);
+      else {
+        lost.push(ship.fit);
+        this.destroy(ship, at);
+      }
+    }
+    if (guns.length > 0) {
+      field?.settle('batteries', left);
+      this.setDefence(at, guns.filter((gun) => left.has(gun.id)).map((gun) => left.get(gun.id)!));
+    }
+    if (guards.some((guard) => !left.has(guard.id))) {
+      field?.settle('militia', left);
+      this.changeWorks(at, { guards: guards.filter((guard) => left.has(guard.id)).length }, t);
+    }
+    field?.settle('robbers', left);
+    const downed = a.lost.length;
+    raid!.left -= downed;
+    const cost = lost.length > 0 ? ` You lost ${fleetText(lost)}.` : '';
+    const by = ships[0]?.owner ?? owner;
+    if (downed > 0) this.earn(by, RAIDER_BOUNTY * downed, t);
+    if (a.fled || raid!.left === 0) this.savedFreight(freighter, by, `${cost}${downed > 0 ? ` ${RAIDER_BOUNTY * downed} credits for ${downed === 1 ? 'the raider' : `${downed} raiders`} destroyed.` : ''}`, t);
+    else this.robbedByRaiders(freighter, t, cost);
+    this.relaunch(t, ...new Set(ships.map((ship) => ship.owner)));
+  }
+
+  /** The raiders who had stopped a freighter are gone, thanks to a player's ships, or what defends the system. It goes on its way. */
+  private savedFreight(freighter: Freighter, by: string, more: string, t: number): void {
+    const { owner, at, home } = freighter;
+    this.onNews(owner, `The raiders at ${this.placeName(at)} were driven off. Your freighter from ${this.placeName(home)} is on its way again.${by === owner ? more : ` You have ${this.nameOf(by)} to thank.`}`);
+    if (by !== owner) this.onNews(by, `You saved ${this.nameOf(owner)}'s freighter at ${this.placeName(at)}.${more}`);
+    this.sendOn(freighter, t);
+  }
+
+  /** Raiders empty a freighter they have stopped, and take what was in it to their den. */
+  private robbedByRaiders(freighter: Freighter, t: number, more = ''): void {
+    const { owner, at, home, cargo } = freighter;
+    const { from } = freighter.raid!;
+    const standing = this.denAt(from) !== null;
+    if (standing) this.changeOutskirts(from, { loot: addStock(this.outskirts.get(from)?.loot ?? noStock(), cargo, LOOT_CAP) });
+    this.onNews(owner, `Raiders took ${stockWords(cargo)} from your freighter from ${this.placeName(home)} at ${this.placeName(at)}.${more}${standing ? ` It is in their den at ${this.placeName(from)}: destroy that to get it back.` : ''}`);
+    freighter.cargo = noStock();
+    this.sendOn(freighter, t);
+  }
+
+  /** Raiders who had stopped a freighter have been destroyed in a system's field, by the players listed. */
+  private robbersFell(system: string, by: readonly (string | null)[], t: number): void {
+    const freighter = this.raidAt(system);
+    if (!freighter) return;
+    freighter.raid!.left = this.fields.get(system)!.waylaying.length;
+    for (const player of new Set(by)) if (player !== null) this.earn(player, RAIDER_BOUNTY * by.filter((other) => other === player).length, t);
+    const last = by.at(-1) ?? freighter.owner;
+    if (freighter.raid!.left > 0) return this.changedFreighter(freighter);
+    this.savedFreight(freighter, last, '', t);
+  }
+
+  /** Freighters have been fired on in a system's field until they gave up their cargo, to the players listed. */
+  private haulersFell(system: string, lost: FieldEvents['lostHaulers'], t: number): void {
+    for (const { id, by } of lost) {
+      const freighter = this.freighters.get(id);
+      if (!freighter || by === null || freighter.journey || freighter.at !== system) continue;
+      if (!isLaden(freighter)) {
+        // It was still loading: what it had got aboard by then was from the pile.
+        const pile = this.piles.get(system);
+        if (freighter.at === freighter.home && pile) {
+          const left = pileAt(pile, t);
+          freighter.cargo = loadFrom(left);
+          for (const resource of RESOURCES) left[resource] -= freighter.cargo[resource];
+          this.setPile(system, left, pile.output, t);
+        }
+      }
+      this.takeCargo(freighter, by, t);
+    }
+  }
+
+  /** A pilot robs a freighter: they keep a share of its cargo, and it goes home without the rest. */
+  private takeCargo(freighter: Freighter, by: string, t: number): void {
+    const { owner, home, cargo, journey, at } = freighter;
+    const taken = shareOf(cargo, ROB_SHARE);
+    // Under way, it goes on to the next stop before it can turn round.
+    const next = journey && (journey.passed ?? 0) + 1 < journey.stops.length ? journey.stops[(journey.passed ?? 0) + 1]! : null;
+    const place = this.placeName(next?.id ?? at);
+    if (isLaden(freighter)) {
+      this.gatherStock(by, taken, t);
+      this.onNews(by, `You robbed ${this.nameOf(owner)}'s freighter ${next ? 'near' : 'at'} ${place}, and kept ${stockWords(taken)}.`);
+      this.onNews(owner, `${this.nameOf(by)} robbed your freighter from ${this.placeName(home)} ${next ? 'near' : 'at'} ${place}. ${upperFirst(stockWords(cargo))} is gone.`);
+    }
+    freighter.cargo = noStock();
+    freighter.raid = null;
+    if (next && t < next.at && journey!.stops[journey!.passed ?? 0]!.at < t) {
+      freighter.journey = { ...journey!, stops: journey!.stops.slice(0, (journey!.passed ?? 0) + 2) };
+      freighter.back = true;
+      freighter.until = next.at;
+      return this.changedFreighter(freighter);
+    }
+    this.sendOn(freighter, t);
+    // At home it has fled for a while. It comes back in from the edge.
+    if (freighter.journey || freighter.at !== home) return;
+    freighter.since = t + FLED_MS;
+    freighter.until = freighter.since + paced(LOAD_MS, this.pace);
+    this.changedFreighter(freighter);
+  }
+
+  /** The earliest moment, no later than `limit`, at which a ship meets the laden freighter of someone hostile head-on. */
+  private nextMeeting(limit: number): { freighter: Freighter; ship: Ship; at: number } | null {
+    let best: { freighter: Freighter; ship: Ship; at: number } | null = null;
+    for (const freighter of this.freighters.values()) {
+      if (!freighter.journey || !isLaden(freighter)) continue;
+      const { stops, passed = 0 } = freighter.journey;
+      const [from, to] = [stops[passed]!, stops[passed + 1]!];
+      for (const ship of this.ships.values()) {
+        if (!ship.journey || ship.owner === freighter.owner) continue;
+        const course = ship.journey.stops;
+        for (let i = ship.journey.passed ?? 0; i + 1 < course.length && course[i]!.at < limit; i++) {
+          const [a, b] = [course[i]!, course[i + 1]!];
+          if (a.id !== to.id || b.id !== from.id || (b.lane ?? '') !== (to.lane ?? '') || a.at >= to.at || from.at >= b.at) continue;
+          const [dx, dy] = [to.at - from.at, b.at - a.at];
+          const at = (from.at * dy + a.at * dx + dx * dy) / (dx + dy);
+          if (at > limit || at < this.clock || at <= (ship.journey.turnedAt ?? 0) + 2 || (best && at >= best.at)) continue;
+          if (this.hostile(ship.owner, freighter.owner, from.id, at) || this.hostile(ship.owner, freighter.owner, to.id, at)) best = { freighter, ship, at };
+        }
+      }
+    }
+    return best;
+  }
+
+  /** Ships meet a rival's laden freighter on its way. Whatever flies with it fights them for it first. */
+  private meet(freighter: Freighter, ship: Ship, t: number): void {
+    const { owner } = ship;
+    const guard = this.flyingWith(freighter).find((other) => this.hostile(other.owner, owner, freighter.at, t));
+    if (guard) {
+      const theirs = this.convoyOf(ship);
+      this.cross(guard, ship, t);
+      const through = theirs.find((other) => this.ships.has(other.id) && other.journey && !other.journey.turnedAt);
+      if (!through || !this.flyingWith(freighter).every((other) => !this.ships.has(other.id) || other.journey?.turnedAt)) return;
+    }
+    // They have what they came for.
+    for (const other of this.ships.values()) {
+      if (other.owner !== owner || other.journey?.prey !== freighter.id) continue;
+      delete other.journey.prey;
+      this.changed(other);
+    }
+    this.takeCargo(freighter, owner, t);
+  }
+
+  /** Has docked ships set out on a journey that has been worked out for them. */
+  private setOut(ships: Ship[], journey: Journey, t: number): void {
+    const from = ships[0]!.at;
+    for (const ship of ships) {
+      const hull = this.hullAt(ship, t);
+      this.fields.get(from)?.remove(ship.id);
+      this.hulls.delete(ship.id);
+      this.keepHull(ship.id, hull, t);
+      this.shaken.delete(ship.id);
+      ship.claim = null;
+    }
+    this.fly(ships, journey);
+    for (const ship of ships) this.changed(ship);
+  }
+
+  /**
+   * Sends docked ships of a player's to meet a rival's laden freighter on its
+   * way, head-on, at the earliest place they can, and then home. Its escort,
+   * and any ships docked on the way, may stop them.
+   */
+  rob(playerId: string, shipIds: readonly string[], freighterId: string): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before giving orders.');
+      const ships = [...new Set(shipIds)].map((id) => this.ships.get(id));
+      if (ships.length === 0 || !ships.every((ship) => ship !== undefined && ship.owner === playerId)) return fail('unknown-ship', 'That ship is not yours to command.');
+      const freighter = this.freighters.get(freighterId);
+      if (!freighter) return fail('unknown-freighter', 'That freighter is gone.');
+      if (freighter.owner === playerId || !this.hostile(playerId, freighter.owner, freighter.at, now)) return fail('bad-order', 'You can only rob the freighters of rivals.');
+      const docked = (ships as Ship[]).filter((ship) => !ship.journey);
+      if (docked.length === 0) return fail('bad-order', 'Ships have to be docked to set out after a freighter.');
+      if (!freighter.journey) return fail('too-late', `It is lying at ${this.placeName(freighter.at)}. Catch it once it sets out, or fly there and fire on it.`);
+      if (!isLaden(freighter)) return fail('too-late', 'It is on its way back, with nothing aboard.');
+      let sent = false;
+      for (const from of new Set(docked.map((ship) => ship.at))) {
+        const group = docked.filter((ship) => ship.at === from);
+        const course = this.courseTo(freighter, from, this.paceOf(group), playerId, now);
+        if (!course) continue;
+        this.setOut(group, course, now);
+        for (const ship of group) if (ship.order.kind !== 'guard' && ship.order.kind !== 'relieve') ship.order = { kind: 'guard' };
+        sent = true;
+      }
+      return sent ? { ok: true } : fail('too-late', 'Your ships cannot reach it before it arrives. Send some that are nearer.');
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  /** A journey from a system that meets a freighter head-on at the earliest hop of its way it can, and ends where it began. Null if there is none. */
+  private courseTo(freighter: Freighter, from: string, pace: number, playerId: string, t: number): Journey | null {
+    const { stops, passed = 0 } = freighter.journey!;
+    const avoid = this.blockadesAgainst(playerId);
+    for (let k = passed + 1; k < stops.length; k++) {
+      const [start, end] = [stops[k - 1]!, stops[k]!];
+      const out: Journey | null = from === end.id ? { stops: [{ id: from, at: Math.round(t), lane: null }] } : planJourney(this.graph, from, end.id, t, avoid, pace);
+      const there = out?.stops.at(-1);
+      if (!out || !there || there.at >= end.at - MEET_MS) continue;
+      const lane = this.graph.edges[this.graph.index.get(end.id)!]!.find((edge) => this.graph.ids[edge.to] === start.id && (edge.lane < 0 ? null : this.graph.lanes[edge.lane]!.id) === end.lane);
+      if (!lane) continue;
+      const hop = lane.hours * MS_PER_TRAVEL_HOUR * pace;
+      // Sooner than this and they would be past before it sets out on that hop.
+      const wait = Math.max(0, Math.round(start.at + MEET_MS - hop - there.at));
+      if (there.at + wait >= end.at - MEET_MS) continue;
+      const over = Math.round(there.at + wait + hop);
+      const home = planJourney(this.graph, start.id, from, over, avoid, pace);
+      if (!home) continue;
+      return { prey: freighter.id, stops: [...out.stops.map((stop) => ({ ...stop, at: stop.at + wait })), { id: start.id, at: over, lane: end.lane }, ...home.stops.slice(1)] };
+    }
+    return null;
+  }
+
   private yieldOf(system: string): number {
     return (this.population.get(system)?.pays ?? 0) / this.pace;
   }
@@ -3307,12 +3927,12 @@ export class World {
   }
 
   private clearTouched(): void {
-    this.touched = { players: new Set(), ships: new Set(), builds: new Set(), unbuilt: [], holdings: new Set(), gone: [], battles: [], rifts: [], healed: [], relics: new Set(), chronicle: [], wardens: new Set(), raiders: new Set(), wild: new Set(), works: new Set(), left: [] };
+    this.touched = { players: new Set(), ships: new Set(), builds: new Set(), unbuilt: [], holdings: new Set(), gone: [], battles: [], rifts: [], healed: [], relics: new Set(), chronicle: [], wardens: new Set(), raiders: new Set(), wild: new Set(), works: new Set(), freighters: new Set(), retired: [], piles: new Set(), left: [] };
   }
 
   /** Sends out everything changed since the last call, as one delta. */
   private flush(): void {
-    const { players, ships, builds, unbuilt, holdings, gone, battles, rifts, healed, relics, chronicle, wardens, raiders, wild, works, left } = this.touched;
+    const { players, ships, builds, unbuilt, holdings, gone, battles, rifts, healed, relics, chronicle, wardens, raiders, wild, works, freighters, retired, piles, left } = this.touched;
     this.clearTouched();
     // Nobody is told of anything that a crash could still undo.
     this.store.commit();
@@ -3340,6 +3960,9 @@ export class World {
     if (tamed.length) delta.tamed = tamed;
     if (wardens.size) delta.wardens = [...wardens].map((system) => ({ system, left: this.wardensAt(system) }));
     if (works.size) delta.works = [...works].map((system) => structuredClone(this.works.get(system)!));
+    if (freighters.size) delta.freighters = [...freighters].map((id) => structuredClone(this.freighters.get(id)!));
+    if (retired.length) delta.retired = retired;
+    if (piles.size) delta.piles = [...piles].map((system) => structuredClone(this.piles.get(system)!));
     if (raiders.size) delta.raiders = [...raiders].map((system) => this.raidersOf(system));
     if (Object.keys(delta).length > 0) this.onDelta(delta);
   }
