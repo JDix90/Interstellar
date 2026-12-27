@@ -1,3 +1,4 @@
+import type { Pirate } from './pirates.ts';
 import type { Stock } from './works.ts';
 import type { Livery } from './livery.ts';
 import type { Force } from './battle.ts';
@@ -127,6 +128,8 @@ export interface Player {
   allies: string[];
   /** Ids of the players this one has offered an alliance to and is waiting on. */
   offers: string[];
+  /** Set while they live as a pirate: see pirates.ts. */
+  pirate?: Pirate;
 }
 
 /** A player's credits at a given time: what they had, plus income since, up to the cap. */

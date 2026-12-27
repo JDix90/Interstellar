@@ -229,6 +229,8 @@ export interface FieldView {
   shells: Shell[];
   /** Whether the wardens here are this player's enemies at the moment. */
   roused: boolean;
+  /** Whether raiders here leave this player's ships alone. */
+  truce: boolean;
   /** Structures this player has found. */
   sites: Site[];
   /** How many there are that they have not. */
@@ -429,6 +431,12 @@ export class Field {
   private readonly hasRead = new Set<string>();
   /** When each player last looked in. */
   private readonly attended = new Map<string, number>();
+  /** Players whom raiders leave alone, and whose ships leave them alone, until they go for one: see pirates.ts. */
+  truce: ReadonlySet<string> = new Set();
+  /** The pirate whose den this is, if it is one's. It and its raiders go for that player's enemies, and nobody has a truce with them. */
+  denOwner: string | null = null;
+  /** Those of them who have gone for one here. It is forgotten when they have no ships here any more. */
+  private readonly quarrels = new Set<string>();
   /** Players the wardens are at odds with, as of the last step. */
   private foes = new Set<string>();
   /** Heavy shots on their way, with what each will do and whose it is. */
@@ -565,6 +573,16 @@ export class Field {
   outside(shipId: string): boolean {
     const ship = this.ships.get(shipId);
     return ship !== undefined && !inHaven(ship);
+  }
+
+  /** Whether raiders here and a player's ships leave each other alone. */
+  atPeace(owner: string): boolean {
+    return this.denOwner !== null ? this.denOwner === owner : this.truce.has(owner) && !this.quarrels.has(owner);
+  }
+
+  /** Ends a player's truce with the raiders here, for as long as they have ships here. */
+  quarrel(owner: string): void {
+    if (this.denOwner !== owner && this.owns(owner)) this.quarrels.add(owner);
   }
 
   /** Whether a player has any ship here. */
@@ -790,7 +808,9 @@ export class Field {
   }
 
   remove(shipId: string): void {
+    const owner = this.ships.get(shipId)?.owner;
     this.ships.delete(shipId);
+    if (owner && !this.owns(owner)) this.quarrels.delete(owner);
     this.commands.delete(shipId);
     this.told.delete(shipId);
   }
@@ -861,6 +881,11 @@ export class Field {
     const target = this.bodyOf(id);
     if (!target || target.owner === owner || !(this.sees(owner, target) || (charted && target === this.den))) return false;
     const ships = this.shipsOf(owner, ids);
+    if (this.atPeace(owner) && (target === this.den || [...this.raiders, ...this.robbers].includes(target as Raider))) {
+      // Nobody goes for raiders of their own. With others, that is the end of the truce.
+      if (this.denOwner === owner) return false;
+      if (ships.length > 0) this.quarrel(owner);
+    }
     const pace = slowest(ships);
     this.order(ships);
     for (const ship of ships) {
@@ -1000,9 +1025,13 @@ export class Field {
     // Wardens stand by an ally whose ships are in the haven with them, but do not choose between two allies.
     const defended = allies.filter((owner) => this.shipsOf(owner).some(inHaven));
     this.foes = new Set(owners.filter((owner) => stance(owner) === 'enemy' || (!allies.includes(owner) && defended.some((ally) => hostile(ally, owner)))));
+    const atPeace = new Set(owners.filter((owner) => this.atPeace(owner)));
+    // What raiders go for: everyone but those they have a truce with.
+    const fair = ships.filter((ship) => !atPeace.has(ship.owner!));
     const enemies = new Map<string, Body[]>();
     for (const { owner } of ships) {
-      if (!enemies.has(owner!)) enemies.set(owner!, [...(this.foes.has(owner!) ? this.wardens.filter((warden) => this.spots(owner!, warden)) : []), ...this.raiders, ...this.robbers, ...this.breakers, ...[...this.batteries, ...this.forts, ...this.militia, ...this.depots, ...this.haulers].filter((post) => hostile(owner!, post.owner!)), ...ships.filter((other) => hostile(owner!, other.owner!)), ...(this.denStands ? [this.den!] : [])]);
+      const truce = atPeace.has(owner!);
+      if (!enemies.has(owner!)) enemies.set(owner!, [...(this.foes.has(owner!) ? this.wardens.filter((warden) => this.spots(owner!, warden)) : []), ...(truce ? [] : [...this.raiders, ...this.robbers]), ...this.breakers, ...[...this.batteries, ...this.forts, ...this.militia, ...this.depots, ...this.haulers].filter((post) => hostile(owner!, post.owner!)), ...ships.filter((other) => hostile(owner!, other.owner!)), ...(this.denStands && !truce ? [this.den!] : [])]);
     }
 
     for (const ship of ships) {
@@ -1035,13 +1064,13 @@ export class Field {
       const home = this.opened && !this.homes(raider) ? this.orbit(raider, t) : raider.beat[raider.leg]!;
       if (distance(raider, raider.beat[raider.leg]!) < 6) raider.leg = (raider.leg + 1) % raider.beat.length;
       const within = raider.prey !== null ? RAIDER_CHASE : RAIDER_SIGHT;
-      this.hunt(raider, targetOf(raider, ships.filter((ship) => (this.opened || !inHaven(ship)) && distance(ship, raider) <= within), RAIDER.range), home, RAIDER.range, RAIDER_HANDLING, dt);
+      this.hunt(raider, targetOf(raider, fair.filter((ship) => (this.opened || !inHaven(ship)) && distance(ship, raider) <= within), RAIDER.range), home, RAIDER.range, RAIDER_HANDLING, dt);
     }
 
     // Raiders who have come for a freighter keep round it, and go for whatever comes near that could stop them.
     for (const robber of this.robbers) {
       const within = robber.prey !== null ? RAIDER_CHASE : RAIDER_SIGHT;
-      const prey: Body[] = [...ships.filter(inHaven), ...this.batteries, ...this.forts, ...this.militia].filter((enemy) => distance(enemy, robber.post) <= within);
+      const prey: Body[] = [...fair.filter(inHaven), ...this.batteries, ...this.forts, ...this.militia].filter((enemy) => distance(enemy, robber.post) <= within);
       this.hunt(robber, targetOf(robber, prey, RAIDER.range), robber.post, RAIDER.range, RAIDER_HANDLING, dt);
     }
 
@@ -1094,7 +1123,7 @@ export class Field {
     }
     if (this.denStands) {
       const den = this.den!;
-      const target = targetOf(den, ships.filter((ship) => distance(ship, den) <= DEN.range), DEN.range);
+      const target = targetOf(den, fair.filter((ship) => distance(ship, den) <= DEN.range), DEN.range);
       den.aim = target?.id ?? null;
       if (target) hits.push({ on: target, damage: DEN.damage * dt, to: 'raiders', by: null });
     }
@@ -1283,7 +1312,7 @@ export class Field {
         echo = { ship: ship.id, bearing: Math.round(Math.atan2(site.y - ship.y, site.x - ship.x) / step) * step, strength: Math.round(strength * 100) / 100 };
       }
     }
-    return { units, shells, roused: this.wardens.length > 0 && this.foes.has(owner), sites, hidden: unknown.length, echo };
+    return { units, shells, roused: this.wardens.length > 0 && this.foes.has(owner), truce: this.atPeace(owner), sites, hidden: unknown.length, echo };
   }
 
   /** Everything in the field that flies or fires, wherever it is. */

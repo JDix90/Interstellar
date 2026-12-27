@@ -11,13 +11,14 @@ import { isFit, type Fit } from './fits.ts';
 import { isFormation, type Formation } from './formations.ts';
 import { isLivery, readLivery, type Livery } from './livery.ts';
 import type { Trust } from './natives.ts';
+import type { Piracy } from './pirates.ts';
 import type { Relic } from './relics.ts';
 import type { Tide } from './tide.ts';
 import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 34;
+export const PROTOCOL_VERSION = 35;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -55,6 +56,14 @@ export type ClientMessage =
   | { type: 'order'; ship: string; order: 'guard' | 'relieve' | 'patrol' | 'escort'; to?: string }
   /** Send ships of mine to meet a freighter on its way and rob it, and then home. */
   | { type: 'rob'; ships: string[]; freighter: string }
+  /** Take over the raider den in a system: one offered to me when I lost everything, or, as a pirate without one, one whose raiders my ships there have beaten. */
+  | { type: 'den'; at: string }
+  /** Turn down the offer of a den, and start again from where I have been given a ship. */
+  | { type: 'restart' }
+  /** As a pirate, choose the system to settle at, which my ships then take as anyone would; null to choose none. */
+  | { type: 'settle'; at: string | null }
+  /** As a pirate, have my den's raiders lie in wait for a freighter. */
+  | { type: 'raid'; freighter: string }
   /** Move my watch so that one begins at this server time. Sieges already under way are not affected. */
   | { type: 'watch'; at: number }
   /** Make a system I hold my capital. */
@@ -178,13 +187,15 @@ export type ErrorCode =
   /** There is no such governor, or they cannot do that now. */
   | 'no-governor'
   | 'too-poor'
+  /** A pirate cannot do that, or only a pirate can. */
+  | 'piracy'
   | 'bad-name'
   | 'not-earned'
   | 'too-fast';
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; freighters: Freighter[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; missed: Missed[] }
+  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; freighters: Freighter[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; missed: Missed[]; piracy: Piracy }
   /**
    * `missed` in a welcome is what has happened to this player since they left, the oldest first; it is told once.
    * A delta is only what changed. Each player, ship or holding listed replaces the copy
@@ -198,9 +209,10 @@ export type ServerMessage =
    * Each freighter listed replaces the client's copy of it; `retired` lists the ids of ones there are no more.
    * Each governor listed replaces the client's copy; `resigned` lists the ids of those who serve nobody any more.
    * Each signal listed replaces the client's copy of it; `faded` lists the ids of ones there are no more.
+   * `hidden` lists ships this player can no longer see: they are at a pirate's den, or nearly there.
    * Each wild system listed replaces the client's copy of it; `tamed` lists those with nothing wild left about them.
    */
-  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; wild?: Wild[]; tamed?: string[]; left?: string[]; works?: Works[]; freighters?: Freighter[]; retired?: string[]; piles?: Pile[]; signals?: Signal[]; faded?: string[]; governors?: Governor[]; resigned?: string[] }
+  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; wild?: Wild[]; tamed?: string[]; left?: string[]; works?: Works[]; freighters?: Freighter[]; retired?: string[]; piles?: Pile[]; signals?: Signal[]; faded?: string[]; governors?: Governor[]; resigned?: string[]; hidden?: string[] }
   /** What this player sees of the space round the system they are watching, ten times a second while they watch. */
   | ({ type: 'field'; system: string; now: number } & FieldView)
   /** This player can no longer see into the system they are watching: they have no ships there any more, and neither hold it nor have allies there. */
@@ -211,6 +223,8 @@ export type ServerMessage =
   | ({ type: 'reading' } & Reading)
   /** What a system's people think of this player has changed. */
   | ({ type: 'trust' } & Trust)
+  /** Whether they can turn pirate, how they stand if they have, and the dens of others that they know of. */
+  | ({ type: 'piracy' } & Piracy)
   /** Something that has happened to this player alone, in words. */
   | { type: 'news'; text: string }
   | { type: 'error'; code: ErrorCode; message: string };
@@ -244,6 +258,14 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return isShipList(message.ships) && isShortString(message.to, 80) ? { type: 'move', ships: message.ships, to: message.to } : null;
     case 'rob':
       return isShipList(message.ships) && isShortString(message.freighter, 40) ? { type: 'rob', ships: message.ships, freighter: message.freighter } : null;
+    case 'den':
+      return isShortString(message.at, 80) ? { type: 'den', at: message.at } : null;
+    case 'restart':
+      return { type: 'restart' };
+    case 'settle':
+      return message.at === null || isShortString(message.at, 80) ? { type: 'settle', at: message.at } : null;
+    case 'raid':
+      return isShortString(message.freighter, 40) ? { type: 'raid', freighter: message.freighter } : null;
     case 'build':
       return isShortString(message.at, 80) && isFit(message.fit) ? { type: 'build', at: message.at, fit: message.fit } : null;
     case 'cancel':

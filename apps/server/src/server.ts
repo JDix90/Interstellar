@@ -103,9 +103,9 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
 
   world.onDelta = (delta) => {
     const now = Date.now();
-    const textFor = (playerId: string | null) => JSON.stringify({ type: 'delta', now, ...delta, ...(delta.governors && { governors: delta.governors.map((governor) => governorSeenBy(governor, playerId)) }) } satisfies ServerMessage);
+    const textFor = (playerId: string | null) => JSON.stringify({ type: 'delta', now, ...world.seenBy(delta, playerId), ...(delta.governors && { governors: delta.governors.map((governor) => governorSeenBy(governor, playerId)) }) } satisfies ServerMessage);
     const text = textFor(null);
-    const concerned = new Set(delta.governors?.flatMap(({ owner, captor }) => [owner, captor]));
+    const concerned = new Set([...(delta.governors ?? []).flatMap(({ owner, captor }) => [owner, captor]), ...(delta.ships || delta.builds || delta.battles ? world.insiders() : [])]);
     for (const [socket, { playerId }] of sessions) {
       if (playerId) pass(socket, concerned.has(playerId) ? textFor(playerId) : text);
     }
@@ -130,6 +130,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
   world.onUnseen = (playerId, system) => tell(playerId, { type: 'unseen', system });
   world.onScans = (playerId, scans) => tell(playerId, { type: 'scans', ...scans });
   world.onReading = (playerId, reading) => tell(playerId, { type: 'reading', ...reading });
+  world.onPiracy = (playerId, piracy) => tell(playerId, { type: 'piracy', ...piracy });
   world.onTrust = (playerId, trust) => tell(playerId, { type: 'trust', ...trust });
 
   wss.on('connection', (socket, request) => {
@@ -176,7 +177,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         const joined = world.join(message.token, message.name);
         session.playerId = joined.playerId;
         const { governors, ...state } = world.snapshot();
-        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, now: Date.now(), pace: world.pace, ...state, governors: governors.map((governor) => governorSeenBy(governor, joined.playerId)), readings: world.readingsOf(joined.playerId), trust: world.trustIn(joined.playerId), scans: world.scansOf(joined.playerId), missed: world.takeMissed(joined.playerId) });
+        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, now: Date.now(), pace: world.pace, ...world.seenBy(state, joined.playerId), governors: governors.map((governor) => governorSeenBy(governor, joined.playerId)), readings: world.readingsOf(joined.playerId), trust: world.trustIn(joined.playerId), scans: world.scansOf(joined.playerId), missed: world.takeMissed(joined.playerId), piracy: world.piracyOf(joined.playerId) });
       }
 
       if (!session.playerId) return refuse(socket, 'not-joined', 'Say hello first.');
@@ -189,6 +190,14 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
             return world.build(playerId, message.at, message.fit);
           case 'rob':
             return world.rob(playerId, message.ships, message.freighter);
+          case 'den':
+            return world.takeDen(playerId, message.at);
+          case 'restart':
+            return world.restart(playerId);
+          case 'settle':
+            return world.settleAt(playerId, message.at);
+          case 'raid':
+            return world.sendRaiders(playerId, message.freighter);
           case 'cancel':
             return world.cancel(playerId, message.build);
           case 'refit':

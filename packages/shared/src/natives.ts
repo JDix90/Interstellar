@@ -74,6 +74,9 @@ export function peopleOf(seed: number, systemId: string, economy: Economy | null
 
 export const stanceAt = (trust: number): Stance => (trust < 0 ? 'enemy' : trust >= ALLY_TRUST ? 'ally' : 'neutral');
 
+/** What a people are to a pirate: never allies, and those where the pirate's den is let it be. */
+export const stanceToPirate = (stance: Stance, home: boolean): Stance => (home || stance === 'ally' ? 'neutral' : stance);
+
 /** Price of a player's next ship, built by the people named, or in a held system (null), with the goods to be had there. */
 export const shipPrice = (fleetSize: number, builders: Craft | null, goods: Goods): number => Math.round(shipCost(fleetSize) * (builders === 'shipwrights' ? SHIPWRIGHT_SHARE : 1) * shipShare(goods));
 
