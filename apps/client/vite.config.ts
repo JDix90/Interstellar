@@ -1,6 +1,8 @@
 import { defineConfig } from 'vite';
+import { pageNotes } from './pageNotes.ts';
 
 export default defineConfig({
+  plugins: [pageNotes()],
   server: {
     port: 5173,
     strictPort: true,

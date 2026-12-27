@@ -67,7 +67,9 @@ function play(file: string, start: number): void {
 
 async function look(): Promise<void> {
   say('--- Copy from here ---');
-  say(`version: ${ask('git', ['log', '--oneline', '-1']) || 'unknown'}${ask('git', ['status', '--porcelain', '--untracked-files=no']) ? ' (with changes)' : ''}`);
+  say(`version: ${ask('git', ['log', '--oneline', '-1']) || 'unknown'}`);
+  const changed = ask('git', ['diff', '--name-only', 'HEAD']).split('\n').filter(Boolean);
+  if (changed.length > 0) say(`  with changes to ${changed.slice(0, 8).join(', ')}`);
   say(`computer: ${process.platform} ${process.arch}, ${cpus()[0]?.model}, node ${process.version}`);
 
   const listening = ask('lsof', ['-nP', '-t', `-iTCP:${port}`, '-sTCP:LISTEN']).split('\n').filter(Boolean);
@@ -86,6 +88,13 @@ async function look(): Promise<void> {
       await new Promise((done) => setTimeout(done, 400));
     }
     say(`  it answers in: ${waits.join(', ')}`);
+  }
+
+  try {
+    const said = await (await fetch('http://localhost:5173/__page', { signal: AbortSignal.timeout(5000) })).text();
+    say(`page:\n  ${said.replaceAll('\n', '\n  ') || 'has said nothing. Is it open in a browser?'}`);
+  } catch {
+    say('page: its server does not answer');
   }
 
   const save = resolve(process.env.DB_FILE ?? join(root, 'apps/server/data/atlas.db'));

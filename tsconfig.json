@@ -16,5 +16,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["apps/client/src", "apps/client/test", "apps/client/vite.config.ts", "apps/server", "packages/shared", "scripts"]
+  "include": ["apps/client/src", "apps/client/test", "apps/client/vite.config.ts", "apps/client/pageNotes.ts", "apps/server", "packages/shared", "scripts"]
 }

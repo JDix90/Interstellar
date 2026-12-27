@@ -114,6 +114,8 @@ import { fitIcon, setupChronicle, setupGate, setupLayers, setupPanel, setupSearc
 import { courtFull, mood, setupCourt } from './court.ts';
 import { setupMissed } from './missed.ts';
 import { pirateChoice, setupFallen } from './pirates.ts';
+import { keepPinches } from './pinch.ts';
+import { watchPage } from './watch.ts';
 import { escortable, latestNews, setupHud, setupPopovers, showNews } from './hud.ts';
 
 /** Where the formation last chosen is remembered. */
@@ -1881,6 +1883,9 @@ function start(data: GalaxyData): void {
 
   const hint = el('hint');
   const activeRig = () => (closeUp ? systemRig : rig);
+  keepPinches((factor, x, y) => {
+    if (!paint.showing && !document.querySelector('dialog:modal')) activeRig().zoomAt(factor, x, y);
+  });
   el('zoomIn').addEventListener('click', () => activeRig().zoomBy(0.6));
   el('zoomOut').addEventListener('click', () => activeRig().zoomBy(1 / 0.6));
   const showSound = () => {
@@ -1985,6 +1990,8 @@ function start(data: GalaxyData): void {
       __atlas: { data, rig, systemRig, state, select, routeGraph, enterSystem, exitSystem, chooseFreighter, enterSignal, goToSignal, focusBody, closeUp: () => closeUp, store, game, ships, labels, events, sound, fieldLayer, chosen: () => chosen, choose, sendTo },
     });
   }
+
+  if (import.meta.env.DEV) watchPage(sceneCanvas, renderer, () => `${closeUp ? 'system' : 'map'}, camera ${activeRig().distance.toFixed(0)} away, ${store.link}`);
 
   const timer = new THREE.Timer();
   const fieldPoint = new THREE.Vector3();
