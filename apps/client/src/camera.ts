@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { wheelZoom } from './pinch.ts';
 
 export interface RigLimits {
   minDist: number;
@@ -320,19 +321,22 @@ export class OrbitRig {
   private onWheel = (e: WheelEvent): void => {
     if (!this.enabled) return;
     e.preventDefault();
+    this.zoomAt(wheelZoom(e), e.clientX, e.clientY);
+  };
+
+  /** Zooms, keeping what is at a place on the screen roughly where it is. */
+  zoomAt(factor: number, clientX: number, clientY: number): void {
     const g = this.goal;
     const before = g.dist;
-    const step = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-    g.dist = THREE.MathUtils.clamp(g.dist * Math.exp(step * 0.0015), this.limits.minDist, this.limits.maxDist);
-    // Keep the point under the cursor roughly fixed while zooming.
-    const anchor = this.groundAt(e.clientX, e.clientY);
+    g.dist = THREE.MathUtils.clamp(g.dist * factor, this.limits.minDist, this.limits.maxDist);
+    const anchor = this.groundAt(clientX, clientY);
     if (anchor) {
       const ratio = g.dist / before;
       g.target.x += (anchor.x - g.target.x) * (1 - ratio);
       g.target.z += (anchor.z - g.target.z) * (1 - ratio);
     }
     this.clampGoal();
-  };
+  }
 
   /** Notes how two fingers are placed: how far apart, at what angle, and how high. */
   private grip(): void {

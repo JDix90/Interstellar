@@ -19,6 +19,8 @@
 html,
 body {
   height: 100%;
+  /* Fingers may scroll a panel but never magnify the page: the map keeps a pinch to itself, so there would be no undoing it there. */
+  touch-action: pan-x pan-y;
   margin: 0;
   overflow: hidden;
   overscroll-behavior: none;

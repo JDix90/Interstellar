@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { PROTOCOL_VERSION, generateGalaxy, type Governor, type ServerMessage } from '@galaxy/shared';
+import { MOST_FLEET, PROTOCOL_VERSION, generateGalaxy, type Governor, type ServerMessage } from '@galaxy/shared';
 import { startServer, type RunningServer } from '../src/server.ts';
 import { MemoryStore } from '../src/store.ts';
 import { World } from '../src/world.ts';
@@ -177,7 +177,7 @@ describe('game server', () => {
 
     const flood = client(url);
     await flood.opened;
-    for (let i = 0; i < 60; i++) flood.send({ type: 'move', ships: ['s'], to: 'x' });
+    for (let i = 0; i < 300; i++) flood.send({ type: 'move', ships: ['s'], to: 'x' });
     expect((await flood.next('error', (m) => m.code === 'too-fast')).code).toBe('too-fast');
     expect(await flood.closed).toBe(1008);
 
@@ -187,11 +187,44 @@ describe('game server', () => {
     await expect(ours.opened).resolves.toBeUndefined();
   });
 
+  it('takes one order after another for the largest fleet without cutting its pilot off', async () => {
+    const ada = client(await boot());
+    await ada.opened;
+    ada.send({ type: 'hello', version: PROTOCOL_VERSION });
+    await ada.next('welcome');
+    let cut = false;
+    void ada.closed.then(() => (cut = true));
+    for (let i = 0; i < 4 * MOST_FLEET; i++) ada.send({ type: 'order', ship: 's', order: 'guard' });
+    for (let i = 0; i < 4 * MOST_FLEET; i++) expect((await ada.next('error')).code).not.toBe('too-fast');
+    expect(cut).toBe(false);
+  });
+
   it('lets in the page it is reached from, on whatever address that is', async () => {
     const url = await boot();
     const own = client(url, { headers: { origin: url.replace('ws:', 'http:').replace('/ws', '') } });
     await expect(own.opened).resolves.toBeUndefined();
     const port = client(url, { headers: { origin: 'http://127.0.0.1:1' } });
     await expect(port.opened).rejects.toThrow('refused');
+  });
+});
+
+describe('a game that stands still', () => {
+  it('is reported, with how much it had to play out', async () => {
+    const world = new World(galaxy, new MemoryStore());
+    const told: string[] = [];
+    const { tick } = world;
+    let slow = true;
+    world.tick = function () {
+      tick.call(this);
+      if (!slow) return;
+      slow = false;
+      const until = Date.now() + 1100;
+      while (Date.now() < until);
+    };
+    const still = await startServer({ world, port: 0, host: '127.0.0.1', allowedOrigins: [], tickMs: 20, onStill: (text) => told.push(text) });
+    await new Promise((resolve) => setTimeout(resolve, 1400));
+    await still.close();
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatch(/^The game stood still for 1\.\d seconds, playing out 0 things/);
   });
 });

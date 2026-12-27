@@ -21,9 +21,11 @@ const MAX_CONNECTIONS = 500;
 const MAX_WAITING = 4_000_000;
 /** A gap this long between ticks means the machine was asleep. */
 const ASLEEP_MS = 30_000;
-/** Each connection may send this many messages a second, with a short burst allowed. */
-const RATE_PER_SECOND = 10;
-const RATE_BURST = 20;
+/** A tick longer than this is felt as the game standing still, so whoever runs the server is told of it. */
+const STILL_MS = 1000;
+/** Each connection may send this many messages a second, with a burst allowed: orders to a whole fleet go out one for each ship. */
+const RATE_PER_SECOND = 25;
+const RATE_BURST = 120;
 
 export interface ServerOptions {
   world: World;
@@ -39,6 +41,8 @@ export interface ServerOptions {
   admin?: Admin;
   /** How often arrivals are settled, in milliseconds. */
   tickMs?: number;
+  /** Told when the game has stood still. */
+  onStill?: (text: string) => void;
 }
 
 export interface RunningServer {
@@ -286,6 +290,10 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     if (gap > ASLEEP_MS) world.slept(gap);
     ticked = Date.now();
     world.tick();
+    const took = Date.now() - ticked;
+    if (took < STILL_MS) return;
+    const { events, since } = world.caughtUp;
+    (options.onStill ?? console.warn)(`The game stood still for ${(took / 1000).toFixed(1)} seconds, playing out ${events} things due over the last ${Math.round((ticked - since) / 60_000)} minutes.`);
   }, options.tickMs ?? (world.natives ? 100 : 250));
   // Drop connections that stopped answering, so their players show as offline.
   const heartbeat = setInterval(() => {
