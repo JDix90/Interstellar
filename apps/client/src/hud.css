@@ -1648,3 +1648,92 @@ body:not(.in-system) .elsewhere {
   display: block;
   opacity: 0.65;
 }
+
+/* --- Pirates --------------------------------------------------------------------------- */
+
+#pPirate p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.fallen .paint-card {
+  padding-bottom: 18px;
+}
+
+.fallen h2 {
+  margin-right: 44px;
+}
+
+.fallen p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.fallen section {
+  margin-top: 14px;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.fallen h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.fallen section > button {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 12px;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.fallen #fallenTake {
+  border-color: var(--warm);
+  color: var(--warm);
+}
+
+.fallen-dens {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.fallen-dens button {
+  min-height: 44px;
+  padding: 7px 8px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.fallen-dens :is(b, small) {
+  display: block;
+}
+
+.fallen-dens small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.fallen-dens button[aria-pressed='true'] {
+  border-color: var(--warm);
+}
+
+/* A pirate holds no systems and has no freighters, so there is nothing to answer for or fly with. */
+body.pirate :is([data-order='relieve'], [data-order='escort'], .watch, #barSystems),
+body.pirate .topbar span:has(> #barSystems) {
+  display: none;
+}
+
+@media (max-width: 420px) {
+  .fallen-dens small {
+    display: none;
+  }
+}

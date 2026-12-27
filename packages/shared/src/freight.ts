@@ -38,8 +38,8 @@ export interface Freighter {
   /** While it is somewhere: since when, and when it has finished loading or unloading, or raiders have emptied it. */
   since: number;
   until: number;
-  /** The raiders who have stopped it, if any have: how many are left, and the system their den is in. */
-  raid: { from: string; left: number } | null;
+  /** The raiders who have stopped it, if any have: how many are left, and the system their den is in. For those `by` a pirate, that is where they stopped it: where they come from is not said. */
+  raid: { from: string; left: number; by?: string } | null;
 }
 
 /** What waits in a system to be carried off. Use pileAt() for what is there now. */
@@ -70,6 +70,8 @@ export const RAID_GAP_MS = 240_000;
 const MANY_DENS = 6;
 /** What a pilot who robs one keeps of its cargo. */
 export const ROB_SHARE = 0.5;
+/** A pirate, who has nobody to answer to, keeps all of it. */
+export const PIRATE_SHARE = 1;
 /** The most of each resource a den keeps of what its raiders have stolen. */
 export const LOOT_CAP = 300;
 /** Damage one takes, near a system, before it gives up its cargo. */

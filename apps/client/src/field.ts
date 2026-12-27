@@ -1,4 +1,5 @@
-import {
+import { 
+  isSignal,
   BATTERY,
   BREAKER,
   DEN,
@@ -31,6 +32,7 @@ import {
   type Site,
   type WardenKind,
 } from '@galaxy/shared';
+import { denToTake } from './pirates.ts';
 import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR, drawBox } from './glyphs.ts';
 import type { Box } from './camera.ts';
 import { formatCountdown } from './format.ts';
@@ -181,11 +183,13 @@ export class FieldLayer {
       return before !== undefined && Math.hypot(latest.x - before.x, latest.y - before.y) > 0.15;
     });
 
+    // Raiders with whom this player has a truce are not to be fired on by mistake. One who wants their den has to, though, and one at a signal may.
+    const truce = store.raidersAtPeace(system) && !denToTake(store, system) && !isSignal(system);
     const enemyWardens = (field.roused ? 'enemy' : store.peopleAt(system)?.stance ?? 'enemy') === 'enemy';
-    const isEnemy = (unit: FieldUnit) => (unit.owner === null ? !unit.id.startsWith('w') || enemyWardens : unit.owner !== store.you && store.relation(unit.owner) !== 'ally');
+    const isEnemy = (unit: FieldUnit) => (unit.owner === null ? (unit.id.startsWith('w') ? enemyWardens : !truce || isBreaker(unit.id)) : unit.owner !== store.you && store.relation(unit.owner) !== 'ally');
     this.prey = [
       ...units.filter(isEnemy).map((unit) => ({ id: unit.id, r: solid.reach(unit.id), at: { x: unit.x, y: unit.y }, ...placed.get(unit.id)!.at })),
-      ...field.sites.filter((site) => site.kind === 'den' && !site.spent).map((site) => ({ id: `d${site.id}`, r: solid.reach(`d${site.id}`), at: { x: site.x, y: site.y }, ...project(site.x, site.y, solid.height(`d${site.id}`)) })),
+      ...field.sites.filter((site) => site.kind === 'den' && !site.spent && !truce).map((site) => ({ id: `d${site.id}`, r: solid.reach(`d${site.id}`), at: { x: site.x, y: site.y }, ...project(site.x, site.y, solid.height(`d${site.id}`)) })),
     ];
     const told = mine.filter((unit) => this.chosen.has(unit.id));
     this.named = told.find((unit) => unit.target !== null)?.target ?? null;
@@ -239,7 +243,7 @@ export class FieldLayer {
     }
     // And how far a den's guns do.
     for (const site of field.sites) {
-      if (site.kind !== 'den' || site.spent) continue;
+      if (site.kind !== 'den' || site.spent || field.truce) continue;
       ctx.strokeStyle = 'rgba(255, 93, 93, 0.5)';
       ctx.setLineDash([5, 5]);
       this.ring(project, site.x, site.y, DEN.range);

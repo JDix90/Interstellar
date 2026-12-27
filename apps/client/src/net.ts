@@ -28,6 +28,13 @@ export interface GameLink {
   order(ship: string, order: OrderKind, to?: string): void;
   /** Sends docked ships to meet a rival's freighter on its way and rob it. */
   rob(ships: string[], freighter: string): void;
+  /** Takes over a raider den, or turns down the offer of one and starts again. */
+  den(at: string): void;
+  restart(): void;
+  /** Chooses the system a pirate means to settle at, or none. */
+  settle(at: string | null): void;
+  /** Sends a pirate's raiders after a freighter. */
+  raid(freighter: string): void;
   /** Moves this player's watch so that one begins at server time `at`. */
   watch(at: number): void;
   /** Has a docked ship take aboard the relic where it is, or set down the one it carries. */
@@ -200,6 +207,10 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
     unally: (playerId, at) => send(at ? { type: 'unally', with: playerId, at } : { type: 'unally', with: playerId }),
     order: (ship, order, to) => send((order === 'patrol' || order === 'escort') && to !== undefined ? { type: 'order', ship, order, to } : { type: 'order', ship, order }),
     rob: (ships, freighter) => order(ships, { type: 'rob', ships, freighter }),
+    den: (at) => send({ type: 'den', at }),
+    restart: () => send({ type: 'restart' }),
+    settle: (at) => send({ type: 'settle', at }),
+    raid: (freighter) => send({ type: 'raid', freighter }),
     watch: (at) => send({ type: 'watch', at }),
     relic: (ship, action) => send({ type: 'relic', ship, action }),
     gift: (at) => send({ type: 'gift', at }),

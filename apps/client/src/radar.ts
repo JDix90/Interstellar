@@ -83,7 +83,7 @@ export class Radar {
     ctx.strokeStyle = 'rgba(255, 93, 93, 0.45)';
     ctx.lineWidth = 1;
     for (const site of field.sites) {
-      if (site.kind !== 'den' || site.spent) continue;
+      if (site.kind !== 'den' || site.spent || field.truce) continue;
       circle(site.x, site.y, DEN.range * scale);
       ctx.stroke();
     }

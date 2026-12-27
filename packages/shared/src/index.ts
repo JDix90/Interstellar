@@ -35,3 +35,4 @@ export * from './wild.ts';
 export * from './field.ts';
 export * from './outskirts.ts';
 export * from './natives.ts';
+export * from './pirates.ts';

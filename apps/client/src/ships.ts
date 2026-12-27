@@ -266,6 +266,27 @@ export class ShipLayer {
       }
     }
 
+    // Pirates' dens: this player's own, and those they have found, in the colour of whose each is.
+    for (const { system, owner } of [...(store.piracy.mine?.den ? [{ system: store.piracy.mine.den, owner: store.you! }] : []), ...store.piracy.known]) {
+      const index = this.indexById.get(system);
+      const p = index === undefined ? null : this.project(this.positions[index]!, camera, width, height);
+      const player = store.players.get(owner);
+      if (!p || !player) continue;
+      ctx.strokeStyle = player.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 13, 0, Math.PI * 2);
+      ctx.stroke();
+      drawSite(ctx, 'den', p.x, p.y - 24, 8, false);
+      ctx.font = `600 11px ${FONT_FAMILY}`;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
+      const name = owner === store.you ? 'Your den' : `${player.name}'s den`;
+      ctx.strokeText(name, p.x, p.y - 40);
+      ctx.fillStyle = player.color;
+      ctx.fillText(name, p.x, p.y - 40);
+    }
+
     // Relics at rest: a gold sign up and to the right of their system, named.
     for (const relic of store.relics.values()) {
       const index = relic.carrier === null ? this.indexById.get(relic.at) : undefined;
