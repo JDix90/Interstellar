@@ -215,6 +215,8 @@ describe('losing a governor', () => {
     const { world, deep, governor, clock, ada, run, news, inside, id, rich } = governed();
     deep.sway(deep.governors.get(id)!, -100, clock.now);
     expect(told(news, ada, /will declare .* free/)).toBe(true);
+    // Sending them away now would be too easy a way out.
+    expect(world.govern(ada, id, 'dismiss')).toMatchObject({ code: 'no-governor' });
     run(1000);
     expect(world.govern(ada, id, 'reward')).toEqual({ ok: true });
     expect(governor()!.leavesAt).toBeNull();
@@ -277,8 +279,8 @@ describe('roles', () => {
     expect(settled('watch', 'nowhere').outcome).toMatchObject({ code: 'unknown-system' });
   });
 
-  it('have a watch post put up and mend batteries, and warn once of who is coming', () => {
-    const { world, deep, inside, rich, run, rival, news, ada } = settled('watch', middle);
+  it('have a watch post put up and mend batteries', () => {
+    const { deep, inside, rich, run } = settled('watch', middle);
     for (let n = 0; n < 4; n++) {
       rich();
       run(1100);
@@ -287,11 +289,6 @@ describe('roles', () => {
     inside.setDefence(middle, [5, BATTERY.hull, BATTERY.hull]);
     run(1100);
     expect(deep.defences.get(middle)![0]).toBe(BATTERY.hull);
-    const { bob, sent } = rival(outpost, 'lance', 'lance');
-    expect(world.move(bob, sent, middle)).toEqual({ ok: true });
-    run(2500);
-    const warnings = news.filter((item) => item.to === ada && /has sighted Bob .* with 2 Lances/.test(item.text));
-    expect(warnings.length).toBe(1);
   });
 
   it('end when the system changes hands', () => {

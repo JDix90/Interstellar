@@ -1,4 +1,4 @@
-import { BASE_FLEET, MOST_FLEET, GIFT_COST, MAX_DEFENCE, REFIT_COST, RELICS, RELOCATE_COST, POPULATIONS, SIGNAL_MS, STOCKPILE_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
+import { DILEMMA_MS, SYSTEMS_EACH, BASE_FLEET, MOST_FLEET, GIFT_COST, MAX_DEFENCE, REFIT_COST, RELICS, RELOCATE_COST, POPULATIONS, SIGNAL_MS, STOCKPILE_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
 import { formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -96,6 +96,10 @@ export const STEPS: Step[] = [
   {
     title: 'Signals',
     body: (pace) => `Now and then something is picked up from empty space: a violet light on the map, there for ${formatSpan(SIGNAL_MS * pace)}. Press it and send some ships, then "Fly there" to look for it by hand. It may be a dead fleet to strip, a lost ship to bring home, settlers for one of your cities, or a trap. Whatever it is, the first to get it has it. Your ships come back by themselves when it fades.`,
+  },
+  {
+    title: 'Let others run it',
+    body: (pace) => `You need not build everything yourself. Select a system other than your capital and give it a role, under "Who runs it": it then builds mines, farms, skimmers or batteries by itself, from what you have to spare. For every ${SYSTEMS_EACH} systems you hold you can also appoint a governor to one with a city. Each has a strength that only they bring, and now and then one asks you to decide something. Answer within ${formatSpan(DILEMMA_MS * pace)}: choices they agree with make them loyal, and one with no loyalty left takes the system with them.`,
   },
   {
     title: 'Standing orders',

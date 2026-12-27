@@ -1469,3 +1469,98 @@ body.barred :is(.tutorial, .standoff, .dock) {
   border-color: var(--warm);
   color: #1a1305;
 }
+
+/* What a system does by itself, and the card about whoever runs it. */
+.roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.roles button {
+  padding: 5px 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.roles button[aria-pressed='true'] {
+  color: var(--route);
+  border-color: var(--route);
+}
+
+#pRun p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+#pRun p:empty {
+  display: none;
+}
+
+.court h2 {
+  margin-right: 44px;
+}
+
+#courtLines p {
+  margin: 8px 0 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.court .court-clock {
+  margin: 10px 0 0;
+  color: var(--warm);
+  font-variant-numeric: tabular-nums;
+}
+
+.court-loyalty {
+  margin-top: 12px;
+}
+
+.court-loyalty p {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 0 5px;
+  color: var(--muted);
+}
+
+.court-loyalty b {
+  color: var(--text);
+}
+
+.court-loyalty.low i {
+  background: var(--warm);
+}
+
+.court-deeds {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 14px 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.court-deeds button {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  text-align: left;
+}
+
+.court-deeds b,
+.court-deeds small {
+  display: block;
+}
+
+.court-deeds small {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.court-deeds .primary small {
+  color: inherit;
+}

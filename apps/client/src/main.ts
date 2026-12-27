@@ -68,6 +68,9 @@ import {
   hashString,
   isStronghold,
   joinPrice,
+  STRENGTH_INFO,
+  rolesAt,
+  type Work,
   signalAhead,
   type Signal,
 } from '@galaxy/shared';
@@ -95,6 +98,7 @@ import { missionOf, type Mission } from './mission.ts';
 import { Radar } from './radar.ts';
 import { setupTutorial } from './tutorial.ts';
 import { fitIcon, setupChronicle, setupGate, setupLayers, setupPanel, setupSearch, setupSystemPanel, type Stat, type Tag } from './ui.ts';
+import { courtFull, mood, setupCourt } from './court.ts';
 import { escortable, setupHud, setupPopovers } from './hud.ts';
 
 /** Where the formation last chosen is remembered. */
@@ -188,6 +192,12 @@ function start(data: GalaxyData): void {
     onFortify: (system) => game.fortify(system.id),
     onRepair: (system) => game.repair(system.id),
     onCapital: (system) => game.capital(system.id),
+    onGovernor(system) {
+      const served = store.governorAt(system.id);
+      if (served) court.show(served.id);
+      else court.offer(system.id);
+    },
+    onRole: (system, role) => game.role(system.id, role),
     onRelicMove(system) {
       const ship = store.myShips.find((s) => s.id === selectedShip);
       if (ship && !ship.journey && ship.at === system.id) game.relic(ship.id, store.cargoOf(ship.id) ? 'unload' : 'load');
@@ -352,6 +362,7 @@ function start(data: GalaxyData): void {
       panel.setCapital(null);
       panel.setRelic(null);
       panel.setRelicMove(null);
+      panel.setRun(null);
       showCourse(null);
       return;
     }
@@ -479,6 +490,7 @@ function start(data: GalaxyData): void {
       panel.setRefit({ label: `Refit ${which} as a ${name} · ${cost} credits${withStuff}`, enabled: possible && missing.length === 0 && credits >= cost });
     }
     panel.setRepair(null);
+    panel.setRun(holder?.id === me.id && store.natives ? runOf(selected, works) : null);
     if (holder?.id !== me.id) {
       panel.setFortify(null);
       panel.setCapital(null);
@@ -502,6 +514,17 @@ function start(data: GalaxyData): void {
       const cost = fortifyCost(store.defenceLevelsOf(me.id), goods);
       panel.setFortify({ label: `Add defences · ${cost} credits`, enabled: credits >= cost });
     }
+  }
+
+  /** What the details of a system of this player's say of who runs it and what it builds by itself, if there is anything to decide. */
+  function runOf(system: string, works: readonly Work[]): Parameters<typeof panel.setRun>[0] {
+    const capital = store.me?.capital === system;
+    const served = store.governorAt(system);
+    const city = works.some((work) => work.kind === 'city' && work.level > 0);
+    const could = city && (courtFull(store) === null || store.myGovernors.length > 0);
+    const governor = served ? { label: served.name, text: `${STRENGTH_INFO[served.strength].name}, ${mood(served.loyalty)}. ${STRENGTH_INFO[served.strength].text}` } : could ? { label: 'Appoint a governor', text: '' } : null;
+    const roles = capital ? [] : rolesAt(data.seed, data.systems[indexById.get(system)!]!);
+    return governor || roles.length > 0 ? { governor, roles, role: store.works.get(system)?.role ?? null } : null;
   }
 
   /** When each alliance now breaking reaches each system, worked out once per break. */
@@ -661,6 +684,14 @@ function start(data: GalaxyData): void {
   const paint = setupPaint(store, (livery) => game.paint(livery));
   for (const id of ['paintBtn', 'sysPaint']) el(id).addEventListener('click', () => paint.open(store.ships.get(closeUp ? chosenShips()[0] ?? '' : selectedShip ?? '')?.fit));
 
+  const court = setupCourt(store, {
+    onAppoint: (at, name) => game.appoint(at, name),
+    onPost: (governor, at) => game.post(governor, at),
+    onAnswer: (governor, choice) => game.answer(governor, choice),
+    onGovern: (governor, act) => game.govern(governor, act),
+    onSeen: (as) => heeded.add(as),
+  });
+
   const popovers = setupPopovers();
   /** Shows a system on the map with its details, out from under the panel that led there if that covers the map. */
   const go = (system: string) => {
@@ -706,6 +737,7 @@ function start(data: GalaxyData): void {
     signal: () => ships.signal,
     heeded: (signal) => heeded.has(signal),
     onSignal: (id) => goToSignal(id, indexById.get(store.signals.get(id)?.base ?? '') ?? -1),
+    onGovernor: (id) => court.show(id),
     onEnterSignal: enterSignal,
     onExplore: explore,
     onEscort(home) {
@@ -1354,7 +1386,7 @@ function start(data: GalaxyData): void {
     invite.hidden = !present || people.stance !== 'ally';
     if (!invite.hidden) {
       const { left, den, rescuer } = store.raidersOf(closeUp!.place.id);
-      const price = joinPrice(store.populationAt(closeUp!.place.id), rescuer === store.you);
+      const price = joinPrice(store.populationAt(closeUp!.place.id), rescuer === store.you, store.myGovernors.some(({ at, strength }) => at !== null && strength === 'envoy' && store.runs(at, 'envoy')));
       invite.textContent = left > 0 || den ? 'Clear the raiders to ask them to join' : price === 0 ? 'Ask them to join you, for nothing' : `Ask them to join you · ${price} credits`;
       invite.disabled = left > 0 || den || store.myCredits < price;
     }

@@ -1,4 +1,4 @@
-import { isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
+import { type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -65,6 +65,8 @@ export class GameStore {
   readonly yields = new Map<string, number>();
   /** Signals there are now, and what each is where this player knows. */
   readonly signals = new Map<string, Signal>();
+  /** Everyone who runs a system for somebody, waits to, or is held captive. */
+  readonly governors = new Map<string, Governor>();
   readonly readings = new Map<string, SignalKind>();
   /** Raiders at systems where they are not as the map seeds them. */
   private readonly raiders = new Map<string, Raiders>();
@@ -239,11 +241,32 @@ export class GameStore {
   /** The systems one step from another, which the map knows. */
   near: (system: string) => readonly string[] = () => [];
 
-  /** The systems of this player's that a sensor array of theirs watches: where it is, and those next to it. */
+  /** Whoever serves this player and is not held captive. */
+  get myGovernors(): Governor[] {
+    return [...this.governors.values()].filter(({ owner, captor }) => owner === this.you && captor === null).sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  governorAt(system: string): Governor | null {
+    return [...this.governors.values()].find(({ at }) => at === system) ?? null;
+  }
+
+  /** Whether a system has the use of a governor's strength. */
+  runs(system: string, strength: GovernorStrength): boolean {
+    return this.governorAt(system)?.strength === strength && this.supplyOf(system) !== 'dark';
+  }
+
+  /** Whether a system is a watch post that is working. */
+  watchPost(system: string): boolean {
+    return this.works.get(system)?.role === 'watch' && this.supplyOf(system) !== 'dark';
+  }
+
+  /** The systems of this player's that they are warned about: watch posts, where a sensor array is, and those next to one. */
   get watched(): Set<string> {
     const systems = new Set<string>();
     for (const [system, holder] of this.holdings) {
-      if (holder === this.you && this.stationAt(system, 'sensors')) for (const at of [system, ...this.near(system)]) if (this.holdings.get(at) === this.you) systems.add(at);
+      if (holder !== this.you) continue;
+      if (this.watchPost(system)) systems.add(system);
+      if (this.stationAt(system, 'sensors')) for (const at of [system, ...this.near(system)]) if (this.holdings.get(at) === this.you) systems.add(at);
     }
     return systems;
   }
@@ -364,6 +387,8 @@ export class GameStore {
         for (const wardens of message.wardens) this.guard(wardens);
         this.signals.clear();
         for (const signal of message.signals) this.signals.set(signal.id, signal);
+        this.governors.clear();
+        for (const governor of message.governors) this.governors.set(governor.id, governor);
         this.readings.clear();
         for (const { id, kind } of message.readings) this.readings.set(id, kind);
         this.chronicle = [...message.chronicle];
@@ -454,6 +479,8 @@ export class GameStore {
           this.signals.delete(id);
           this.readings.delete(id);
         }
+        for (const governor of message.governors ?? []) this.governors.set(governor.id, governor);
+        for (const id of message.resigned ?? []) this.governors.delete(id);
         for (const raiders of message.raiders ?? []) this.raiders.set(raiders.system, raiders);
         for (const works of message.works ?? []) this.works.set(works.system, works);
         for (const id of message.retired ?? []) this.freighters.delete(id);

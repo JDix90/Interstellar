@@ -22,7 +22,6 @@ import {
   BUILDER_TIME,
   MARSHAL_TIME,
   MENDER_TIME,
-  ENVOY_PRICE,
   WAGER_WON,
   candidatesAt,
   courtTurn,
@@ -427,8 +426,6 @@ export class World {
   private readonly lastDilemma = new Map<string, DilemmaKind>();
   /** When systems with a role are next looked over. */
   private rolesDue = 0;
-  /** Enemy journeys that watch posts have warned of, as `system|ship|when it set out`. */
-  private warned = new Set<string>();
   /** For each player, the way supply takes to every system it reaches: from their capital, and from the Lantern if they have it. */
   private readonly feeds = new Map<string, Map<string, string | null>[]>();
   /** Set when a freighter may have to be made, retired or accompanied. */
@@ -1683,7 +1680,7 @@ export class World {
       if (this.stance(playerId, at) !== 'ally') return fail('not-welcome', 'Only a people who are your allies will join you.');
       if (this.raidersAt(at) > 0 || this.denAt(at) !== null) return fail('no-presence', `They will join nobody while ${this.raidersText(at)} ${this.raidersAt(at) + Number(this.denAt(at) !== null) === 1 ? 'is' : 'are'} in their outskirts.`);
       if (this.contested(playerId, at, now)) return fail('contested', 'Enemy ships are docked there.');
-      const price = Math.ceil(joinPrice(this.population.get(at)!, this.outskirts.get(at)?.rescuer === playerId) * (this.serves(playerId, 'envoy') ? ENVOY_PRICE : 1));
+      const price = joinPrice(this.population.get(at)!, this.outskirts.get(at)?.rescuer === playerId, this.serves(playerId, 'envoy'));
       if (!this.pay(this.accounts.get(playerId)!, price, now)) return fail('too-poor', `They ask ${price} credits to join you.`);
       const { craft } = this.peopleAt(at)!;
       for (const other of this.accounts.keys()) {
@@ -2380,7 +2377,6 @@ export class World {
   /** Looks over the systems with a role, and has each that can afford it take the next step. */
   private tendRoles(now: number): void {
     this.rolesDue = now + ROLES_EVERY_MS;
-    this.keepWatch(now);
     for (const { system: at, role, works } of [...this.works.values()]) {
       const holder = this.holdings.get(at);
       const account = this.accounts.get(holder ?? '');
@@ -2404,25 +2400,6 @@ export class World {
       const next = nextForRole(this.seed, this.systems.get(at)!, this.population.get(at)!, works, role, this.surveys.get(`${account.id}|${at}`));
       if (next && canSpare(workPrice(next.kind, next.level), credits, stock)) this.raiseAt(account.id, at, next.body, next.kind, now);
     }
-  }
-
-  /** Has watch posts warn their holders of enemies who are on their way there. */
-  private keepWatch(now: number): void {
-    const posts = new Set([...this.works.values()].filter(({ system, role }) => role === 'watch' && this.holdings.has(system) && !this.dark.has(system)).map(({ system }) => system));
-    const seen = new Set<string>();
-    const coming = new Map<string, { at: string; owner: string; fits: Fit[]; lands: number }>();
-    for (const ship of posts.size > 0 ? this.ships.values() : []) {
-      const stop = ship.journey?.stops.at(-1);
-      if (!stop || !posts.has(stop.id) || !this.hostile(this.holdings.get(stop.id)!, ship.owner, stop.id, now)) continue;
-      const key = `${stop.id}|${ship.id}|${ship.journey!.stops[0]!.at}`;
-      seen.add(key);
-      if (this.warned.has(key)) continue;
-      const party = `${stop.id}|${ship.owner}`;
-      const known = coming.get(party) ?? { at: stop.id, owner: ship.owner, fits: [], lands: stop.at };
-      coming.set(party, { ...known, fits: [...known.fits, ship.fit], lands: Math.min(known.lands, stop.at) });
-    }
-    this.warned = seen;
-    for (const { at, owner, fits, lands } of coming.values()) this.onNews(this.holdings.get(at)!, `Your watch post at ${this.placeName(at)} has sighted ${this.nameOf(owner)} on their way there with ${fleetText(fits)}, ${Math.max(1, Math.round((lands - now) / 1000))} seconds out.`);
   }
 
   private governorAt(system: string): Governor | undefined {
@@ -2560,6 +2537,7 @@ export class World {
     this.lastDilemma.set(governor.owner, kind);
     this.dilemmaDue.set(governor.owner, governor.dilemma.until + this.dilemmaGap());
     this.changedGovernor(governor);
+    this.onNews(governor.owner, `${DILEMMAS[kind].title}. ${governor.name}, at ${this.placeName(governor.at!)}, needs a decision from you.`);
   }
 
   /** A governor of a player's, if they are free to be given orders. */
@@ -2711,6 +2689,7 @@ export class World {
           this.sway(governor, REWARD_LOYALTY, now);
           return { ok: true };
         case 'dismiss':
+          if (governor.leavesAt !== null) return fail('no-governor', `It is too late for that: ${name} has made up their mind. Win back some loyalty first.`);
           if (captor !== null) this.onNews(captor, `${this.nameOf(playerId)} has given up on ${name}, who goes free.`);
           this.resign(governor);
           return { ok: true };

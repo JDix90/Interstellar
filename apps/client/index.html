@@ -54,6 +54,8 @@
           <p id="empireGoods"></p>
           <p id="empireRelics" class="relics"></p>
           <p class="pop-row watch"><span id="watchText"></span><button id="watchSet" type="button" title="Sieges of your systems end when a watch of yours closes. This moves your watch so that one starts now.">Start now</button></p>
+          <h3 id="empireCourtTitle"></h3>
+          <ul id="empireCourt" class="rows" aria-labelledby="empireCourtTitle"></ul>
           <h3 id="empireSystemsTitle"></h3>
           <ul id="empireSystems" class="rows" aria-labelledby="empireSystemsTitle"></ul>
         </section>
@@ -183,6 +185,13 @@
           <button id="pCapital" type="button" hidden></button>
           <button id="pRelicMove" type="button" hidden></button>
         </section>
+        <section id="pRun" class="panel-part" hidden>
+          <h3>Who runs it</h3>
+          <button id="pGovernor" type="button" hidden></button>
+          <p id="pGovernorText"></p>
+          <div id="pRoles" class="roles" role="group" aria-label="What this system builds by itself"></div>
+          <p id="pRoleText"></p>
+        </section>
         <details id="pMore" class="panel-part">
           <summary>About this system</summary>
           <p class="region"><i id="pSwatch"></i><span id="pRegion"></span><span id="pGrid"></span></p>
@@ -298,6 +307,20 @@
       </form>
       <p id="gateWhy" class="gate-why" role="alert" hidden></p>
     </section>
+
+    <dialog id="court" class="paint court" aria-labelledby="courtTitle">
+      <div class="paint-card">
+        <button id="courtClose" class="icon" type="button" aria-label="Close">&times;</button>
+        <h2 id="courtTitle"></h2>
+        <div id="courtLines"></div>
+        <p id="courtClock" class="court-clock" hidden></p>
+        <div id="courtLoyalty" class="court-loyalty" hidden>
+          <p><span>Loyalty</span><b id="courtLoyaltyText"></b></p>
+          <div id="courtMeter" class="trust" role="meter" aria-label="Loyalty" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+        </div>
+        <ul id="courtDeeds" class="court-deeds"></ul>
+      </div>
+    </dialog>
 
     <dialog id="paint" class="paint" aria-labelledby="paintTitle">
       <div class="paint-card">
