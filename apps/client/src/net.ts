@@ -1,4 +1,4 @@
-import { PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type Formation, type Livery, type Order, type ServerMessage, type WorkKind } from '@galaxy/shared';
+import { type GovernorAct, type Role, PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type Formation, type Livery, type Order, type ServerMessage, type WorkKind } from '@galaxy/shared';
 import type { GameStore } from './store.ts';
 
 export type OrderKind = Order['kind'];
@@ -48,6 +48,12 @@ export interface GameLink {
   scan(at: string, body: number): void;
   raise(at: string, body: number, kind: WorkKind): void;
   raze(at: string, body: number, kind: WorkKind): void;
+  /** Has a system build by itself what a role calls for, or stop. */
+  role(at: string, role: Role | null): void;
+  appoint(at: string, name: string): void;
+  post(governor: string, at: string): void;
+  answer(governor: string, choice: 0 | 1): void;
+  govern(governor: string, act: GovernorAct): void;
   /** Paints all this player's ships. */
   paint(livery: Livery): void;
   /** Starts watching the space round a system, or stops (null). Asked again by itself after a reconnection. */
@@ -205,6 +211,11 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
     scan: (at, body) => send({ type: 'scan', at, body }),
     raise: (at, body, kind) => send({ type: 'raise', at, body, kind }),
     raze: (at, body, kind) => send({ type: 'raze', at, body, kind }),
+    role: (at, role) => send({ type: 'role', at, role }),
+    appoint: (at, name) => send({ type: 'appoint', at, name }),
+    post: (governor, at) => send({ type: 'post', governor, at }),
+    answer: (governor, choice) => send({ type: 'answer', governor, choice }),
+    govern: (governor, act) => send({ type: 'govern', governor, act }),
     rename: (name) => send({ type: 'rename', name }),
     paint: (livery) => send({ type: 'paint', livery }),
     view: (system) => {

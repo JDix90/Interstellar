@@ -10,7 +10,8 @@ const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', 
   freighters: [],
   piles: [],
   signals: [],
-  readings: [], scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, strikes: [], last: null } };
+  governors: [],
+  readings: [], scans: [], missed: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, strikes: [], last: null } };
 const storeOf = (more: Partial<typeof welcome> = {}): GameStore => {
   const store = new GameStore();
   store.apply({ ...welcome, now: Date.now(), ...more });

@@ -1,3 +1,4 @@
+import { ENVOY_PRICE } from './governors.ts';
 import { populationOf, POPULATIONS, sizeOf, type Population } from './population.ts';
 import { createRng, hashString } from './rng.ts';
 import type { StarSystem } from './schema.ts';
@@ -32,8 +33,8 @@ export const warlordsFortress = (): Work => ({ body: ORBIT, kind: 'fortress', le
  * raiders and den that pilot destroyed ask nothing.
  */
 const JOIN_PRICE = [80, 100, 140, 200, 280, 380, 600, 900] as const;
-export const joinPrice = (population: Population, rescued: boolean): number =>
-  rescued ? 0 : JOIN_PRICE[Math.max(0, sizeOf(POPULATIONS.find(({ name }) => name === population.name)!))]!;
+export const joinPrice = (population: Population, rescued: boolean, envoy = false): number =>
+  rescued ? 0 : Math.ceil(JOIN_PRICE[Math.max(0, sizeOf(POPULATIONS.find(({ name }) => name === population.name)!))]! * (envoy ? ENVOY_PRICE : 1));
 
 /** A system's wardens give up one by one, this long apart, while enough enemy ships wait at its edge. */
 export const STARVE_MS = 60_000;

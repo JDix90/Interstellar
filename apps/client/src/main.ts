@@ -35,6 +35,9 @@ import {
   FIT_SOURCE,
   canFit,
   cancelRefund,
+  stockRefund,
+  hopHours,
+  MS_PER_TRAVEL_HOUR,
   economyOf,
   supplyLine,
   refitPrice,
@@ -68,13 +71,16 @@ import {
   hashString,
   isStronghold,
   joinPrice,
+  STRENGTH_INFO,
+  rolesAt,
+  type Work,
   signalAhead,
   type Signal,
 } from '@galaxy/shared';
 import { OrbitRig } from './camera.ts';
 import { RAIDER_COLOR, SIGNAL_COLOR } from './glyphs.ts';
 import { placeOf, signalMission, signalName } from './signals.ts';
-import { lacking, orbitNote, worksNote } from './building.ts';
+import { lacking, orbitNote, planOf, worksNote } from './building.ts';
 import { setupWorldCard } from './world.ts';
 import { breakersText, defendersText, threatNote, threatTo, tideStatus, wildNote, wreckText, type Threat } from './tide.ts';
 import { EventLayer, RIFT_COLOR, type Front } from './events.ts';
@@ -95,7 +101,9 @@ import { missionOf, type Mission } from './mission.ts';
 import { Radar } from './radar.ts';
 import { setupTutorial } from './tutorial.ts';
 import { fitIcon, setupChronicle, setupGate, setupLayers, setupPanel, setupSearch, setupSystemPanel, type Stat, type Tag } from './ui.ts';
-import { escortable, setupHud, setupPopovers } from './hud.ts';
+import { courtFull, mood, setupCourt } from './court.ts';
+import { setupMissed } from './missed.ts';
+import { escortable, latestNews, setupHud, setupPopovers, showNews } from './hud.ts';
 
 /** Where the formation last chosen is remembered. */
 const FORMATION_KEY = 'atlas.formation';
@@ -188,6 +196,12 @@ function start(data: GalaxyData): void {
     onFortify: (system) => game.fortify(system.id),
     onRepair: (system) => game.repair(system.id),
     onCapital: (system) => game.capital(system.id),
+    onGovernor(system) {
+      const served = store.governorAt(system.id);
+      if (served) court.show(served.id);
+      else court.offer(system.id);
+    },
+    onRole: (system, role) => game.role(system.id, role),
     onRelicMove(system) {
       const ship = store.myShips.find((s) => s.id === selectedShip);
       if (ship && !ship.journey && ship.at === system.id) game.relic(ship.id, store.cargoOf(ship.id) ? 'unload' : 'load');
@@ -251,6 +265,7 @@ function start(data: GalaxyData): void {
 
   /** The fit that the next ship built, or refitted, will have. */
   let chosenFit: Fit = 'cutter';
+  store.friendly = friendly;
   store.near = (system) => routeGraph.edges[routeGraph.index.get(system)!]!.map((edge) => routeGraph.ids[edge.to]!);
 
   /** The nearest system that would make the chosen fit possible, while it is not. */
@@ -313,11 +328,12 @@ function start(data: GalaxyData): void {
     const going = leavingFor(system);
     if (going.length === 0 || going.some((ship) => ship.journey)) return null;
     const compass = store.relicsOf(store.you!).some((relic) => relic.id === 'compass') ? COMPASS_TIME : 1;
+    const { blockades } = store;
     let ms = 0;
     let first: { path: string[]; lanes: (string | null)[] } | null = null;
     for (const at of new Set(going.map((ship) => ship.at))) {
       const group = going.filter((ship) => ship.at === at);
-      const journey = planJourney(routeGraph, at, system, 0, undefined, store.pace * compass * (store.hasUse(at, 'relay') ? RELAY_TIME : 1) * Math.max(...group.map((ship) => FITS[ship.fit].travel)));
+      const journey = planJourney(routeGraph, at, system, 0, blockades, store.pace * compass * (store.hasUse(at, 'relay') ? RELAY_TIME : 1) * Math.max(...group.map((ship) => FITS[ship.fit].travel)));
       if (!journey) return null;
       ms = Math.max(ms, journey.stops.at(-1)!.at);
       first ??= { path: journey.stops.map((stop) => stop.id), lanes: journey.stops.map((stop) => stop.lane) };
@@ -352,6 +368,7 @@ function start(data: GalaxyData): void {
       panel.setCapital(null);
       panel.setRelic(null);
       panel.setRelicMove(null);
+      panel.setRun(null);
       showCourse(null);
       return;
     }
@@ -443,6 +460,8 @@ function start(data: GalaxyData): void {
     const full = size >= store.fleetCapOf(me.id);
     const ordered = store.queueOf(me.id, selected);
     const refittable = yard && dockedHere;
+    const contested = store.contested(selected);
+    const ifClear = (state: { label: string; enabled: boolean }) => (contested ? { label: `${state.label.split(' · ')[0]!} · enemies are here`, enabled: false } : state);
     const name = FITS[chosenFit].name;
     const goods = store.goodsAt(selected);
     const possible = canFit(goods, chosenFit);
@@ -464,30 +483,31 @@ function start(data: GalaxyData): void {
     }
     panel.setQueue(ordered.map((build) => {
       const { left, held } = store.buildState(build);
-      return { id: build.id, fit: build.fit, refund: cancelRefund(build), locked: build.locked, text: held === 'dark' ? 'finished, held until supplied' : held === 'enemy' ? 'finished, held while enemies are here' : `ready in ${formatCountdown(left)}` };
+      return { id: build.id, fit: build.fit, refund: priceText({ ...stockRefund(FIT_STOCK[build.fit]), credits: cancelRefund(build) }), locked: build.locked, text: held === 'dark' ? 'finished, held until supplied' : held === 'enemy' ? 'finished, held while enemies are here' : `ready in ${formatCountdown(left)}` };
     }), ordered.some((build) => build.locked) ? 'You have cancelled one ship. The rest cannot be cancelled until the enemy ships leave.' : ordered.length > 1 && store.enemiesAt(selected) ? 'Enemy ships are here, so you can cancel only one of these until they leave.' : null);
     if (!yard) panel.setBuild(null);
     else if (full) panel.setBuild({ label: 'Fleet is full', enabled: false });
     else {
       const cost = shipPrice(size, builders?.craft ?? null, goods);
-      panel.setBuild({ label: `${ordered.length > 0 ? 'Queue' : 'Build'} a ${name} · ${cost} credits${withStuff} · ${formatCountdown(populations.get(selected)!.buildMs * store.pace)}`, enabled: possible && missing.length === 0 && credits >= cost });
+      panel.setBuild(ifClear({ label: `${ordered.length > 0 ? 'Queue' : 'Build'} a ${name} · ${cost} credits${withStuff} · ${formatCountdown(populations.get(selected)!.buildMs * store.pace)}`, enabled: possible && missing.length === 0 && credits >= cost }));
     }
     if (!refittable || ship.fit === chosenFit) panel.setRefit(null);
     else {
       const which = fleet.length > 1 ? `the ${FITS[ship.fit].name}` : 'your ship';
       const cost = store.hasUse(selected, 'drydock') ? 0 : refitPrice(builders?.craft ?? null, goods);
-      panel.setRefit({ label: `Refit ${which} as a ${name} · ${cost} credits${withStuff}`, enabled: possible && missing.length === 0 && credits >= cost });
+      panel.setRefit(ifClear({ label: `Refit ${which} as a ${name} · ${cost} credits${withStuff}`, enabled: possible && missing.length === 0 && credits >= cost }));
     }
     panel.setRepair(null);
+    panel.setRun(holder?.id === me.id && store.natives ? runOf(selected, works) : null);
     if (holder?.id !== me.id) {
       panel.setFortify(null);
       panel.setCapital(null);
       return;
     }
     if (me.capital === selected) panel.setCapital(null);
-    else if (me.capital === null) panel.setCapital({ label: 'Plant your capital here', enabled: true });
+    else if (me.capital === null) panel.setCapital(ifClear({ label: 'Plant your capital here', enabled: true }));
     else if (supply === 'dark') panel.setCapital({ label: 'Gone dark: link it up to use it', enabled: false });
-    else panel.setCapital({ label: `Move capital here · ${RELOCATE_COST} credits`, enabled: credits >= RELOCATE_COST });
+    else panel.setCapital(ifClear({ label: `Move capital here · ${RELOCATE_COST} credits`, enabled: credits >= RELOCATE_COST }));
     if (supply === 'dark') {
       panel.setFortify(null);
       return;
@@ -495,13 +515,25 @@ function start(data: GalaxyData): void {
     const hulls = store.batteryHulls.get(selected);
     if (hulls) {
       const cost = repairCost(hulls, goods);
-      panel.setRepair({ label: `Repair defences · ${cost} credits`, enabled: credits >= cost });
+      panel.setRepair(ifClear({ label: `Repair defences · ${cost} credits`, enabled: credits >= cost }));
     }
     if (level >= MAX_DEFENCE) panel.setFortify({ label: 'All the defences it can have', enabled: false });
     else {
       const cost = fortifyCost(store.defenceLevelsOf(me.id), goods);
-      panel.setFortify({ label: `Add defences · ${cost} credits`, enabled: credits >= cost });
+      panel.setFortify(ifClear({ label: `Add defences · ${cost} credits`, enabled: credits >= cost }));
     }
+  }
+
+  /** What the details of a system of this player's say of who runs it and what it builds by itself, if there is anything to decide. */
+  function runOf(system: string, works: readonly Work[]): Parameters<typeof panel.setRun>[0] {
+    const capital = store.me?.capital === system;
+    const served = store.governorAt(system);
+    const city = works.some((work) => work.kind === 'city' && work.level > 0);
+    const could = city && (courtFull(store) === null || store.myGovernors.length > 0);
+    const governor = served ? { label: served.name, text: `${STRENGTH_INFO[served.strength].name}, ${mood(served.loyalty)}. ${STRENGTH_INFO[served.strength].text}` } : could ? { label: 'Appoint a governor', text: '' } : null;
+    const roles = capital ? [] : rolesAt(data.seed, data.systems[indexById.get(system)!]!);
+    const role = store.works.get(system)?.role ?? null;
+    return governor || roles.length > 0 ? { governor, roles, role, plan: role && planOf(store, data.seed, data.systems[indexById.get(system)!]!, role) } : null;
   }
 
   /** When each alliance now breaking reaches each system, worked out once per break. */
@@ -628,6 +660,7 @@ function start(data: GalaxyData): void {
 
   /** Shows a signal on the map with its card, or the system near it if it has faded. */
   function goToSignal(id: string, base: number): void {
+    if (closeUp) return exitSystem(() => goToSignal(id, base));
     const signal = store.signals.get(id);
     const at = signal && ships.spot(signal, signal.base, new THREE.Vector3());
     if (!at) return select(base, true);
@@ -661,9 +694,25 @@ function start(data: GalaxyData): void {
   const paint = setupPaint(store, (livery) => game.paint(livery));
   for (const id of ['paintBtn', 'sysPaint']) el(id).addEventListener('click', () => paint.open(store.ships.get(closeUp ? chosenShips()[0] ?? '' : selectedShip ?? '')?.fit));
 
+  setupMissed(store);
+  const court = setupCourt(store, {
+    onAppoint: (at, name) => game.appoint(at, name),
+    onPost: (governor, at) => game.post(governor, at),
+    onAnswer: (governor, choice) => game.answer(governor, choice),
+    onGovern: (governor, act) => game.govern(governor, act),
+    onSeen: (as) => heeded.add(as),
+  });
+
+  /** Set while the close-up is showing. */
+  let closeUp: { view: SystemView; index: number; place: StarSystem; signal: string | null; focus: number; hover: number; belt: Belt | null; scan?: { body: number; share: number } | null } | null = null;
+
   const popovers = setupPopovers();
   /** Shows a system on the map with its details, out from under the panel that led there if that covers the map. */
-  const go = (system: string) => {
+  const go = (system: string): void => {
+    if (closeUp) {
+      popovers.close();
+      return exitSystem(() => go(system));
+    }
     if (sheetsBelow()) popovers.close();
     select(indexById.get(system)!, true);
   };
@@ -676,6 +725,7 @@ function start(data: GalaxyData): void {
       if (fly) flyToShip(selectedShip ?? undefined);
     },
     onGo: go,
+    place: () => (closeUp ? closeUp.signal ?? closeUp.place.id : null),
     onEnter: (system) => enterSystem(indexById.get(system)!),
     friendly,
     tideText: () => tideStatus(store, friendly).text,
@@ -706,7 +756,22 @@ function start(data: GalaxyData): void {
     signal: () => ships.signal,
     heeded: (signal) => heeded.has(signal),
     onSignal: (id) => goToSignal(id, indexById.get(store.signals.get(id)?.base ?? '') ?? -1),
+    onGovernor: (id) => court.show(id),
     onEnterSignal: enterSignal,
+    tripTo(signal, going) {
+      // As the server reckons it: along the lanes to the system nearest to it, then straight out.
+      if (going.some((ship) => ship.journey)) return null;
+      const compass = store.relicsOf(store.you!).some((relic) => relic.id === 'compass') ? COMPASS_TIME : 1;
+      const base = routeGraph.index.get(signal.base)!;
+      const out = hopHours('open', Math.hypot(routeGraph.x[base]! - signal.gx, routeGraph.y[base]! - signal.gy)) * MS_PER_TRAVEL_HOUR;
+      // The first to arrive is what counts, since the others may come too late without them.
+      return Math.min(...[...new Set(going.map((ship) => ship.at))].map((at) => {
+        const pace = store.pace * compass * Math.max(...going.filter((ship) => ship.at === at).map((ship) => FITS[ship.fit].travel));
+        const relay = store.hasUse(at, 'relay') ? RELAY_TIME : 1;
+        if (at === signal.base) return out * pace * relay;
+        return (planJourney(routeGraph, at, signal.base, 0, store.blockades, pace * relay)?.stops.at(-1)!.at ?? Infinity) + out * pace;
+      }));
+    },
     onExplore: explore,
     onEscort(home) {
       for (const ship of chosen) game.order(ship, 'escort', home);
@@ -739,8 +804,6 @@ function start(data: GalaxyData): void {
 
   // --- Star-system close-up ------------------------------------------------
 
-  /** Set while the close-up is showing. */
-  let closeUp: { view: SystemView; index: number; place: StarSystem; signal: string | null; focus: number; hover: number; belt: Belt | null; scan?: { body: number; share: number } | null } | null = null;
   const fade = el('fade');
 
   /** Runs `swap` behind a fade to black, or at once with reduced motion. */
@@ -838,7 +901,7 @@ function start(data: GalaxyData): void {
   const seenTo = new Set<string>();
   let standoff: { system: string; ids: string[] } | null = null;
   /** Where ships were last left to fight, and the news before that: what comes after is how it went, or why it did not. */
-  let leftAt: { system: string; before: string | null } | null = null;
+  let leftAt: { system: string; before: number | undefined } | null = null;
 
   /** The strike the choice card is about, if it is about the Tide. */
   let tideCard: { key: string; system: string; empty: boolean } | null = null;
@@ -870,7 +933,7 @@ function start(data: GalaxyData): void {
       break;
     }
     tideCard = standoff ? null : findTideCard();
-    const news = standoff && leftAt?.system === standoff.system && store.notice !== leftAt.before ? store.notice : null;
+    const news = standoff && leftAt?.system === standoff.system && store.news.at(-1)?.id !== leftAt.before ? store.notice : null;
     el('standoffNews').textContent = news ?? '';
     el('standoffNews').hidden = news === null;
     const shown = standoff !== null || tideCard !== null;
@@ -919,7 +982,7 @@ function start(data: GalaxyData): void {
   el('standoffAuto').addEventListener('click', () => {
     // The Tide needs no answer: they fight it anyway when it comes in.
     if (!standoff) return void seeTo();
-    leftAt = { system: standoff.system, before: store.notice };
+    leftAt = { system: standoff.system, before: store.news.at(-1)?.id };
     game.autofight(standoff.system);
   });
   el('sysAutoFight').addEventListener('click', () => closeUp && game.autofight(closeUp.place.id));
@@ -928,6 +991,8 @@ function start(data: GalaxyData): void {
   function enterSignal(id: string): void {
     const signal = store.signals.get(id);
     if (!signal) return;
+    heeded.add(`there|${id}`);
+    popovers.close();
     chooseSignal(null);
     enterSystem(indexById.get(signal.base)!, false, signal);
   }
@@ -958,7 +1023,7 @@ function start(data: GalaxyData): void {
       fieldLayer.goal = null;
       picked.clear();
       seeking = true;
-      noticeOnEntry = store.notice;
+      newsRead = store.news.at(-1)?.id ?? newsRead;
       attackAskedAt = -Infinity;
       game.view(system.id);
       // The view is centred clear of the panel, so that has to be the size it will be.
@@ -972,7 +1037,8 @@ function start(data: GalaxyData): void {
     }, instant);
   }
 
-  function exitSystem(): void {
+  /** Back out to the galaxy map: to where the dive started, or on to somewhere else. */
+  function exitSystem(then?: () => void): void {
     if (!closeUp) return;
     const { index, signal } = closeUp;
     crossFade(() => {
@@ -994,6 +1060,7 @@ function start(data: GalaxyData): void {
       systemPanel.hide();
       setParams({ view: null });
       // Pull back out to where the dive started.
+      if (then) return then();
       if (signal) return goToSignal(signal, index);
       select(index, true);
     });
@@ -1030,7 +1097,8 @@ function start(data: GalaxyData): void {
   let helm = { x: 0, y: 0, at: 0, ships: [] as string[] };
   /** Set until the camera has the chosen ships in view. */
   let seeking = false;
-  let noticeOnEntry: string | null = null;
+  /** The last news that is not to be shown in the system view: what came before it was opened, or was closed there. */
+  let newsRead = 0;
   /** The server closes a connection that sends too much, so changes of direction are spaced out, and held ones repeated. */
   const HELM_GAP_MS = 130;
   /** A thumb is never still, so its smaller changes wait longer. */
@@ -1354,9 +1422,9 @@ function start(data: GalaxyData): void {
     invite.hidden = !present || people.stance !== 'ally';
     if (!invite.hidden) {
       const { left, den, rescuer } = store.raidersOf(closeUp!.place.id);
-      const price = joinPrice(store.populationAt(closeUp!.place.id), rescuer === store.you);
-      invite.textContent = left > 0 || den ? 'Clear the raiders to ask them to join' : price === 0 ? 'Ask them to join you, for nothing' : `Ask them to join you · ${price} credits`;
-      invite.disabled = left > 0 || den || store.myCredits < price;
+      const price = joinPrice(store.populationAt(closeUp!.place.id), rescuer === store.you, store.myGovernors.some(({ at, strength }) => at !== null && strength === 'envoy' && store.runs(at, 'envoy')));
+      invite.textContent = left > 0 || den ? (den ? 'Destroy their raiders and the den yourself, and they join you for nothing' : 'Destroy the raiders first, then ask them to join you') : store.contested(closeUp!.place.id) ? 'Ask them to join you · enemies are here' : price === 0 ? 'Ask them to join you, for nothing' : `Ask them to join you · ${price} credits`;
+      invite.disabled = left > 0 || den || store.contested(closeUp!.place.id) || store.myCredits < price;
     }
     const attack = el<HTMLButtonElement>('sysAttack');
     const asked = Date.now() - attackAskedAt < ATTACK_ASK_MS;
@@ -1404,7 +1472,7 @@ function start(data: GalaxyData): void {
     const note = kind ? SIGNAL_INFO[kind].text : 'Fly round to find out what is here. You see only what is near your ships; ripples off a ship point roughly towards what it has not found.';
     if (el('sysField').textContent !== note) el('sysField').textContent = note;
     el('sysOut').hidden = mine === 0;
-    el('sysOut').textContent = 'When the signal fades your ships go back to the nearest system by themselves. To leave sooner, send them somewhere from the galaxy map. A ship that is destroyed is gone for good.';
+    el('sysOut').textContent = 'When the signal fades your ships go back to the nearest system by themselves. To leave sooner, send them somewhere from the galaxy map.';
     document.body.classList.toggle('commanding', mine > 0);
     el('mission').hidden = false;
     updateNews();
@@ -1420,13 +1488,11 @@ function start(data: GalaxyData): void {
 
   /** The latest news, over the view, for a while. */
   function updateNews(): void {
-    if (store.notice !== noticeOnEntry) noticeOnEntry = null;
-    const latest = noticeOnEntry === null ? store.notice ?? '' : '';
-    if (latest !== el('sysNewsText').textContent) {
-      el('sysNewsText').textContent = latest;
-      newsUntil = Date.now() + 14_000;
-    }
-    el('sysNews').hidden = latest === '' || Date.now() > newsUntil;
+    const news = latestNews(store, newsRead).slice(-2);
+    const latest = news.map(({ id }) => id).join();
+    if (latest !== el('sysNews').dataset.ids && news.length > 0) showNews(el('sysNewsText'), news);
+    el('sysNews').dataset.ids = latest;
+    el('sysNews').hidden = news.length === 0;
   }
 
   /** Says, in the system panel, what guards the system and what this player can do about it. */
@@ -1472,18 +1538,18 @@ function start(data: GalaxyData): void {
     const wreck = wreckText(store.wild.get(system.id));
     const threat = threatTo(store, system.id, friendly);
     const struck = threat !== null && threat.stage !== 'coming' && (holder?.id === store.you || (mine > 0 && friendly(holder!.id, system.id)));
-    if (raid && !struck && !foe) text = `Raiders have stopped ${whoseFreighter(store, raid)} here. ${raidText(store, raid)} ${mine > 0 ? `${tap} where ${ships} should fly; firing is automatic. If you do not, whatever is here fights them when the time is up.` : 'Get ships here before then. What they take goes to their den, and whoever destroys that gets it back.'}`;
+    if (raid && !struck && !foe) text = `Raiders have stopped ${whoseFreighter(store, raid)} here. ${raidText(store, raid)} ${mine > 0 ? `${tap} where ${ships} should fly. If you do not, whatever is here fights them when the time is up.` : 'Get ships here before then. What they take goes to their den, and whoever destroys that gets it back.'}`;
     else if (struck) text = strikeText(threat, mine, `${tap} where ${ships} should fly.`);
-    else if (foe?.fort) text = `${foe.text.replace(/^./, (c) => c.toUpperCase())} ${foe.text.includes(' and ') ? 'defend' : 'defends'} this system. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly; firing is automatic. The fortress reaches further than a battery and hits more than twice as hard: come in force, with Bulwarks in front. While it stands you cannot besiege the system. Lost ships are gone for good.`;
-    else if (foe && foe.batteries > 0) text = `${holder!.name} holds this system with ${foe.batteries} ${foe.batteries === 1 ? 'battery' : 'batteries'}${foe.guards > 0 ? `, ${foe.guards} ${foe.guards === 1 ? 'warden' : 'wardens'} of its cities` : ''}${enemies.length > 0 ? ` and ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly; firing is automatic. A battery fires on whatever comes inside its red ring, so ${foe.batteries === 1 ? 'together you do better than alone' : 'come in from one side and take them one at a time'}. Until ${foe.batteries === 1 ? 'it is' : 'all are'} gone you cannot besiege the system. Lost ships are gone for good.`;
-    else if (foe && foe.guards > 0) text = `${holder!.name} holds this system, and ${foe.guards === 1 ? 'a warden of its cities defends' : `${foe.guards} wardens of its cities defend`} it${enemies.length > 0 ? `, with ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${known} ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly; firing is automatic. Until ${foe.guards === 1 ? 'it is' : 'they are'} gone you cannot besiege the system. Whoever takes it gains what is built on its worlds. Lost ships are gone for good.`;
-    else if (fighting && siding) text = `${foes} ${foes.includes(' and ') ? 'are' : 'is'} here, and the wardens have taken their side as allies: come inside a red ring and its warden wakes. ${tap} where ${ships} should fly. A ship that is destroyed is gone for good.`;
-    else if (fighting) text = `${foes} ${enemies.length === 1 ? 'has a ship' : `${new Set(enemies.map((ship) => ship.owner)).size === 1 ? 'has' : 'have'} ${enemies.length} ships`} here. ${tap} where ${ships} should fly; both sides fire by themselves at whatever comes in range. Nobody can take this system while enemies share it. A ship that is destroyed is gone for good.`;
+    else if (foe?.fort) text = `${foe.text.replace(/^./, (c) => c.toUpperCase())} ${foe.text.includes(' and ') ? 'defend' : 'defends'} this system. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly. The fortress reaches further than a battery and hits more than twice as hard: come in force, with Bulwarks in front. While it stands you cannot besiege the system.`;
+    else if (foe && foe.batteries > 0) text = `${holder!.name} holds this system with ${foe.batteries} ${foe.batteries === 1 ? 'battery' : 'batteries'}${foe.guards > 0 ? `, ${foe.guards} ${foe.guards === 1 ? 'warden' : 'wardens'} of its cities` : ''}${enemies.length > 0 ? ` and ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly. A battery fires on whatever comes inside its red ring, so ${foe.batteries === 1 ? 'together you do better than alone' : 'come in from one side and take them one at a time'}. Until ${foe.batteries === 1 ? 'it is' : 'all are'} gone you cannot besiege the system.`;
+    else if (foe && foe.guards > 0) text = `${holder!.name} holds this system, and ${foe.guards === 1 ? 'a warden of its cities defends' : `${foe.guards} wardens of its cities defend`} it${enemies.length > 0 ? `, with ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${known} ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly. Until ${foe.guards === 1 ? 'it is' : 'they are'} gone you cannot besiege the system. Whoever takes it gains what is built on its worlds.`;
+    else if (fighting && siding) text = `${foes} ${foes.includes(' and ') ? 'are' : 'is'} here, and the wardens have taken their side as allies: come inside a red ring and its warden wakes. ${tap} where ${ships} should fly.`;
+    else if (fighting) text = `${foes} ${enemies.length === 1 ? 'has a ship' : `${new Set(enemies.map((ship) => ship.owner)).size === 1 ? 'has' : 'have'} ${enemies.length} ships`} here. ${tap} where ${ships} should fly; both sides fire by themselves at whatever comes in range. Nobody can take this system while enemies share it.`;
     else if (mine > 0 && siding) text = `The wardens here have taken the side of an enemy of yours who is their ally. ${tap} where ${ships} should fly. Come inside a red ring and its warden wakes. Destroying one makes an enemy of its people.`;
-    else if (mine > 0 && people?.stance === 'enemy') text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system against you. ${known} ${tap} where ${ships} should fly; firing is automatic. ${unseen > 0 ? 'Come close and they wake' : 'Come inside a red ring and its warden wakes'}. ${toTake} Lost ships are gone for good.`;
+    else if (mine > 0 && people?.stance === 'enemy') text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system against you. ${known} ${tap} where ${ships} should fly. ${unseen > 0 ? 'Come close and they wake' : 'Come inside a red ring and its warden wakes'}. ${toTake}`;
     else if (store.isWarlords(system.id) || store.warlordsFort(system.id)) text = `A warlord holds this system, with ${guards > 0 ? `${guards} ${guards === 1 ? 'warden' : 'wardens'} twice as tough as others` : 'no wardens left'}${store.warlordsFort(system.id) ? ' and a fortress. While the fortress stands nobody can take the system, and whoever does keeps the fortress' : ''}. ${known} ${mine > 0 ? `${tap} where ${ships} should fly. ${toTake}` : 'Send many ships, or none.'}`;
-    else if (wild && guards > 0) text = `The Tide took this system, and ${guards === 1 ? 'the warden left here has' : `the ${guards} wardens left here have`} turned: twice as tough, hitting harder, and past talking to. ${known} ${mine > 0 ? `${tap} where ${ships} should fly; firing is automatic. ${unseen > 0 ? 'Come close and they wake' : 'Come inside a red ring and its warden wakes'}. ${toTake}${wreck}` : `Send ships here to win it back.${wreck}`}`;
-    else if (raided && mine > 0) text = `${raiders === 0 ? 'Only a raider den stands between you and this system.' : `${raiders === 1 ? 'A raider wants' : `${raiders} raiders want`} this system, now that nobody guards it.`} ${tap} where ${ships} should fly; firing is automatic. Destroy ${raiders === 0 ? 'the den' : `${raiders === 1 ? 'it' : 'them all'}${den ? `, and ${raiders === 1 ? 'its' : 'their'} den in the outskirts,` : ''}`} and the system is yours.${denText} Leave or lose, and it is theirs. Lost ships are gone for good.${wreck}`;
+    else if (wild && guards > 0) text = `The Tide took this system, and ${guards === 1 ? 'the warden left here has' : `the ${guards} wardens left here have`} turned: twice as tough, hitting harder, and past talking to. ${known} ${mine > 0 ? `${tap} where ${ships} should fly. ${unseen > 0 ? 'Come close and they wake' : 'Come inside a red ring and its warden wakes'}. ${toTake}${wreck}` : `Send ships here to win it back.${wreck}`}`;
+    else if (raided && mine > 0) text = `${raiders === 0 ? 'Only a raider den stands between you and this system.' : `${raiders === 1 ? 'A raider wants' : `${raiders} raiders want`} this system, now that nobody guards it.`} ${tap} where ${ships} should fly. Destroy ${raiders === 0 ? 'the den' : `${raiders === 1 ? 'it' : 'them all'}${den ? `, and ${raiders === 1 ? 'its' : 'their'} den in the outskirts,` : ''}`} and the system is yours.${denText} Leave or lose, and it is theirs.${wreck}`;
     else if (raided) text = `${raiders === 0 ? 'Raiders have a den here, and they are' : raiders === 1 ? 'A raider holds this system, and is' : `${raiders} raiders hold this system, and are`} hostile to everyone. Send ships here to destroy ${raiders === 0 ? 'it' : `${raiders === 1 ? 'it' : 'them'}${den ? ` and ${raiders === 1 ? 'its' : 'their'} den` : ''}`} and take the system. Those destroyed are replaced after a while.${wreck}`;
     else if (mine > 0) text = `${tap} to fly ${ships} round ${holder?.id === store.you ? 'your system' : 'this system'}.${settling}${wreck}`;
     else if (holder?.id === store.you) text = `You hold this system. None of your ships are here.${settling}${wreck}`;
@@ -1521,9 +1587,8 @@ function start(data: GalaxyData): void {
       left > 0 ? `${left} ${left === 1 ? 'structure' : 'structures'} still to find; ripples off a ship point roughly towards one.` : 'You have found everything here.'
     }${found.length > 0 ? ` Found: ${found.join(', ')}.` : ''}${rocks}`;
   }
-  let newsUntil = 0;
   el('sysNewsClose').addEventListener('click', () => {
-    newsUntil = 0;
+    newsRead = store.news.at(-1)?.id ?? newsRead;
     updateField();
   });
   el('sysHint').textContent = matchMedia('(pointer: coarse)').matches ? 'Tap where to fly, or push the round control. Guns fire by themselves.' : 'Click where to fly, or hold W A S D. Guns fire by themselves.';

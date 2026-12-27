@@ -1,4 +1,4 @@
-import { isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
+import { type Missed, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -16,6 +16,10 @@ export interface BattleReport {
 
 /** How many undismissed reports are kept. */
 const REPORTS_KEPT = 5;
+
+/** How much news is remembered, and how long it stays up by itself. */
+const NEWS_KEPT = 6;
+export const NEWS_MS = 14_000;
 
 /**
  * The client's copy of the game. Only messages from the server change it; the
@@ -65,6 +69,8 @@ export class GameStore {
   readonly yields = new Map<string, number>();
   /** Signals there are now, and what each is where this player knows. */
   readonly signals = new Map<string, Signal>();
+  /** Everyone who runs a system for somebody, waits to, or is held captive. */
+  readonly governors = new Map<string, Governor>();
   readonly readings = new Map<string, SignalKind>();
   /** Raiders at systems where they are not as the map seeds them. */
   private readonly raiders = new Map<string, Raiders>();
@@ -101,8 +107,20 @@ export class GameStore {
   readonly reports: BattleReport[] = [];
   /** The latest battles anywhere, newest last, with the server time each was heard of. The map flashes them. */
   readonly battleLog: { battle: Battle; at: number }[] = [];
-  /** The latest news for this player: a refusal from the server, a battle, or a change of alliance. */
-  notice: string | null = null;
+  /** News for this player, the oldest first. What was said last is `notice`. */
+  news: { id: number; text: string; at: number }[] = [];
+  /** What happened while this player was away, until they have read it. One thing alone is news like any other. */
+  missed: Missed[] = [];
+  private newsCount = 0;
+  get notice(): string | null {
+    return this.news.at(-1)?.text ?? null;
+  }
+  set notice(text: string) {
+    // The same again, or the same with more to say, takes the place of what was said, but counts as new.
+    const last = this.news.at(-1);
+    const kept = last && text.startsWith(last.text) ? this.news.slice(0, -1) : this.news;
+    this.news = [...kept, { id: ++this.newsCount, text, at: Date.now() }].slice(-NEWS_KEPT);
+  }
 
   /** Server clock minus this device's clock, in milliseconds. */
   private offset = 0;
@@ -228,7 +246,7 @@ export class GameStore {
   /** Whether this player has the use of a station of a kind at a system: their own, or an ally's. */
   hasUse(system: string, kind: StationKind): boolean {
     const holder = this.holdings.get(system);
-    return holder !== undefined && this.stationAt(system, kind) && (holder === this.you || this.relation(holder) === 'ally');
+    return holder !== undefined && this.stationAt(system, kind) && this.friendly(holder, system);
   }
 
   /** The hull of a system's fortress, as far as it can be seen. */
@@ -236,14 +254,39 @@ export class GameStore {
     return (this.field?.system === system ? [...this.field.units.values()].find((unit) => isFortress(unit.id))?.hull : undefined) ?? FORTRESS.hull;
   }
 
+  /** Whether a pilot is no enemy at a system. The map knows better, once it has worked out how far a broken alliance has spread. */
+  friendly: (playerId: string, system: string) => boolean = (playerId) => playerId === this.you || this.relation(playerId) === 'ally';
+
   /** The systems one step from another, which the map knows. */
   near: (system: string) => readonly string[] = () => [];
 
-  /** The systems of this player's that a sensor array of theirs watches: where it is, and those next to it. */
+  /** Whoever serves this player and is not held captive. */
+  get myGovernors(): Governor[] {
+    return [...this.governors.values()].filter(({ owner, captor }) => owner === this.you && captor === null).sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  governorAt(system: string): Governor | null {
+    return [...this.governors.values()].find(({ at }) => at === system) ?? null;
+  }
+
+  /** Whether a system has the use of a governor's strength. */
+  runs(system: string, strength: GovernorStrength): boolean {
+    const governor = this.governorAt(system);
+    return governor?.strength === strength && governor.startsAt <= this.now() && this.supplyOf(system) !== 'dark';
+  }
+
+  /** Whether a system is a watch post that is working. */
+  watchPost(system: string): boolean {
+    return this.works.get(system)?.role === 'watch' && this.supplyOf(system) !== 'dark';
+  }
+
+  /** The systems of this player's that they are warned about: watch posts, where a sensor array is, and those next to one. */
   get watched(): Set<string> {
     const systems = new Set<string>();
     for (const [system, holder] of this.holdings) {
-      if (holder === this.you && this.stationAt(system, 'sensors')) for (const at of [system, ...this.near(system)]) if (this.holdings.get(at) === this.you) systems.add(at);
+      if (holder !== this.you) continue;
+      if (this.watchPost(system)) systems.add(system);
+      if (this.stationAt(system, 'sensors')) for (const at of [system, ...this.near(system)]) if (this.holdings.get(at) === this.you) systems.add(at);
     }
     return systems;
   }
@@ -255,7 +298,19 @@ export class GameStore {
 
   /** Whether any ship hostile to this player is docked at a system. */
   enemiesAt(system: string): boolean {
-    return [...this.ships.values()].some((ship) => !ship.journey && ship.at === system && ship.owner !== this.you && this.relation(ship.owner) !== 'ally');
+    return [...this.ships.values()].some((ship) => !ship.journey && ship.at === system && !this.friendly(ship.owner, system));
+  }
+
+  /** Whether one is that no defences keep at the edge: ships, defences and capitals have to wait until it is gone. */
+  contested(system: string): boolean {
+    return [...this.ships.values()].some((ship) => !ship.journey && ship.at === system && !this.friendly(ship.owner, system) && !this.heldOff(ship.owner, system));
+  }
+
+  /** Systems where enemies sit, which journeys go round. */
+  get blockades(): Set<string> {
+    const systems = new Set<string>();
+    for (const ship of this.ships.values()) if (!ship.journey && !this.friendly(ship.owner, ship.at) && !this.heldOff(ship.owner, ship.at)) systems.add(ship.at);
+    return systems;
   }
 
   /** Defence levels a player has across all their systems, which sets the price of their next one. */
@@ -323,7 +378,8 @@ export class GameStore {
   }
 
   setNotice(notice: string | null): void {
-    this.notice = notice;
+    if (notice === null) this.news = [];
+    else this.notice = notice;
     this.changed();
   }
 
@@ -364,10 +420,14 @@ export class GameStore {
         for (const wardens of message.wardens) this.guard(wardens);
         this.signals.clear();
         for (const signal of message.signals) this.signals.set(signal.id, signal);
+        this.governors.clear();
+        for (const governor of message.governors) this.governors.set(governor.id, governor);
         this.readings.clear();
         for (const { id, kind } of message.readings) this.readings.set(id, kind);
         this.chronicle = [...message.chronicle];
         this.battleLog.length = 0;
+        if (message.missed.length > 1) this.missed = message.missed;
+        else if (message.missed.length === 1) this.notice = `While you were away: ${message.missed[0]!.text}`;
         for (const relic of message.relics) this.relics.set(relic.id, relic);
         this.tide = message.tide;
         for (const rift of message.rifts) this.rifts.set(rift.id, rift);
@@ -376,7 +436,7 @@ export class GameStore {
         for (const build of message.builds) this.builds.set(build.id, build);
         for (const holding of message.holdings) this.hold(holding);
         this.link = 'online';
-        this.notice = null;
+        this.news = [];
         break;
       case 'delta':
         // Every message is a little late, so the largest gap seen is the closest to the truth.
@@ -425,7 +485,7 @@ export class GameStore {
           this.hold(holding);
         }
         // News of a cut that has since been mended is no longer news.
-        if (this.you && this.notice?.endsWith('cut off from your capital.') && this.cutOffOf(this.you) === 0) this.notice = null;
+        if (this.you && this.cutOffOf(this.you) === 0) this.news = this.news.filter(({ text }) => !text.endsWith('cut off from your capital.'));
         for (const battle of message.battles ?? []) {
           this.battleLog.push({ battle, at: this.now() });
           this.report(battle);
@@ -454,6 +514,8 @@ export class GameStore {
           this.signals.delete(id);
           this.readings.delete(id);
         }
+        for (const governor of message.governors ?? []) this.governors.set(governor.id, governor);
+        for (const id of message.resigned ?? []) this.governors.delete(id);
         for (const raiders of message.raiders ?? []) this.raiders.set(raiders.system, raiders);
         for (const works of message.works ?? []) this.works.set(works.system, works);
         for (const id of message.retired ?? []) this.freighters.delete(id);

@@ -1469,3 +1469,182 @@ body.barred :is(.tutorial, .standoff, .dock) {
   border-color: var(--warm);
   color: #1a1305;
 }
+
+/* What a system does by itself, and the card about whoever runs it. */
+.roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.roles button {
+  padding: 5px 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.roles button[aria-pressed='true'] {
+  color: var(--route);
+  border-color: var(--route);
+}
+
+#pRun p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+#pRun p:empty {
+  display: none;
+}
+
+.court h2 {
+  margin-right: 44px;
+}
+
+#courtLines p {
+  margin: 8px 0 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.court .court-clock {
+  margin: 10px 0 0;
+  color: var(--warm);
+  font-variant-numeric: tabular-nums;
+}
+
+.court-loyalty {
+  margin-top: 12px;
+}
+
+.court-loyalty p {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 0 5px;
+  color: var(--muted);
+}
+
+.court-loyalty b {
+  color: var(--text);
+}
+
+.court-loyalty.low i {
+  background: var(--warm);
+}
+
+.court-deeds {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 14px 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.court-deeds button {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  text-align: left;
+}
+
+.court-deeds b,
+.court-deeds small {
+  display: block;
+}
+
+.court-deeds small {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.court-deeds .primary small {
+  color: inherit;
+}
+
+/* --- What needs the player elsewhere, from inside a system ---------------------------- */
+
+body:not(.in-system) .elsewhere {
+  display: none !important;
+}
+
+.elsewhere b {
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #0a0f1c;
+  font-size: 12px;
+  text-align: center;
+}
+
+.elsewhere.warn b {
+  background: var(--warm);
+}
+
+.elsewhere.danger b {
+  background: #ff5d5d;
+}
+
+#elsewhereList li {
+  padding: 8px 10px;
+  background: rgb(255 255 255 / 4%);
+}
+
+.news p + p {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgb(255 255 255 / 10%);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Fingers need more room than a pointer, whatever the width of the screen. */
+@media (pointer: coarse) {
+  .alerts button,
+  .roles button,
+  .rows button,
+  .world-works button {
+    min-height: 40px;
+    padding-inline: 14px;
+  }
+}
+
+/* --- What happened while the player was away -------------------------------------------- */
+
+.missed-list {
+  margin: 10px 0 14px;
+  padding: 0;
+  max-height: 52vh;
+  overflow-y: auto;
+  list-style: none;
+}
+
+#missedClose {
+  border-color: var(--warm);
+  background: var(--warm);
+  color: #1a1305;
+  font-weight: 650;
+}
+
+.missed-list li {
+  padding: 8px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  line-height: 1.4;
+}
+
+.missed-list small {
+  display: block;
+  opacity: 0.65;
+}

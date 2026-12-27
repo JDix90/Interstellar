@@ -5,8 +5,12 @@ import {
   WATCH_WINDOW_MS,
   RESOURCES,
   cityPays,
+  DILEMMAS,
+  ROLE_INFO,
+  STRENGTH_INFO,
   fleetText,
   goodsText,
+  governorsFor,
   nextWatch,
   paced,
   relicKind,
@@ -15,12 +19,14 @@ import {
   type Build,
   type GalaxyData,
   type Ship,
+  type Signal,
 } from '@galaxy/shared';
 import { stockText } from './building.ts';
 import { freightCard, raidText, whoseFreighter } from './freight.ts';
 import type { OrderKind } from './net.ts';
 import { formatCountdown, formatRate } from './format.ts';
-import type { BattleReport, GameStore } from './store.ts';
+import { seenAs, standing } from './court.ts';
+import { NEWS_MS, type BattleReport, type GameStore } from './store.ts';
 import { signalCard, signalName } from './signals.ts';
 import { breakersText, defendersText, threatsToMe, type Friendly } from './tide.ts';
 import { fitIcon, keyedList, plural } from './ui.ts';
@@ -87,6 +93,9 @@ export interface Alert {
   enter?: boolean;
   /** Who offers an alliance. */
   from?: string;
+  /** The governor it is about, and what the button that opens their card says. */
+  governor?: string;
+  see?: string;
 }
 
 /** Everything that needs this player's attention, the most pressing first. */
@@ -111,7 +120,7 @@ export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: 
   for (const [key, ships] of inbound) {
     const to = ships[0]!.journey!.stops.at(-1)!.id;
     const first = Math.min(...ships.map((ship) => ship.journey!.stops.at(-1)!.at));
-    alerts.push({ key: `inbound|${key}`, tone: 'warn', title: `Enemies on their way to ${store.nameOfSystem(to)}`, text: `Your sensors see ${store.players.get(ships[0]!.owner)?.name ?? 'another pilot'}'s ${fleetText(ships.map((ship) => ship.fit))}, there in ${formatCountdown(Math.max(0, first - now))}.`, system: to });
+    alerts.push({ key: `inbound|${key}`, tone: 'warn', title: `Enemies on their way to ${store.nameOfSystem(to)}`, text: `Your ${store.watchPost(to) ? 'watch post sees' : 'sensors see'} ${store.players.get(ships[0]!.owner)?.name ?? 'another pilot'}'s ${fleetText(ships.map((ship) => ship.fit))}, there in ${formatCountdown(Math.max(0, first - now))}.`, system: to });
   }
   for (const freighter of store.raided()) {
     const mine = freighter.owner === me.id;
@@ -130,6 +139,24 @@ export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: 
     const [system, darkAt] = cut.find(([, at]) => at > now) ?? cut[0]!;
     const name = store.nameOfSystem(system);
     alerts.push({ key: 'cut', tone: 'warn', title: cut.length === 1 ? `${name} is cut off` : `${cut.length} systems are cut off`, text: darkAt > now ? `${cut.length === 1 ? 'Its' : `${name}'s`} reserves last ${formatCountdown(darkAt - now)}. Link it back to your capital.` : `${name} has gone dark: it pays nothing until it is linked to your capital again.`, system });
+  }
+  for (const governor of store.governors.values()) {
+    const { id, name, at, owner, captor, dilemma, leavesAt } = governor;
+    if (captor === me.id && !heeded(seenAs(governor))) alerts.push({ key: `captive|${id}`, tone: 'info', title: `You hold ${name} captive`, text: `They ran a system for ${store.players.get(owner)?.name ?? 'another pilot'}. Let them go, win them over, or wait for a ransom.`, governor: id, see: 'Decide' });
+    if (owner !== me.id) continue;
+    if (captor !== null) {
+      if (!heeded(seenAs(governor))) alerts.push({ key: `taken|${id}`, tone: 'warn', title: `${name} is held captive`, text: `By ${store.players.get(captor)?.name ?? 'another pilot'}, along with the system they ran.`, governor: id, see: 'Ransom' });
+    } else if (leavesAt !== null) {
+      const leaves = at === null || at === me.capital;
+      alerts.push({ key: `leaving|${id}|${dilemma !== null}`, tone: 'danger', title: leaves ? `${name} is about to resign` : `${store.nameOfSystem(at)} is about to break away`, text: `${name} has lost faith in you. ${formatCountdown(Math.max(0, leavesAt - now))} left to win them back.`, governor: id, see: dilemma ? 'Answer them' : 'Reward them' });
+    } else if (dilemma && at !== null) {
+      alerts.push({ key: `dilemma|${id}`, tone: 'warn', title: DILEMMAS[dilemma.kind].title, text: `At ${store.nameOfSystem(at)}. ${name} waits ${formatCountdown(Math.max(0, dilemma.until - now))} for your decision.`, governor: id, see: 'Decide' });
+    }
+  }
+  // Nothing happens at a signal until somebody flies there.
+  for (const signal of store.signals.values()) {
+    const there = store.myShips.filter((ship) => signalAt(ship.journey, now) === signal.id);
+    if (there.length > 0 && !heeded(`there|${signal.id}`)) alerts.push({ key: `there|${signal.id}`, tone: 'info', title: `Your ${there.length === 1 ? 'ship has' : 'ships have'} reached the signal`, text: `Near ${store.nameOfSystem(signal.base)}. Fades in ${formatCountdown(Math.max(0, signal.until - now))}.`, signal: signal.id, enter: true });
   }
   // Signals are offers, not dangers: once looked at, the map is reminder enough.
   // The nearest stands for them all.
@@ -198,12 +225,20 @@ export function setupPopovers(): { close(): boolean } {
       button.focus();
     });
   }
+  // Whatever is done about something elsewhere happens somewhere else.
+  el('elsewhereList').addEventListener('click', (event) => (event.target as Element).closest('button') && close());
   return { close };
 }
 
 // --- The whole of it ----------------------------------------------------------------
 
+/** The news still fresh, the oldest first: all since number `read`, but no more than three. */
+export const latestNews = (store: GameStore, read: number): GameStore['news'] => store.news.filter(({ id, at }) => id > read && Date.now() - at < NEWS_MS).slice(-3);
+export const showNews = (box: Element, news: GameStore['news']): void => box.replaceChildren(...news.map(({ text }) => Object.assign(document.createElement('p'), { textContent: text })));
+
 export interface HudHandlers {
+  /** The system or signal the player is inside, or null on the galaxy map. */
+  place(): string | null;
   onRename(name: string): void;
   /** Chooses the ships that orders go to; `go` also takes the map to them. */
   onChoose(ships: ReadonlySet<string>, go: boolean): void;
@@ -225,9 +260,13 @@ export interface HudHandlers {
   /** Shows a signal on the map with its card, or opens the view of it. */
   onSignal(id: string): void;
   onEnterSignal(id: string): void;
+  /** How long ships would take to a signal, or null while any of them is under way. */
+  tripTo(signal: Signal, ships: readonly Ship[]): number | null;
   /** Sends the ships chosen to a signal. */
   onExplore(id: string): void;
   onEscort(home: string): void;
+  /** Opens the card of a governor. */
+  onGovernor(id: string): void;
   onRob(freighter: string): void;
   /** "Start now" beside the watch was clicked. */
   onWatch(): void;
@@ -247,7 +286,6 @@ const PACT = {
 const PACT_NOTE = { none: '', invited: 'Offers an alliance · ', offered: 'Offer sent · ', ally: 'Ally · ' };
 const MAX_STANDINGS = 12;
 /** How long news stays up by itself. */
-const NEWS_MS = 14_000;
 
 export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandlers): void {
   const systemName = new Map(data.systems.map((s) => [s.id, s.name]));
@@ -256,6 +294,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
 
   // --- The bar ---
   const systems = keyedList(el('empireSystems'), handlers.onGo);
+  const court = keyedList(el('empireCourt'), handlers.onGovernor);
   const standings = keyedList(el('pilotList'), handlers.onFind, handlers.onPact, handlers.onDecline);
   const form = el<HTMLFormElement>('nameForm');
   const input = el<HTMLInputElement>('nameInput');
@@ -290,7 +329,8 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
       say(el(`${id}Rate`), making[resource] > 0 ? formatRate(making[resource]) : '');
     }
     say(el('barSystems'), String(held));
-    say(el('barShips'), `${store.myShips.length}/${store.fleetCapOf(me.id)}`);
+    // Those being built take up room already.
+    say(el('barShips'), `${store.myShips.length + store.myBuilds.length}/${store.fleetCapOf(me.id)}`);
     say(el('barRenown'), String(me.renown));
     const chip = tideChip(store, handlers.friendly);
     const threats = threatsToMe(store, handlers.friendly);
@@ -310,6 +350,10 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
       const open = next - paced(WATCH_CYCLE_MS, store.pace) + paced(WATCH_WINDOW_MS, store.pace) - now;
       say(el('watchText'), open > 0 ? `On watch, ${formatCountdown(open)} left` : `Next watch in ${formatCountdown(next - now)}`);
       const mine = [...store.holdings].filter(([, owner]) => owner === me.id).map(([system]) => system);
+      const most = governorsFor(mine.length);
+      const serving = [...store.governors.values()].filter(({ owner, captor }) => owner === me.id || captor === me.id).sort((a, b) => Number(b.dilemma !== null) - Number(a.dilemma !== null) || a.id.localeCompare(b.id));
+      say(el('empireCourtTitle'), most === 0 && serving.length === 0 ? '' : `Governors: ${store.myGovernors.length} of ${most}`);
+      court(serving.map((governor) => ({ id: governor.id, color: governor.captor ? '#ff5d5d' : governor.dilemma || governor.leavesAt ? '#ffcf70' : me.color, title: `${governor.name}, ${STRENGTH_INFO[governor.strength].name.toLowerCase()}`, detail: `${governor.dilemma ? 'Waiting for your decision · ' : ''}${standing(store, governor)}`, dim: false })));
       say(el('empireSystemsTitle'), mine.length === 0 ? 'You hold no systems yet' : `Your ${plural(mine.length, 'system')}`);
       systems(
         mine
@@ -318,7 +362,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
           .map(({ system, name, capital, supply, pays }) => {
             const level = store.defences.get(system) ?? 0;
             const state = supply === 'dark' ? 'gone dark, pays nothing' : `${formatRate(pays / store.pace)}${supply === 'cut' ? ` · cut off, ${formatCountdown(store.darkAt.get(system)! - now)} left` : ''}`;
-            return { id: system, color: supply === 'supplied' ? me.color : '#e0a84a', title: name, detail: `${capital ? 'Capital · ' : ''}${state}${level > 0 ? ` · defences ${level}` : ''}`, dim: supply === 'dark' };
+            return { id: system, color: supply === 'supplied' ? me.color : '#e0a84a', title: name, detail: `${capital ? 'Capital · ' : ''}${state}${level > 0 ? ` · defences ${level}` : ''}${store.works.get(system)?.role ? ` · ${ROLE_INFO[store.works.get(system)!.role!].name.toLowerCase()}` : ''}`, dim: supply === 'dark' };
           }),
       );
     }
@@ -353,15 +397,27 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
   };
 
   // --- Alerts ---
+  let told = new Set<string>();
   let alertsBuilt = '';
   const renderAlerts = () => {
-    const list = el('alerts');
-    const alerts = alertsOf(store, handlers.friendly, handlers.heeded);
-    const key = alerts.map((alert) => alert.key).join('\n');
+    const all = alertsOf(store, handlers.friendly, handlers.heeded);
+    // Inside a system they wait behind a button in the bar, less those about where the player is.
+    const place = handlers.place();
+    const alerts = place === null ? all : all.filter((alert) => alert.system !== place && alert.signal !== place && alert.key !== 'offline');
+    const list = el(place === null ? 'alerts' : 'elsewhereList');
+    el('elsewhereBtn').hidden = place === null || alerts.length === 0;
+    say(el('elsewhereCount'), String(alerts.length));
+    el('elsewhereBtn').className = `bar-icon elsewhere ${alerts.some(({ tone }) => tone === 'danger') ? 'danger' : alerts.some(({ tone }) => tone === 'warn') ? 'warn' : ''}`;
+    el('elsewhereNone').hidden = alerts.length > 0;
+    // Read out as each comes up, and not again with every second that it counts down.
+    const fresh = alerts.filter(({ key }) => !told.has(key));
+    if (fresh.length > 0) el('alertsTold').textContent = fresh.map(({ title }) => title).join('. ');
+    told = new Set(alerts.map(({ key }) => key));
+    const key = `${place === null}\n${alerts.map((alert) => alert.key).join('\n')}`;
     if (key !== alertsBuilt) {
       alertsBuilt = key;
       list.replaceChildren(
-        ...alerts.map(({ system, signal, from, enter }) => {
+        ...alerts.map(({ system, signal, from, enter, governor, see }) => {
           const item = document.createElement('li');
           item.append(document.createElement('b'), document.createElement('span'));
           const button = (label: string, press: () => void) => {
@@ -375,6 +431,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
           if (signal) button('Show', () => handlers.onSignal(signal));
           if (system && enter) button('Fly there', () => handlers.onEnter(system));
           if (system) button('Show', () => handlers.onGo(system));
+          if (governor) button(see!, () => handlers.onGovernor(governor));
           if (from) {
             button('Accept', () => handlers.onPact(from));
             button('Decline', () => handlers.onDecline(from));
@@ -401,7 +458,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     const ships = store.myShips.filter((ship) => handlers.chosen().has(ship.id));
     const signal = store.signals.get(handlers.signal() ?? '');
     if (signal) {
-      const { title, text, enter, send } = signalCard(store, signal, ships);
+      const { title, text, enter, send } = signalCard(store, signal, ships, handlers.tripTo);
       return { title, text, action: { ...send, press: () => handlers.onExplore(signal.id) }, show: enter ? { label: 'Fly there', press: () => handlers.onEnterSignal(signal.id) } : null };
     }
     const freighter = store.freighters.get(handlers.freighter() ?? '');
@@ -430,23 +487,24 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
   };
 
   // --- News, and how battles out of sight went ---
-  let news: string | null = null;
-  let newsUntil = 0;
+  let newsRead = 0;
+  let newsShown = '';
   el('newsClose').addEventListener('click', () => {
-    newsUntil = 0;
+    newsRead = store.news.at(-1)?.id ?? newsRead;
     renderNews();
   });
   const report = el('battle');
   let reported: BattleReport | null = null;
   el('battleDismiss').addEventListener('click', () => store.dismissReport());
   const renderNews = () => {
-    if (store.notice !== news) {
-      news = store.notice;
-      // An offer has an alert of its own, with the buttons to answer it.
-      newsUntil = news?.endsWith('offers you an alliance.') ? 0 : Date.now() + NEWS_MS;
-      say(el('newsText'), news ?? '');
+    // An offer has an alert of its own, with the buttons to answer it.
+    const news = latestNews(store, newsRead).filter(({ text }) => !/(offers you an alliance|needs a decision from you)\.$/.test(text));
+    const now = news.map(({ id }) => id).join();
+    if (now !== newsShown) {
+      newsShown = now;
+      if (news.length > 0) showNews(el('newsText'), news);
+      el('news').hidden = news.length === 0;
     }
-    el('news').hidden = !news || Date.now() > newsUntil;
     const latest = store.reports.at(-1) ?? null;
     if (latest === reported) return;
     reported = latest;
@@ -564,7 +622,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
         const button = row.children[n] as HTMLButtonElement;
         button.setAttribute('aria-pressed', String(chosen.has(ship.id)));
         const cargo = store.cargoOf(ship.id);
-        const order = ship.order.kind === 'relieve' ? 'relieves sieges' : ship.order.kind === 'escort' ? `escorts the freighter of ${nameOf(ship.order.of)}` : ship.order.kind === 'patrol' ? `patrols ${nameOf(ship.order.between[0])} to ${nameOf(ship.order.between[1])}` : 'on guard';
+        const order = ship.order.kind === 'relieve' ? 'answers calls for help' : ship.order.kind === 'escort' ? `escorts the freighter of ${nameOf(ship.order.of)}` : ship.order.kind === 'patrol' ? `patrols ${nameOf(ship.order.between[0])} to ${nameOf(ship.order.between[1])}` : 'on guard';
         const label = `${FITS[ship.fit].name} ${fleet.indexOf(ship) + 1}, ${order}${cargo ? `, carrying ${relicKind(cargo.id).name.replace(/^The/, 'the')}` : ''}`;
         if (button.title !== label) {
           button.title = label;

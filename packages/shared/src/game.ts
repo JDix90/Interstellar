@@ -286,6 +286,13 @@ export interface Battle {
   forces?: { attacker: Force; defender: Force };
 }
 
+/** Something that happened to a player while they were away, and how often it did, if more than once. `at` is when it last did. */
+export interface Missed {
+  text: string;
+  at: number;
+  times: number;
+}
+
 /**
  * Tidies a name a player typed: allowed characters only, single spaces, a
  * length limit. Returns null if nothing usable is left.
@@ -391,7 +398,8 @@ export function detourShare(journey: Journey, i: number, now: number): number {
 
 /** Has a signal fade at a new, earlier time for a ship that is at it or on its way: it leaves then, and is everywhere after that as much sooner. */
 export function fadeSooner(journey: Journey, signalId: string, until: number): Journey {
-  const i = journey.stops.findIndex(({ signal }) => signal?.id === signalId);
+  // The last visit: a ship can have been called away from it, and sent back.
+  const i = journey.stops.map(({ signal }) => signal?.id).lastIndexOf(signalId);
   const signal = journey.stops[i]?.signal;
   if (!signal) return journey;
   const leaves = Math.max(signal.arrives, until);

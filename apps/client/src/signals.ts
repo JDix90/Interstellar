@@ -25,7 +25,7 @@ export interface SignalCard {
 }
 
 /** Everything about one signal. `chosen` are the ships that orders go to. */
-export function signalCard(store: GameStore, signal: Signal, chosen: readonly Ship[]): SignalCard {
+export function signalCard(store: GameStore, signal: Signal, chosen: readonly Ship[], tripTo: (signal: Signal, ships: readonly Ship[]) => number | null = () => null): SignalCard {
   const now = store.now();
   const kind = store.readings.get(signal.id);
   const mine = store.myShips.filter((ship) => signalAt(ship.journey, now) === signal.id);
@@ -33,14 +33,16 @@ export function signalCard(store: GameStore, signal: Signal, chosen: readonly Sh
   const text = kind ? `${SIGNAL_INFO[kind].text} ${fades}` : `Something is out there in empty space, near ${store.nameOfSystem(signal.base)}. Send ships to find out what, and fly them yourself once they are there. ${fades}`;
   const going = chosen.filter((ship) => signalAhead(ship.journey, now)?.id !== signal.id);
   const ships = fleetText(going.map((ship) => ship.fit));
+  const trip = going.length > 0 ? tripTo(signal, going) : null;
+  const late = trip !== null && now + trip >= signal.until;
   return {
     title: signalName(store, signal),
     text,
     enter: mine.length > 0,
     send: {
-      label: chosen.length === 0 ? 'Send ships' : going.length === 0 ? (mine.length > 0 ? 'Your ships are there' : 'On their way') : `Send ${ships}`,
-      enabled: going.length > 0,
-      why: chosen.length === 0 ? 'Choose ships first.' : going.length > 0 ? 'When it fades they come back to the nearest system by themselves.' : '',
+      label: chosen.length === 0 ? 'Send ships' : going.length === 0 ? (mine.length > 0 ? 'Your ships are there' : 'On their way') : `Send ${ships}${trip === null ? '' : ` · ${formatCountdown(trip)}`}`,
+      enabled: going.length > 0 && !late,
+      why: chosen.length === 0 ? 'Choose ships first.' : late ? 'It will have faded before they get there.' : going.length > 0 ? 'When it fades they come back to the nearest system by themselves.' : '',
     },
   };
 }

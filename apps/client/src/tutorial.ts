@@ -1,4 +1,4 @@
-import { BASE_FLEET, MOST_FLEET, GIFT_COST, MAX_DEFENCE, REFIT_COST, RELICS, RELOCATE_COST, POPULATIONS, SIGNAL_MS, STOCKPILE_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
+import { SPARE, DILEMMA_MS, SYSTEMS_EACH, BASE_FLEET, MOST_FLEET, GIFT_COST, MAX_DEFENCE, RELICS, RELOCATE_COST, POPULATIONS, SIGNAL_MS, STOCKPILE_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
 import { formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -41,14 +41,14 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Build up your worlds',
-    body: () => `Select your capital, press "Enter system", then click a world, or its name in the list on the right, to see what can be built on it. Farms on green worlds grow food, mines dig ore, and skimmers over gas giants draw fuel; the bar along the top shows how much you have. Each needs workers, who live in cities. Cities also pay you, let you have more ships (${BASE_FLEET} without any, ${MOST_FLEET} at most) and from level 2 put up wardens. Everything has three levels, and a system builds one thing at a time. To build a city on another world, scan it with a Cutter first. A city also makes room for a station in orbit with each level: a shipyard, a relay, a fortress, sensors or a drydock. Enemies can fly in and destroy the depots of what you have built, which stops it until it mends.`,
+    body: () => `Enter your capital and click a world to build on it. Farms make food, mines ore, and skimmers fuel. Each needs a worker, and cities bring more of them, along with credits and room for ships (${BASE_FLEET} without any, ${MOST_FLEET} at most). A system builds one thing at a time.`,
     task: 'Enter your capital and build a farm or a mine.',
     done: (now, atStart) => now.works > atStart.works,
     spot: '#pSystem',
   },
   {
     title: 'Build a second ship',
-    body: (pace) => `Credits buy ships, at a system you hold. Your next one costs ${shipCost(1)}, and each after it more. Your systems pay slowly, so go out for credits too: raiders, their dens and derelicts all pay when you fly into a system. Order several ships at one system and they are built one after another. Each takes from ${formatSpan(POPULATIONS.at(-1)!.buildMs * pace)} where most people live to ${formatSpan(POPULATIONS[0]!.buildMs * pace)} at the smallest outposts. Two ships together can take what one cannot; where raiders have a den, bring four or more. A Cutter does a bit of everything and can be built anywhere, for credits alone; the others also take ore or fuel. Runners explore, Lances hit hard, Bulwarks draw fire and Tenders mend, but each of those needs the right system on your supply line: the panel names the nearest. A docked ship can be refitted later for ${REFIT_COST} credits. New ships show up in the dock along the bottom, by where they are.`,
+    body: (pace) => `Credits buy ships at any system you hold. The next costs ${shipCost(1)}, and each after it more. A Cutter does a bit of everything and takes credits alone. The others also need ore or fuel and the right system on your supply line: the panel says which. Building takes from ${formatSpan(POPULATIONS.at(-1)!.buildMs * pace)} where most people live to ${formatSpan(POPULATIONS[0]!.buildMs * pace)} at the smallest outposts. For more credits, go out and beat raiders and strip derelicts: they pay better than your systems do.`,
     task: 'Select a system you hold, choose a fit and press "Build".',
     done: (now, atStart) => now.ships > atStart.ships,
     spot: '#pBuild',
@@ -69,13 +69,13 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Take it',
-    body: () => `Every other free system has a people, guarded by wardens: ${POPULATIONS[0]!.wardens} where few live, ${POPULATIONS.at(-1)!.wardens} where most do. When your ships have docked, press "Enter system" and click or tap where they should fly. The card at the top left lists what stands between you and the system, one step at a time. Your ships fire by themselves at enemies in range. A hostile warden wakes when you come inside its red ring; neutral peoples leave you alone until you press "Attack them". Destroying every warden is only half of it: then the raiders in its outskirts come in for the system, usually four or five of them, a few at a time. Destroy those too, and their den if they have one, and it is yours at once. If you lose your ships or leave, the raiders keep it until somebody beats them. A ship that is destroyed is gone for good, so start with a system that has one warden and no den, and bring two Cutters.`,
+    body: () => `Most free systems have a people, guarded by wardens: ${POPULATIONS[0]!.wardens} where few live, ${POPULATIONS.at(-1)!.wardens} where most do. When your ships have docked, press "Enter system" and fly them in. The card at the top left lists what stands between you and the system. A hostile warden wakes when you come inside its red ring; neutral peoples leave you alone until you press "Attack them". Once the wardens are gone the raiders in the outskirts come in for the system. Destroy those too, and their den if they have one, and it is yours. If you lose or leave, the raiders keep it. Start with one warden and no den, and bring two Cutters. Leave warlords' strongholds for later.`,
     task: 'Hold a second system.',
     done: (now, atStart) => now.systems >= 2 && (now.systems > atStart.systems || !now.moving),
   },
   {
     title: 'Fly and explore',
-    body: () => 'In a system, W, A, S and D fly your ships by hand, or the round thumb control on a phone; let go and they glide to a stop. With several there, drag a box round some, click one, or use the cards along the bottom, and only those chosen take orders; on a phone, hold a finger down before you drag. Form up, or F, brings them back together in the formation you pick. Inside the dotted ring your ships are safe from raiders, except at a system that nobody holds or guards. Beyond it lie the outskirts, where you see only what is near your ships: wrecks to strip for credits, beacons that show where everything is, drydocks that mend you, and raider dens worth a bounty. A den fires on ships inside its red ring, and once you hit it more raiders come out, a few at a time, so bring several ships. The radar shows all of it, and a press on it sends your ships there. Ripples off a ship, and a faint beam on the radar, point roughly towards something you have not found. Rocks in an asteroid belt wear down whatever flies through them, except Bulwarks. A ship out there does not hold or defend the system, and flies back in by itself if you leave it for long.',
+    body: () => 'Click where to fly, or use W, A, S and D; on a phone, the round thumb control. Inside the dotted ring you are safe from raiders in any system that is held or guarded. Outside it you see only what is near your ships: wrecks to strip, beacons, drydocks, and raider dens with guns. Ripples off a ship, and a faint beam on the radar, point to what you have not found. Bring several ships to a den. The keyboard button at the top lists every control.',
   },
   {
     title: 'Fight by hand',
@@ -83,23 +83,27 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Win them over',
-    body: () => `You need not fight everyone. Open a neutral system where you have a ship and the card at the top left shows how far its people trust you. Gifts of ${GIFT_COST} credits earn trust, and so does clearing raiders from their outskirts, which can even turn an enemy. At full trust they are your allies: they build ships for you, mend them, carry your supply, and their wardens fight beside you. Traders also pay you, shipwrights build for less, and wayfarers chart what is hidden near them. Their system is still theirs, and anyone else can attack it; but with their raiders and den gone you can ask them to join you.`,
+    body: () => `You need not fight everyone. Open a neutral system where you have a ship and the card at the top left shows how far its people trust you. Gifts of ${GIFT_COST} credits earn trust, and so does clearing raiders from their outskirts, which can even turn an enemy. At full trust they are your allies: they build ships for you, mend them, carry your supply, and their wardens fight beside you. Traders also pay you, shipwrights build for less, and wayfarers chart what is hidden near them. With the raiders there gone you can ask them to join you, at a price, or for nothing if you destroyed the raiders' den yourself. Enemies can be starved out: keep as many ships waiting at the edge as they have wardens, and at least two, and they give up one by one.`,
   },
   {
     title: 'Supply lines',
-    body: (pace) => `A system pays only while a chain of your systems links it to your capital, each one a lane or a short jump from the next. The dashes flowing out from your capital show the chain. A system off it has a broken ring: it runs on reserves for ${formatSpan(STOCKPILE_MS * pace)}, then goes dark. A dark system earns nothing, cannot build, loses its defences and is taken as fast as a free one. So grow outwards from what you hold. What each system lives by also works for the whole chain: shipyards make ships cheaper, trade hubs and banks raise what you earn, farms make reserves last longer. You can move your capital for ${RELOCATE_COST} credits.`,
+    body: (pace) => `A system pays only while a chain of your systems links it to your capital, each one a lane or a short jump from the next. The dashes flowing out from your capital show the chain. A system off it has a broken ring: it runs on reserves for ${formatSpan(STOCKPILE_MS * pace)}, then goes dark. A dark system earns nothing, cannot build, loses its defences and is taken as fast as a free one. So grow outwards from what you hold. What each system lives by also works for the whole chain: one that lives by shipbuilding makes ships cheaper, by trade raises what you earn, by farming makes reserves last longer. You can move your capital for ${RELOCATE_COST} credits.`,
   },
   {
     title: 'Freighters',
-    body: () => 'What a system makes has to be carried to your capital. A freighter does it by itself, along your supply line, and goes back for more; only what your capital makes comes straight in. Press a freighter on the map to see what it carries. Now and then raiders stop one: an alert tells you, and you have a little while to fly there and drive them off, or they carry the cargo to their den, where you can win it back. The "Escort" order sends your ships along with one. Rivals\' freighters can be robbed: choose ships, press the freighter, and send them to meet it.',
+    body: () => 'What a system makes has to be carried to your capital. A freighter does it by itself, along your supply line, and goes back for more; only what your capital makes comes straight in. Press a freighter on the map to see what it carries. Now and then raiders stop one: an alert tells you, and you have a little while to drive them off, by hand or with ships ordered to "Relieve", or they carry the cargo to their den, where you can win it back. The "Escort" order sends your ships along with one. Rivals\' freighters can be robbed: choose ships, press the freighter, and send them to meet it.',
   },
   {
     title: 'Signals',
     body: (pace) => `Now and then something is picked up from empty space: a violet light on the map, there for ${formatSpan(SIGNAL_MS * pace)}. Press it and send some ships, then "Fly there" to look for it by hand. It may be a dead fleet to strip, a lost ship to bring home, settlers for one of your cities, or a trap. Whatever it is, the first to get it has it. Your ships come back by themselves when it fades.`,
   },
   {
+    title: 'Let others run it',
+    body: (pace) => `You need not build everything yourself. Select a system other than your capital and give it a role, under "Who runs it": it then builds mines, farms, skimmers or batteries by itself, once you have ${SPARE.credits} credits and ${SPARE.ore} of each resource to spare. For every ${SYSTEMS_EACH} systems you hold you can also appoint a governor to one with a city. Each has a strength that only they bring, and now and then one asks you to decide something. Answer within ${formatSpan(DILEMMA_MS * pace)}: choices they agree with make them loyal, and one with no loyalty left takes the system with them.`,
+  },
+  {
     title: 'Standing orders',
-    body: () => 'This game runs while you are away, so every ship has a standing order. "Guard" stays where it is sent. "Relieve" flies by itself to break any siege of your systems or an ally\'s. "Patrol" shuttles between where the ship is and the system you have selected, fighting what it meets and stopping to claim anything free. "Escort" flies with the freighter of a system of yours. The buttons are in the dock, and go to all the ships you have chosen.',
+    body: () => 'This game runs while you are away, so every ship has a standing order. "Guard" stays where it is sent. "Relieve" flies by itself to sieges, Tide attacks and robbed freighters, yours or an ally\'s. "Patrol" shuttles between where the ship is and the system you have selected, fighting what it meets and stopping to claim anything free. "Escort" flies with the freighter of a system of yours. The buttons are in the dock, and go to all the ships you have chosen.',
     task: 'Give any of your ships the "Relieve" or "Patrol" order.',
     done: (now, atStart) => now.standing > atStart.standing,
     spot: '#dockOrders',
@@ -111,7 +115,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Defend what you hold',
-    body: () => `Each defence level is a battery, with guns and a hull of its own. Enemy ships that arrive wait out of reach at the edge; while a battery stands they can neither besiege the system nor cut your supply there. One battery beats any one ship, but not most pairs. A system takes up to ${MAX_DEFENCE}, shown as pips under its ring, hollow when damaged: they do not mend by themselves, so repair them. Your first costs ${fortifyCost(0)} credits and each further one costs more.`,
+    body: () => `Each defence level is a battery, with guns and a hull of its own. Enemy ships that arrive wait out of reach at the edge; while a battery, a fortress or a city's warden stands they can neither besiege the system nor cut your supply there. One battery beats any one ship, but not most pairs. A system takes up to ${MAX_DEFENCE}, shown as pips under its ring, hollow when damaged: they do not mend by themselves, so repair them. Your first costs ${fortifyCost(0)} credits and each further one costs more.`,
     task: 'Select a system you hold and press "Add defences".',
     done: (now, atStart) => now.defences > atStart.defences,
     spot: '#pFortify',

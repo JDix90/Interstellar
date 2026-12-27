@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  workPrice,
   ORBIT,
   depotPost,
   RAID_MS,
@@ -39,7 +40,7 @@ describe('World: stations', () => {
     expect(world.raise(ada, capital, ORBIT, 'mine')).toMatchObject({ ok: false, code: 'no-work' });
     expect(world.raise(ada, capital, 0, 'relay')).toMatchObject({ ok: false, code: 'no-work' });
     expect(world.raise(ada, capital, ORBIT, 'relay')).toEqual({ ok: true });
-    expect(had - stockAt(me(), clock.now).ore).toBeCloseTo(60, 0);
+    expect(had - stockAt(me(), clock.now).ore).toBeCloseTo(workPrice('relay', 1).ore!, 0);
     expect(worksAt().at(-1)).toMatchObject({ body: ORBIT, kind: 'relay', level: 0 });
     run(120_400);
     expect(worksAt().at(-1)).toMatchObject({ level: 1, doneAt: null });

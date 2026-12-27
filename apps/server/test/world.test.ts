@@ -1342,7 +1342,7 @@ describe('World: wardens and flying a system by hand', () => {
       expect(why(fit[0]!, 'city')).toBe('too-poor');
       rich();
       account.stock.food = 0;
-      expect(world.raise(ada, at, fit[0]!, 'city')).toEqual({ ok: false, code: 'too-poor', message: 'You still need 20 food.' });
+      expect(world.raise(ada, at, fit[0]!, 'city')).toEqual({ ok: false, code: 'too-poor', message: 'You still need 30 food.' });
       rich();
       put(built(farm, 'farm', 3), built(skimmer, 'skimmer', 3));
       expect(why(placeFor(at, 'mine', [farm, skimmer]), 'mine')).toBe('no-workers');
@@ -2378,12 +2378,13 @@ describe('World: wardens and flying a system by hand', () => {
         expect(g.world.move(g.ada, which, target)).toEqual({ ok: true });
         g.run(all.get(which[0]!)!.journey!.stops.at(-1)!.at - g.clock.now + FIELD_STEP_MS);
       };
-      const { wardensFell } = g.world as unknown as { wardensFell(system: string, left: number, by: string[], t: number): void };
+      const { wardensFell, flush } = g.world as unknown as { wardensFell(system: string, left: number, by: string[], t: number): void; flush(): void };
       /** Has the wardens gone, as if her ships had just destroyed them. */
       const clear = () => {
         const { fields } = g.world as unknown as { fields: Map<string, Field> };
         fields.get(target)?.settle('wardens', new Map());
         wardensFell.call(g.world, target, 0, [g.ada], g.clock.now);
+        flush.call(g.world);
       };
       const rovers = (world = g.world) => world.snapshot().raiders.find((r) => r.system === target)?.left ?? raiders;
       return { ...g, target, raiders, ids, send, clear, rovers, all };

@@ -23,7 +23,7 @@ const capital = (text: string): string => text.charAt(0).toUpperCase() + text.sl
 /** What raiders are doing to a freighter they have stopped. */
 export function raidText(store: GameStore, freighter: Freighter): string {
   const left = freighter.raid?.left ?? 0;
-  return `${left} ${left === 1 ? 'raider takes' : 'raiders take'} its ${stockWords(freighter.cargo)} in ${formatCountdown(Math.max(0, freighter.until - store.now()))} unless ${left === 1 ? 'it is' : 'they are'} driven off.`;
+  return `${left} ${left === 1 ? 'raider takes' : 'raiders take'} its ${stockWords(freighter.cargo)} ${freighter.until > store.now() ? `in ${formatCountdown(freighter.until - store.now())}` : 'any moment'} unless ${left === 1 ? 'it is' : 'they are'} driven off.`;
 }
 
 /** Everything about one freighter. `chosen` are the ships that orders go to. */
@@ -40,10 +40,10 @@ export function freightCard(store: GameStore, freighter: Freighter, chosen: read
     const to = journey.stops.at(-1)!;
     system = to.id;
     text = back ? `On its way back to ${name(to.id)}, empty. There in ${formatCountdown(to.at - now)}.` : `Carrying ${goods} from ${name(home)} to ${name(to.id)}. There in ${formatCountdown(to.at - now)}.`;
-  } else if (isLaden(freighter)) text = `Unloading ${goods} at ${name(at)}.`;
+  } else if (isLaden(freighter)) text = at === store.me?.capital || store.supplyOf(at) === 'supplied' ? `Unloading ${goods} at ${name(at)}.` : `Waiting at ${name(at)} with ${goods}: there is no way to the capital.`;
   else {
     const waiting = store.waitingAt(home);
-    text = store.darkAt.has(home) ? `Waiting at ${name(home)}: there is no way to the capital.` : `Loading at ${name(home)}, where ${totalOf(waiting) >= 1 ? stockWords(waiting) : 'nothing'} is waiting. It sets out in ${formatCountdown(Math.max(0, freighter.until - now))}.`;
+    text = store.darkAt.has(home) ? `Waiting at ${name(home)}: there is no way to the capital.` : `Loading at ${name(home)}, where ${totalOf(waiting) >= 1 ? stockWords(waiting) : 'nothing'} is waiting. ${freighter.until > now ? `It sets out in ${formatCountdown(freighter.until - now)}.` : store.contested(home) ? 'It cannot leave while enemies are there.' : 'It sets out once there is more to carry.'}`;
   }
 
   const ships = fleetText(chosen.map((ship) => ship.fit));

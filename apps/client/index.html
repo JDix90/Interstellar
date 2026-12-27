@@ -38,6 +38,7 @@
         <button id="pilotsBtn" class="bar-icon" type="button" data-pop="pilots" title="Pilots and alliances"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.500" cy="7" r="3"/><path d="M2 16.500c.4-3.400 2.400-5 5.500-5s5.100 1.600 5.500 5M13 4.400a3 3 0 0 1 0 5.200M15 12c1.800.7 2.800 2.200 3 4.500"/></svg><span>Pilots</span></button>
         <button id="chronicleBtn" class="bar-icon" type="button" data-pop="chronicle" title="Chronicle: what has happened in this galaxy"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3.500h10v13H5z"/><path d="M7.500 7h5M7.500 10h5M7.500 13h3"/></svg><span>Chronicle</span></button>
         <button id="mapBtn" class="bar-icon" type="button" data-pop="layers" title="What the map shows"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3l7.500 4-7.500 4-7.500-4z"/><path d="M2.500 10.600L10 14.600l7.500-4M2.500 13.600L10 17.600l7.500-4"/></svg><span>Map</span></button>
+        <button id="elsewhereBtn" class="bar-icon elsewhere" type="button" data-pop="elsewhere" title="What needs you elsewhere" hidden><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3a4.500 4.500 0 0 0-4.500 4.500c0 4-1.500 5.500-1.500 5.500h12s-1.500-1.500-1.500-5.500A4.500 4.500 0 0 0 10 3zM8.500 16a1.700 1.700 0 0 0 3 0"/></svg><b id="elsewhereCount"></b><span>Elsewhere</span></button>
         <button id="worldsBtn" class="bar-icon" type="button" aria-expanded="false" aria-controls="worlds" title="The worlds of this system"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="4.2"/><ellipse cx="10" cy="10" rx="8.500" ry="3" transform="rotate(-20 10 10)"/></svg><span>Worlds</span></button>
         <button id="keysBtn" class="bar-icon" type="button" data-pop="keys" title="How to fly and fight"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="16" height="10" rx="2"/><path d="M5 8.500h.1M8.300 8.500h.1M11.700 8.500h.1M15 8.500h.1M6.500 12h7"/></svg><span>Controls</span></button>
         <button id="helpBtn" class="bar-icon" type="button" aria-controls="tutorial" title="How to play"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.500"/><path d="M7.800 7.800a2.200 2.200 0 1 1 3.200 2c-.7.400-1 .8-1 1.500M10 13.900v.1"/></svg><span>Help</span></button>
@@ -54,8 +55,16 @@
           <p id="empireGoods"></p>
           <p id="empireRelics" class="relics"></p>
           <p class="pop-row watch"><span id="watchText"></span><button id="watchSet" type="button" title="Sieges of your systems end when a watch of yours closes. This moves your watch so that one starts now.">Start now</button></p>
+          <h3 id="empireCourtTitle"></h3>
+          <ul id="empireCourt" class="rows" aria-labelledby="empireCourtTitle"></ul>
           <h3 id="empireSystemsTitle"></h3>
           <ul id="empireSystems" class="rows" aria-labelledby="empireSystemsTitle"></ul>
+        </section>
+        <section id="elsewhere" class="pop" aria-label="What needs you elsewhere" hidden>
+          <button class="icon" type="button" aria-label="Close">&times;</button>
+          <h2>Elsewhere</h2>
+          <ul id="elsewhereList" class="alerts"></ul>
+          <p id="elsewhereNone">Nothing needs you now.</p>
         </section>
         <section id="tide" class="pop pop-left" aria-label="The Tide" hidden>
           <button class="icon" type="button" aria-label="Close">&times;</button>
@@ -109,8 +118,9 @@
         </section>
       </header>
 
+      <p id="alertsTold" class="visually-hidden" aria-live="polite"></p>
       <div class="hud-left">
-        <ul id="alerts" class="alerts" aria-label="Alerts" aria-live="polite"></ul>
+        <ul id="alerts" class="alerts" aria-label="Alerts"></ul>
         <section id="freight" class="battle freight" aria-labelledby="freightTitle" hidden>
           <button id="freightClose" class="icon" type="button" aria-label="Close">&times;</button>
           <b id="freightTitle"></b>
@@ -118,7 +128,7 @@
           <div><button id="freightAct" class="primary" type="button"></button><button id="freightShow" type="button"></button></div>
           <p id="freightWhy" class="freight-why"></p>
         </section>
-        <section id="news" class="news" role="status" hidden><p id="newsText"></p><button id="newsClose" class="icon" type="button" aria-label="Dismiss">&times;</button></section>
+        <section id="news" class="news" role="status" hidden><div id="newsText"></div><button id="newsClose" class="icon" type="button" aria-label="Dismiss">&times;</button></section>
         <section id="battle" class="battle" role="status" aria-labelledby="battleTitle" hidden>
           <p class="battle-head"><b id="battleTitle"></b><button id="battleDismiss" type="button">Dismiss</button></p>
           <p id="battleWhere"></p>
@@ -183,6 +193,13 @@
           <button id="pCapital" type="button" hidden></button>
           <button id="pRelicMove" type="button" hidden></button>
         </section>
+        <section id="pRun" class="panel-part" hidden>
+          <h3>Who runs it</h3>
+          <button id="pGovernor" type="button" hidden></button>
+          <p id="pGovernorText"></p>
+          <div id="pRoles" class="roles" role="group" aria-label="What this system builds by itself"></div>
+          <p id="pRoleText"></p>
+        </section>
         <details id="pMore" class="panel-part">
           <summary>About this system</summary>
           <p class="region"><i id="pSwatch"></i><span id="pRegion"></span><span id="pGrid"></span></p>
@@ -199,7 +216,7 @@
           <button id="dockAll" type="button">Choose all</button>
           <div id="dockOrders" class="dock-orders" role="group" aria-label="Standing order for the ships chosen">
             <button type="button" data-order="guard" title="Stay where they are sent">Guard</button>
-            <button type="button" data-order="relieve" title="Fly to break any siege of your systems or an ally's">Relieve</button>
+            <button type="button" data-order="relieve" title="Fly by themselves to sieges, Tide attacks and robbed freighters, yours or an ally's">Relieve</button>
             <button type="button" data-order="patrol">Patrol</button>
             <button type="button" data-order="escort">Escort</button>
           </div>
@@ -241,7 +258,7 @@
             <p id="sysOut"></p>
           </details>
         </section>
-        <section id="sysNews" class="news" role="status" hidden><p id="sysNewsText"></p><button id="sysNewsClose" class="icon" type="button" aria-label="Dismiss">&times;</button></section>
+        <section id="sysNews" class="news" role="status" hidden><div id="sysNewsText"></div><button id="sysNewsClose" class="icon" type="button" aria-label="Dismiss">&times;</button></section>
         <figure id="radar" class="radar" hidden>
           <canvas id="radarChart" role="img" aria-label="Radar: the space round this system. Press it to send your ships there."></canvas>
           <figcaption id="radarText"></figcaption>
@@ -298,6 +315,29 @@
       </form>
       <p id="gateWhy" class="gate-why" role="alert" hidden></p>
     </section>
+
+    <dialog id="missed" class="paint court" aria-labelledby="missedTitle">
+      <div class="paint-card">
+        <button class="icon" type="button" aria-label="Close">&times;</button>
+        <h2 id="missedTitle">While you were away</h2>
+        <ol id="missedList" class="missed-list"></ol>
+        <button id="missedClose" class="primary" type="button" autofocus>Carry on</button>
+      </div>
+    </dialog>
+
+    <dialog id="court" class="paint court" aria-labelledby="courtTitle">
+      <div class="paint-card">
+        <button id="courtClose" class="icon" type="button" aria-label="Close">&times;</button>
+        <h2 id="courtTitle"></h2>
+        <div id="courtLines"></div>
+        <p id="courtClock" class="court-clock" hidden></p>
+        <div id="courtLoyalty" class="court-loyalty" hidden>
+          <p><span>Loyalty</span><b id="courtLoyaltyText"></b></p>
+          <div id="courtMeter" class="trust" role="meter" aria-label="Loyalty" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+        </div>
+        <ul id="courtDeeds" class="court-deeds"></ul>
+      </div>
+    </dialog>
 
     <dialog id="paint" class="paint" aria-labelledby="paintTitle">
       <div class="paint-card">

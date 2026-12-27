@@ -4,6 +4,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import {
   MAX_CLIENT_MESSAGE_BYTES,
   PROTOCOL_VERSION,
+  governorSeenBy,
   parseClientMessage,
   type ErrorCode,
   type ServerMessage,
@@ -101,9 +102,12 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
   };
 
   world.onDelta = (delta) => {
-    const text = JSON.stringify({ type: 'delta', now: Date.now(), ...delta } satisfies ServerMessage);
-    for (const [socket, session] of sessions) {
-      if (session.playerId) pass(socket, text);
+    const now = Date.now();
+    const textFor = (playerId: string | null) => JSON.stringify({ type: 'delta', now, ...delta, ...(delta.governors && { governors: delta.governors.map((governor) => governorSeenBy(governor, playerId)) }) } satisfies ServerMessage);
+    const text = textFor(null);
+    const concerned = new Set(delta.governors?.flatMap(({ owner, captor }) => [owner, captor]));
+    for (const [socket, { playerId }] of sessions) {
+      if (playerId) pass(socket, concerned.has(playerId) ? textFor(playerId) : text);
     }
   };
 
@@ -171,7 +175,8 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         // Joining tells everyone else first; the newcomer then gets the full state.
         const joined = world.join(message.token, message.name);
         session.playerId = joined.playerId;
-        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, now: Date.now(), pace: world.pace, ...world.snapshot(), readings: world.readingsOf(joined.playerId), trust: world.trustIn(joined.playerId), scans: world.scansOf(joined.playerId) });
+        const { governors, ...state } = world.snapshot();
+        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, now: Date.now(), pace: world.pace, ...state, governors: governors.map((governor) => governorSeenBy(governor, joined.playerId)), readings: world.readingsOf(joined.playerId), trust: world.trustIn(joined.playerId), scans: world.scansOf(joined.playerId), missed: world.takeMissed(joined.playerId) });
       }
 
       if (!session.playerId) return refuse(socket, 'not-joined', 'Say hello first.');
@@ -232,6 +237,16 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
             return world.raise(playerId, message.at, message.body, message.kind);
           case 'raze':
             return world.raze(playerId, message.at, message.body, message.kind);
+          case 'role':
+            return world.setRole(playerId, message.at, message.role);
+          case 'appoint':
+            return world.appoint(playerId, message.at, message.name);
+          case 'post':
+            return world.post(playerId, message.governor, message.at);
+          case 'answer':
+            return world.answer(playerId, message.governor, message.choice);
+          case 'govern':
+            return world.govern(playerId, message.governor, message.act);
           case 'rename':
             return world.rename(playerId, message.name);
           case 'paint':
@@ -243,11 +258,11 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     });
   });
 
-  // The Tide waits for as long as this machine was asleep.
+  // The Tide and freighters wait for as long as this machine was asleep.
   let ticked = Date.now();
   const tick = setInterval(() => {
     const gap = Date.now() - ticked;
-    if (gap > ASLEEP_MS) world.delayTide(gap);
+    if (gap > ASLEEP_MS) world.slept(gap);
     ticked = Date.now();
     world.tick();
   }, options.tickMs ?? (world.natives ? 100 : 250));

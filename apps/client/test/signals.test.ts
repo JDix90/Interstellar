@@ -11,7 +11,7 @@ const at = (id: string): Ship['journey'] => detour({ stops: [{ id: 'alpha', at: 
 const ship = (id: string, journey: Ship['journey'] = null): Ship => ({ id, owner: 'p1', at: 'alpha', journey, claim: null, order: { kind: 'guard' }, fit: 'lance' });
 const storeOf = (ships: Ship[], signals: Signal[], readings: { id: string; kind: SignalKind }[] = [], more: Partial<Extract<ServerMessage, { type: 'welcome' }>> = {}): GameStore => {
   const store = new GameStore((id) => id);
-  store.apply({ type: 'welcome', you: 'p1', token: 't', now: T, pace: 1, players: [pilot('p1', 'Ada')], ships, builds: [], holdings: [], rifts: [], relics: [], chronicle: [], natives: true, works: [], freighters: [], piles: [], signals, readings, scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: T + 5e7, startAt: T + 7e7, strikes: [], last: null }, ...more });
+  store.apply({ type: 'welcome', you: 'p1', token: 't', now: T, pace: 1, players: [pilot('p1', 'Ada')], ships, builds: [], holdings: [], rifts: [], relics: [], chronicle: [], natives: true, works: [], freighters: [], piles: [], signals, governors: [], readings, scans: [], missed: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: T + 5e7, startAt: T + 7e7, strikes: [], last: null }, ...more });
   store.now = () => T;
   return store;
 };
@@ -29,7 +29,9 @@ describe('signals on the map', () => {
     expect(about()[0]!.text).toContain('2 more');
     expect(about(['x_2']).map((alert) => alert.signal)).toEqual(['x_1']);
     store.apply({ type: 'delta', now: T, ships: [ship('s1', at('x_2'))], faded: ['x_1'] } as unknown as ServerMessage);
-    expect(about().map((alert) => alert.signal)).toEqual(['x_3']);
+    // The one with ships at it is no offer now, but says that they are there to be flown.
+    expect(about().map((alert) => [alert.signal, alert.enter ?? false])).toEqual([['x_2', true], ['x_3', false]]);
+    expect(about(['there|x_2']).map((alert) => alert.signal)).toEqual(['x_3']);
   });
 
   it('say what they are only to those who know, and what the ships chosen can do', () => {

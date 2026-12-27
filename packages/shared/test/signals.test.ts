@@ -48,6 +48,12 @@ describe('a journey to a signal', () => {
     expect(fadeSooner(out, 'x_1', 5000).stops.at(-1)).toMatchObject({ at: 7000, signal: { leaves: 5000 } });
     expect(fadeSooner(out, 'x_1', 1500).stops.at(-1)).toMatchObject({ at: 5000, signal: { leaves: 3000 } });
     expect(fadeSooner(out, 'x_other', 1500)).toBe(out);
+    // Called away and sent back, it is the visit still to end that is cut short.
+    const [there] = out.stops.slice(-1);
+    const twice = { ...out, stops: [...out.stops.slice(0, -1), { ...there!, at: 5500, signal: { ...there!.signal!, leaves: 3500 } }, { ...there!, at: 14_000, signal: { ...there!.signal!, arrives: 7500, leaves: 12_000 } }] };
+    const cut = fadeSooner(twice, 'x_1', 9000);
+    expect(cut.stops.at(-2)).toEqual(twice.stops.at(-2));
+    expect(cut.stops.at(-1)).toMatchObject({ at: 11_000, signal: { arrives: 7500, leaves: 9000 } });
   });
 
   it('turns round where it is when called back', () => {

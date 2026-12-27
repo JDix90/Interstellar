@@ -2,6 +2,8 @@ import { RIFT_COLOR, TIDE_COLOR } from './events.ts';
 import { formatAgo } from './format.ts';
 import { RELIC_COLOR, SIGNAL_COLOR, drawShip } from './glyphs.ts';
 import {
+  ROLE_INFO,
+  type Role,
   BODY_LABEL,
   FITS,
   FIT_IDS,
@@ -178,7 +180,7 @@ export interface Panel {
   /** Says what the system's population means in the game, under that fact. */
   setPopulation(text: string): void;
   /** Lists the ships this player has ordered here, with how each is getting on and what cancelling it gives back, and says anything that stands in the way of that. */
-  setQueue(ordered: readonly { id: string; fit: Fit; text: string; refund: number; locked: boolean }[], note: string | null): void;
+  setQueue(ordered: readonly { id: string; fit: Fit; text: string; refund: string; locked: boolean }[], note: string | null): void;
   /** Sets the "build a ship" button, or hides it with null where this player cannot build. */
   setBuild(state: { label: string; enabled: boolean } | null): void;
   /**
@@ -197,6 +199,8 @@ export interface Panel {
   setCapital(state: { label: string; enabled: boolean } | null): void;
   /** Says who holds the system, what matters most about it in figures, and anything else in a few words each. Null hides it all when not in a game. */
   setOwner(owner: { text: string; color: string | null; stats: Stat[]; tags: Tag[] } | null): void;
+  /** Who runs the system, and what it builds by itself. Null where there is nothing to decide. */
+  setRun(state: { governor: { label: string; text: string } | null; roles: Role[]; role: Role | null; plan: string | null } | null): void;
   /** Describes the relic resting at the system, or hides the box with null. */
   setRelic(relic: { name: string; text: string } | null): void;
   /** The button that takes a relic aboard the selected ship or sets it down. */
@@ -220,6 +224,9 @@ export function setupPanel(
     onRepair(system: StarSystem): void;
     onCapital(system: StarSystem): void;
     onRelicMove(system: StarSystem): void;
+    /** The button about whoever runs a system. */
+    onGovernor(system: StarSystem): void;
+    onRole(system: StarSystem, role: Role | null): void;
     linkFor(system: StarSystem): string;
   },
 ): Panel {
@@ -258,6 +265,9 @@ export function setupPanel(
   capital.addEventListener('click', () => current && handlers.onCapital(current));
   const relicMove = el<HTMLButtonElement>('pRelicMove');
   relicMove.addEventListener('click', () => current && handlers.onRelicMove(current));
+  const governor = el<HTMLButtonElement>('pGovernor');
+  governor.addEventListener('click', () => current && handlers.onGovernor(current));
+  const roles = el('pRoles');
   const relic = el('pRelic');
   const owner = el('pOwner');
   const setButton = (button: HTMLButtonElement, state: { label: string; enabled: boolean } | null) => {
@@ -340,8 +350,8 @@ export function setupPanel(
             name.textContent = FITS[fit].name;
             const cancel = document.createElement('button');
             cancel.type = 'button';
-            cancel.textContent = `Cancel · +${refund}`;
-            cancel.title = `Cancel this ${FITS[fit].name} and get ${refund} credits back`;
+            cancel.textContent = 'Cancel';
+            cancel.title = `Cancel this ${FITS[fit].name} and get back ${refund}`;
             cancel.setAttribute('aria-label', cancel.title);
             // The next one moves up under the pointer, so the second half of a double click is not meant for it.
             cancel.addEventListener('click', (event) => event.detail < 2 && handlers.onCancel(id));
@@ -401,6 +411,31 @@ export function setupPanel(
     setRelicMove(state) {
       setButton(relicMove, state);
       tidy();
+    },
+    setRun(state) {
+      el('pRun').hidden = state === null;
+      if (!state) return;
+      setButton(governor, state.governor && { label: state.governor.label, enabled: true });
+      const about = state.governor?.text ?? '';
+      if (el('pGovernorText').textContent !== about) el('pGovernorText').textContent = about;
+      roles.hidden = state.roles.length === 0;
+      const key = `${current?.id}|${state.roles.join()}`;
+      if (roles.dataset.key !== key) {
+        roles.dataset.key = key;
+        roles.replaceChildren(
+          ...[null, ...state.roles].map((role) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = role === null ? 'By hand' : ROLE_INFO[role].name;
+            button.dataset.role = role ?? '';
+            button.addEventListener('click', () => current && handlers.onRole(current, role));
+            return button;
+          }),
+        );
+      }
+      for (const button of roles.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.role === (state.role ?? '')));
+      const text = state.roles.length === 0 ? '' : state.role === null ? 'Give it a role and it builds by itself, from what you have to spare.' : `${ROLE_INFO[state.role].text} ${state.plan ?? ''}`;
+      if (el('pRoleText').textContent !== text) el('pRoleText').textContent = text;
     },
     setRelic(state) {
       relic.hidden = state === null;
@@ -709,6 +744,7 @@ const CHRONICLE_LABEL: Record<ChronicleKind, string> = {
   betrayal: 'Betrayal',
   battle: 'Battle',
   discovery: 'Discovery',
+  governor: 'Governor',
   relic: 'Relic',
   departure: 'Departure',
 };

@@ -10,7 +10,8 @@ const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', 
   freighters: [],
   piles: [],
   signals: [],
-  readings: [], scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000_000, startAt: 70_000_000, strikes: [], last: null } };
+  governors: [],
+  readings: [], scans: [], missed: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000_000, startAt: 70_000_000, strikes: [], last: null } };
 
 /** A store with what is at the system set out plainly. */
 function storeOf({ wardens = 0, raiders = 0, den = false, stance = null as Stance | null, trust = 0, ...more }: Partial<Omit<typeof welcome, 'wardens' | 'raiders' | 'trust'>> & { wardens?: number; raiders?: number; den?: boolean; stance?: Stance | null; trust?: number }): GameStore {

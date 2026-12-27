@@ -47,7 +47,7 @@ describe('tutorial steps', () => {
   it('covers everything the game has', () => {
     const titles = STEPS.map((s) => s.title);
     // Taking a system is explained as it now works: by destroying its wardens and then its raiders, for which it takes two ships.
-    expect(step('Take it').body(1)).toContain('Destroying every warden is only half of it');
+    expect(step('Take it').body(1)).toContain('Once the wardens are gone the raiders');
     expect(titles.indexOf('Build a second ship')).toBeLessThan(titles.indexOf('Send your ships'));
     // Or by making friends of the people there.
     expect(step('Win them over').body(1)).toContain('their wardens fight beside you');

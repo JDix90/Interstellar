@@ -193,6 +193,23 @@ export class ShipLayer {
         if ((hulls?.[i] ?? BATTERY.hull) >= BATTERY.hull) ctx.fill();
         else ctx.stroke();
       }
+      // A governor of this player's who wants something waves for it.
+      const asking = [...store.governors.values()].find((governor) => governor.at === system && governor.owner === store.you && (governor.dilemma || governor.leavesAt !== null));
+      if (asking) {
+        const [ax, ay] = [p.x + 15, p.y - 15];
+        ctx.fillStyle = asking.leavesAt === null ? '#ffcf70' : '#ff5d5d';
+        ctx.beginPath();
+        ctx.arc(ax, ay, 7.5, 0, Math.PI * 2);
+        ctx.moveTo(ax - 7, ay + 2);
+        ctx.lineTo(ax - 8, ay + 9);
+        ctx.lineTo(ax, ay + 7);
+        ctx.fill();
+        ctx.fillStyle = '#05070d';
+        ctx.font = `700 11px ${FONT_FAMILY}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(asking.leavesAt === null ? '?' : '!', ax, ay + 0.5);
+      }
     }
     ctx.globalAlpha = 1;
 
