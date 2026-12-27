@@ -1,0 +1,192 @@
+import {
+  MAX_LEVEL,
+  RESOURCES,
+  WORK_INFO,
+  WORK_YIELDS,
+  YIELD,
+  canSettle,
+  cityAt,
+  hasSettlers,
+  inAction,
+  paced,
+  priceText,
+  roomAt,
+  shortOf,
+  systemDetail,
+  workKindsAt,
+  workMs,
+  workPrice,
+  workersOf,
+  workersUsed,
+  type StarSystem,
+  type Stock,
+  type Work,
+  type WorkKind,
+} from '@galaxy/shared';
+import { formatCountdown, formatRate } from './format.ts';
+import type { GameStore } from './store.ts';
+
+// What can be built on the worlds of a system, and what has been, in words:
+// for the card of a world and for the goals. The server has the last say.
+
+/** What a button says, whether it can be pressed, and why not. Null hides it. */
+export interface Offer {
+  label: string;
+  enabled: boolean;
+  why: string;
+}
+
+/** One line of a world's card: something that is, or could be, built there. */
+export interface WorkRow {
+  kind: WorkKind;
+  name: string;
+  /** Its level, or null if it is not there. */
+  level: number | null;
+  /** What it does, or would. */
+  text: string;
+  /** What is happening to it, or what the next level costs. */
+  note: string;
+  tone: 'plain' | 'busy' | 'hurt';
+  offer: Offer | null;
+  /** Whether this player could clear it away. */
+  mine: boolean;
+}
+
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** What a level of something gives, with every worker it needs. */
+function gives(kind: WorkKind, level: number, pace: number): string {
+  const resource = WORK_YIELDS[kind];
+  if (resource) return `${formatRate((level * YIELD) / pace)} ${resource}`;
+  const { pays, workers, wardens } = cityAt(level);
+  return `${workers} workers, ${formatRate(pays / pace)} credits, ${level} more ${level === 1 ? 'ship' : 'ships'}${wardens > 0 ? `, ${wardens} ${wardens === 1 ? 'warden' : 'wardens'}` : ''}`;
+}
+
+/** What there is and could be on one world, or in the belt. */
+export function workRows(store: GameStore, seed: number, system: StarSystem, index: number): WorkRow[] {
+  if (!store.natives) return [];
+  const detail = systemDetail(seed, system);
+  const works = store.worksAt(system.id);
+  const here = works.filter((work) => work.body === index);
+  const mine = store.you !== null && store.holdings.get(system.id) === store.you;
+  const body = detail.bodies[index];
+  const full = here.length >= roomAt(detail, index);
+  const building = works.find((work) => work.doneAt !== null);
+  const idle = workersOf(store.populationAt(system.id), works) - workersUsed(works);
+  const rows: WorkRow[] = [];
+  for (const kind of workKindsAt(seed, system, index)) {
+    const work = here.find((other) => other.kind === kind);
+    if (!work && (!mine || full)) continue;
+    const { name, text } = WORK_INFO[kind];
+    const level = work?.level ?? 0;
+    const row: WorkRow = { kind, name, level: work ? level : null, text: level > 0 ? gives(kind, level, store.pace) : text, note: '', tone: 'plain', offer: null, mine: mine && work !== undefined };
+    rows.push(row);
+    if (work?.hurt) {
+      row.tone = 'hurt';
+      row.note = work.mendsAt === null ? 'Out of action.' : `Out of action, mends in ${formatCountdown(Math.max(0, work.mendsAt - store.now()))}${store.enemiesAt(system.id) && mine ? ', once the enemies are gone' : ''}.`;
+      continue;
+    }
+    if (work?.doneAt != null) {
+      row.tone = 'busy';
+      row.note = `${level === 0 ? 'Being built' : `Growing to level ${level + 1}`}, done in ${formatCountdown(Math.max(0, work.doneAt - store.now()))}.`;
+      continue;
+    }
+    if (!mine) continue;
+    if (level >= MAX_LEVEL) {
+      row.note = 'As large as it can be.';
+      continue;
+    }
+    const price = workPrice(kind, level + 1);
+    row.note = `${level > 0 ? `Level ${level + 1} gives ${gives(kind, level + 1, store.pace)}. ` : ''}${capital(priceText(price))}. Takes ${formatCountdown(paced(workMs(level + 1), store.pace))}.`;
+    const missing = shortOf(price, store.myCredits, store.myStock);
+    const settling = !work && kind === 'city' && !body!.main;
+    const why = settling && !(store.scans.get(system.id)?.bodies.includes(index) ?? false) ? 'Scan this world first.'
+      : settling && !hasSettlers(system, works) ? 'Too few people live here to settle another world. It takes millions, or a city of level 2.'
+      : store.supplyOf(system.id) === 'dark' ? 'This system has gone dark. Link it to your capital first.'
+      : store.enemiesAt(system.id) ? 'Nothing can be built while there are enemies here.'
+      : building ? 'Something is being built in this system already.'
+      : kind !== 'city' && idle < 1 ? 'There are no workers to spare here. A larger city brings more.'
+      : missing.length > 0 ? `You still need ${missing.join(' and ')}.`
+      : '';
+    row.offer = { label: level === 0 ? 'Build' : 'Upgrade', enabled: why === '' && store.link === 'online', why };
+  }
+  return rows;
+}
+
+/** How much more there is room and hands for on a world, in words. Empty where nothing can ever be built. */
+export function roomText(store: GameStore, seed: number, system: StarSystem, index: number): string {
+  if (!store.natives || workKindsAt(seed, system, index).length === 0) return '';
+  const works = store.worksAt(system.id);
+  const room = roomAt(systemDetail(seed, system), index);
+  if (store.holdings.get(system.id) !== store.you || store.you === null) return '';
+  const workers = workersOf(store.populationAt(system.id), works);
+  const used = workersUsed(works);
+  // Only while a city is out of action can there be fewer than are needed.
+  return `Room for ${room} here. ${used > workers ? `This system needs ${used} workers and has ${workers}, so everything goes slower.` : `${used} of ${workers} workers in this system are busy.`}`;
+}
+
+/** What is on a world in a few words, for the list of them: "city 2, farm 1". */
+export function worksNote(works: readonly Work[], index: number): string {
+  return works.filter((work) => work.body === index).map((work) => `${work.kind}${work.hurt ? ' down' : work.level === 0 ? '…' : ` ${work.level}`}`).join(', ');
+}
+
+/** What comes in and what there is of each resource, in words. */
+export function stockText(store: GameStore): string {
+  const { me } = store;
+  if (!me || !store.natives) return '';
+  const stock = store.myStock;
+  return `In store: ${RESOURCES.map((resource) => `${Math.floor(stock[resource])} ${resource} (${formatRate(me.output[resource])})`).join(', ')}.`;
+}
+
+/** What a player needs besides credits for something, that they do not have. */
+export const lacking = (store: GameStore, price: Partial<Stock>): string[] => (store.natives ? shortOf(price, 0, store.myStock) : []);
+
+export interface Step {
+  text: string;
+  value: string;
+  done: boolean;
+}
+
+/** The first things to do with a capital, until they have all been done once. */
+export function openingSteps(store: GameStore, seed: number, system: StarSystem): Step[] {
+  if (!store.natives || store.you === null || store.me?.capital !== system.id) return [];
+  const detail = systemDetail(seed, system);
+  const own = [...store.works.values()].filter((works) => store.holdings.get(works.system) === store.you).flatMap(({ works }) => works);
+  const here = store.worksAt(system.id);
+  const left = (work: Work | undefined) => (work?.doneAt != null ? formatCountdown(Math.max(0, work.doneAt - store.now())) : '');
+  const step = (kind: WorkKind, text: string): Step[] => {
+    // Somewhere with room for it: a world with nothing on it yet for choice.
+    const spots = [...detail.bodies, null].flatMap((_, i) => (workKindsAt(seed, system, i).includes(kind) && here.filter((work) => work.body === i).length < roomAt(detail, i) ? [i] : []));
+    const spot = spots.find((i) => !here.some((work) => work.body === i) && !detail.bodies[i]?.main) ?? spots[0];
+    const done = own.some((work) => work.kind === kind && work.level > 0);
+    if (!done && spot === undefined && !here.some((work) => work.kind === kind)) return [];
+    const at = spot === undefined ? '' : detail.bodies[spot] ? `on ${detail.bodies[spot]!.name}` : 'in the belt';
+    return [{ text, value: left(here.find((work) => work.kind === kind && work.level === 0)) || at, done }];
+  };
+  const main = detail.bodies.findIndex((body) => body.main);
+  const city = here.find((work) => work.kind === 'city' && work.body === main);
+  const steps = [
+    ...step('farm', 'Build a farm'),
+    ...step('mine', 'Build a mine'),
+    { text: 'Grow your city to level 2', value: left(city) || `on ${detail.bodies[main]!.name}`, done: own.some((work) => work.kind === 'city' && work.level >= 2) },
+    { text: 'Take another system', value: 'from the galaxy map', done: store.systemsOf(store.you) >= 2 },
+  ];
+  return steps.every(({ done }) => done) ? [] : steps;
+}
+
+/** What else could be done with the worlds of a system this player holds, in the words of the goals. */
+export function spareGoals(store: GameStore, seed: number, system: StarSystem): { text: string; value: string }[] {
+  if (!store.natives || store.holdings.get(system.id) !== store.you || store.you === null) return [];
+  const detail = systemDetail(seed, system);
+  const works = store.worksAt(system.id);
+  const goals: { text: string; value: string }[] = [];
+  const hurt = works.filter((work) => work.hurt).length;
+  if (hurt > 0) goals.push({ text: 'Wait for the damage to mend', value: `${hurt} out of action` });
+  const room = (i: number) => works.filter((work) => work.body === i).length < roomAt(detail, i);
+  const idle = workersOf(store.populationAt(system.id), works) - workersUsed(works);
+  const open = [...detail.bodies, null].some((_, i) => room(i) && workKindsAt(seed, system, i).some((kind) => kind !== 'city' && !works.some((work) => work.body === i && work.kind === kind)));
+  const larger = works.some((work) => work.kind !== 'city' && inAction(work) && work.level < MAX_LEVEL);
+  if (idle > 0 && (open || larger) && !works.some((work) => work.doneAt !== null)) goals.push({ text: 'Build on its worlds', value: `${idle} ${idle === 1 ? 'worker' : 'workers'} free` });
+  if (hasSettlers(system, works) && detail.bodies.some((_, i) => canSettle(seed, system, i) && room(i) && !works.some((work) => work.body === i && work.kind === 'city'))) goals.push({ text: 'Settle one of its other worlds', value: 'scan with a Cutter' });
+  return goals;
+}

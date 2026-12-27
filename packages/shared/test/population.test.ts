@@ -23,4 +23,11 @@ describe('populations', () => {
     const order = [...POPULATIONS].sort((a, b) => startRank(a) - startRank(b)).map((population) => population.name);
     expect(order).toEqual(['Billions', 'Hundreds of millions', 'Tens of millions', 'Millions', 'Hundreds of thousands', 'Thousands', 'A few outposts', 'Tens of billions']);
   });
+
+  it('start new pilots where all three resources are, among millions and up, where worlds can be built on', () => {
+    const order = [...POPULATIONS].sort((a, b) => startRank(a, 3) - startRank(b, 3)).map((population) => population.name);
+    expect(order.slice(0, 5)).toEqual(['Millions', 'Tens of millions', 'Hundreds of millions', 'Billions', 'Tens of billions']);
+    const worst = Math.max(...POPULATIONS.map((population) => startRank(population, 3)));
+    for (const population of POPULATIONS) expect(startRank(population, 2)).toBeGreaterThan(worst);
+  });
 });

@@ -3,10 +3,10 @@ import { DEFAULT_LIVERY, type Player, type ServerMessage, type Ship, type Stop }
 import { alertsOf, groupsOf, pickOne, tideChip } from '../src/hud.ts';
 import { GameStore } from '../src/store.ts';
 
-const pilot = (id: string, name: string, more: Partial<Player> = {}): Player => ({ id, name, color: '#fff', livery: { ...DEFAULT_LIVERY }, online: true, credits: 10, income: 5, asOf: 0, capital: 'alpha', watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [], ...more });
+const pilot = (id: string, name: string, more: Partial<Player> = {}): Player => ({ id, name, color: '#fff', livery: { ...DEFAULT_LIVERY }, online: true, credits: 10, income: 5, stock: { ore: 0, fuel: 0, food: 0 }, output: { ore: 0, fuel: 0, food: 0 }, asOf: 0, capital: 'alpha', watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [], ...more });
 const ship = (id: string, owner: string, at: string, more: Partial<Ship> = {}): Ship => ({ id, owner, at, journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter', ...more });
 const stops: Stop[] = [{ id: 'alpha', at: 0, lane: null }, { id: 'gamma', at: 9000, lane: null }];
-const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob', { capital: 'beta' })], ships: [ship('s1', 'p1', 'alpha')], builds: [], holdings: [{ system: 'alpha', owner: 'p1', defence: 0, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, colonies: [], scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, strikes: [], last: null } };
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob', { capital: 'beta' })], ships: [ship('s1', 'p1', 'alpha')], builds: [], holdings: [{ system: 'alpha', owner: 'p1', defence: 0, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, works: [], scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, strikes: [], last: null } };
 const storeOf = (more: Partial<typeof welcome> = {}): GameStore => {
   const store = new GameStore();
   store.apply({ ...welcome, now: Date.now(), ...more });

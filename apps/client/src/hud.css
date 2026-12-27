@@ -140,6 +140,10 @@ body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn) {
   color: var(--accent);
 }
 
+.topbar:not(.stocked) .stock {
+  display: none;
+}
+
 .bar-stats span:first-child svg,
 .bar-stats span:last-child svg {
   color: var(--warm);
@@ -1130,6 +1134,11 @@ body.barred :is(.tutorial, .standoff, .dock) {
 
   .bar-stats span {
     gap: 4px;
+  }
+
+  /* What is spent matters more here than what is held, which is in the list this opens. */
+  .stocked .lesser {
+    display: none;
   }
 
   .bar-stats b {

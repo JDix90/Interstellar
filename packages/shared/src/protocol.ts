@@ -1,6 +1,7 @@
 import { type Build, NAME_MAX_LENGTH, type Battle, type Holding, type Player, type Rift, type Ship } from './game.ts';
 import type { ChronicleEntry } from './chronicle.ts';
-import type { Colonies, Scans } from './colonies.ts';
+import type { Scans } from './surveys.ts';
+import { isWorkKind, type WorkKind, type Works } from './works.ts';
 import { FIELD_RADIUS, type FieldView } from './field.ts';
 import { isFit, type Fit } from './fits.ts';
 import { isFormation, type Formation } from './formations.ts';
@@ -12,7 +13,7 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 28;
+export const PROTOCOL_VERSION = 29;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -74,8 +75,10 @@ export type ClientMessage =
   | { type: 'attack'; at: string }
   /** Have a cutter of mine scan one of the worlds of the system it is at, by its place among them. */
   | { type: 'scan'; at: string; body: number }
-  /** Found a colony on a world I have scanned, in a system I hold. */
-  | { type: 'colonise'; at: string; body: number }
+  /** Build something on a world of a system I hold, or in its belt, or its next level. A city on any world but the main one needs a scan of it first. */
+  | { type: 'raise'; at: string; body: number; kind: WorkKind }
+  /** Clear away something I have built, to make room. */
+  | { type: 'raze'; at: string; body: number; kind: WorkKind }
   | { type: 'rename'; name: string }
   /** Paint all my ships, now and to come. */
   | { type: 'paint'; livery: Livery };
@@ -127,7 +130,12 @@ export type ErrorCode =
   | 'no-cutter'
   | 'no-world'
   | 'not-scanned'
-  | 'no-colony'
+  /** That cannot be built there, or is not there. */
+  | 'no-work'
+  /** There are too few people to work it. */
+  | 'no-workers'
+  /** Something else is being built in that system. */
+  | 'busy'
   | 'not-welcome'
   | 'too-poor'
   | 'bad-name'
@@ -136,7 +144,7 @@ export type ErrorCode =
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; colonies: Colonies[]; trust: Trust[]; scans: Scans[] }
+  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; trust: Trust[]; scans: Scans[] }
   /**
    * Only what changed. Each player, ship or holding listed replaces the copy
    * the client holds; `gone` lists ships that no longer exist, `rifts` ones
@@ -145,10 +153,10 @@ export type ServerMessage =
    * `freed` lists systems that no longer have a holder; `tide` replaces the Tide.
    * Each relic listed replaces the client's copy of it. `chronicle` lists new entries in the galaxy's history, oldest first.
    * `left` lists players who are no longer in the galaxy, by id.
-   * Each system's colonies listed replace the client's copy of them.
+   * What is built in each system listed replaces the client's copy of it.
    * Each wild system listed replaces the client's copy of it; `tamed` lists those with nothing wild left about them.
    */
-  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; wild?: Wild[]; tamed?: string[]; left?: string[]; colonies?: Colonies[] }
+  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; wild?: Wild[]; tamed?: string[]; left?: string[]; works?: Works[] }
   /** What this player sees of the space round the system they are watching, ten times a second while they watch. */
   | ({ type: 'field'; system: string; now: number } & FieldView)
   /** This player can no longer see into the system they are watching: they have no ships there any more, and neither hold it nor have allies there. */
@@ -242,8 +250,13 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return isShortString(message.target, 40) ? { type: 'target', system, target: message.target, ...some } : null;
     }
     case 'scan':
-    case 'colonise':
-      return isShortString(message.at, 80) && Number.isInteger(message.body) && (message.body as number) >= 0 && (message.body as number) < 64 ? { type: message.type, at: message.at, body: message.body as number } : null;
+    case 'raise':
+    case 'raze': {
+      const { at, body, kind } = message;
+      if (!isShortString(at, 80) || !Number.isInteger(body) || (body as number) < 0 || (body as number) >= 64) return null;
+      if (message.type === 'scan') return { type: 'scan', at, body: body as number };
+      return isWorkKind(kind) ? { type: message.type, at, body: body as number, kind } : null;
+    }
     case 'rename':
       return isShortString(message.name, NAME_MAX_LENGTH * 4) ? { type: 'rename', name: message.name } : null;
     case 'paint':

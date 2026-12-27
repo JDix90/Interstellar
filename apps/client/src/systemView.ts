@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { BELT_HALF, FIELD_SCALE, ORBIT_START, ORBIT_STEP, createRng, type Body, type BodyKind, type SystemDetail } from '@galaxy/shared';
+import { beltMine, furniture } from './furniture.ts';
+import { BELT_HALF, FIELD_SCALE, ORBIT_START, ORBIT_STEP, createRng, type Body, type BodyKind, type SystemDetail, type Work } from '@galaxy/shared';
 import { buildBackdrop } from './scene.ts';
 
 // The close-up is a diagram, not a scale model: orbits are evenly spaced and
@@ -365,8 +366,8 @@ export interface SystemView {
   drawLabels(canvas: HTMLCanvasElement, camera: THREE.PerspectiveCamera, dpr: number, state: SystemLabelState): void;
   /** Index of the body under a canvas position, or -1. Uses the last drawn frame. `exact` leaves out near misses. */
   pick(x: number, y: number, exact?: boolean): number;
-  /** Shows how large the colony on a world is, from 0 for none to 1, by its lights at night. */
-  settle(index: number, share: number): void;
+  /** Shows what is built on each world and in the belt, and cities by their lights at night. */
+  furnish(works: readonly Work[]): void;
   dispose(): void;
 }
 
@@ -429,14 +430,26 @@ export function buildSystemView(detail: SystemDetail, options: { animate: boolea
     scene.add(belt(ORBIT_START + (detail.beltAfter + 0.5) * ORBIT_STEP, detail.bodies[0]!.seed + 17));
   }
 
+  // The belt's own mine stands where the belt is nearest to the main world.
+  const mainAt = Math.max(0, detail.bodies.findIndex((body) => body.main));
+  const beltSpot = new THREE.Group();
+  if (detail.beltAfter !== null) {
+    const [angle, out] = [detail.bodies[mainAt]!.phase * Math.PI * 2, ORBIT_START + (detail.beltAfter + 0.5) * ORBIT_STEP];
+    beltSpot.position.set(Math.cos(angle) * out, 0.6, Math.sin(angle) * out);
+    scene.add(beltSpot);
+  }
+  let furnished = '';
+  const standing: THREE.Group[] = [];
+
   const projected = bodies.map(() => ({ x: 0, y: 0, r: 0, visible: false }));
   const v = new THREE.Vector3();
 
   const view: SystemView = {
     scene,
     extent: ORBIT_START + Math.max(0, bodies.length - 1) * ORBIT_STEP,
-    bodyPosition: (index) => bodies[index]!.position.clone(),
-    bodyRadius: (index) => bodies[index]!.radius,
+    // The one after the last world is the asteroid belt, where its mine stands.
+    bodyPosition: (index) => (bodies[index] ?? beltSpot).position.clone(),
+    bodyRadius: (index) => bodies[index]?.radius ?? 1.4,
     mainIndex: Math.max(0, detail.bodies.findIndex((body) => body.main)),
     mainWorld() {
       const main = Math.max(0, detail.bodies.findIndex((body) => body.main));
@@ -538,9 +551,25 @@ export function buildSystemView(detail: SystemDetail, options: { animate: boolea
       });
     },
 
-    settle(index, share) {
-      const item = bodies[index];
-      if (item) (item.globe.material as THREE.ShaderMaterial).uniforms.uLights!.value = Math.max(lookFor(item.body).lights, share);
+
+    furnish(works) {
+      const key = JSON.stringify(works.map(({ body, kind, level, hurt }) => [body, kind, level, hurt]));
+      if (key === furnished) return;
+      furnished = key;
+      // Their shapes and paint are shared, so there is nothing else to let go of.
+      for (const group of standing.splice(0)) group.removeFromParent();
+      const add = (group: THREE.Group, to: THREE.Object3D) => {
+        to.add(group);
+        standing.push(group);
+      };
+      bodies.forEach((item, i) => {
+        const here = works.filter((work) => work.body === i);
+        const city = here.find((work) => work.kind === 'city' && !work.hurt);
+        (item.globe.material as THREE.ShaderMaterial).uniforms.uLights!.value = Math.max(lookFor(item.body).lights, city ? city.level * 0.3 : 0);
+        if (here.length > 0) add(furniture(here, item.body.seed), item.globe);
+      });
+      const mine = works.find((work) => work.body === bodies.length);
+      if (mine) add(beltMine(mine), beltSpot);
     },
 
     pick(x, y, exact = false) {
@@ -558,6 +587,7 @@ export function buildSystemView(detail: SystemDetail, options: { animate: boolea
     },
 
     dispose() {
+      for (const group of standing.splice(0)) group.removeFromParent();
       scene.traverse((object) => {
         const mesh = object as THREE.Mesh;
         mesh.geometry?.dispose();

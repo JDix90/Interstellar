@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
+import { readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
 import { Effects, tint } from './effects.ts';
 import { TIDE_COLOR } from './events.ts';
 import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
@@ -18,7 +18,7 @@ const TRAIL_S = 1.3;
 const MISSING_MS = 900;
 
 /** How large each thing is drawn: half its length, in map units. */
-const SIZE: Partial<Record<Craft, number>> = { bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9 };
+const SIZE: Partial<Record<Craft, number>> = { bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'depot-city': 1.7, 'depot-farm': 1.6, 'depot-mine': 1.6, 'depot-skimmer': 1.6, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9 };
 const sizeOf = (craft: Craft) => SIZE[craft] ?? 1;
 
 /** What something fires, for show: the damage is the server's business, dealt steadily while it has a target. */
@@ -199,6 +199,8 @@ export class FieldScene {
     if (unit.owner === null) return { craft: 'raider', look: darkLook(RAIDER_COLOR), fins: 'none' };
     const owner = store.players.get(unit.owner);
     const look = shipLook(owner?.livery, owner?.color ?? '#ffffff');
+    const depot = readDepot(unit.id);
+    if (depot) return { craft: `depot-${depot.kind}`, look, fins: 'none' };
     if (isBattery(unit.id)) return { craft: 'battery', look, fins: 'none' };
     if (isGuard(unit.id)) return { craft: `warden-${setting.wardens}`, look, fins: 'none' };
     const fit: Fit = store.ships.get(unit.id)?.fit ?? 'cutter';
@@ -223,7 +225,7 @@ export class FieldScene {
     if (!actor) {
       const mesh = buildCraft(craft, look, fins);
       let ring: Actor['ring'] = null;
-      if (unit.owner !== null && craft !== 'battery') {
+      if (unit.owner !== null && craft !== 'battery' && !craft.startsWith('depot-')) {
         ring = new THREE.Mesh(this.ringShape, new THREE.MeshBasicMaterial({ color: look.pilot, transparent: true, opacity: own ? 0.42 : 0.2, side: THREE.DoubleSide, depthWrite: false }));
         this.group.add(ring);
       }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { formatCountdown, formatRate, formatSpan } from '../src/format.ts';
 import { STEPS, type Progress } from '../src/tutorial.ts';
 
-const start: Progress = { systems: 0, ships: 1, defences: 0, standing: 0, moving: false, lookingElsewhere: false };
+const start: Progress = { systems: 0, ships: 1, works: 1, defences: 0, standing: 0, moving: false, lookingElsewhere: false };
 const step = (title: string) => STEPS.find((s) => s.title === title)!;
 
 describe('tutorial steps', () => {
@@ -19,6 +19,9 @@ describe('tutorial steps', () => {
     const home = { ...start, systems: 1 };
     expect(step('Your first system').done!(start, start)).toBe(false);
     expect(step('Your first system').done!(home, start)).toBe(true);
+
+    expect(step('Build up your worlds').done!(home, home)).toBe(false);
+    expect(step('Build up your worlds').done!({ ...home, works: 2 }, home)).toBe(true);
 
     expect(step('Pick a destination').done!(home, home)).toBe(false);
     expect(step('Pick a destination').done!({ ...home, lookingElsewhere: true }, home)).toBe(true);
@@ -56,7 +59,7 @@ describe('tutorial steps', () => {
 
   it('does not make a player who already has things do them again to pass', () => {
     // Someone reopening the tutorial with an empire still has to act for the action steps.
-    const veteran: Progress = { systems: 9, ships: 4, defences: 3, standing: 2, moving: false, lookingElsewhere: false };
+    const veteran: Progress = { systems: 9, ships: 4, works: 5, defences: 3, standing: 2, moving: false, lookingElsewhere: false };
     expect(step('Your first system').done!(veteran, veteran)).toBe(true);
     expect(step('Take it').done!(veteran, veteran)).toBe(true);
     expect(step('Build a second ship').done!(veteran, veteran)).toBe(false);

@@ -20,12 +20,13 @@ import {
   inWords,
   isPost,
   FIELD_SCALE,
-  MAX_COLONIES,
   SCAN_MS,
   beltOf,
   canSettle,
-  colonyPays,
-  hasSettlers,
+  FIT_STOCK,
+  cityPays,
+  priceText,
+  resourcesAt,
   FIELD_RADIUS,
   HAVEN_RADIUS,
   FITS,
@@ -62,6 +63,7 @@ import {
 } from '@galaxy/shared';
 import { OrbitRig } from './camera.ts';
 import { RAIDER_COLOR } from './glyphs.ts';
+import { lacking, worksNote } from './building.ts';
 import { setupWorldCard } from './world.ts';
 import { breakersText, defendersText, threatNote, threatTo, tideStatus, wildNote, wreckText, type Threat } from './tide.ts';
 import { EventLayer, RIFT_COLOR, type Front } from './events.ts';
@@ -345,15 +347,16 @@ function start(data: GalaxyData): void {
     const supply = holder ? store.supplyOf(selected) : 'supplied';
     const guards = store.wardensAt(selected);
     const people = store.peopleAt(selected);
-    const colonies = store.colonies.get(selected)?.worlds ?? [];
+    const works = store.worksAt(selected);
     const kind = wardenKindOf(data.systems[state.selected]!);
     const short = (perSecond: number) => formatRate(perSecond / store.pace);
-    const stats: Stat[] = [{ label: 'Pays', value: supply === 'dark' ? 'Nothing' : short(pays + (holder ? colonyPays(colonies) : 0)), note: supply === 'dark' ? 'gone dark' : 'to its holder' }];
+    const stats: Stat[] = [{ label: 'Pays', value: supply === 'dark' ? 'Nothing' : short(pays + (holder ? cityPays(works) : 0)), note: supply === 'dark' ? 'gone dark' : 'to its holder' }];
     if (holder) {
       const posts = store.guardsAt(selected);
       const enemy = holder.id !== me.id && !friendly(holder.id, selected);
       stats.push({ label: 'Defences', value: `${level} of ${MAX_DEFENCE}`, note: level > 0 && supply === 'dark' ? 'down' : store.batteryHulls.has(selected) ? 'damaged' : level === 0 ? 'none built' : 'batteries', ...(enemy && level > 0 && supply !== 'dark' && { tone: 'danger' as const }) });
-      if (colonies.length > 0) stats.push({ label: colonies.length === 1 ? 'Colony' : 'Colonies', value: String(colonies.length), note: posts === 0 ? 'no wardens up' : `${posts} ${posts === 1 ? 'warden' : 'wardens'} up` });
+      const hurt = works.filter((work) => work.hurt).length;
+      if (works.length > 0) stats.push({ label: 'Built', value: String(works.length), note: hurt > 0 ? `${hurt} out of action` : posts > 0 ? `${posts} city ${posts === 1 ? 'warden' : 'wardens'}` : 'on its worlds' });
     } else if (store.natives) {
       const hostile = store.isWild(selected) || people?.stance === 'enemy';
       stats.push({ label: 'Wardens', value: guards === 0 ? 'None' : String(guards), note: guards === 0 ? 'left' : `${store.isWild(selected) ? 'wild ' : ''}${wardenNames(kind, guards)}`, ...(hostile && guards > 0 && { tone: 'danger' as const }) });
@@ -364,7 +367,8 @@ function start(data: GalaxyData): void {
     if (people) tags.push({ text: `${people.craft}, ${people.stance === 'ally' ? 'your allies' : people.stance === 'enemy' ? 'hostile to you' : 'neutral'}`, ...(people.stance !== 'neutral' && { tone: people.stance === 'ally' ? ('good' as const) : ('danger' as const) }) });
     if (supply === 'cut') tags.push({ text: `cut off, reserves last ${formatCountdown(store.darkAt.get(selected)! - store.now())}`, tone: 'warn' });
     if (supply === 'dark') tags.push({ text: 'gone dark', tone: 'warn' });
-    if (!holder && colonies.length > 0) tags.push({ text: colonies.length === 1 ? 'has a colony' : `has ${colonies.length} colonies` });
+    if (store.natives) tags.push({ text: `worlds for ${resourcesAt(data.seed, data.systems[state.selected]!).join(', ')}` });
+    if (!holder && works.length > 0) tags.push({ text: 'has been built on' });
     const wild = store.wild.get(selected);
     const wildness = wild ? wildNote(wild) : null;
     if (wildness) tags.push({ text: wildness, tone: 'warn' });
@@ -410,6 +414,10 @@ function start(data: GalaxyData): void {
     const name = FITS[chosenFit].name;
     const goods = store.goodsAt(selected);
     const possible = canFit(goods, chosenFit);
+    // What it takes besides credits, and what of that is missing.
+    const stuff = store.natives ? FIT_STOCK[chosenFit] : {};
+    const missing = lacking(store, stuff);
+    const withStuff = priceText(stuff) ? `, ${priceText(stuff)}` : '';
     if (!yard || (full && !refittable)) panel.setFits(null);
     else {
       const source = possible ? null : nearestSource(chosenFit, selected);
@@ -418,7 +426,7 @@ function start(data: GalaxyData): void {
       panel.setFits({
         chosen: chosenFit,
         possible: (fit) => canFit(goods, fit),
-        need: possible ? null : `Needs ${FIT_SOURCE[chosenFit]} on your supply line, held by you or home to allies.${source ? ` The nearest is ${store.nameOfSystem(source.system)}, ${away}.` : ''}`,
+        need: possible ? (missing.length > 0 ? `You still need ${missing.join(' and ')} for a ${name}.` : null) : `Needs ${FIT_SOURCE[chosenFit]} on your supply line, held by you or home to allies.${source ? ` The nearest is ${store.nameOfSystem(source.system)}, ${away}.` : ''}`,
         source: source ? `Show ${store.nameOfSystem(source.system)}` : null,
       });
     }
@@ -430,13 +438,13 @@ function start(data: GalaxyData): void {
     else if (full) panel.setBuild({ label: 'Fleet is full', enabled: false });
     else {
       const cost = shipPrice(size, builders?.craft ?? null, goods);
-      panel.setBuild({ label: `${ordered.length > 0 ? 'Queue' : 'Build'} a ${name} · ${cost} credits · ${formatCountdown(populations.get(selected)!.buildMs * store.pace)}`, enabled: possible && credits >= cost });
+      panel.setBuild({ label: `${ordered.length > 0 ? 'Queue' : 'Build'} a ${name} · ${cost} credits${withStuff} · ${formatCountdown(populations.get(selected)!.buildMs * store.pace)}`, enabled: possible && missing.length === 0 && credits >= cost });
     }
     if (!refittable || ship.fit === chosenFit) panel.setRefit(null);
     else {
       const which = fleet.length > 1 ? `the ${FITS[ship.fit].name}` : 'your ship';
       const cost = refitPrice(builders?.craft ?? null, goods);
-      panel.setRefit({ label: `Refit ${which} as a ${name} · ${cost} credits`, enabled: possible && credits >= cost });
+      panel.setRefit({ label: `Refit ${which} as a ${name} · ${cost} credits${withStuff}`, enabled: possible && missing.length === 0 && credits >= cost });
     }
     panel.setRepair(null);
     if (holder?.id !== me.id) {
@@ -1296,10 +1304,8 @@ function start(data: GalaxyData): void {
     const foe = mine > 0 ? foesAt(system.id) : null;
     el('sysAuto').hidden = foe === null;
     el('sysAutoFight').title = `Without you, ${autoText(mine)}`;
-    // What can be done with its other worlds, once it is this player's.
-    const worlds = store.colonies.get(system.id)?.worlds.length ?? 0;
-    const room = holder?.id === store.you && hasSettlers(system) && worlds < MAX_COLONIES && systemDetail(data.seed, system).bodies.filter((_, i) => canSettle(data.seed, system, i)).length > worlds;
-    const settling = room ? ` It has enough people to settle ${worlds > 0 ? 'another' : 'one'} of its worlds: ${tap.toLowerCase()} one, and have a Cutter scan it.` : '';
+    // What can be done with its worlds, once it is this player's.
+    const settling = store.natives ? ` ${tap} a world to see what can be built on it.` : '';
     let text: string;
     const { left: raiders, den } = store.raidersOf(system.id);
     const raided = store.raidersHold(system.id);
@@ -1311,8 +1317,8 @@ function start(data: GalaxyData): void {
     const threat = threatTo(store, system.id, friendly);
     const struck = threat !== null && threat.stage !== 'coming' && (holder?.id === store.you || (mine > 0 && friendly(holder!.id, system.id)));
     if (struck) text = strikeText(threat, mine, `${tap} where ${ships} should fly.`);
-    else if (foe && foe.batteries > 0) text = `${holder!.name} holds this system with ${foe.batteries} ${foe.batteries === 1 ? 'battery' : 'batteries'}${foe.guards > 0 ? `, ${foe.guards} ${foe.guards === 1 ? 'warden' : 'wardens'} of its colonies` : ''}${enemies.length > 0 ? ` and ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly; firing is automatic. A battery fires on whatever comes inside its red ring, so ${foe.batteries === 1 ? 'together you do better than alone' : 'come in from one side and take them one at a time'}. Until ${foe.batteries === 1 ? 'it is' : 'all are'} gone you cannot besiege the system. Lost ships are gone for good.`;
-    else if (foe && foe.guards > 0) text = `${holder!.name} holds this system, and ${foe.guards === 1 ? 'a warden of its colonies defends' : `${foe.guards} wardens of its colonies defend`} it${enemies.length > 0 ? `, with ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${known} ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly; firing is automatic. Until ${foe.guards === 1 ? 'it is' : 'they are'} gone you cannot besiege the system. Whoever takes it gains its colonies. Lost ships are gone for good.`;
+    else if (foe && foe.batteries > 0) text = `${holder!.name} holds this system with ${foe.batteries} ${foe.batteries === 1 ? 'battery' : 'batteries'}${foe.guards > 0 ? `, ${foe.guards} ${foe.guards === 1 ? 'warden' : 'wardens'} of its cities` : ''}${enemies.length > 0 ? ` and ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly; firing is automatic. A battery fires on whatever comes inside its red ring, so ${foe.batteries === 1 ? 'together you do better than alone' : 'come in from one side and take them one at a time'}. Until ${foe.batteries === 1 ? 'it is' : 'all are'} gone you cannot besiege the system. Lost ships are gone for good.`;
+    else if (foe && foe.guards > 0) text = `${holder!.name} holds this system, and ${foe.guards === 1 ? 'a warden of its cities defends' : `${foe.guards} wardens of its cities defend`} it${enemies.length > 0 ? `, with ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${known} ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly; firing is automatic. Until ${foe.guards === 1 ? 'it is' : 'they are'} gone you cannot besiege the system. Whoever takes it gains what is built on its worlds. Lost ships are gone for good.`;
     else if (fighting && siding) text = `${foes} ${foes.includes(' and ') ? 'are' : 'is'} here, and the wardens have taken their side as allies: come inside a red ring and its warden wakes. ${tap} where ${ships} should fly. A ship that is destroyed is gone for good.`;
     else if (fighting) text = `${foes} ${enemies.length === 1 ? 'has a ship' : `${new Set(enemies.map((ship) => ship.owner)).size === 1 ? 'has' : 'have'} ${enemies.length} ships`} here. ${tap} where ${ships} should fly; both sides fire by themselves at whatever comes in range. Nobody can take this system while enemies share it. A ship that is destroyed is gone for good.`;
     else if (mine > 0 && siding) text = `The wardens here have taken the side of an enemy of yours who is their ally. ${tap} where ${ships} should fly. Come inside a red ring and its warden wakes. Destroying one makes an enemy of its people.`;
@@ -1328,7 +1334,7 @@ function start(data: GalaxyData): void {
     else text = 'Nothing guards this system. The first ship to dock here takes it.';
     if (foe) text += ` If you let them fight without you, ${autoText(mine)}`;
     if (note.textContent !== text) note.textContent = text;
-    updateMission(missionOf(store, system, friendly, room ? 1 : 0));
+    updateMission(missionOf(store, system, friendly));
     const own = el('sysHolder');
     own.querySelector('i')!.style.background = holder?.color ?? (raided ? RAIDER_COLOR : 'transparent');
     own.querySelector('span')!.textContent = holder ? (holder.id === store.you ? 'Held by you' : `Held by ${holder.name}`) : raided ? 'Held by raiders' : 'Nobody holds it';
@@ -1398,7 +1404,7 @@ function start(data: GalaxyData): void {
 
   store.subscribe(updateField);
 
-  const worldCard = setupWorldCard(store, data.seed, { onScan: (at, body) => game.scan(at, body), onColonise: (at, body) => game.colonise(at, body) });
+  const worldCard = setupWorldCard(store, data.seed, { onScan: (at, body) => game.scan(at, body), onRaise: (at, body, kind) => game.raise(at, body, kind), onRaze: (at, body, kind) => game.raze(at, body, kind) });
 
   /** Shows what is known of a world, and what can be done about it. */
   function openWorld(body: number): void {
@@ -1407,15 +1413,17 @@ function start(data: GalaxyData): void {
     worldCard.open(system, systemDetail(data.seed, system), body);
   }
 
-  /** The lights of colonies on the worlds in view. */
+  /** What is built on the worlds in view, on them and in the list of them. */
   function updateSettled(): void {
     if (!closeUp) return;
     const system = data.systems[closeUp.index]!;
-    const worlds = store.colonies.get(system.id)?.worlds ?? [];
-    for (const { body, size } of worlds) closeUp.view.settle(body, 0.3 + size * 0.2);
+    const works = store.worksAt(system.id);
+    closeUp.view.furnish(works);
     const scanned = store.scans.get(system.id)?.bodies ?? [];
-    systemPanel.setMarks(systemDetail(data.seed, system).bodies.map((_, i) => {
-      if (worlds.some((world) => world.body === i)) return { text: 'colony', good: true };
+    const { bodies } = systemDetail(data.seed, system);
+    systemPanel.setMarks([...bodies, null].map((_, i) => {
+      const built = worksNote(works, i);
+      if (built) return { text: built, good: true };
       if (!scanned.includes(i)) return { text: '', good: false };
       return canSettle(data.seed, system, i) ? { text: 'can settle', good: true } : { text: 'scanned', good: false };
     }));

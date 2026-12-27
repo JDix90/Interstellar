@@ -1,0 +1,234 @@
+import type { Fit } from './fits.ts';
+import { CANCEL_SHARE } from './game.ts';
+import { populationOf, sizeOf, type Population } from './population.ts';
+import { createRng, hashString } from './rng.ts';
+import type { StarSystem } from './schema.ts';
+import { canSettle } from './surveys.ts';
+import { systemDetail, type BodyKind, type SystemDetail } from './system.ts';
+
+// What a player builds on the worlds of the systems they hold. A city's people
+// work the farms, mines and skimmers of its system, pay their holder, let them
+// keep a larger fleet, and once there are enough of them put up wardens. The
+// other three each bring in one resource, which pays for further building and
+// for every ship but a cutter.
+//
+// Everything has three levels, and is paid for and then takes a while to go up.
+// How much fits on a world goes by its size, and what can be built by what kind
+// of world it is; an asteroid belt has room for one mine. Resources go to the
+// holder's stores for as long as the system is supplied, wherever it is.
+//
+// What a world sends up goes through a depot in the space round the main world.
+// Enemies who fly in can destroy it: that puts what it belongs to out of action
+// until it has mended by itself. So does a change of hands, or the Tide. Nothing
+// built is ever lost to an enemy, except what was not finished.
+
+export const RESOURCES = ['ore', 'fuel', 'food'] as const;
+export type Resource = (typeof RESOURCES)[number];
+export type Stock = Record<Resource, number>;
+/** A price: credits, and what resources go with them. */
+export type Price = { credits: number } & Partial<Stock>;
+
+export const WORK_KINDS = ['city', 'farm', 'mine', 'skimmer'] as const;
+export type WorkKind = (typeof WORK_KINDS)[number];
+export const isWorkKind = (value: unknown): value is WorkKind => WORK_KINDS.includes(value as WorkKind);
+
+/** Something built on a world. */
+export interface Work {
+  /** Which of the system's worlds it is on. The one after the last is its asteroid belt. */
+  body: number;
+  kind: WorkKind;
+  /** 1 to 3, or 0 while the first level goes up. */
+  level: number;
+  /** When the next level is done, or null if none is being built. */
+  doneAt: number | null;
+  /** Whether it is out of action, and when it has mended. While nobody holds the system it does not mend, and this is null. */
+  hurt: boolean;
+  mendsAt: number | null;
+}
+
+/** What is built in a system. */
+export interface Works {
+  system: string;
+  works: Work[];
+  /** How many of its cities' wardens are up, and when the next is, if any are missing. */
+  guards: number;
+  returnsAt: number | null;
+}
+
+export const MAX_LEVEL = 3;
+/** Stores hold this much of each resource. */
+export const STOCK_CAP = 1000;
+/** What each level of a farm, mine or skimmer brings in each second. */
+export const YIELD = 0.15;
+/** How long a level takes to build, by the level. */
+const BUILD_MS = [20_000, 45_000, 90_000];
+export const workMs = (level: number): number => BUILD_MS[level - 1]!;
+/** How long something out of action takes to mend. It is done only once no enemy is there. */
+export const MEND_MS = 180_000;
+/** How long a city takes to put up a warden in place of one it has lost. */
+export const GUARD_MS = 60_000;
+
+/** What a new pilot sets out with, beside a small city in their first system. */
+export const START_CREDITS = 150;
+export const START_STOCK: Stock = { ore: 20, fuel: 0, food: 20 };
+export const noStock = (): Stock => ({ ore: 0, fuel: 0, food: 0 });
+
+const PRICES: Record<WorkKind, readonly Price[]> = {
+  city: [{ credits: 120, ore: 20, food: 20 }, { credits: 150, ore: 30, food: 40 }, { credits: 300, ore: 80, fuel: 40, food: 100 }],
+  // The first of each costs credits alone, so that nobody can be left with no way to begin.
+  farm: [{ credits: 40 }, { credits: 80, ore: 20 }, { credits: 160, ore: 50 }],
+  mine: [{ credits: 40 }, { credits: 80, ore: 20 }, { credits: 160, ore: 50, fuel: 10 }],
+  skimmer: [{ credits: 60 }, { credits: 100, ore: 30 }, { credits: 180, ore: 60 }],
+};
+/** What a level costs. */
+export const workPrice = (kind: WorkKind, level: number): Price => PRICES[kind][level - 1]!;
+
+/** What each kind brings in, if it does. */
+export const WORK_YIELDS: Record<WorkKind, Resource | null> = { city: null, farm: 'food', mine: 'ore', skimmer: 'fuel' };
+
+/** What a city's level gives. */
+const CITY = [
+  { pays: 0.15, workers: 2, wardens: 0 },
+  { pays: 0.35, workers: 4, wardens: 1 },
+  { pays: 0.6, workers: 6, wardens: 2 },
+];
+/** The most wardens the cities of one system put up. */
+export const MAX_GUARDS = 4;
+/** Ships a player can have with no city, and the most any number of cities lets them have. Each level of a city adds one. */
+export const BASE_FLEET = 6;
+export const MOST_FLEET = 20;
+
+/** What a ship costs beside credits, by its fit. Cutters cost nothing else, so that a pilot who has lost everything can start again. */
+export const FIT_STOCK: Record<Fit, Partial<Stock>> = { cutter: {}, runner: { fuel: 10 }, lance: { ore: 10, fuel: 15 }, bulwark: { ore: 30 }, tender: { ore: 15, fuel: 5 } };
+
+/** What of a ship's resources cancelling it gives back. */
+export const stockRefund = (stock: Partial<Stock>): Partial<Stock> => Object.fromEntries(Object.entries(stock).map(([resource, amount]) => [resource, Math.floor(amount * CANCEL_SHARE)]));
+
+/** What a level of a city is, on its own. */
+export const cityAt = (level: number): { pays: number; workers: number; wardens: number } => CITY[level - 1] ?? { pays: 0, workers: 0, wardens: 0 };
+/** Whether something is doing what it is for: built, and not out of action. */
+export const inAction = (work: Work): boolean => work.level > 0 && !work.hurt;
+const cities = (works: readonly Work[]): Work[] => works.filter((work) => work.kind === 'city' && inAction(work));
+
+/** Credits a system's cities earn its holder each second. */
+export const cityPays = (works: readonly Work[]): number => cities(works).reduce((sum, { level }) => sum + cityAt(level).pays, 0);
+/** Wardens they put up between them. */
+export const cityGuards = (works: readonly Work[]): number => Math.min(MAX_GUARDS, cities(works).reduce((sum, { level }) => sum + cityAt(level).wardens, 0));
+/** Levels of city that count towards their holder's fleet. */
+export const cityLevels = (works: readonly Work[]): number => cities(works).reduce((sum, { level }) => sum + level, 0);
+/** Ships a player with so many levels of city can have. */
+export const fleetLimit = (levels: number): number => Math.min(MOST_FLEET, BASE_FLEET + levels);
+
+/** Workers a system's own people provide. */
+export const localWorkers = (population: Population): number => 1 + Math.floor(sizeOf(population) / 2);
+export const workersOf = (population: Population, works: readonly Work[]): number => localWorkers(population) + cities(works).reduce((sum, { level }) => sum + cityAt(level).workers, 0);
+/** Workers taken up: one for each level of a farm, mine or skimmer, counting the level being built. */
+export const workersUsed = (works: readonly Work[]): number => works.reduce((sum, work) => sum + (work.kind === 'city' ? 0 : work.level + (work.doneAt === null ? 0 : 1)), 0);
+
+/** What a system brings in each second. With too few workers everything in it goes slower by as much. */
+export function yieldsOf(population: Population, works: readonly Work[]): Stock {
+  const stock = noStock();
+  const needed = works.reduce((sum, work) => sum + (work.kind !== 'city' && inAction(work) ? work.level : 0), 0);
+  if (needed === 0) return stock;
+  const share = Math.min(1, workersOf(population, works) / needed);
+  for (const work of works) {
+    const resource = WORK_YIELDS[work.kind];
+    if (resource && inAction(work)) stock[resource] += work.level * YIELD * share;
+  }
+  return stock;
+}
+
+/** What is left of a player's stores at a given time, and what has come in since. */
+export function stockAt({ stock, output, asOf }: { stock: Stock; output: Stock; asOf: number }, now: number): Stock {
+  const after = noStock();
+  for (const resource of RESOURCES) after[resource] = Math.max(stock[resource], Math.min(STOCK_CAP, stock[resource] + (output[resource] * Math.max(0, now - asOf)) / 1000));
+  return after;
+}
+
+/** What is missing to pay a price, as words such as "20 ore", or an empty list if nothing is. */
+export function shortOf(price: Partial<Stock> & { credits?: number }, credits: number, stock: Stock): string[] {
+  const missing = RESOURCES.filter((resource) => (price[resource] ?? 0) > stock[resource]).map((resource) => `${Math.ceil(price[resource]! - stock[resource])} ${resource}`);
+  return (price.credits ?? 0) > credits ? [`${Math.ceil(price.credits! - credits)} credits`, ...missing] : missing;
+}
+
+/** A price in words: "80 credits, 20 ore". */
+export const priceText = (price: Partial<Stock> & { credits?: number }): string =>
+  [...(price.credits === undefined ? [] : [`${price.credits} credits`]), ...RESOURCES.filter((resource) => price[resource]).map((resource) => `${price[resource]} ${resource}`)].join(', ');
+
+const GREEN: readonly BodyKind[] = ['temperate', 'ocean', 'jungle'];
+/** Nothing can be dug where the ground is under water. */
+const DUG: readonly BodyKind[] = ['temperate', 'jungle', 'city', 'desert', 'ice', 'rocky', 'lava', 'barren'];
+
+/** Where a system's asteroid belt comes among its worlds, or null if it has none. */
+export const beltIndex = (detail: SystemDetail): number | null => (detail.beltAfter === null ? null : detail.bodies.length);
+/** Whether there is anywhere of that number in a system: a world, or its belt. */
+export const isPlace = (detail: SystemDetail, index: number): boolean => detail.bodies[index] !== undefined || index === beltIndex(detail);
+
+/** What a world, or the belt, can have built on it, whoever holds the system. */
+export function workKindsAt(seed: number, system: StarSystem, index: number): WorkKind[] {
+  const detail = systemDetail(seed, system);
+  const body = detail.bodies[index];
+  if (!body) return index === beltIndex(detail) ? ['mine'] : [];
+  if (body.kind === 'gas' && !body.main) return ['skimmer'];
+  const kinds: WorkKind[] = [];
+  if (body.main || canSettle(seed, system, index)) kinds.push('city');
+  if (GREEN.includes(body.kind)) kinds.push('farm');
+  if (DUG.includes(body.kind)) kinds.push('mine');
+  if (body.kind === 'gas') kinds.push('skimmer');
+  return kinds;
+}
+
+/** How many different things there is room for on a world. */
+export function roomAt(detail: SystemDetail, index: number): number {
+  const body = detail.bodies[index];
+  if (!body) return 1;
+  if (body.main) return 3;
+  return body.kind === 'gas' || body.radius < 1 ? 1 : body.radius < 1.3 ? 2 : 3;
+}
+
+/** The fewest people on the main world, as an index of POPULATIONS, for some to leave for another by themselves. */
+const SETTLERS = 3;
+/** Whether there are people enough in a system to settle another of its worlds: millions on the main world, or a city there or elsewhere of level 2. */
+export const hasSettlers = (system: StarSystem, works: readonly Work[] = []): boolean => sizeOf(populationOf(system)) >= SETTLERS || works.some((work) => work.kind === 'city' && work.level >= 2);
+
+/** Which resources a system's worlds can provide. */
+export function resourcesAt(seed: number, system: StarSystem): Resource[] {
+  const detail = systemDetail(seed, system);
+  const kinds = new Set(Array.from({ length: detail.bodies.length + 1 }, (_, i) => workKindsAt(seed, system, i)).flat());
+  return RESOURCES.filter((resource) => [...kinds].some((kind) => WORK_YIELDS[kind] === resource));
+}
+
+/** Damage a depot takes before it is destroyed. */
+export const DEPOT_HULL = 160;
+/** What a player gets for destroying one, for each level of what it belongs to: its resource, or for a city, credits. */
+export const RAID_STOCK = 15;
+export const RAID_CREDITS = 25;
+/** What a depot is called in a field: `p`, the number of its world, and what it belongs to. */
+export const depotId = (work: Pick<Work, 'body' | 'kind'>): string => `p${work.body}-${work.kind}`;
+export const isDepot = (id: string): boolean => /^p\d+-/.test(id);
+export function readDepot(id: string): { body: number; kind: WorkKind } | null {
+  const [, body, kind] = /^p(\d+)-(\w+)$/.exec(id) ?? [];
+  return isWorkKind(kind) ? { body: Number(body), kind } : null;
+}
+
+/** Where the depot of something stands: the same place every time, for a given map. Most are beyond the middle of the haven, where batteries only just reach. */
+export function depotPost(seed: number, systemId: string, { body, kind }: Pick<Work, 'body' | 'kind'>): { x: number; y: number } {
+  const slot = body * WORK_KINDS.length + WORK_KINDS.indexOf(kind);
+  const turn = createRng((hashString(`depots|${systemId}`) ^ seed) >>> 0).range(0, Math.PI * 2);
+  const angle = turn + slot * Math.PI * (3 - Math.sqrt(5));
+  const radius = 40 + ((slot * 7) % 5) * 5;
+  return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
+}
+
+/** Whether a unit in a field is the warden of a city, by its id. */
+export const isGuard = (id: string): boolean => /^c\d+$/.test(id);
+/** Whether a unit in a field belongs to a system's holder but is no ship: a battery, a city's warden or a depot. */
+export const isPost = (id: string): boolean => /^[bc]\d+$/.test(id) || isDepot(id);
+
+/** What each kind is called, and what it is for. */
+export const WORK_INFO: Record<WorkKind, { name: string; depot: string; text: string }> = {
+  city: { name: 'City', depot: 'spaceport', text: 'Workers, credits and room for more ships. From level 2 it puts up wardens.' },
+  farm: { name: 'Farm', depot: 'granary', text: 'Food, which cities need to grow.' },
+  mine: { name: 'Mine', depot: 'ore depot', text: 'Ore, for building and for tougher ships.' },
+  skimmer: { name: 'Fuel skimmer', depot: 'fuel depot', text: 'Fuel, for faster and sharper ships.' },
+};

@@ -1,35 +1,13 @@
-import {
-  BODY_LABEL,
-  MAX_COLONIES,
-  POPULATIONS,
-  SCAN_MS,
-  WARDENS,
-  canSettle,
-  colonyCost,
-  hasSettlers,
-  populationOf,
-  surveyOf,
-  wardenKindOf,
-  wardenNames,
-  type StarSystem,
-  type SystemDetail,
-} from '@galaxy/shared';
-import { formatCountdown, formatPay } from './format.ts';
+import { BODY_LABEL, MAX_LEVEL, SCAN_MS, canSettle, hasSettlers, populationOf, surveyOf, type StarSystem, type SystemDetail, type WorkKind } from '@galaxy/shared';
+import { roomText, stockText, workRows, type Offer, type WorkRow } from './building.ts';
 import type { GameStore } from './store.ts';
 import { bodyColor } from './systemView.ts';
 
 // The card that opens when a world is clicked: what can be seen of it, what a
-// Cutter's scan has found, and the colony on it or what it takes to found one.
+// Cutter's scan has found, what is built on it and what could be.
 // It does not stop the game: ships go on flying behind it.
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-
-/** What a button says, whether it can be pressed, and why not. Null hides it. */
-export interface Offer {
-  label: string;
-  enabled: boolean;
-  why: string;
-}
 
 export interface WorldFacts {
   title: string;
@@ -41,44 +19,45 @@ export interface WorldFacts {
   scan: Offer | null;
   /** How far along a scan is, from 0 to 1, or null if none is under way. */
   progress: number | null;
-  colonise: Offer | null;
+  /** What is built there, and what could be. */
+  works: WorkRow[];
+  /** How much there is room and hands for. */
+  room: string;
+  /** What there is in store, for where the bar along the top has no room to say. */
+  stock: string;
 }
 
-const lower = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1);
-
-/** Everything the card says about a world, as things stand. */
+/** Everything the card says about a world, or the asteroid belt, as things stand. */
 export function worldFacts(store: GameStore, seed: number, system: StarSystem, detail: SystemDetail, index: number): WorldFacts {
-  const body = detail.bodies[index]!;
+  const body = detail.bodies[index];
+  const works = workRows(store, seed, system, index);
+  const room = roomText(store, seed, system, index);
+  const stock = room ? stockText(store) : '';
+  if (!body) {
+    return { title: 'Asteroid belt', kind: 'Rocks', rows: [], verdict: 'Its rocks wear down ships that fly through it, all but Bulwarks. Ore can be mined here.', good: false, scan: null, progress: null, works, room, stock };
+  }
   const rows: [string, string][] = [
     ['Orbit', `${body.orbit} AU from ${detail.stars.length === 1 ? 'its sun' : 'its suns'}`],
     ['Size', `${body.radius} times a typical rocky world`],
     ['Moons', body.moons === 0 ? 'None' : String(body.moons)],
   ];
   if (body.rings) rows.push(['Rings', 'Yes']);
-  const colonies = store.colonies.get(system.id);
-  const colony = colonies?.worlds.find((world) => world.body === index);
-  const held = store.holdings.get(system.id) === store.you && store.you !== null;
   if (body.main) {
     rows.push(['People', system.facts?.population ?? populationOf(system).name]);
     if (system.facts?.economy) rows.push(['Economy', system.facts.economy]);
     if (system.facts?.climate) rows.push(['Climate', system.facts.climate]);
     if (system.facts?.terrain) rows.push(['Terrain', system.facts.terrain]);
   }
-  if (colony) {
-    const population = POPULATIONS[colony.size]!;
-    rows.push(['Colony', population.name], ['It pays', formatPay(population.pays, store.pace)]);
-    if (colony.growsAt !== null) rows.push(['Next grows', `in ${formatCountdown(Math.max(0, colony.growsAt - store.now()))}`]);
-  }
 
   const scans = store.scans.get(system.id);
   const known = scans?.bodies.includes(index) ?? false;
   const under = scans?.scanning?.body === index ? scans.scanning : null;
   const cutter = store.myShips.some((ship) => !ship.journey && ship.at === system.id && ship.fit === 'cutter');
-  const facts: WorldFacts = { title: body.name, kind: BODY_LABEL[body.kind], rows, verdict: '', good: false, scan: null, progress: null, colonise: null };
+  const city = store.worksAt(system.id).some((work) => work.body === index && work.kind === 'city');
+  const facts: WorldFacts = { title: body.name, kind: BODY_LABEL[body.kind], rows, verdict: '', good: false, scan: null, progress: null, works, room, stock };
 
   if (!known) {
-    facts.verdict = body.main ? 'A Cutter here can scan it to learn more.' : 'A Cutter here can scan it, to find out what it is like and whether people could settle there.';
-    if (colony) facts.verdict = colonyText(store, system);
+    facts.verdict = body.main || city ? '' : 'A Cutter here can scan it, to find out what it is like and whether people could settle there.';
     if (under) {
       const left = Math.max(0, under.doneAt - store.now());
       facts.progress = Math.min(1, 1 - left / SCAN_MS);
@@ -92,48 +71,12 @@ export function worldFacts(store: GameStore, seed: number, system: StarSystem, d
   // The main world's climate is told already.
   if (!body.main) rows.push(['Temperature', `${survey.temperature} °C`]);
   rows.push(['Day', `${survey.day} hours`]);
-  if (colony) {
-    facts.good = true;
-    facts.verdict = colonyText(store, system);
-    return facts;
-  }
-  if (body.main) {
-    facts.verdict = `Terrestrial, and already home to the people of this system.${hasSettlers(system) ? ' There are enough of them to settle its other worlds.' : ''}`;
-    return facts;
-  }
-  if (!canSettle(seed, system, index)) {
-    facts.verdict = `${survey.terrestrial ? 'Terrestrial, but it cannot be settled' : 'Not terrestrial, and it cannot be settled'}: ${survey.hostile}.`;
-    return facts;
-  }
-  if (!hasSettlers(system)) {
-    facts.verdict = `Terrestrial, and people could live there. But settlers come from the main world, and with a population of ${lower(populationOf(system).name)} there are too few. It takes millions.`;
-    return facts;
-  }
-  facts.good = true;
-  facts.verdict = 'Terrestrial, and it can be colonised. A colony starts as a few outposts, grows by itself, pays its holder, and puts up wardens to help defend the system.';
-  const cost = colonyCost(store.coloniesOf(store.you ?? ''));
-  const enemies = store.enemiesAt(system.id);
-  const why = !held
-    ? 'You have to hold this system first.'
-    : (colonies?.worlds.length ?? 0) >= MAX_COLONIES
-      ? `A system can have ${MAX_COLONIES} colonies, and this one has them.`
-      : store.supplyOf(system.id) === 'dark'
-        ? 'This system has gone dark. Link it to your capital first.'
-        : enemies
-          ? 'Settlers will not set out while there are enemies here.'
-          : store.myCredits < cost
-            ? `You have ${Math.floor(store.myCredits)} credits.`
-            : '';
-  facts.colonise = { label: `Colonise · ${cost} credits`, enabled: why === '' && store.link === 'online', why };
+  if (body.main || city) return facts;
+  facts.good = canSettle(seed, system, index);
+  if (!facts.good) facts.verdict = `${survey.terrestrial ? 'Terrestrial, but it cannot be settled' : 'Not terrestrial, and it cannot be settled'}: ${survey.hostile}.`;
+  else if (!hasSettlers(system, store.worksAt(system.id))) facts.verdict = 'Terrestrial, and people could live there. Too few live in this system to send any: that takes millions, or a city of level 2.';
+  else facts.verdict = 'Terrestrial, and people could live there: whoever holds this system can build a city on it.';
   return facts;
-}
-
-function colonyText(store: GameStore, system: StarSystem): string {
-  const { guards, returnsAt } = store.colonies.get(system.id)!;
-  const kind = wardenKindOf(system);
-  if (!store.holdings.has(system.id)) return 'Settlers live here. While nobody holds the system they neither grow in number nor fight. Whoever takes it gains their colony.';
-  const up = guards === 0 ? 'None of their wardens is up' : `${guards} ${guards === 1 ? 'warden' : 'wardens'} of the colonies here ${guards === 1 ? 'defends' : 'defend'} the system`;
-  return `Settlers live here. ${up}${returnsAt === null ? '' : `, and the next is due in ${formatCountdown(Math.max(0, returnsAt - store.now()))}, once no enemy is near`}. They are ${wardenNames(kind, 2)}: ${WARDENS[kind].text}`;
 }
 
 export interface WorldCard {
@@ -142,7 +85,7 @@ export interface WorldCard {
   readonly showing: boolean;
 }
 
-export function setupWorldCard(store: GameStore, seed: number, handlers: { onScan(system: string, body: number): void; onColonise(system: string, body: number): void }): WorldCard {
+export function setupWorldCard(store: GameStore, seed: number, handlers: { onScan(system: string, body: number): void; onRaise(system: string, body: number, kind: WorkKind): void; onRaze(system: string, body: number, kind: WorkKind): void }): WorldCard {
   const card = el<HTMLDialogElement>('world');
   let shown: { system: StarSystem; detail: SystemDetail; index: number } | null = null;
   let built = '';
@@ -155,13 +98,69 @@ export function setupWorldCard(store: GameStore, seed: number, handlers: { onSca
     target.disabled = !offer.enabled;
   };
 
+  /** What is asked about once more before it is cleared away, and until when. */
+  let sure: { kind: WorkKind; until: number } | null = null;
+  let listed = '';
+  const say = (target: Element, text: string) => {
+    if (target.textContent !== text) target.textContent = text;
+    (target as HTMLElement).hidden = text === '';
+  };
+  const showWorks = (rows: readonly WorkRow[], room: string) => {
+    const list = el('worldWorks');
+    say(el('worldRoom'), room);
+    const key = `${shown!.system.id}|${shown!.index}|${rows.map((row) => row.kind).join()}`;
+    if (key !== listed) {
+      listed = key;
+      sure = null;
+      list.replaceChildren(...rows.map(({ kind }) => {
+        const item = document.createElement('li');
+        const [head, pips, raze, text, note, act, why] = [document.createElement('b'), document.createElement('span'), document.createElement('button'), document.createElement('p'), document.createElement('small'), document.createElement('button'), document.createElement('small')];
+        pips.className = 'pips';
+        raze.type = act.type = 'button';
+        raze.className = 'raze';
+        act.className = 'primary';
+        why.className = 'why';
+        raze.addEventListener('click', () => {
+          if (!shown) return;
+          if (sure?.kind === kind && sure.until > Date.now()) {
+            handlers.onRaze(shown.system.id, shown.index, kind);
+            sure = null;
+          } else sure = { kind, until: Date.now() + 4000 };
+          update();
+        });
+        act.addEventListener('click', () => shown && handlers.onRaise(shown.system.id, shown.index, kind));
+        item.append(head, pips, raze, text, note, act, why);
+        return item;
+      }));
+    }
+    rows.forEach((row, i) => {
+      const item = list.children[i]!;
+      const [head, pips, raze, text, note, act, why] = [...item.children] as HTMLElement[];
+      const { kind, name, level, tone, offer, mine } = row;
+      const look = level === null ? 'empty' : tone;
+      if (item.className !== look) item.className = look;
+      say(head!, name);
+      say(pips!, level === null ? '' : `${'●'.repeat(level)}${'○'.repeat(MAX_LEVEL - level)}`);
+      pips!.setAttribute('aria-label', `Level ${level ?? 0} of ${MAX_LEVEL}`);
+      const asked = sure?.kind === kind && sure.until > Date.now();
+      say(raze!, !mine ? '' : asked ? 'Demolish it for good?' : 'Demolish');
+      raze!.classList.toggle('sure', asked);
+      say(text!, row.text);
+      say(note!, row.note);
+      say(act!, offer?.label ?? '');
+      act!.setAttribute('aria-label', offer ? `${offer.label} ${name.toLowerCase()}` : '');
+      (act as HTMLButtonElement).disabled = !offer?.enabled;
+      say(why!, offer?.why ?? '');
+    });
+  };
+
   const update = () => {
     if (!shown) return;
     const { system, detail, index } = shown;
     const facts = worldFacts(store, seed, system, detail, index);
     el('worldName').textContent = facts.title;
     el('worldKind').textContent = facts.kind;
-    el('worldSwatch').style.background = bodyColor(detail.bodies[index]!);
+    el('worldSwatch').style.background = detail.bodies[index] ? bodyColor(detail.bodies[index]!) : '#9a8a74';
     // Rows are built afresh only when what they say has changed.
     const key = JSON.stringify(facts.rows);
     if (key !== built) {
@@ -175,10 +174,12 @@ export function setupWorldCard(store: GameStore, seed: number, handlers: { onSca
     }
     const verdict = el('worldVerdict');
     if (verdict.textContent !== facts.verdict) verdict.textContent = facts.verdict;
+    verdict.hidden = facts.verdict === '';
     verdict.classList.toggle('good', facts.good);
+    showWorks(facts.works, facts.room);
+    say(el('worldStock'), facts.stock);
     button('worldScan', facts.scan);
-    button('worldColonise', facts.colonise);
-    const why = facts.scan?.why || facts.colonise?.why || '';
+    const why = facts.scan?.why ?? '';
     el('worldWhy').textContent = why;
     el('worldWhy').hidden = why === '';
     const bar = el('worldProgress');
@@ -193,7 +194,6 @@ export function setupWorldCard(store: GameStore, seed: number, handlers: { onSca
   };
   el('worldClose').addEventListener('click', close);
   el('worldScan').addEventListener('click', () => shown && handlers.onScan(shown.system.id, shown.index));
-  el('worldColonise').addEventListener('click', () => shown && handlers.onColonise(shown.system.id, shown.index));
   store.subscribe(update);
   // Countdowns, credits and scans move on without a message to say so.
   setInterval(update, 200);

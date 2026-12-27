@@ -3,9 +3,10 @@ import type { StarSystem } from './schema.ts';
 
 // What systems are good for. Each has an economy, listed among its facts, and
 // each economy does one thing for whoever has it on their supply line: for
-// every system their capital supplies, not only its own. Nothing is mined,
-// stored or shipped about. What counts is only whether the system is linked,
-// so cutting it off takes away what it gave until it is linked again.
+// every system their capital supplies, not only its own. What counts
+// is only whether the system is linked, so cutting it off takes away what it
+// gave until it is linked again. What players mine and grow there themselves is
+// another matter: see works.ts.
 //
 // A player's supply line has the economies of the systems on it that they
 // hold, and of those whose people are their allies. A yard that is not on it

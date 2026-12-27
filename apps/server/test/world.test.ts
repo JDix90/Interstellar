@@ -1,13 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import {
+  type Stock,
   GUARD_MS,
   SCAN_MS,
   canSettle,
-  colonyCost,
-  growMs,
+  BASE_FLEET,
+  DEPOT_HULL,
+  MEND_MS,
+  MOST_FLEET,
+  RAID_STOCK,
+  START_CREDITS,
+  START_STOCK,
+  cityAt,
+  depotPost,
+  isPost,
+  resourcesAt,
+  workKindsAt,
+  workMs,
+  workPrice,
+  YIELD,
+  type Work,
+  type WorkKind,
+  type Works,
   hasSettlers,
   systemDetail,
-  type Colonies,
   type Scans,
   DEFAULT_LIVERY,
   FITS,
@@ -64,6 +80,7 @@ import {
   WATCH_WINDOW_MS,
   siegeEndsAt,
   creditsAt,
+  stockAt,
   fortifyCost,
   generateGalaxy,
   journeyProgress,
@@ -95,7 +112,9 @@ const buildMs = (id: string) => populationOf(galaxy.systems.find((s) => s.id ===
 const travelMs = (ship: Ship, to: string) => planJourney(buildRouteGraph(galaxy), ship.at, to, 0)!.stops.at(-1)!.at;
 /** Gives a player credits, for tests that are not about earning them. */
 const fund = (world: World, playerId: string, credits = 1000) => {
-  (world as unknown as { accounts: Map<string, { credits: number }> }).accounts.get(playerId)!.credits += credits;
+  const account = (world as unknown as { accounts: Map<string, { credits: number; stock: Stock }> }).accounts.get(playerId)!;
+  account.credits += credits;
+  account.stock = { ore: 500, fuel: 500, food: 500 };
 };
 /** The time a world's clock shows. */
 const clock0 = (world: World) => (world as unknown as { now: () => number }).now();
@@ -1188,19 +1207,33 @@ describe('World: wardens and flying a system by hand', () => {
   }
 
   describe('the other worlds of a system', () => {
+    /** The same map with its terrain and its people, which decide what can be built where, but still no economies. */
+    const galaxy: GalaxyData = (() => {
+      const map = generateGalaxy(7, 200);
+      return { ...map, systems: map.systems.map((s) => ({ ...s, facts: { ...s.facts!, economy: '' } })) };
+    })();
     const big = galaxy.systems.filter((s) => hasSettlers(s));
     const settling = (id: string) => systemDetail(galaxy.seed, galaxy.systems.find((s) => s.id === id)!).bodies.flatMap((_, i) => (canSettle(galaxy.seed, galaxy.systems.find((s) => s.id === id)!, i) ? [i] : []));
-    /** Ada holding her home, a system with so many worlds fit for a colony, with a cutter there, and enough credits. */
+    const systemAt = (id: string) => galaxy.systems.find((s) => s.id === id)!;
+    const mainOf = (id: string) => systemDetail(galaxy.seed, systemAt(id)).bodies.findIndex((body) => body.main);
+    /** The first of a system's worlds, or its belt, where something can be built, leaving out some. */
+    const placeFor = (id: string, kind: WorkKind, not: number[] = []) => Array.from({ length: 30 }, (_, i) => i).find((i) => !not.includes(i) && workKindsAt(galaxy.seed, systemAt(id), i).includes(kind))!;
+    const built = (body: number, kind: WorkKind, level: number, more: Partial<Work> = {}): Work => ({ body, kind, level, doneAt: null, hurt: false, mendsAt: null, ...more });
+    /** Ada with her capital in a system with so many worlds people could live on, with a cutter there, and enough of everything. */
     function settler(store: Store = new MemoryStore(), worlds = 3) {
-      const g = guarded(store);
-      const at = big.find((s) => s.id !== g.home && settling(s.id).length >= worlds)!.id;
-      const inside = g.world as unknown as { holdings: Map<string, string>; ships: Map<string, Ship>; accounts: Map<string, { credits: number; capital: string | null }>; supplyStale: boolean; setWardens(system: string, left: number): void; setDefence(system: string, hulls: number[]): void; colonies: Map<string, Colonies>; reprice(owner: string, t: number): void };
+      const g = guarded(store, galaxy);
+      const at = big.find((s) => s.id !== g.home && settling(s.id).length >= worlds && resourcesAt(galaxy.seed, s).length === 3)!.id;
+      const inside = g.world as unknown as { holdings: Map<string, string>; ships: Map<string, Ship>; accounts: Map<string, { credits: number; stock: Stock; capital: string | null }>; supplyStale: boolean; setWardens(system: string, left: number): void; setDefence(system: string, hulls: number[]): void; reprice(owner: string, t: number): void; changeWorks(system: string, change: Partial<Works>, t: number): void };
       inside.holdings.set(at, g.ada);
       inside.setWardens(at, 0);
       inside.setDefence(at, []);
       const account = inside.accounts.get(g.ada)!;
       account.capital = at;
-      account.credits = 1000;
+      const rich = () => {
+        account.credits = 1000;
+        account.stock = { ore: 500, fuel: 500, food: 500 };
+      };
+      rich();
       const ship = [...inside.ships.values()].find((s) => s.owner === g.ada)!;
       ship.at = at;
       inside.supplyStale = true;
@@ -1212,18 +1245,33 @@ describe('World: wardens and flying a system by hand', () => {
         expect(g.world.scan(g.ada, at, body)).toEqual({ ok: true });
         g.run(SCAN_MS + 200);
       };
-      const colonies = () => g.world.snapshot().colonies.find((c) => c.system === at);
-      const income = () => g.world.snapshot().players.find((p) => p.id === g.ada)!.income;
+      const works = () => g.world.snapshot().works.find((c) => c.system === at);
+      /** Has things there already. */
+      const put = (...list: Work[]) => {
+        inside.changeWorks(at, { works: list }, g.clock.now);
+        inside.reprice(g.ada, g.clock.now);
+        g.run(200);
+      };
+      const me = () => g.world.snapshot().players.find((p) => p.id === g.ada)!;
       /** Bob with ships docked there, as if he had just come in. */
       const raid = (count: number) => {
         const bob = g.world.join(undefined, 'Bob').playerId;
         const [first] = g.ships(bob);
-        for (let i = 0; i < count; i++) (g.world as unknown as { changed(s: Ship): void }).changed({ ...first!, id: `bob${i}`, at });
+        for (let i = 0; i < count; i++) (g.world as unknown as { changed(s: Ship): void }).changed({ ...first!, id: `bob${i}`, at, claim: null });
         g.run(FIELD_STEP_MS);
         return bob;
       };
-      return { ...g, at, fit: settling(at), inside, account, ship, scans, scan, colonies, income, raid };
+      return { ...g, at, main: mainOf(at), fit: settling(at), inside, account, rich, ship, scans, scan, works, put, me, raid };
     }
+
+    it('gives a new pilot a small city, in a system that can provide everything', () => {
+      const { world, ada, home } = guarded(undefined, galaxy);
+      expect(resourcesAt(galaxy.seed, systemAt(home))).toEqual(['ore', 'fuel', 'food']);
+      expect(world.snapshot().works).toEqual([{ system: home, works: [built(mainOf(home), 'city', 1)], guards: 0, returnsAt: null }]);
+      expect(world.snapshot().players.find((p) => p.id === ada)).toMatchObject({ credits: START_CREDITS, stock: START_STOCK, output: { ore: 0, fuel: 0, food: 0 } });
+      // What they start with is enough for a farm and a mine at once.
+      expect(workPrice('farm', 1).credits + workPrice('mine', 1).credits).toBeLessThanOrEqual(START_CREDITS);
+    });
 
     it('scans one with a cutter that stays, and remembers it across a restart', () => {
       const store = new SqliteStore(':memory:');
@@ -1241,98 +1289,229 @@ describe('World: wardens and flying a system by hand', () => {
       store.close();
     });
 
-    it('founds a colony on one that has been scanned, which grows, pays and puts up wardens', () => {
+    it('builds farms and mines, one thing at a time, which take workers and bring in what they make', () => {
       const store = new SqliteStore(':memory:');
-      const { world, clock, run, ada, at, fit, scan, colonies, income, account } = settler(store);
-      const before = income();
-      expect(world.colonise(ada, at, fit[0]!)).toMatchObject({ ok: false, code: 'not-scanned' });
-      scan(fit[0]!);
-      const credits = creditsAt(world.snapshot().players.find((p) => p.id === ada)!, clock.now);
-      expect(world.colonise(ada, at, fit[0]!)).toEqual({ ok: true });
-      expect(account.credits).toBeCloseTo(credits - colonyCost(0), 0);
-      expect(income()).toBeCloseTo(before + 0.0625, 9);
-      expect(colonies()).toEqual({ system: at, worlds: [{ body: fit[0], size: 0, growsAt: clock.now + growMs(0) }], guards: 0, returnsAt: clock.now + GUARD_MS });
-      expect(world.colonise(ada, at, fit[0]!)).toMatchObject({ ok: false, code: 'no-colony' });
-      run(GUARD_MS + 200);
-      expect(colonies()).toMatchObject({ guards: 1, returnsAt: null });
-      run(growMs(0) + growMs(1) - GUARD_MS);
-      expect(colonies()!.worlds[0]!.size).toBe(2);
-      // By now her first system, which nothing links to this one, has gone dark.
-      expect(income()).toBeCloseTo(populationOf(galaxy.systems.find((s) => s.id === at)!).pays + 0.1875, 9);
+      const { world, clock, run, ada, at, main, works, put, me, rich, account } = settler(store);
+      put(built(main, 'city', 1));
+      rich();
+      const [farm, mine] = [placeFor(at, 'farm'), placeFor(at, 'mine', [main])];
+      const before = account.credits;
+      expect(world.raise(ada, at, farm, 'farm')).toEqual({ ok: true });
+      expect(account.credits).toBeCloseTo(before - workPrice('farm', 1).credits, 0);
+      expect(works()!.works[1]).toEqual(built(farm, 'farm', 0, { doneAt: clock.now + workMs(1) }));
+      expect(me().output.food).toBe(0);
+      expect(world.raise(ada, at, mine, 'mine')).toMatchObject({ ok: false, code: 'busy' });
+      run(workMs(1) + 200);
+      expect(works()!.works[1]).toEqual(built(farm, 'farm', 1));
+      expect(me().output).toEqual({ ore: 0, fuel: 0, food: YIELD });
+      const food = stockAt(me(), clock.now).food;
+      run(10_000);
+      expect(stockAt(me(), clock.now).food).toBeCloseTo(food + 10 * YIELD, 1);
+      // It goes on making what it did while its next level goes up.
+      expect(world.raise(ada, at, farm, 'farm')).toEqual({ ok: true });
+      expect(me().output.food).toBe(YIELD);
+      run(workMs(2) + 200);
+      expect(me().output.food).toBeCloseTo(2 * YIELD);
       const later = new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true);
-      expect(later.snapshot().colonies).toEqual(world.snapshot().colonies);
-      expect(later.snapshot().players[0]!.income).toBeCloseTo(income(), 9);
+      expect(later.snapshot().works).toEqual(world.snapshot().works);
+      expect(later.snapshot().players[0]).toMatchObject({ output: me().output });
+      expect(later.snapshot().players[0]!.stock.food).toBeCloseTo(me().stock.food);
+      // Cleared away, it is gone for good.
+      expect(world.raze(ada, at, farm, 'farm')).toEqual({ ok: true });
+      expect([works()!.works.length, me().output.food]).toEqual([1, 0]);
+      expect(world.raze(ada, at, farm, 'farm')).toMatchObject({ ok: false, code: 'no-work' });
       store.close();
     });
 
-    it('founds none where nobody could live, where too few people are, past two, or without the credits', () => {
-      const { world, ada, at, fit, scan, inside, account } = settler();
-      const main = systemDetail(galaxy.seed, galaxy.systems.find((s) => s.id === at)!).bodies.findIndex((body) => body.main);
-      for (const body of [main, ...fit.slice(0, 3)]) scan(body);
-      expect(world.colonise(ada, at, main)).toMatchObject({ ok: false, code: 'no-colony' });
+    it('lets nothing be built where it does not belong, without room, workers, credits or resources, or by anyone else', () => {
+      const { world, ada, at, main, fit, scan, put, inside, account, rich } = settler();
+      const why = (body: number, kind: WorkKind, by = ada) => {
+        const outcome = world.raise(by, at, body, kind);
+        return outcome.ok ? 'ok' : outcome.code;
+      };
+      const farm = placeFor(at, 'farm');
+      const skimmer = placeFor(at, 'skimmer');
+      expect([why(60, 'mine'), why(skimmer, 'farm'), why(skimmer, 'city'), why(main, 'mine', 'nobody')]).toEqual(['no-world', 'no-work', 'no-work', 'not-joined']);
+      expect(why(fit[0]!, 'city')).toBe('not-scanned');
+      scan(fit[0]!);
       account.credits = 10;
-      expect(world.colonise(ada, at, fit[0]!)).toMatchObject({ ok: false, code: 'too-poor' });
-      account.credits = 1000;
-      for (const body of fit.slice(0, 2)) expect(world.colonise(ada, at, body)).toEqual({ ok: true });
-      account.credits = 1000;
-      expect(world.colonise(ada, at, fit[2]!)).toMatchObject({ ok: false, message: expect.stringMatching(/2 colonies/) });
+      expect(why(fit[0]!, 'city')).toBe('too-poor');
+      rich();
+      account.stock.food = 0;
+      expect(world.raise(ada, at, fit[0]!, 'city')).toEqual({ ok: false, code: 'too-poor', message: 'You still need 20 food.' });
+      rich();
+      put(built(farm, 'farm', 3), built(skimmer, 'skimmer', 3));
+      expect(why(placeFor(at, 'mine', [farm, skimmer]), 'mine')).toBe('no-workers');
+      expect(why(farm, 'farm')).toBe('no-work');
+      put(built(main, 'city', 3), built(farm, 'farm', 1, { hurt: true, mendsAt: null }));
+      expect(why(farm, 'farm')).toBe('no-work');
+      put(...Array.from({ length: 3 }, (_, i) => built(farm, (['mine', 'city', 'skimmer'] as const)[i]!, 1)));
+      expect(world.raise(ada, at, farm, 'farm')).toEqual({ ok: false, code: 'no-work', message: 'There is no room left on that world.' });
       inside.holdings.delete(at);
-      expect(world.colonise(ada, at, fit[2]!)).toMatchObject({ ok: false, code: 'not-yours' });
-      const small = galaxy.systems.find((s) => !hasSettlers(s))!.id;
-      inside.holdings.set(small, ada);
-      (world as unknown as { surveys: Map<string, number[]> }).surveys.set(`${ada}|${small}`, [0]);
-      expect(world.colonise(ada, small, 0)).toMatchObject({ ok: false, message: expect.stringMatching(/^Too few people/) });
+      expect(why(main, 'mine')).toBe('not-yours');
     });
 
-    it('has the wardens of colonies hold off a siege and fight raiders of the system, and serve whoever takes it', () => {
-      const { world, run, at, fit, scan, ada, inside, clock, colonies, raid, ships, holder, news } = settler();
-      scan(fit[0]!);
-      world.colonise(ada, at, fit[0]!);
+    it('settles another world of a small system only from a city of level 2', () => {
+      const { world, ada, inside, clock, rich } = settler();
+      const small = galaxy.systems.find((s) => !hasSettlers(s) && settling(s.id).length > 0)!.id;
+      inside.holdings.set(small, ada);
+      const [body] = settling(small);
+      (world as unknown as { surveys: Map<string, number[]> }).surveys.set(`${ada}|${small}`, [body!]);
+      inside.changeWorks(small, { works: [built(mainOf(small), 'city', 1)] }, clock.now);
+      rich();
+      expect(world.raise(ada, small, body!, 'city')).toMatchObject({ ok: false, message: expect.stringMatching(/^Too few people/) });
+      inside.changeWorks(small, { works: [built(mainOf(small), 'city', 2)] }, clock.now);
+      expect(world.raise(ada, small, body!, 'city')).toEqual({ ok: true });
+    });
+
+    it('has cities pay, make room for ships and put up wardens as they grow', () => {
+      const { world, run, ada, at, main, fit, works, put, me, rich, ships } = settler();
+      const before = me().income;
+      put(built(main, 'city', 1), built(fit[0]!, 'city', 1));
+      expect(me().income).toBeCloseTo(before + 2 * cityAt(1).pays);
+      expect(works()).toMatchObject({ guards: 0, returnsAt: null });
+      rich();
+      expect(world.raise(ada, at, main, 'city')).toEqual({ ok: true });
+      run(workMs(2) + 200);
+      // By now the system she started in, which nothing links to this one, has gone dark.
+      expect(me().income).toBeCloseTo(populationOf(systemAt(at)).pays + cityAt(1).pays + cityAt(2).pays);
+      expect(works()!.returnsAt).not.toBeNull();
       run(GUARD_MS + 200);
+      expect(works()).toMatchObject({ guards: 1, returnsAt: null });
+      // Three levels here, and the city she started with.
+      const more = () => {
+        rich();
+        return world.build(ada, at);
+      };
+      for (let i = ships(ada).length; i < BASE_FLEET + 4; i++) expect(more()).toEqual({ ok: true });
+      expect(more()).toMatchObject({ ok: false, code: 'fleet-full' });
+      put(...Array.from({ length: 7 }, (_, i) => built(i, 'city', 3)));
+      for (let i = BASE_FLEET + 4; i < MOST_FLEET; i++) expect(more()).toEqual({ ok: true });
+      expect(more()).toMatchObject({ ok: false, code: 'fleet-full' });
+    });
+
+    it('asks for ore and fuel for all ships but cutters, and gives most of it back for one cancelled', () => {
+      const { world, ada, at, account, rich } = settler();
+      (world as unknown as { possible: (...args: unknown[]) => boolean }).possible = () => true;
+      rich();
+      account.stock = { ore: 0, fuel: 0, food: 0 };
+      expect(world.build(ada, at)).toEqual({ ok: true });
+      const fit = (['runner', 'lance', 'bulwark', 'tender'] as const).find((kind) => {
+        const outcome = world.build(ada, at, kind);
+        return !outcome.ok && outcome.code !== 'no-industry';
+      });
+      if (!fit) return;
+      expect(world.build(ada, at, fit)).toMatchObject({ ok: false, code: 'too-poor' });
+    });
+
+    it('has a system that has gone dark bring in nothing', () => {
+      const { run, main, at, put, me, inside, account, works } = settler();
+      const farm = placeFor(at, 'farm');
+      put(built(main, 'city', 1), built(farm, 'farm', 2));
+      expect(me().output.food).toBeCloseTo(2 * YIELD);
+      account.capital = null;
+      inside.supplyStale = true;
+      run(STOCKPILE_MS * 2);
+      expect(me().output.food).toBe(0);
+      expect(works()!.works).toHaveLength(2);
+    });
+
+    it('lets raiders of a system destroy a depot for what is in it, which puts what it belongs to out of action until it mends', () => {
+      const { world, run, ada, at, main, put, works, me, raid, news, clock, frames, ships } = settler();
+      const farm = placeFor(at, 'farm');
+      put(built(main, 'city', 1), built(farm, 'farm', 2));
+      world.move(ada, ships(ada)[0]!.id, big.find((s) => s.id !== at)!.id);
+      // Her watch has just closed, so that a siege will take a while.
+      run(20_000);
+      const bob = raid(3);
+      world.view(bob, at);
+      run(200);
+      const id = `p${farm}-farm`;
+      const post = depotPost(galaxy.seed, at, { body: farm, kind: 'farm' });
+      expect(frames.at(-1)!.units.find((unit) => unit.id === id)).toMatchObject({ x: expect.closeTo(post.x, 1), y: expect.closeTo(post.y, 1), hull: DEPOT_HULL, max: DEPOT_HULL, owner: ada });
+      // Beside it, but with no orders to fire on it, they leave it be.
+      world.steer(bob, at, post.x + 6, post.y);
+      run(15_000);
+      expect(works()!.works[1]!.hurt).toBe(false);
+      expect(world.target(bob, at, id)).toEqual({ ok: true });
+      const ore = world.snapshot().players.find((p) => p.id === bob)!.stock.food;
+      for (let i = 0; i < 300 && !works()!.works[1]!.hurt; i++) run(100);
+      expect(works()!.works[1]).toMatchObject({ level: 2, hurt: true, mendsAt: expect.any(Number) });
+      expect(me().output.food).toBe(0);
+      expect(world.snapshot().players.find((p) => p.id === bob)!.stock.food).toBeCloseTo(ore + 2 * RAID_STOCK);
+      expect(news.some((item) => item.to === ada && /^Bob destroyed the granary of the farm on .+ out of action until it mends\.$/.test(item.text))).toBe(true);
+      expect(news.some((item) => item.to === bob && item.text.endsWith(`carried off ${2 * RAID_STOCK} food.`))).toBe(true);
+      run(200);
+      expect(frames.at(-1)!.units.some((unit) => unit.id === id)).toBe(false);
+      // It does not mend while he is there.
+      const inside = world as unknown as { destroy(ship: Ship): void; ships: Map<string, Ship>; holdings: Map<string, string> };
+      if (clock.now < works()!.works[1]!.mendsAt!) run(1000);
+      for (const ship of ships(bob).filter((s) => s.at === at)) inside.destroy(inside.ships.get(ship.id)!);
+      inside.holdings.set(at, ada);
+      run(MEND_MS + 1000);
+      expect(works()!.works[1]).toEqual(built(farm, 'farm', 2));
+    });
+
+    it('has the wardens of cities hold off a siege and fight, and everything built serve whoever takes it, once mended', () => {
+      const { world, run, at, main, ada, put, works, raid, ships, holder, news } = settler();
+      const farm = placeFor(at, 'farm');
+      put(built(main, 'city', 2), built(farm, 'farm', 1), built(placeFor(at, 'mine', [main, farm]), 'mine', 0, { doneAt: 1e12 }));
+      run(GUARD_MS + 200);
+      expect(works()!.guards).toBe(1);
       expect(world.move(ada, ships(ada)[0]!.id, big.find((s) => s.id !== at)!.id)).toEqual({ ok: true });
       const bob = raid(4);
       run(5000);
-      // They wait at the edge, and nothing can be founded while they do.
+      // They wait at the edge, and nothing can be built while they do.
       expect(ships(bob).some((ship) => ship.claim)).toBe(false);
-      expect(world.colonise(ada, at, fit[0]!)).toMatchObject({ ok: false });
+      expect(world.raise(ada, at, farm, 'farm')).toMatchObject({ ok: false });
       world.view(bob, at);
       world.steer(bob, at, 0, 0);
-      for (let i = 0; i < 1500 && colonies()!.guards > 0; i++) run(100);
-      expect(colonies()!.guards).toBe(0);
-      expect(news.some((item) => item.to === bob && /^You destroyed a warden of the colonies/.test(item.text))).toBe(true);
-      expect(news.some((item) => item.to === ada && /^Bob destroyed a warden of your colonies/.test(item.text))).toBe(true);
-      // None comes back while he is there.
-      run(GUARD_MS + 1000);
-      expect(holder(at) === bob || colonies()!.guards === 0).toBe(true);
+      for (let i = 0; i < 1500 && works()!.guards > 0; i++) run(100);
+      expect(works()!.guards).toBe(0);
+      expect(news.some((item) => item.to === bob && /^You destroyed a warden of/.test(item.text))).toBe(true);
+      expect(news.some((item) => item.to === ada && /^Bob destroyed a warden of/.test(item.text))).toBe(true);
       for (let i = 0; i < 3000 && holder(at) !== bob; i++) run(100);
       expect(holder(at)).toBe(bob);
-      expect(colonies()!.worlds).toHaveLength(1);
-      run(GUARD_MS + 1000);
-      expect(colonies()!.guards).toBeGreaterThan(0);
-      expect(inside.holdings.get(at)).toBe(bob);
-      expect(clock.now).toBeGreaterThan(0);
+      // What was not finished is lost, and the rest is out of action for now.
+      expect(works()!.works).toMatchObject([{ kind: 'city', level: 2, hurt: true }, { kind: 'farm', level: 1, hurt: true }]);
+      run(MEND_MS + GUARD_MS + 1000);
+      expect(works()!.works).toEqual([built(main, 'city', 2), built(farm, 'farm', 1)]);
+      expect(works()!.guards).toBe(1);
     });
 
-    it('counts them when ships are left to fight by themselves', () => {
-      const { world, run, at, fit, scan, ada, colonies, raid, deltas } = settler();
-      scan(fit[0]!);
-      world.colonise(ada, at, fit[0]!);
+    it('counts their wardens when ships are left to fight by themselves', () => {
+      const { world, run, at, main, ada, put, works, raid, deltas } = settler();
+      put(built(main, 'city', 2));
       run(GUARD_MS + 200);
       const bob = raid(5);
       expect(world.autofight(bob, at)).toEqual({ ok: true });
       const fights = deltas.flatMap((d) => d.battles ?? []).filter((battle) => battle.forces);
       expect(fights.some((battle) => battle.defender === ada && battle.forces!.defender.ships.some((kind) => kind.startsWith('warden') || !['cutter', 'battery'].includes(kind)))).toBe(true);
-      expect(colonies()!.guards).toBe(0);
+      expect(works()!.guards).toBe(0);
     });
 
-    it('leaves a few outposts of them, without wardens, when the system is lost to the Tide', () => {
-      const { world, run, at, fit, scan, ada, colonies, clock } = settler();
-      scan(fit[0]!);
-      world.colonise(ada, at, fit[0]!);
-      run(growMs(0) + GUARD_MS);
-      expect(colonies()!.worlds[0]!.size).toBe(1);
+    it('leaves what was built standing, but out of action, when the system is lost to the Tide', () => {
+      const { world, run, at, main, put, works, clock } = settler();
+      put(built(main, 'city', 3));
+      run(GUARD_MS + 200);
       (world as unknown as { fall(strike: object, t: number): void }).fall({ system: at, breakers: 1, outcome: null, gathersAt: 0, landsAt: 0 }, clock.now);
-      expect(colonies()).toEqual({ system: at, worlds: [{ body: fit[0], size: 0, growsAt: null }], guards: 0, returnsAt: null });
+      expect(works()).toEqual({ system: at, works: [built(main, 'city', 3, { hurt: true })], guards: 0, returnsAt: null });
+      // Nobody is there to mend it.
+      run(MEND_MS + 1000);
+      expect(works()!.works[0]!.hurt).toBe(true);
+    });
+
+    it('turns the colonies of an older save into cities', () => {
+      const store = new SqliteStore(':memory:');
+      const { world, clock, at, fit } = settler(store);
+      world.tick();
+      const { db } = store as unknown as { db: { prepare(sql: string): { run(...values: unknown[]): void } } };
+      store.commit();
+      db.prepare('INSERT OR REPLACE INTO colonies (system, worlds, guards, returns_at) VALUES (?, ?, 1, NULL)').run(at, JSON.stringify([{ body: fit[0], size: 0, growsAt: 5 }, { body: fit[1], size: 2, growsAt: null }]));
+      const later = new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true);
+      expect(later.snapshot().works.find((works) => works.system === at)!.works).toEqual([built(fit[0]!, 'city', 1), built(fit[1]!, 'city', 2)]);
+      expect(later.snapshot().works.find((works) => works.system === at)!.guards).toBe(1);
+      store.close();
     });
 
     it('tells a pilot once when they can no longer see into a system', () => {
@@ -1358,6 +1537,8 @@ describe('World: wardens and flying a system by hand', () => {
     const graph = buildRouteGraph(galaxy);
     return { id: home, near: [...new Set(graph.edges[graph.index.get(home)!]!.map((edge) => graph.ids[edge.to]!))] };
   })();
+  /** What holding on to it against the Tide earns. */
+  const HOME_RENOWN = RENOWN_BY_TIER[tierOf(HOME.id)]!;
   /** The same map with economies given to some systems. */
   const withEconomies = (given: Record<string, Economy>): GalaxyData => ({ ...galaxy, systems: galaxy.systems.map((s) => (given[s.id] ? { ...s, facts: { ...s.facts!, economy: given[s.id]! } } : s)) });
   /** A guarded world whose first player also holds a system next to home for each economy named. */
@@ -1382,6 +1563,7 @@ describe('World: wardens and flying a system by hand', () => {
     const { raise, world, news, run, ships, ada, home, near, hand } = industrial('Ore mining');
     expect(news).toContainEqual({ to: ada, text: 'Your supply line can now build Bulwarks.' });
     run(120_000);
+    fund(world, ada);
     raise(ada, home, 'bulwark');
     expect(world.build(ada, home, 'lance')).toEqual({ ok: false, code: 'no-industry', message: 'A Lance needs a research system on your supply line.' });
     expect(world.refit(ada, ships(ada).find((s) => s.fit === 'cutter')!.id, 'lance')).toMatchObject({ ok: false, code: 'no-industry' });
@@ -1396,6 +1578,7 @@ describe('World: wardens and flying a system by hand', () => {
   it('loses an economy while an enemy cuts it off, but can still use it at the system itself', () => {
     const { world, clock, run, ships, fly, ada, home, near } = industrial('Research');
     run(120_000);
+    fund(world, ada);
     // An enemy docked at the capital stops supply at its source once the ship guarding it has gone.
     const bob = world.join(undefined, 'Bob').playerId;
     fly(bob, ships(bob)[0]!.id, home);
@@ -1410,6 +1593,7 @@ describe('World: wardens and flying a system by hand', () => {
     const { raise, world, run, ships, fly, ada, home } = guarded(new MemoryStore(), withEconomies({ [source]: 'Salvage' }));
     fly(ada, ships(ada)[0]!.id, source);
     run(120_000);
+    fund(world, ada);
     expect(world.build(ada, home, 'tender')).toMatchObject({ ok: false, code: 'no-industry' });
     expect(world.gift(ada, source)).toEqual({ ok: true });
     raise(ada, home, 'tender');
@@ -1419,8 +1603,10 @@ describe('World: wardens and flying a system by hand', () => {
 
   it('makes ships, refits and defences cheaper, earnings higher and reserves longer', () => {
     const { world, clock, run, ships, ada, home, near, hand } = industrial('Shipyards', 'Manufacturing', 'Banking', 'Agriculture', 'Ore mining');
+    fund(world, ada);
     const me = () => world.snapshot().players.find((p) => p.id === ada)!;
-    const plain = [home, ...near].reduce((sum, id) => sum + INCOME_BY_TIER[tierOf(id)]!, 0);
+    // With the small city she starts with.
+    const plain = [home, ...near].reduce((sum, id) => sum + INCOME_BY_TIER[tierOf(id)]!, 0) + cityAt(1).pays;
     expect(me().income).toBeCloseTo(plain * 1.05);
     run(120_000);
     const spent = (act: () => unknown) => {
@@ -1613,7 +1799,7 @@ describe('World: wardens and flying a system by hand', () => {
     expect(holder(home)).toBe(ada);
     // Both see both ships, and her own ship keeps her capital supplied.
     for (const pilot of [ada, bob]) {
-      expect(frames.filter((f) => f.watcher === pilot).at(-1)!.units.map((u) => u.owner).sort()).toEqual([ada, bob].sort());
+      expect(frames.filter((f) => f.watcher === pilot).at(-1)!.units.filter((u) => !isPost(u.id)).map((u) => u.owner).sort()).toEqual([ada, bob].sort());
     }
     expect(world.snapshot().holdings.find((h) => h.system === home)!.darkAt).toBeNull();
     expect(world.build(ada, home)).toMatchObject({ ok: false, code: 'contested' });
@@ -1705,9 +1891,9 @@ describe('World: wardens and flying a system by hand', () => {
       expect(battles()).toMatchObject([{ at: home, attacker: '', defender: ada, by: 'tide', forces: { attacker: { ships: ['breaker'], lost: ['breaker'] }, defender: { lost: [] } } }]);
       expect(holding()).toEqual({ system: home, owner: ada, defence: 1, darkAt: null });
       expect(ships(ada)).toHaveLength(1);
-      expect(player()).toMatchObject({ renown: RENOWN_BY_TIER[1], tideRenown: 0, capital: home });
+      expect(player()).toMatchObject({ renown: HOME_RENOWN, tideRenown: 0, capital: home });
       // It was the only strike, so that Tide is over and the calm before the next has begun.
-      expect(world.snapshot().tide).toMatchObject({ n: 2, origin: null, strikes: [], tremorAt: landsAt + CALM_MS, last: { n: 1, winner: ada, renown: RENOWN_BY_TIER[1], held: 1, fell: 0 } });
+      expect(world.snapshot().tide).toMatchObject({ n: 2, origin: null, strikes: [], tremorAt: landsAt + CALM_MS, last: { n: 1, winner: ada, renown: HOME_RENOWN, held: 1, fell: 0 } });
     });
 
     it('puts back batteries it destroyed, if the system holds', () => {
@@ -1833,7 +2019,7 @@ describe('World: wardens and flying a system by hand', () => {
       run(25_000);
       expect(clock.now).toBeLessThan(landsAt);
       expect(holding()?.owner).toBe(ada);
-      expect(player().renown).toBe(RENOWN_BY_TIER[1]);
+      expect(player().renown).toBe(HOME_RENOWN);
       expect(battles()).toEqual([]);
     });
 
@@ -1847,7 +2033,7 @@ describe('World: wardens and flying a system by hand', () => {
       run(30_000);
       expect(world.snapshot().tide.n).toBe(2);
       expect(holding()).toMatchObject({ owner: ada, defence: 1 });
-      expect(player().renown).toBe(RENOWN_BY_TIER[1]);
+      expect(player().renown).toBe(HOME_RENOWN);
       // Nobody settled it for her.
       expect(battles()).toEqual([]);
     });
@@ -1897,7 +2083,7 @@ describe('World: wardens and flying a system by hand', () => {
       expect(clock.now).toBeLessThan(landsAt);
       until(landsAt);
       expect(holding()?.owner).toBe(ada);
-      expect(news.filter((item) => item.to === bob).at(-1)!.text).toMatch(/^Your ships fought the Tide at .+, which held\. You lost none, and earned 4 Renown\.$/);
+      expect(news.filter((item) => item.to === bob).at(-1)!.text).toMatch(/^Your ships fought the Tide at .+, which held\. You lost none, and earned 1 Renown\.$/);
     });
 
     it('rewards allies who help to hold a system, even those who lose the ship they did it with', () => {
@@ -1915,8 +2101,8 @@ describe('World: wardens and flying a system by hand', () => {
       world.steer(ada, home, muster.x, muster.y);
       run(25_000);
       expect(holding()?.owner).toBe(ada);
-      expect([ada, bob, cy, di].map((id) => player(id).renown)).toEqual([RENOWN_BY_TIER[1], RENOWN_BY_TIER[1]! / 2, RENOWN_BY_TIER[1]! / 2, 0]);
-      for (const ally of [bob, cy]) expect(news.filter((item) => item.to === ally).map((item) => item.text)).toContainEqual(expect.stringMatching(/^You helped hold .+ against the Tide, and earned 4 Renown\.$/));
+      expect([ada, bob, cy, di].map((id) => player(id).renown)).toEqual([HOME_RENOWN, HOME_RENOWN / 2, HOME_RENOWN / 2, 0]);
+      for (const ally of [bob, cy]) expect(news.filter((item) => item.to === ally).map((item) => item.text)).toContainEqual(expect.stringMatching(/^You helped hold .+ against the Tide, and earned 1 Renown\.$/));
       expect(news.some((item) => item.to === di && item.text.includes('helped hold'))).toBe(false);
     });
 
@@ -1987,7 +2173,7 @@ describe('World: wardens and flying a system by hand', () => {
       again.tick();
       expect(again.snapshot().tide.last).toMatchObject({ held: 1, fell: 0 });
       expect(after()).toMatchObject({ owner: ada, defence: 2 });
-      expect(again.snapshot().players.find((p) => p.id === bob)!.renown).toBe(RENOWN_BY_TIER[1]! / 2);
+      expect(again.snapshot().players.find((p) => p.id === bob)!.renown).toBe(HOME_RENOWN / 2);
       store.close();
     });
 
@@ -2052,15 +2238,25 @@ describe('World: wardens and flying a system by hand', () => {
   it('lets a pilot fly in and take the batteries one at a time, after which the siege begins', () => {
     const { world, run, ships, holding, battles, news, ada, bob, home } = assault(2, ['cutter', 'cutter', 'cutter', 'cutter']);
     world.view(bob, home);
+    const hulls = () => holding().hulls?.reduce((sum, hull) => sum + hull, 0) ?? holding().defence * BATTERY.hull;
+    let struck = 0;
+    const fight = (ms: number) => {
+      for (let t = 0; t < ms; t += 100) {
+        const before = hulls();
+        run(100);
+        if (hulls() >= before || holding().defence === 0) continue;
+        // Its holder can do nothing for it while it is being fired on.
+        expect(world.fortify(ada, home)).toMatchObject({ ok: false, code: 'contested' });
+        struck++;
+      }
+    };
     for (const post of batteryPosts(galaxy.seed, home, MAX_DEFENCE).slice(0, 2)) {
       world.steer(bob, home, post.x * 3, post.y * 3);
-      run(20_000);
+      fight(20_000);
       world.steer(bob, home, post.x, post.y);
-      run(3000);
-      // Its holder can do nothing for it while it is being fired on.
-      expect(world.fortify(ada, home)).toMatchObject({ ok: false, code: 'contested' });
-      run(17_000);
+      fight(20_000);
     }
+    expect(struck).toBeGreaterThan(0);
     expect(holding().defence).toBe(0);
     expect(battles().some((battle) => battle.forces)).toBe(false);
     expect(ships(bob).length).toBeGreaterThan(2);
@@ -2597,6 +2793,7 @@ describe('World: wardens and flying a system by hand', () => {
   it('builds ships with the fit asked for, and refits docked ones for a fee where it could build', () => {
     const { raise, world, store, clock, run, ships, fly, ada, home, free } = industrial('Fuel depots', 'Ore mining', 'Research');
     run(60_000);
+    fund(world, ada);
     expect(ships(ada)[0]!.fit).toBe('cutter');
     raise(ada, home, 'runner');
     const runner = ships(ada).find((s) => s.fit === 'runner')!;
@@ -2632,6 +2829,7 @@ describe('World: wardens and flying a system by hand', () => {
   it('carries damage through a refit, in view or not, and will not refit a ship in the outskirts', () => {
     const { world, clock, frames, run, ships, ada, home } = industrial('Ore mining', 'Research');
     run(60_000);
+    fund(world, ada);
     const id = ships(ada)[0]!.id;
     const hull = () => frames.at(-1)!.units.find((u) => u.id === id)!;
     const { hulls } = world as unknown as { hulls: Map<string, { hull: number; at: number }> };

@@ -1,3 +1,4 @@
+import type { Stock } from './works.ts';
 import type { Livery } from './livery.ts';
 import type { Force } from './battle.ts';
 import { BATTERY } from './defences.ts';
@@ -72,6 +73,7 @@ export function nextWatch(watch: number, now: number, pace: number): number {
 }
 /** Credits stop piling up here, so long absences do not buy an armada. */
 export const CREDIT_CAP = 5000;
+/** Ships a player can have where nothing can be built. Where it can, their cities decide: see works.ts. */
 export const MAX_FLEET = 10;
 /** Price of a player's next ship, given how many they have. Each one costs more. */
 export const shipCost = (fleetSize: number): number => 50 * Math.max(1, fleetSize);
@@ -107,7 +109,10 @@ export interface Player {
   credits: number;
   /** Credits earned each second from the systems held. */
   income: number;
-  /** Server time `credits` was counted, in milliseconds. */
+  /** Resources held at the moment `asOf`, and what comes in each second. Use stockAt() for the amounts now. */
+  stock: Stock;
+  output: Stock;
+  /** Server time `credits` and `stock` were counted, in milliseconds. */
   asOf: number;
   /** A server time at which one of their watches begins; another begins every cycle after. */
   watch: number;

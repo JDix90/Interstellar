@@ -221,8 +221,10 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
             return world.attack(playerId, message.at);
           case 'scan':
             return world.scan(playerId, message.at, message.body);
-          case 'colonise':
-            return world.colonise(playerId, message.at, message.body);
+          case 'raise':
+            return world.raise(playerId, message.at, message.body, message.kind);
+          case 'raze':
+            return world.raze(playerId, message.at, message.body, message.kind);
           case 'rename':
             return world.rename(playerId, message.name);
           case 'paint':

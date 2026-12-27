@@ -61,7 +61,7 @@ body.in-system #hud {
   border-radius: 50%;
 }
 
-/* What this pilot has stays in sight, for founding colonies and giving gifts. */
+/* What this pilot has stays in sight, for building and giving gifts. */
 body.in-system .bar-stats {
   margin-left: auto;
   pointer-events: none;
@@ -378,6 +378,8 @@ kbd {
 }
 
 #sysBodies span {
+  flex: 0 9 auto;
+  min-width: 0;
   overflow: hidden;
   color: var(--muted);
   text-overflow: ellipsis;
@@ -385,7 +387,11 @@ kbd {
 }
 
 #sysBodies small {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   margin-left: auto;
   color: var(--muted);
   font-size: 11px;
@@ -395,12 +401,10 @@ kbd {
   color: var(--accent);
 }
 
-#sysBodies .belt {
-  margin: 3px 8px;
-  padding-left: 19px;
-  color: var(--muted);
-  font-size: 12px;
-  border-top: 1px dotted var(--muted);
+#sysBodies .rocks {
+  height: 5px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(90deg, #9a8a74 0 3px, transparent 3px 4px);
 }
 
 /* What is known of a world, under the list it was chosen from. The field goes on behind it. */
@@ -482,6 +486,104 @@ kbd {
   flex: 1 1 140px;
   color: var(--muted);
   font-size: 12px;
+}
+
+/* What is built there, and what could be: a line each, with its button at the end. */
+.world-works {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.world-works:empty {
+  display: none;
+}
+
+.world-works li {
+  display: grid;
+  grid-template-columns: auto auto 1fr auto;
+  gap: 2px 8px;
+  align-items: baseline;
+  padding: 8px 10px;
+  background: rgba(140, 170, 210, 0.07);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+}
+
+.world-works li.empty {
+  border-left-color: rgba(140, 170, 210, 0.3);
+}
+
+.world-works li.busy {
+  border-left-color: var(--route);
+}
+
+.world-works li.hurt {
+  border-left-color: #ff8a5c;
+}
+
+.world-works .pips {
+  color: var(--accent);
+  font-size: 11px;
+  letter-spacing: 2px;
+}
+
+.world-works p,
+.world-works small {
+  grid-column: 1 / 4;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.world-works small {
+  color: var(--muted);
+}
+
+.world-works .hurt small {
+  color: #ffb08f;
+}
+
+.world-works .why {
+  grid-column: 1 / -1;
+  color: var(--warm);
+}
+
+.world-works .primary {
+  grid-row: 2 / 4;
+  grid-column: 4;
+  align-self: center;
+}
+
+.world-works .raze {
+  grid-row: 1;
+  grid-column: 4;
+  padding: 2px 6px;
+  color: var(--muted);
+  font-size: 11px;
+  background: none;
+  border-color: transparent;
+}
+
+.world-works .raze.sure {
+  color: #ff8a8a;
+  border-color: currentcolor;
+}
+
+.world-room {
+  margin-top: 8px !important;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.world-stock {
+  display: none;
+}
+
+.world dl:empty {
+  display: none;
 }
 
 .world dl {
@@ -836,7 +938,11 @@ kbd {
     grid-area: 1 / 1;
     display: block;
     align-self: start;
-    max-height: 46dvh;
+    max-height: 62dvh;
+  }
+
+  .world-stock:not([hidden]) {
+    display: block;
   }
 
   .world {
