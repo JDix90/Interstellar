@@ -22,6 +22,8 @@ describe('what is at a signal', () => {
     expect(signalHeart(galaxy.seed, 'x_one')).not.toEqual(signalHeart(galaxy.seed, 'x_two'));
     expect(signalPlan(galaxy.seed, 'x_one', 'graves').sites.length).toBeGreaterThan(3);
     expect(new Set(Array.from({ length: 60 }, (_, i) => lostFit(galaxy.seed, `x_${i}`))).size).toBeGreaterThan(3);
+    // Never a flagship: those are only ever built.
+    expect(Array.from({ length: 200 }, (_, i) => lostFit(galaxy.seed, `x_${i}`))).not.toContain('flagship');
   });
 
   it('never passes for a system, and there are only ever a few', () => {

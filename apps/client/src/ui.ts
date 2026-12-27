@@ -437,6 +437,7 @@ export function setupPanel(
       if (state === null) return;
       fitButtons.forEach((button, i) => {
         const fit = FITS_SHOWN[i]!;
+        if (fit === 'flagship') button.parentElement!.classList.toggle('six', state.flagship);
         button.hidden = fit === 'flagship' && !state.flagship;
         const possible = state.possible(fit);
         button.setAttribute('aria-pressed', String(fit === state.chosen));

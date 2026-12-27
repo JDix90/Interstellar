@@ -3,6 +3,8 @@ import {
   FLAGSHIP_CREDITS,
   FLAGSHIP_MS,
   FLAGSHIP_WORTH,
+  GREAT_ID,
+  greatPost,
   greatInAction,
   withGates,
   SPECIALS,
@@ -83,7 +85,7 @@ import {
   signalAhead,
   type Signal,
 } from '@galaxy/shared';
-import { greatNote, greatPanel, letsMeThrough, myGreat } from './greatworks.ts';
+import { greatNote, greatPanel, letsMeThrough, myGate } from './greatworks.ts';
 import { OrbitRig } from './camera.ts';
 import { friendsNote, patrolText, reachNote, shipUpkeepText } from './dangers.ts';
 import { RAIDER_COLOR, SIGNAL_COLOR } from './glyphs.ts';
@@ -218,9 +220,8 @@ function start(data: GalaxyData): void {
       else if (act.do === 'open') game.gate(system.id, { open: act.open });
       else if (act.do === 'dismantle') game.dismantle(system.id);
       else {
-        const gate = myGreat(store);
-        const from = [...store.greats.values()].find(({ kind, system: at }) => kind === 'gate' && store.holdings.get(at) === store.you) ?? gate;
-        if (from) game.gate(from.system, { to: system.id });
+        const gate = myGate(store, system.id);
+        if (gate) game.gate(gate.system, { to: system.id });
       }
     },
     onRelicMove(system) {
@@ -2013,6 +2014,7 @@ function start(data: GalaxyData): void {
       closeUp.scan = scanning ? { body: scanning.body, share: Math.min(1, Math.max(0, 1 - (scanning.doneAt - store.now()) / SCAN_MS)) } : null;
       const units = field && unitsNow(field);
       const kind = wardenKindOf(here);
+      const ruined = store.greats.get(here.id);
       const setting = {
         main: view.bodyPosition(view.mainIndex),
         sunColor: view.sunColor,
@@ -2021,6 +2023,7 @@ function start(data: GalaxyData): void {
         stance: field?.roused ? 'enemy' as const : store.peopleAt(here.id)?.stance ?? 'enemy' as const,
         clearance: view.clearance,
         belt,
+        ruin: ruined?.hurt ? { kind: ruined.kind, parts: ruined.parts, ...greatPost(data.seed, here, GREAT_ID) } : null,
       };
       fieldScene.update(store, here.id, units, setting, systemCamera, systemRig.distance, time, dt, innerWidth, innerHeight, dpr);
       // A blast is felt as well as seen, by those who do not mind things moving.

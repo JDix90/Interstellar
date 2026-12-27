@@ -325,6 +325,7 @@ describe('a great yard', () => {
     expect(world.build(ada, capital, 'flagship')).toEqual({ ok: true });
     expect(had - game.credits()).toBeCloseTo(FLAGSHIP_CREDITS, -1);
     expect(world.build(ada, capital, 'flagship')).toMatchObject({ ok: false, message: expect.stringContaining('already') });
+    expect(world.dismantle(ada, capital)).toMatchObject({ ok: false, message: expect.stringContaining('being built there') });
     until(() => game.ships(ada).some((ship) => ship.fit === 'flagship'));
     expect(world.build(ada, capital, 'flagship')).toMatchObject({ ok: false });
     const flagship = game.ships(ada).find((ship) => ship.fit === 'flagship')!;

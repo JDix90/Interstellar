@@ -325,16 +325,24 @@ export class EventLayer {
       }
       const p = this.project(position, camera, width, height);
       if (!p) continue;
+      // Below the system: ships dock above it to the left, a relic is to the right and so is the name.
+      const y = p.y + 27;
+      ctx.globalAlpha = 0.7;
+      ctx.fillStyle = '#070b14';
+      ctx.beginPath();
+      ctx.arc(p.x, y, 13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = GREAT_COLOR;
       for (let i = 0; i < PARTS; i++) {
         const from = (i / PARTS) * Math.PI * 2 - Math.PI / 2 + 0.12;
         ctx.globalAlpha = great.hurt ? 0.35 : i < great.parts ? 1 : great.doneAt !== null && i === great.parts ? 0.45 + (this.animate ? 0.25 * Math.sin(beat * 4) : 0) : 0.22;
         ctx.lineWidth = i < great.parts ? 2.5 : 1.5;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 11, from, from + (Math.PI * 2) / PARTS - 0.24);
+        ctx.arc(p.x, y, 13, from, from + (Math.PI * 2) / PARTS - 0.24);
         ctx.stroke();
       }
       ctx.globalAlpha = great.hurt ? 0.5 : 1;
-      drawGreat(ctx, p.x - 17, p.y - 13, great.kind);
+      drawGreat(ctx, p.x, y, great.kind);
     }
     ctx.globalAlpha = 1;
   }

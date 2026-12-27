@@ -2860,6 +2860,7 @@ export class World {
       const great = this.greats.get(at);
       if (!great || this.holdings.get(at) !== playerId) return fail('not-yours', 'You have no great work there.');
       if (this.live.has(at) || this.enemiesAt(playerId, at, now)) return fail('contested', 'Nothing can be taken down while enemies are there.');
+      if (this.buildsOf(playerId).some((build) => build.at === at && build.fit === 'flagship')) return fail('no-great', 'Your flagship is being built there. Cancel it first.');
       this.greats.delete(at);
       this.store.deleteGreat(at);
       this.touched.greats.delete(at);
@@ -3031,14 +3032,14 @@ export class World {
     }
     if (!isLaden(freighter) && at === home) {
       const account = this.accounts.get(owner)!;
-      this.settleCredits(account, t);
       const need = great ? stillNeeded(great, this.comingFor(to!)) : noStock();
-      const cargo = materialsFrom(account.stock, need);
+      const cargo = materialsFrom(stockAt({ stock: account.stock, output: this.output.get(owner) ?? noStock(), asOf: account.asOf }, t), need);
       // It waits for a load worth taking, or the last of what is needed.
       if (totalOf(cargo) < Math.min(SUPPLY_LOAD, totalOf(need)) || totalOf(cargo) === 0 || this.contested(owner, home, t)) {
         freighter.until = t + paced(RETRY_MS, this.pace);
         return;
       }
+      this.settleCredits(account, t);
       for (const resource of RESOURCES) account.stock[resource] -= cargo[resource];
       this.store.saveAccount(account);
       this.touched.players.add(owner);

@@ -54,7 +54,7 @@ const lower = (kind: GreatKind): string => GREAT_INFO[kind].name.toLowerCase();
 
 /** The great work of this player's, if they hold one, and their gate, if that is what it is. */
 export const myGreat = (store: GameStore): GreatWork | null => [...store.greats.values()].find(({ system }) => store.holdings.get(system) === store.you) ?? null;
-const myGate = (store: GameStore, but: string): GreatWork | null => [...store.greats.values()].find(({ system, kind }) => kind === 'gate' && system !== but && store.holdings.get(system) === store.you) ?? null;
+export const myGate = (store: GameStore, but: string): GreatWork | null => [...store.greats.values()].find(({ system, kind }) => kind === 'gate' && system !== but && store.holdings.get(system) === store.you) ?? null;
 
 /** Whether a gate can be used just now by anyone at all. */
 export const works = (store: GameStore, gate: GreatWork): boolean => gateWorks(gate, (system) => (store.holdings.has(system) ? { owner: store.holdings.get(system)! } : undefined), (a, b) => a === b || (store.players.get(a)?.allies.includes(b) ?? false));
@@ -102,7 +102,7 @@ export function greatPanel(store: GameStore, system: string, friendly: Friendly)
   const buttons: GreatButton[] = [];
   const giving = store.you !== null && great.givers.includes(store.you);
   if (!isFinished(great) && (mine || ally)) buttons.push(giving ? { label: 'Stop sending materials', act: { do: 'aid', on: false }, enabled: true, why: 'Keep what is in your stores' } : { label: 'Send materials', act: { do: 'aid', on: true }, enabled: store.me?.capital != null, why: 'A freighter of yours takes them from your capital' });
-  if (mine && kind === 'gate') buttons.push({ label: open ? 'Keep it for allies' : 'Open it to everyone', act: { do: 'open', open: !open }, enabled: true, why: open ? 'Only you and your allies will be let through' : 'Anyone will be let through, your enemies too' });
+  if (mine && kind === 'gate' && isFinished(great)) buttons.push({ label: open ? 'Keep it for allies' : 'Open it to everyone', act: { do: 'open', open: !open }, enabled: true, why: open ? 'Only you and your allies will be let through' : 'Anyone will be let through, your enemies too' });
   buttons.push(...point);
   if (mine) buttons.push({ label: 'Take it down', act: { do: 'dismantle' }, enabled: !contested, why: contested ? 'Not while enemies are here' : 'Nothing is given back', sure: 'Take it down for good?' });
 

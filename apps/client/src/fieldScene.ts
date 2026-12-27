@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FITS, GREAT_ID, PARTS, RING_ID, type GreatWork, isPatrol, isFreighter, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
+import { FITS, GREAT_ID, PARTS, RING_ID, type GreatKind, type GreatWork, isPatrol, isFreighter, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
 import { Effects, tint } from './effects.ts';
 import { TIDE_COLOR } from './events.ts';
 import { PATROL_COLOR, RAIDER_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
@@ -101,6 +101,9 @@ interface Shot {
 }
 
 /** What the scene needs to know of the system it is in. */
+/** What a great work out of action goes by in the scene. */
+export const RUIN_ID = 'ruin';
+
 export interface Setting {
   /** Where the main world, the middle of the field, is now. */
   main: THREE.Vector3;
@@ -109,6 +112,8 @@ export interface Setting {
   stance: Stance;
   /** The asteroid belt that runs through the system, if it has one. */
   belt: Belt | null;
+  /** Where a great work stands that is out of action, as its place in the field is empty until it mends. */
+  ruin: { kind: GreatKind; parts: number; x: number; y: number } | null;
   /** How far something flying over a place must rise to clear the world or sun there. */
   clearance(x: number, z: number): number;
 }
@@ -151,8 +156,16 @@ export class FieldScene {
     return this.actors.get(id)?.px ?? MIN_PX / 2;
   }
 
+  /** Which way the great work here faced when last seen, for what is left of it. */
+  private greatHeading = 0;
+
   /** Whether something would be fired on by a pilot's ships, as of the last frame. */
   private hostile: (owner: string, unit: FieldUnit) => boolean = () => false;
+
+  /** Where something is in the field, or null if it is not being shown. */
+  spot(id: string): { x: number; y: number } | null {
+    return this.actors.get(id)?.unit ?? null;
+  }
 
   /** How far above the plane something is flying. */
   height(id: string): number {
@@ -276,6 +289,7 @@ export class FieldScene {
       if (fresh) this.sortie(actor, sites);
     }
     for (const site of sites) this.placeSite(site, seen, setting, camera, pxPerUnit, time);
+    if (units && setting.ruin && !seen.has(GREAT_ID)) this.placeRuin(setting.ruin, seen, setting, camera, pxPerUnit);
 
     if (units) {
       for (const actor of this.actors.values()) actor.shotAt = false;
@@ -283,6 +297,7 @@ export class FieldScene {
         const target = unit.aim ? this.actors.get(unit.aim) : undefined;
         if (target) target.shotAt = true;
         const actor = this.actors.get(unit.id)!;
+        if (unit.id === GREAT_ID) this.greatHeading = unit.heading;
         if (unit.id === GREAT_ID || unit.id === RING_ID) this.wonder(actor, store.greats.get(system), time);
         if (unit.special) this.special(actor, target, time);
         else actor.usedAt = null;
@@ -409,6 +424,20 @@ export class FieldScene {
       ring.position.set(actor.x, actor.y - 0.35 * actor.scale, actor.z);
       ring.scale.setScalar(actor.scale);
     }
+  }
+
+  /** A great work out of action: all of it still there, dark and burnt. */
+  private placeRuin({ kind, parts, x, y }: NonNullable<Setting['ruin']>, seen: Set<string>, setting: Setting, camera: THREE.PerspectiveCamera, pxPerUnit: number): void {
+    seen.add(RUIN_ID);
+    const unit: FieldUnit = { id: RUIN_ID, owner: null, x, y, hull: 1, max: 1, aim: null, heading: this.greatHeading, burn: false, mends: null, special: false, wait: 0, target: null };
+    const actor = this.actor(RUIN_ID, unit, `great-${kind}-${parts}`, darkLook('#5d5650'), 'none', false);
+    actor.y = setting.clearance(actor.x + setting.main.x, actor.z + setting.main.z);
+    this.scaleFor(actor, setting, camera, pxPerUnit);
+    actor.mesh.position.set(actor.x, actor.y, actor.z);
+    actor.mesh.scale.setScalar(actor.scale);
+    actor.mesh.rotation.set(0.12, -unit.heading, 0.07, 'YXZ');
+    this.light(actor.mesh, setting);
+    actor.mesh.material.uniforms.uLit!.value = 0.08;
   }
 
   private placeSite(site: Site, seen: Set<string>, setting: Setting, camera: THREE.PerspectiveCamera, pxPerUnit: number, time: number): void {
@@ -687,7 +716,7 @@ export class FieldScene {
     const now = Date.now();
     for (const [id, actor] of this.actors) {
       if (seen.has(id)) continue;
-      if (!showing || actor.craft.startsWith('site-') || actor.craft === 'battery' && !actor.shotAt) {
+      if (!showing || id === RUIN_ID || actor.craft.startsWith('site-') || actor.craft === 'battery' && !actor.shotAt) {
         this.drop(id);
         continue;
       }
