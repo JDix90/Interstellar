@@ -15,6 +15,13 @@ import {
   MAX_GUARDS,
   WORK_INFO,
   isDepot,
+  GREAT_ID,
+  GREAT_INFO,
+  type GreatWork,
+  PARTS,
+  RING_ID,
+  isFinished,
+  isGreat,
   isFortress,
   FORTRESS,
   type WorkKind,
@@ -38,7 +45,7 @@ import { PATROL_COLOR, RAIDER_COLOR, SITE_COLOR, STANCE_COLOR, drawBox } from '.
 import type { Box } from './camera.ts';
 import { formatCountdown } from './format.ts';
 import { TIDE_COLOR } from './events.ts';
-import type { FieldScene } from './fieldScene.ts';
+import { RUIN_ID, type FieldScene } from './fieldScene.ts';
 import type { GameStore } from './store.ts';
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
@@ -210,6 +217,8 @@ export class FieldLayer {
       if (Math.hypot(ship.x, ship.y) > HAVEN_RADIUS) this.ring(project, ship.x, ship.y, FITS[fitOf(ship)].sensors);
     }
     this.drawSites(field.sites, project, solid);
+    const fallen = store.greats.get(system);
+    if (fallen?.hurt) this.drawRuin(fallen, project, solid);
     if (field.echo && placed.has(field.echo.ship)) this.drawEcho(field.echo, placed.get(field.echo.ship)!.unit, project, time);
 
     // Wardens wear what they are to this player: enemies if roused, whatever their people think.
@@ -331,7 +340,8 @@ export class FieldLayer {
       const guard = isGuard(unit.id);
       const depot = readDepot(unit.id);
       const freighter = isFreighter(unit.id) ? store.freighters.get(unit.id) ?? null : null;
-      const what = depot ? depot.kind : freighter ? unit.id : battery ? 'battery' : guard ? 'guard' : 'ship';
+      const wonder = unit.id === GREAT_ID ? store.greats.get(system) : undefined;
+      const what = isGreat(unit.id) ? unit.id : depot ? depot.kind : freighter ? unit.id : battery ? 'battery' : guard ? 'guard' : 'ship';
       const color = isBreaker(unit.id) ? TIDE_COLOR : isPatrol(unit.id) ? PATROL_COLOR : unit.id.startsWith('w') ? wardenColor : /^[rh]\d+$/.test(unit.id) ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
       const r = solid.reach(unit.id);
       if (depot && (unit.owner === store.you || store.relation(unit.owner!) === 'ally')) this.built.push({ ...depot, x: at.x, y: at.y, r });
@@ -366,9 +376,10 @@ export class FieldLayer {
         ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
       }
       const carrier = `${unit.owner === store.you ? 'Your' : `${pilot}'s`} freighter${freighter?.raid ? ` · ${formatCountdown(freighter.until - store.now())}` : ''}`;
-      const name = freighter ? carrier : depot ? `${WORK_INFO[depot.kind].depot.replace(/^./, (c) => c.toUpperCase())}` : guard ? (unit.owner === store.you ? "Your city's warden" : `${pilot}'s city warden`) : battery ? (unit.owner === store.you ? 'Your battery' : `${pilot}'s battery`) : unit.owner === store.you ? 'You' : pilot;
+      const great = unit.id === RING_ID ? 'Gate ring' : wonder ? `${GREAT_INFO[wonder.kind].name}${isFinished(wonder) ? '' : ` · ${wonder.parts} of ${PARTS} parts`}` : null;
+      const name = great ?? (freighter ? carrier : depot ? `${WORK_INFO[depot.kind].depot.replace(/^./, (c) => c.toUpperCase())}` : guard ? (unit.owner === store.you ? "Your city's warden" : `${pilot}'s city warden`) : battery ? (unit.owner === store.you ? 'Your battery' : `${pilot}'s battery`) : unit.owner === store.you ? 'You' : pilot);
       // A battery's goes below, clear of the ships that fight over it.
-      const y = at.y + (battery || guard || depot || freighter ? Math.max(28, r + 12) : -Math.max(16, r * 0.9 + 6));
+      const y = at.y + (battery || guard || depot || freighter || great ? Math.max(28, r * (great ? 1.3 : 1) + 12) : -Math.max(16, r * 0.9 + 6));
       ctx.strokeText(name, at.x, y);
       ctx.fillStyle = color;
       ctx.fillText(name, at.x, y);
@@ -392,6 +403,22 @@ export class FieldLayer {
       ctx.closePath();
     }
     ctx.fill();
+  }
+
+  /** The name of a great work that is out of action, below it. */
+  private drawRuin({ kind }: GreatWork, project: Project, solid: FieldScene): void {
+    const { ctx } = this;
+    const at = solid.spot(RUIN_ID);
+    if (!at) return;
+    const p = project(at.x, at.y, solid.height(RUIN_ID));
+    const name = `${GREAT_INFO[kind].name}, out of action`;
+    ctx.font = `500 11px ${FONT_FAMILY}`;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
+    const y = p.y + Math.max(28, solid.reach(RUIN_ID) * 1.3 + 12);
+    ctx.strokeText(name, p.x, y);
+    ctx.fillStyle = '#a89c90';
+    ctx.fillText(name, p.x, y);
   }
 
   /** Structures this player has found: a name, and how far along they are with using it. */

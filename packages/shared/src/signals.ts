@@ -1,4 +1,4 @@
-import { FITS, type Fit } from './fits.ts';
+import { FIT_IDS, type Fit } from './fits.ts';
 import type { Point } from './field.ts';
 import type { Outskirts, SiteKind, SitePlan } from './outskirts.ts';
 import { createRng, hashString } from './rng.ts';
@@ -108,6 +108,6 @@ export function signalPlan(seed: number, id: string, kind: SignalKind): Outskirt
 
 /** What a lost ship is: any kind but the plainest. */
 export function lostFit(seed: number, id: string): Fit {
-  const fits = (Object.keys(FITS) as Fit[]).filter((fit) => fit !== 'cutter');
+  const fits = FIT_IDS.filter((fit) => fit !== 'cutter');
   return fits[hashString(`lost|${id}|${seed}`) % fits.length]!;
 }

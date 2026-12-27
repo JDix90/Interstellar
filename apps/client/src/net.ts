@@ -1,4 +1,4 @@
-import { type GovernorAct, type Role, PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type Formation, type Livery, type Order, type ServerMessage, type WorkKind, type PatrolAct } from '@galaxy/shared';
+import { type GreatKind, type GovernorAct, type Role, PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type Formation, type Livery, type Order, type ServerMessage, type WorkKind, type PatrolAct } from '@galaxy/shared';
 import type { GameStore } from './store.ts';
 
 export type OrderKind = Order['kind'];
@@ -59,6 +59,11 @@ export interface GameLink {
   scan(at: string, body: number): void;
   raise(at: string, body: number, kind: WorkKind): void;
   raze(at: string, body: number, kind: WorkKind): void;
+  /** Begins a great work, has freighters take materials to one or stop, says where a gate leads or whom it is open to, and takes one down. */
+  great(at: string, kind: GreatKind): void;
+  aid(at: string, on: boolean): void;
+  gate(at: string, change: { to?: string; open?: boolean }): void;
+  dismantle(at: string): void;
   /** Has a system build by itself what a role calls for, or stop. */
   role(at: string, role: Role | null): void;
   appoint(at: string, name: string): void;
@@ -228,6 +233,10 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
     scan: (at, body) => send({ type: 'scan', at, body }),
     raise: (at, body, kind) => send({ type: 'raise', at, body, kind }),
     raze: (at, body, kind) => send({ type: 'raze', at, body, kind }),
+    great: (at, kind) => send({ type: 'great', at, kind }),
+    aid: (at, on) => send({ type: 'aid', at, on }),
+    gate: (at, change) => send({ type: 'gate', at, ...change }),
+    dismantle: (at) => send({ type: 'dismantle', at }),
     role: (at, role) => send({ type: 'role', at, role }),
     appoint: (at, name) => send({ type: 'appoint', at, name }),
     post: (governor, at) => send({ type: 'post', governor, at }),

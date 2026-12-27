@@ -1,11 +1,14 @@
 import type { GalaxyData, Lane, LaneKind } from './schema.ts';
 
-export type LegKind = LaneKind | 'open';
+/** How ships get from one system to the next: along a lane, across open space, or through a gate (see greatworks.ts). */
+export type LegKind = LaneKind | 'open' | 'gate';
+/** What a hop through a gate has in place of a lane's id. */
+export const GATE_LANE = 'gate';
 
 /** Travel speed in grid squares per hour. */
-export const SPEED: Record<LegKind, number> = { major: 1, minor: 0.5, open: 0.15 };
+export const SPEED: Record<LegKind, number> = { major: 1, minor: 0.5, open: 0.15, gate: Infinity };
 /** Fixed time cost of each hop, in hours. Open-space jumps need plotting. */
-export const HOP_HOURS: Record<LegKind, number> = { major: 0.1, minor: 0.2, open: 0.75 };
+export const HOP_HOURS: Record<LegKind, number> = { major: 0.1, minor: 0.2, open: 0.75, gate: 2 };
 /** Open-space jumps link each system to its nearest neighbours within range. */
 export const OPEN_JUMP_RANGE = 2.5;
 export const OPEN_JUMP_NEIGHBOURS = 6;
@@ -14,7 +17,7 @@ interface Edge {
   to: number;
   distance: number;
   hours: number;
-  /** Index into graph.lanes, or -1 for an open-space jump. */
+  /** Index into graph.lanes, -1 for an open-space jump, or -2 for a gate. */
   lane: number;
 }
 
@@ -25,6 +28,8 @@ export interface RouteGraph {
   y: Float64Array;
   edges: Edge[][];
   lanes: Lane[];
+  /** Set if there are gates in it, which make straight lines no guide to how far off anything is. */
+  gated?: boolean;
 }
 
 export interface RouteLeg {
@@ -97,6 +102,21 @@ export function buildRouteGraph(data: Pick<GalaxyData, 'systems' | 'lanes'>): Ro
 
   return { ids, index, x, y, edges, lanes: data.lanes };
 }
+
+/** The same graph for someone who has the use of some gates. */
+export function withGates(graph: RouteGraph, gates: readonly (readonly [string, string])[]): RouteGraph {
+  const known = gates.map(([a, b]) => [graph.index.get(a), graph.index.get(b)] as const).filter(([a, b]) => a !== undefined && b !== undefined && a !== b);
+  if (known.length === 0) return graph;
+  const edges = [...graph.edges];
+  for (const [a, b] of known) {
+    const distance = Math.hypot(graph.x[a!]! - graph.x[b!]!, graph.y[a!]! - graph.y[b!]!);
+    for (const [from, to] of [[a!, b!], [b!, a!]] as const) edges[from] = [...edges[from]!, { to, distance, hours: hopHours('gate', distance), lane: -2 }];
+  }
+  return { ...graph, edges, gated: true };
+}
+
+/** What a hop's edge is called in a journey: its lane's id, or null for open space. */
+export const laneOf = (graph: RouteGraph, lane: number): string | null => (lane === -2 ? GATE_LANE : lane < 0 ? null : graph.lanes[lane]!.id);
 
 /** Minimal binary min-heap of (priority, node) pairs. */
 class MinHeap {
@@ -200,7 +220,7 @@ export function findRoute(graph: RouteGraph, fromId: string, toId: string, avoid
   const viaEdge: (Edge | null)[] = new Array<Edge | null>(n).fill(null);
   const done = new Uint8Array(n);
   const fastest = Math.max(SPEED.major, SPEED.minor, SPEED.open);
-  const estimate = (a: number) => Math.hypot(graph.x[a]! - graph.x[goal]!, graph.y[a]! - graph.y[goal]!) / fastest;
+  const estimate = (a: number) => graph.gated ? 0 : Math.hypot(graph.x[a]! - graph.x[goal]!, graph.y[a]! - graph.y[goal]!) / fastest;
 
   const heap = new MinHeap();
   best[start] = 0;
@@ -243,14 +263,14 @@ export function findRoute(graph: RouteGraph, fromId: string, toId: string, avoid
       hops.push({ from: cameFrom[node]!, edge: viaEdge[node]! });
     }
     hops.reverse();
-    let lastLane = -2;
+    let lastLane = -3;
     for (const { from, edge } of hops) {
       const lane = edge.lane >= 0 ? graph.lanes[edge.lane]! : null;
       if (edge.lane !== lastLane) {
         legs.push({
-          kind: lane ? lane.kind : 'open',
-          laneId: lane ? lane.id : null,
-          name: lane ? lane.name : 'Open space',
+          kind: lane ? lane.kind : edge.lane === -2 ? 'gate' : 'open',
+          laneId: laneOf(graph, edge.lane),
+          name: lane ? lane.name : edge.lane === -2 ? 'Gate' : 'Open space',
           color: lane ? lane.color : null,
           path: [graph.ids[from]!],
           distance: 0,

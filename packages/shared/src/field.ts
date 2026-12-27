@@ -3,7 +3,7 @@ import type { Fighter } from './battle.ts';
 import { BATTERY } from './defences.ts';
 import { ROCK_DAMAGE, ROCK_SPEED, inBelt, type Belt } from './belt.ts';
 import { FREIGHTER_HULL } from './freight.ts';
-import { FITS, SCREENS, TENDER_RANGE, TENDER_RATE, TENDER_UNDER_FIRE, type Fit, type Handling } from './fits.ts';
+import { FITS, SCREENS, SIEGE_DAMAGE, TENDER_RANGE, TENDER_RATE, TENDER_UNDER_FIRE, mends, type Fit, type Handling } from './fits.ts';
 import { formUp, SPACING, type Formation } from './formations.ts';
 import { ALLY_REPAIR_RATE, type Stance } from './natives.ts';
 import { PATROL, patrolPosts } from './patrols.ts';
@@ -695,13 +695,16 @@ export class Field {
     }
   }
 
-  /** Has the depots and stations listed stand here, for `owner`. Those already standing keep the hull they have. */
-  supply(owner: string | null, posts: readonly ({ id: string } & Point)[]): void {
+  /** Has the depots, stations and great works listed stand here, for `owner`. Those already standing keep the hull they have. */
+  supply(owner: string | null, posts: readonly ({ id: string; hull?: number } & Point)[]): void {
     for (const [standing, hull, wanted] of [[this.depots, DEPOT_HULL, posts.filter((post) => !isFortress(post.id))], [this.forts, FORTRESS.hull, posts.filter((post) => isFortress(post.id))]] as const) {
       const kept = standing.filter((depot) => depot.owner === owner && wanted.some((post) => post.id === depot.id));
       standing.splice(0, Infinity, ...kept);
-      for (const { id, x, y } of wanted) {
-        if (!kept.some((depot) => depot.id === id)) standing.push({ ...this.body(id, { x, y }, hull), owner });
+      for (const { id, x, y, hull: own = hull } of wanted) {
+        const there = kept.find((depot) => depot.id === id);
+        if (!there) standing.push({ ...this.body(id, { x, y }, own), owner });
+        // A great work has grown.
+        else if (there.max < own) Object.assign(there, { hull: there.hull + own - there.max, max: own });
       }
     }
   }
@@ -1014,6 +1017,8 @@ export class Field {
         const named = ship.target !== null ? this.bodyOf(ship.target) : undefined;
         ship.pierced = named && distance(named, ship) <= FITS.lance.range ? named.id : ship.aim;
         if (ship.pierced === null) continue;
+      } else if (ship.fit === 'flagship') {
+        if (ship.aim === null) continue;
       } else if (ship.fit === 'tender') {
         const hurt = this.friendsBy(ship).filter((friend) => friend.hull < friend.max);
         if (hurt.length === 0) continue;
@@ -1217,7 +1222,9 @@ export class Field {
         if (pierced) [target, damage] = [pierced, PIERCE_DAMAGE / (SPECIALS.lance.lastsMs / 1000)];
       }
       ship.aim = target?.id ?? null;
-      if (target) hits.push({ on: target, damage: damage * dt, to: 'guns', by: ship.owner });
+      // A broadside goes for everything it could fire at by itself, and what it is aimed at.
+      const under = ship.fit === 'flagship' && this.isUsing(ship, t) ? new Set([...armed, ...(target ? [target] : [])]) : target ? [target] : [];
+      for (const on of under) hits.push({ on, damage: damage * (ship.fit === 'flagship' && this.standsStill(on) ? SIEGE_DAMAGE : 1) * dt, to: 'guns', by: ship.owner });
     }
     for (const [hunters, range, damage, to, shells] of [[this.wardens, this.warden.range, this.warden.damage, 'wardens', this.warden.shells], [this.militia, this.warden.range, this.warden.damage, 'defences', this.warden.shells], [this.raiders, RAIDER.range, RAIDER.damage, 'raiders', null], [this.robbers, RAIDER.range, RAIDER.damage, 'raiders', null], [this.patrol, PATROL.range, PATROL.damage, 'patrol', null], [this.breakers, BREAKER.range, BREAKER.damage, 'tide', BREAKER.shells]] as const) {
       for (const hunter of hunters) {
@@ -1274,7 +1281,7 @@ export class Field {
     // A tender works on whichever friend beside it is worst off. What is already lost cannot be saved.
     for (const ship of ships) {
       ship.mends = null;
-      if (ship.fit !== 'tender' || ship.hull <= 0) continue;
+      if (!mends(ship.fit) || ship.hull <= 0) continue;
       const patient = ships
         .filter((other) => other !== ship && other.hull > 0 && other.hull < other.max && distance(other, ship) <= TENDER_RANGE && (other.owner === ship.owner || !hostile(ship.owner!, other.owner!)))
         .sort((a, b) => a.hull / a.max - b.hull / b.max)[0];
@@ -1323,6 +1330,11 @@ export class Field {
     const { crossed } = this;
     this.crossed = false;
     return { lostShips, lostWardens: fallen.length, wardenKillers, struck, lostBatteries, lostGuards, lostDepots, lostHaulers, lostRobbers, lostPatrol, lostRaiders, lostBreakers, lostDen, stirred, sortied, crossed, ...this.useSites(t, dt) };
+  }
+
+  /** Whether something is fixed in its place, which a flagship hits harder. */
+  private standsStill(body: Body): boolean {
+    return body === this.den || this.batteries.includes(body) || this.forts.includes(body) || this.depots.includes(body);
   }
 
   /** Whether a ship's special is going on. */

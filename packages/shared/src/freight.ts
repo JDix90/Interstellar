@@ -1,7 +1,7 @@
 import type { Journey, Stop } from './game.ts';
 import { MS_PER_TRAVEL_HOUR } from './game.ts';
 import { createRng, hashString } from './rng.ts';
-import type { RouteGraph } from './route.ts';
+import { laneOf, type RouteGraph } from './route.ts';
 import { RESOURCES, STOCK_CAP, noStock, type Stock } from './works.ts';
 
 // Freighters: what a system makes has to be carried to its holder's capital.
@@ -20,6 +20,9 @@ import { RESOURCES, STOCK_CAP, noStock, type Stock } from './works.ts';
 // reach a system they blockade, and, by hand, ones they find loading or
 // unloading. They keep a share. A robbed freighter goes home empty; it is
 // never destroyed.
+//
+// While a great work goes up (see greatworks.ts), others take materials to it
+// from the capital of everyone who is helping. All of the above goes for them.
 //
 // Ships whose standing order is to escort one fly with it and fight as they
 // would on any journey.
@@ -40,6 +43,8 @@ export interface Freighter {
   until: number;
   /** The raiders who have stopped it, if any have: how many are left, and the system their den is in. For those `by` a pirate, that is where they stopped it: where they come from is not said. */
   raid: { from: string; left: number; by?: string } | null;
+  /** The system of the great work it takes materials to, from its owner's stores, if that is what it is for. Its home is then where those are. */
+  to?: string;
 }
 
 /** What waits in a system to be carried off. Use pileAt() for what is there now. */
@@ -139,7 +144,7 @@ export function journeyAlong(graph: RouteGraph, path: readonly string[], departA
     if (edges.length === 0) return null;
     const edge = edges.reduce((best, other) => (other.hours < best.hours ? other : best));
     at += edge.hours * MS_PER_TRAVEL_HOUR * pace;
-    stops.push({ id: path[i]!, at: Math.round(at), lane: edge.lane < 0 ? null : graph.lanes[edge.lane]!.id });
+    stops.push({ id: path[i]!, at: Math.round(at), lane: laneOf(graph, edge.lane) });
   }
   return { stops };
 }

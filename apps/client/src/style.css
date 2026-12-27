@@ -97,6 +97,10 @@ button:hover {
   margin-top: 6px;
 }
 
+.fits > div.six {
+  grid-template-columns: repeat(6, 1fr);
+}
+
 .fits > div button {
   display: flex;
   flex-direction: column;

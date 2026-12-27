@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { PATROL_MS, RAID_WARNING_MS, REACHES, SACK_MS, gridToWorld, paced, type RouteGraph } from '@galaxy/shared';
+import { LIGHT_RANGE, PARTS, greatInAction, isFinished, PATROL_MS, RAID_WARNING_MS, REACHES, SACK_MS, gridToWorld, paced, type RouteGraph } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
-import { PATROL_COLOR, RAIDER_COLOR } from './glyphs.ts';
+import { PATROL_COLOR, RAIDER_COLOR, drawGreat } from './glyphs.ts';
+import { GREAT_COLOR, works } from './greatworks.ts';
 import type { RouteHop } from './overlays.ts';
 import type { GameStore } from './store.ts';
 import { breakersText } from './tide.ts';
@@ -84,6 +85,7 @@ export class EventLayer {
     ctx.lineCap = 'round';
 
     this.drawReach(camera, store, width, height);
+    this.drawGreats(camera, store, beat, width, height);
     for (const front of this.fronts) {
       this.drawFront(camera, front, now, width, height);
       this.drawOrigin(camera, front, width, height);
@@ -270,6 +272,79 @@ export class EventLayer {
       this.label(label, p.x + 22, p.y - 18, TIDE_COLOR);
     }
     if (from && !tide.strikes.some((strike) => strike.system === tide.origin && strike.outcome === null)) this.label(`Tide ${tide.n} comes from here`, from.x + 20, from.y + 16, TIDE_COLOR);
+  }
+
+  /** Great works: the parts of each as arcs round its system, the way a gate goes, and how far a lighthouse shines. */
+  private drawGreats(camera: THREE.Camera, store: GameStore, beat: number, width: number, height: number): void {
+    const { ctx } = this;
+    ctx.strokeStyle = ctx.fillStyle = GREAT_COLOR;
+    for (const great of store.greats.values()) {
+      const index = this.indexById.get(great.system);
+      if (index === undefined) continue;
+      const position = this.positions[index]!;
+      if (great.to && isFinished(great)) {
+        const other = this.positions[this.indexById.get(great.to.system) ?? index]!;
+        const [a, b] = [this.project(position, camera, width, height, 8000), this.project(other, camera, width, height, 8000)];
+        const open = works(store, great);
+        if (a && b) {
+          ctx.lineWidth = open ? 1.75 : 1;
+          ctx.globalAlpha = open ? 0.75 : 0.35;
+          ctx.setLineDash(open ? [10, 5] : [2, 7]);
+          ctx.lineDashOffset = open && this.animate ? -beat * 14 : 0;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.lineDashOffset = 0;
+          ctx.globalAlpha = open ? 0.9 : 0.4;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, 11, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+      if (great.kind === 'lighthouse' && greatInAction(great) && store.holdings.has(great.system)) {
+        ctx.beginPath();
+        let drawing = false;
+        for (let i = 0; i <= REACH_POINTS; i++) {
+          const angle = (i / REACH_POINTS) * Math.PI * 2;
+          // Straight on the map: a circle round where the system is, which may lie above or below the plane.
+          const edge = gridToWorld(Math.cos(angle) * LIGHT_RANGE, Math.sin(angle) * LIGHT_RANGE);
+          const middle = gridToWorld(0, 0);
+          const p = this.project(this.w.set(position.x + edge.x - middle.x, position.y, position.z + edge.z - middle.z), camera, width, height, 4000);
+          if (p && drawing) ctx.lineTo(p.x, p.y);
+          else if (p) ctx.moveTo(p.x, p.y);
+          drawing = p !== null;
+        }
+        ctx.globalAlpha = 0.07;
+        ctx.fill();
+        ctx.globalAlpha = 0.4;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      const p = this.project(position, camera, width, height);
+      if (!p) continue;
+      // Below the system: ships dock above it to the left, a relic is to the right and so is the name.
+      const y = p.y + 27;
+      ctx.globalAlpha = 0.7;
+      ctx.fillStyle = '#070b14';
+      ctx.beginPath();
+      ctx.arc(p.x, y, 13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = GREAT_COLOR;
+      for (let i = 0; i < PARTS; i++) {
+        const from = (i / PARTS) * Math.PI * 2 - Math.PI / 2 + 0.12;
+        ctx.globalAlpha = great.hurt ? 0.35 : i < great.parts ? 1 : great.doneAt !== null && i === great.parts ? 0.45 + (this.animate ? 0.25 * Math.sin(beat * 4) : 0) : 0.22;
+        ctx.lineWidth = i < great.parts ? 2.5 : 1.5;
+        ctx.beginPath();
+        ctx.arc(p.x, y, 13, from, from + (Math.PI * 2) / PARTS - 0.24);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = great.hurt ? 0.5 : 1;
+      drawGreat(ctx, p.x, y, great.kind);
+    }
+    ctx.globalAlpha = 1;
   }
 
   /** Whether to show how far from home everything is. */

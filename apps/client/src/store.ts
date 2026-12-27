@@ -1,4 +1,4 @@
-import { reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type Missed, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
+import { GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type Missed, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -56,6 +56,8 @@ export class GameStore {
   tide: Tide | null = null;
   /** What is built in each system where anything is or has been. */
   readonly works = new Map<string, Works>();
+  /** Every great work on the map, by its system. */
+  readonly greats = new Map<string, GreatWork>();
   /** What this player's cutters have found out about each system's worlds. */
   readonly scans = new Map<string, Scans>();
   /** Every freighter there is, and what waits in each system to be carried off. */
@@ -185,7 +187,7 @@ export class GameStore {
   get myUpkeep(): Costs {
     if (!this.natives || !this.me || this.me.pirate) return noCosts();
     const held = [...this.holdings].filter(([system, owner]) => owner === this.you && this.supplyOf(system) !== 'dark');
-    return sumCosts([fleetUpkeep(this.myShips.length), ...held.map(([system]) => upkeepAt(this.worksAt(system), this.defences.get(system) ?? 0, this.me!.short))]);
+    return sumCosts([fleetUpkeep(shipsWorth(this.myShips)), ...[...this.greats.values()].filter((great) => greatInAction(great) && this.holdings.get(great.system) === this.you).map(() => GREAT_USES), ...held.map(([system]) => upkeepAt(this.worksAt(system), this.defences.get(system) ?? 0, this.me!.short))]);
   }
 
   /** What waits in a system to be carried off right now. */
@@ -202,10 +204,10 @@ export class GameStore {
     return { waiting, aboard };
   }
 
-  /** The freighter that carries for a system, if one does. */
-  freighterOf(system: string): Freighter | null {
+  /** The freighter that carries for a system, if one does, or takes materials from there to a great work with `any`. */
+  freighterOf(system: string, any = false): Freighter | null {
     const owner = this.holdings.get(system);
-    return [...this.freighters.values()].find((freighter) => freighter.home === system && freighter.owner === owner) ?? null;
+    return [...this.freighters.values()].find((freighter) => freighter.home === system && freighter.owner === owner && (any || !freighter.to)) ?? null;
   }
 
   /** The freighters lying at a system, those with something aboard first. */
@@ -375,6 +377,11 @@ export class GameStore {
     return [...this.relics.values()].filter((relic) => this.wielderOf(relic) === playerId);
   }
 
+  /** How many ships this player's fleet counts as, with those being built. */
+  get myFleetWorth(): number {
+    return shipsWorth([...this.myShips, ...this.myBuilds]);
+  }
+
   /** The most ships a player may have. */
   fleetCapOf(playerId: string): number {
     if (this.players.get(playerId)?.pirate) return PIRATE_FLEET;
@@ -432,6 +439,8 @@ export class GameStore {
         for (const raiders of message.raiders) this.raiders.set(raiders.system, raiders);
         this.works.clear();
         for (const works of message.works) this.works.set(works.system, works);
+        this.greats.clear();
+        for (const great of message.greats) this.greats.set(great.system, great);
         this.freighters.clear();
         for (const freighter of message.freighters) this.freighters.set(freighter.id, freighter);
         this.piles.clear();
@@ -549,6 +558,8 @@ export class GameStore {
         for (const id of message.resigned ?? []) this.governors.delete(id);
         for (const raiders of message.raiders ?? []) this.raiders.set(raiders.system, raiders);
         for (const works of message.works ?? []) this.works.set(works.system, works);
+        for (const system of message.dismantled ?? []) this.greats.delete(system);
+        for (const great of message.greats ?? []) this.greats.set(great.system, great);
         for (const id of message.retired ?? []) this.freighters.delete(id);
         for (const freighter of message.freighters ?? []) this.freighters.set(freighter.id, freighter);
         for (const pile of message.piles ?? []) this.piles.set(pile.system, pile);

@@ -1,6 +1,7 @@
 import { type Build, NAME_MAX_LENGTH, type Battle, type Holding, type Missed, type Player, type Rift, type Ship } from './game.ts';
 import type { ChronicleEntry } from './chronicle.ts';
 import type { Freighter, Pile } from './freight.ts';
+import { isGreatKind, type GreatKind, type GreatWork } from './greatworks.ts';
 import type { Scans } from './surveys.ts';
 import type { Signal, SignalKind } from './signals.ts';
 import type { Governor } from './governors.ts';
@@ -19,7 +20,7 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 36;
+export const PROTOCOL_VERSION = 37;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -103,6 +104,14 @@ export type ClientMessage =
   | { type: 'abandon'; at: string }
   /** Clear away something I have built, to make room. */
   | { type: 'raze'; at: string; body: number; kind: WorkKind }
+  /** Begin a great work in a system I hold that has a great city. */
+  | { type: 'great'; at: string; kind: GreatKind }
+  /** Have freighters of mine take materials to a great work, mine or an ally's, or stop. */
+  | { type: 'aid'; at: string; on: boolean }
+  /** Point a gate of mine at another system held by me or an ally, open it to everyone, or keep it for me and my allies. */
+  | { type: 'gate'; at: string; to?: string; open?: boolean }
+  /** Take down a great work in a system I hold. */
+  | { type: 'dismantle'; at: string }
   /** Have a system I hold build by itself what a role calls for, or stop (null). */
   | { type: 'role'; at: string; role: Role | null }
   /** Appoint someone, by name, to run a system I hold with a city. Who offers is worked out by candidatesAt(). */
@@ -191,6 +200,8 @@ export type ErrorCode =
   | 'no-workers'
   /** Something else is being built in that system. */
   | 'busy'
+  /** That great work cannot be begun, helped with or used so. */
+  | 'no-great'
   | 'not-welcome'
   /** There is no such governor, or they cannot do that now. */
   | 'no-governor'
@@ -203,7 +214,7 @@ export type ErrorCode =
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; freighters: Freighter[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; missed: Missed[]; piracy: Piracy }
+  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; missed: Missed[]; piracy: Piracy }
   /**
    * `missed` in a welcome is what has happened to this player since they left, the oldest first; it is told once.
    * A delta is only what changed. Each player, ship or holding listed replaces the copy
@@ -214,13 +225,14 @@ export type ServerMessage =
    * Each relic listed replaces the client's copy of it. `chronicle` lists new entries in the galaxy's history, oldest first.
    * `left` lists players who are no longer in the galaxy, by id.
    * What is built in each system listed, and what waits there to be carried off, replaces the client's copy of it.
+   * So does each great work listed; `dismantled` lists systems that no longer have one.
    * Each freighter listed replaces the client's copy of it; `retired` lists the ids of ones there are no more.
    * Each governor listed replaces the client's copy; `resigned` lists the ids of those who serve nobody any more.
    * Each signal listed replaces the client's copy of it; `faded` lists the ids of ones there are no more.
    * `hidden` lists ships this player can no longer see: they are at a pirate's den, or nearly there.
    * Each wild system listed replaces the client's copy of it; `tamed` lists those with nothing wild left about them.
    */
-  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; wild?: Wild[]; tamed?: string[]; left?: string[]; works?: Works[]; freighters?: Freighter[]; retired?: string[]; piles?: Pile[]; signals?: Signal[]; faded?: string[]; governors?: Governor[]; resigned?: string[]; hidden?: string[] }
+  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; wild?: Wild[]; tamed?: string[]; left?: string[]; works?: Works[]; greats?: GreatWork[]; dismantled?: string[]; freighters?: Freighter[]; retired?: string[]; piles?: Pile[]; signals?: Signal[]; faded?: string[]; governors?: Governor[]; resigned?: string[]; hidden?: string[] }
   /** What this player sees of the space round the system they are watching, ten times a second while they watch. */
   | ({ type: 'field'; system: string; now: number } & FieldView)
   /** This player can no longer see into the system they are watching: they have no ships there any more, and neither hold it nor have allies there. */
@@ -289,6 +301,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'gift':
     case 'invite':
     case 'abandon':
+    case 'dismantle':
     case 'attack':
       return isShortString(message.at, 80) ? { type: message.type, at: message.at } : null;
     case 'patrol': {
@@ -343,6 +356,15 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       if (!isShortString(at, 80) || !Number.isInteger(body) || (body as number) < ORBIT || (body as number) >= 64) return null;
       if (message.type === 'scan') return body === ORBIT ? null : { type: 'scan', at, body: body as number };
       return isWorkKind(kind) ? { type: message.type, at, body: body as number, kind } : null;
+    }
+    case 'great':
+      return isShortString(message.at, 80) && isGreatKind(message.kind) ? { type: 'great', at: message.at, kind: message.kind } : null;
+    case 'aid':
+      return isShortString(message.at, 80) && typeof message.on === 'boolean' ? { type: 'aid', at: message.at, on: message.on } : null;
+    case 'gate': {
+      const { at, to, open } = message;
+      if (!isShortString(at, 80) || (to !== undefined && !isShortString(to, 80)) || (open !== undefined && typeof open !== 'boolean')) return null;
+      return { type: 'gate', at, ...(to !== undefined && { to }), ...(open !== undefined && { open }) };
     }
     case 'role':
       return isShortString(message.at, 80) && (message.role === null || isRole(message.role)) ? { type: 'role', at: message.at, role: message.role } : null;

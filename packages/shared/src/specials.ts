@@ -19,6 +19,7 @@ export const SPECIALS: Record<Fit, SpecialInfo> = {
   runner: { name: 'Surge', text: 'Flies nearly twice as fast for 3 seconds.', lastsMs: 3000, waitMs: 14_000 },
   lance: { name: 'Pierce', text: 'One heavy beam at its target, past any Bulwark in the way.', lastsMs: 600, waitMs: 16_000 },
   bulwark: { name: 'Brace', text: 'Takes a quarter of the damage for 4 seconds.', lastsMs: 4000, waitMs: 20_000 },
+  flagship: { name: 'Broadside', text: 'Fires at every enemy in range at once for 5 seconds.', lastsMs: 5000, waitMs: 25_000 },
   tender: { name: 'Restore', text: 'Mends 25 hull at once on itself and every friend beside it.', lastsMs: 600, waitMs: 20_000 },
 };
 

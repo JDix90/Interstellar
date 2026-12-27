@@ -1,6 +1,6 @@
 import { BREAKER } from './breakers.ts';
 import { BATTERY } from './defences.ts';
-import { FITS, FIT_IDS, SCREENS, TENDER_UNDER_FIRE, isFit, type Fit } from './fits.ts';
+import { FITS, FIT_IDS, SCREENS, SIEGE_DAMAGE, TENDER_UNDER_FIRE, isFit, mends, type Fit } from './fits.ts';
 import { DEN, RAIDER } from './outskirts.ts';
 import { PATROL } from './patrols.ts';
 import { FORTRESS } from './stations.ts';
@@ -31,6 +31,9 @@ export type Combatant = Fit | WardenKind | 'patrol' | 'battery' | 'fortress' | '
 const statsOf = (kind: Combatant): { hull: number; damage: number; range: number } => (kind === 'battery' ? BATTERY : kind === 'patrol' ? PATROL : kind === 'fortress' ? FORTRESS : kind === 'breaker' ? BREAKER : kind === 'raider' ? RAIDER : kind === 'den' ? DEN : isFit(kind) ? FITS[kind] : WARDENS[kind]);
 /** What one fighter deals each second: a wild system's wardens hit harder than others of their kind. */
 const damageOf = ({ fit, wild, tough }: Fighter): number => (wild ? wildWarden(statsOf(fit)) : statsOf(fit)).damage * (tough?.damage ?? 1);
+
+/** What stands still, which a flagship hits harder. */
+const STANDING: ReadonlySet<Combatant> = new Set<Combatant>(['battery', 'fortress', 'den']);
 
 export interface Fighter {
   id: string;
@@ -110,10 +113,18 @@ export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand
       hits.push([ship, hit]);
       left -= hit;
     }
+    // A flagship's guns do more to whatever stands still. The rest of what they do is worth nothing to anything else.
+    let siege = firing.filter((ship) => ship.fit === 'flagship').length * FITS.flagship.damage * (SIEGE_DAMAGE - 1);
+    for (const hit of hits) {
+      if (hit[1] <= 0 || !STANDING.has(hit[0].fit)) continue;
+      const more = Math.min(siege, hit[0].hull - hit[1]);
+      hit[1] += more;
+      siege -= more;
+    }
     return hits;
   };
   const mend = (side: Fighter[]) => {
-    for (const tender of alive(side).filter((ship) => ship.fit === 'tender')) {
+    for (const tender of alive(side).filter((ship) => mends(ship.fit))) {
       const share = (ship: Fighter) => ship.hull / statsOf(ship.fit).hull;
       const patient = alive(side)
         .filter((ship) => ship !== tender && isFit(ship.fit) && share(ship) < 1)
@@ -188,6 +199,7 @@ export function battleReasons(winner: Force, loser: Force): string[] {
     winner.hull > loser.hull && `more hull (${winner.hull} to ${loser.hull})`,
     reach(winner) > reach(loser) && 'longer reach to fire first',
     has('bulwark') && !loser.ships.includes('bulwark') && 'a Bulwark to draw fire',
+    has('flagship') && !loser.ships.includes('flagship') && 'a Flagship',
     has('tender') && winner.ships.length > 1 && !loser.ships.includes('tender') && 'a Tender mending the rest',
   ].filter((reason) => reason !== false);
 }
@@ -199,7 +211,7 @@ const nameOf = (kind: Combatant, n: number): string => (kind === 'patrol' ? (n =
 
 /** Ships and whatever else fights in words, such as "2 Lances and 1 Bulwark". */
 export function fleetText(fits: readonly Combatant[]): string {
-  const kinds: Combatant[] = [...FIT_IDS, 'fortress', 'battery', ...WARDEN_KINDS, 'patrol', 'raider', 'den', 'breaker'];
+  const kinds: Combatant[] = ['flagship', ...FIT_IDS, 'fortress', 'battery', ...WARDEN_KINDS, 'patrol', 'raider', 'den', 'breaker'];
   const parts = kinds
     .map((fit) => ({ fit, n: fits.filter((other) => other === fit).length }))
     .filter(({ n }) => n > 0)

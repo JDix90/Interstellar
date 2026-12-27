@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { isPatrol, isFreighter, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
+import { FITS, GREAT_ID, PARTS, RING_ID, type GreatKind, type GreatWork, isPatrol, isFreighter, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
 import { Effects, tint } from './effects.ts';
 import { TIDE_COLOR } from './events.ts';
 import { PATROL_COLOR, RAIDER_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
 import { RENDER_DELAY_MS } from './field.ts';
+import { GREAT_COLOR } from './greatworks.ts';
 import { buildCraft, darkLook, repaint, shipLook, type Craft, type CraftMesh, type Look } from './models.ts';
 import type { Ear, Playing } from './sound.ts';
 import { heardFrom, type SoundName } from './sounds.ts';
@@ -18,8 +19,9 @@ const TRAIL_S = 1.3;
 const MISSING_MS = 900;
 
 /** How large each thing is drawn: half its length, in map units. */
-const SIZE: Partial<Record<Craft, number>> = { bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, freighter: 2, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'depot-city': 1.7, 'depot-farm': 1.6, 'depot-mine': 1.6, 'depot-skimmer': 1.6, 'depot-shipyard': 2.7, 'depot-relay': 2.4, 'depot-fortress': 2.9, 'depot-sensors': 2.3, 'depot-drydock': 2.5, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9 };
-const sizeOf = (craft: Craft) => SIZE[craft] ?? 1;
+const SIZE: Partial<Record<Craft, number>> = { flagship: 2.1, bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, freighter: 2, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'depot-city': 1.7, 'depot-farm': 1.6, 'depot-mine': 1.6, 'depot-skimmer': 1.6, 'depot-shipyard': 2.7, 'depot-relay': 2.4, 'depot-fortress': 2.9, 'depot-sensors': 2.3, 'depot-drydock': 2.5, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9 };
+const GREAT_SIZE: Record<string, number> = { gate: 5.2, lighthouse: 5, yard: 4.6, ring: 3.8 };
+const sizeOf = (craft: Craft) => (craft.startsWith('great-') ? GREAT_SIZE[craft.split('-')[1]!]! : SIZE[craft] ?? 1);
 
 /** What something fires, for show: the damage is the server's business, dealt steadily while it has a target. */
 interface Gun {
@@ -38,6 +40,7 @@ const GUNS: Partial<Record<Craft, Gun>> = {
   lance: { shot: 'beam', every: 1.15, width: 0.2, ahead: 1.7, aside: 0 },
   bulwark: { shot: 'bolt', every: 0.55, width: 0.15, ahead: 0.7, aside: 0.3 },
   tender: { shot: 'bolt', every: 0.8, width: 0.08, ahead: 1.2, aside: 0.2 },
+  flagship: { shot: 'bolt', every: 0.2, width: 0.2, ahead: 0.5, aside: 0.7 },
   raider: { shot: 'bolt', every: 0.28, width: 0.1, ahead: 0.9, aside: 0.2 },
   breaker: { shot: 'arc', every: 0.45, width: 0.09, ahead: 0.8, aside: 0.4 },
   battery: { shot: 'bolt', every: 0.42, width: 0.2, ahead: 1.4, aside: 0.2 },
@@ -98,6 +101,9 @@ interface Shot {
 }
 
 /** What the scene needs to know of the system it is in. */
+/** What a great work out of action goes by in the scene. */
+export const RUIN_ID = 'ruin';
+
 export interface Setting {
   /** Where the main world, the middle of the field, is now. */
   main: THREE.Vector3;
@@ -106,6 +112,8 @@ export interface Setting {
   stance: Stance;
   /** The asteroid belt that runs through the system, if it has one. */
   belt: Belt | null;
+  /** Where a great work stands that is out of action, as its place in the field is empty until it mends. */
+  ruin: { kind: GreatKind; parts: number; x: number; y: number } | null;
   /** How far something flying over a place must rise to clear the world or sun there. */
   clearance(x: number, z: number): number;
 }
@@ -146,6 +154,17 @@ export class FieldScene {
   /** How large something is on the screen, as a radius in pixels. */
   reach(id: string): number {
     return this.actors.get(id)?.px ?? MIN_PX / 2;
+  }
+
+  /** Which way the great work here faced when last seen, for what is left of it. */
+  private greatHeading = 0;
+
+  /** Whether something would be fired on by a pilot's ships, as of the last frame. */
+  private hostile: (owner: string, unit: FieldUnit) => boolean = () => false;
+
+  /** Where something is in the field, or null if it is not being shown. */
+  spot(id: string): { x: number; y: number } | null {
+    return this.actors.get(id)?.unit ?? null;
   }
 
   /** How far above the plane something is flying. */
@@ -201,6 +220,11 @@ export class FieldScene {
     if (unit.owner === null) return { craft: 'raider', look: darkLook(RAIDER_COLOR), fins: 'none' };
     const owner = store.players.get(unit.owner);
     const look = shipLook(owner?.livery, owner?.color ?? '#ffffff');
+    if (unit.id === RING_ID) return { craft: 'great-ring', look, fins: 'none' };
+    if (unit.id === GREAT_ID) {
+      const great = store.greats.get(this.system!);
+      return { craft: `great-${great?.kind ?? 'gate'}-${great?.parts ?? 0}`, look, fins: 'none' };
+    }
     const depot = readDepot(unit.id);
     if (depot) return { craft: `depot-${depot.kind}`, look, fins: 'none' };
     if (isFreighter(unit.id)) return { craft: 'freighter', look, fins: 'none' };
@@ -228,7 +252,7 @@ export class FieldScene {
     if (!actor) {
       const mesh = buildCraft(craft, look, fins);
       let ring: Actor['ring'] = null;
-      if (unit.owner !== null && craft !== 'battery' && !craft.startsWith('depot-')) {
+      if (unit.owner !== null && craft !== 'battery' && !craft.startsWith('depot-') && !craft.startsWith('great-')) {
         ring = new THREE.Mesh(this.ringShape, new THREE.MeshBasicMaterial({ color: look.pilot, transparent: true, opacity: own ? 0.42 : 0.2, side: THREE.DoubleSide, depthWrite: false }));
         this.group.add(ring);
       }
@@ -246,6 +270,7 @@ export class FieldScene {
   update(store: GameStore, system: string, units: readonly FieldUnit[] | null, setting: Setting, camera: THREE.PerspectiveCamera, focusDist: number, time: number, dt: number, width: number, height: number, dpr: number): void {
     if (this.system !== system) this.clear();
     this.system = system;
+    this.hostile = (owner, { owner: other, id }) => (other === null ? !id.startsWith('w') || setting.stance === 'enemy' : other !== owner && !(store.players.get(owner)?.allies.includes(other) ?? false));
     this.group.position.copy(setting.main);
     this.hearing = { camera, main: setting.main, distance: focusDist, you: store.you };
     const { effects } = this;
@@ -264,6 +289,7 @@ export class FieldScene {
       if (fresh) this.sortie(actor, sites);
     }
     for (const site of sites) this.placeSite(site, seen, setting, camera, pxPerUnit, time);
+    if (units && setting.ruin && !seen.has(GREAT_ID)) this.placeRuin(setting.ruin, seen, setting, camera, pxPerUnit);
 
     if (units) {
       for (const actor of this.actors.values()) actor.shotAt = false;
@@ -271,6 +297,8 @@ export class FieldScene {
         const target = unit.aim ? this.actors.get(unit.aim) : undefined;
         if (target) target.shotAt = true;
         const actor = this.actors.get(unit.id)!;
+        if (unit.id === GREAT_ID) this.greatHeading = unit.heading;
+        if (unit.id === GREAT_ID || unit.id === RING_ID) this.wonder(actor, store.greats.get(system), time);
         if (unit.special) this.special(actor, target, time);
         else actor.usedAt = null;
         const beam = unit.special && actor.craft === 'lance';
@@ -396,6 +424,20 @@ export class FieldScene {
       ring.position.set(actor.x, actor.y - 0.35 * actor.scale, actor.z);
       ring.scale.setScalar(actor.scale);
     }
+  }
+
+  /** A great work out of action: all of it still there, dark and burnt. */
+  private placeRuin({ kind, parts, x, y }: NonNullable<Setting['ruin']>, seen: Set<string>, setting: Setting, camera: THREE.PerspectiveCamera, pxPerUnit: number): void {
+    seen.add(RUIN_ID);
+    const unit: FieldUnit = { id: RUIN_ID, owner: null, x, y, hull: 1, max: 1, aim: null, heading: this.greatHeading, burn: false, mends: null, special: false, wait: 0, target: null };
+    const actor = this.actor(RUIN_ID, unit, `great-${kind}-${parts}`, darkLook('#5d5650'), 'none', false);
+    actor.y = setting.clearance(actor.x + setting.main.x, actor.z + setting.main.z);
+    this.scaleFor(actor, setting, camera, pxPerUnit);
+    actor.mesh.position.set(actor.x, actor.y, actor.z);
+    actor.mesh.scale.setScalar(actor.scale);
+    actor.mesh.rotation.set(0.12, -unit.heading, 0.07, 'YXZ');
+    this.light(actor.mesh, setting);
+    actor.mesh.material.uniforms.uLit!.value = 0.08;
   }
 
   private placeSite(site: Site, seen: Set<string>, setting: Setting, camera: THREE.PerspectiveCamera, pxPerUnit: number, time: number): void {
@@ -532,6 +574,30 @@ export class FieldScene {
     this.effects.glow(patient.x, patient.y, patient.z, 1.7 * patient.scale, color, 0.35 * beat);
   }
 
+  /** What a finished great work is doing: a gate's light, or a lighthouse's beams going round. */
+  private wonder(actor: Actor, great: GreatWork | undefined, time: number): void {
+    const { effects } = this;
+    const s = actor.scale;
+    const turn = this.moving ? time : 0;
+    if (actor.craft === 'great-ring' || actor.craft === `great-gate-${PARTS}`) {
+      if (actor.craft !== 'great-ring' && (!great?.to || great.to.opensAt !== null)) return;
+      const color = tint('#9fd8ff');
+      effects.glow(actor.x, actor.y, actor.z, s * (1.5 + 0.08 * Math.sin(turn * 2)), color, 0.32);
+      // Threads of light across it, turning.
+      const [cos, sin] = [Math.cos(actor.heading), Math.sin(actor.heading)];
+      for (let i = 0; i < 6; i++) {
+        const a = turn * 0.5 + (i / 6) * Math.PI;
+        const [up, out] = [Math.sin(a) * 0.86 * s, Math.cos(a) * 0.86 * s];
+        effects.streak(actor.x + sin * out, actor.y + up, actor.z - cos * out, actor.x - sin * out, actor.y - up, actor.z + cos * out, 0.12 * s, color, 0.28, 0.28, 0.2);
+      }
+    } else if (actor.craft === `great-lighthouse-${PARTS}`) {
+      const color = tint(GREAT_COLOR);
+      const y = actor.y + 0.8 * s;
+      effects.glow(actor.x, y, actor.z, 1.3 * s, color, 0.9);
+      for (const a of [turn * 0.45, turn * 0.45 + Math.PI]) effects.streak(actor.x, y, actor.z, actor.x + Math.cos(a) * 9 * s, y, actor.z + Math.sin(a) * 9 * s, 0.16 * s, color, 0.6, 0, 0.5, 1.5 * s);
+    }
+  }
+
   /** Shows a ship using its special: see specials.ts in the shared rules. */
   private special(actor: Actor, target: Actor | undefined, time: number): void {
     const { effects } = this;
@@ -583,6 +649,19 @@ export class FieldScene {
         // Plates of light, one above another, closing it in.
         for (const [up, wide] of [[-0.35, 1.25], [0.1, 1.45], [0.55, 1.2]] as const) effects.hoop({ ...at, y: at.y + up * actor.scale }, wide * actor.scale, 0.12 * actor.scale, tint('#9fe8ff'), 0.75 * beat, 0.4);
         effects.glow(at.x, at.y, at.z, 3 * actor.scale, tint('#5ec8ff'), 0.4 * beat);
+        return;
+      case 'flagship':
+        if (fresh) {
+          effects.shockwave(at, actor.color, 3 * actor.scale, 0.5);
+          this.sound('overcharge', at, 1);
+        }
+        effects.glow(at.x, at.y, at.z, 2.2 * actor.scale, color, 0.35 * beat);
+        // Its guns turn on everything in range, not only what it is aimed at.
+        if (Math.random() < 0.35) {
+          const others = [...this.actors.values()].filter((other) => other !== target && !isPost(other.unit.id) && this.hostile(actor.unit.owner!, other.unit) && Math.hypot(other.x - at.x, other.z - at.z) <= FITS.flagship.range * FIELD_SCALE);
+          const other = others[Math.floor(Math.random() * others.length)];
+          if (other) this.fire(actor, other.unit.id, other);
+        }
         return;
       case 'tender':
         if (!fresh) return;
@@ -637,7 +716,7 @@ export class FieldScene {
     const now = Date.now();
     for (const [id, actor] of this.actors) {
       if (seen.has(id)) continue;
-      if (!showing || actor.craft.startsWith('site-') || actor.craft === 'battery' && !actor.shotAt) {
+      if (!showing || id === RUIN_ID || actor.craft.startsWith('site-') || actor.craft === 'battery' && !actor.shotAt) {
         this.drop(id);
         continue;
       }

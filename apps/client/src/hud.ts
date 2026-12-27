@@ -25,6 +25,7 @@ import { freightCard, raidText, whoseFreighter } from './freight.ts';
 import type { OrderKind } from './net.ts';
 import { patrolText, runsLow, sackText, shortText, upkeepText } from './dangers.ts';
 import { formatCountdown, formatRate } from './format.ts';
+import { greatAlerts } from './greatworks.ts';
 import { seenAs, standing } from './court.ts';
 import { NEWS_MS, type BattleReport, type GameStore } from './store.ts';
 import { sortie } from './pirates.ts';
@@ -156,6 +157,7 @@ export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: 
     const when = stage === 'coming' ? `${breakersText(breakers)} in ${formatCountdown(left)}` : stage === 'gathering' ? `${breakersText(breakers)} ${breakers === 1 ? 'attacks' : 'attack'} in ${formatCountdown(left)}` : `${breakersText(breakers)} attacking now`;
     alerts.push({ key: `tide|${strike.system}`, tone: stage === 'coming' && wouldHold ? 'warn' : 'danger', title: `The Tide ${stage === 'coming' ? 'is coming for' : 'is at'} ${store.nameOfSystem(strike.system)}`, text: `${when}. ${defendersText(threat) === null ? 'Nothing defends it.' : wouldHold ? 'What is there would hold.' : 'What is there would not hold.'}`, system: strike.system });
   }
+  alerts.push(...greatAlerts(store));
   const short = shortText(me);
   if (short) alerts.push({ key: `short|${short.title}`, tone: 'warn', ...short });
   if (me.capital === null && store.systemsOf(me.id) > 0) alerts.push({ key: 'capital', tone: 'danger', title: 'You have no capital', text: 'Nothing pays you until you do. Choose a system you hold, and plant a new one there.' });
@@ -202,7 +204,7 @@ export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: 
 /** The system whose freighter some ships would escort: the one selected on the map, or else the one they are all at. Null if none carries from there. */
 export function escortable(store: GameStore, ships: readonly Ship[], selected: string | null): string | null {
   const at = ships[0]?.journey ? null : ships[0]?.at ?? null;
-  const own = (system: string | null) => (system !== null && store.holdings.get(system) === store.you && store.freighterOf(system) ? system : null);
+  const own = (system: string | null) => (system !== null && store.holdings.get(system) === store.you && store.freighterOf(system, true) ? system : null);
   if (ships.length === 0) return null;
   return own(selected) ?? (ships.every((ship) => !ship.journey && ship.at === at) ? own(at) : null);
 }
@@ -381,7 +383,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     }
     say(el('barSystems'), String(held));
     // Those being built take up room already.
-    say(el('barShips'), `${store.myShips.length + store.myBuilds.length}/${store.fleetCapOf(me.id)}`);
+    say(el('barShips'), `${store.myFleetWorth}/${store.fleetCapOf(me.id)}`);
     say(el('barRenown'), String(me.renown));
     const chip = tideChip(store, handlers.friendly);
     const threats = threatsToMe(store, handlers.friendly);
