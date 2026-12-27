@@ -19,13 +19,14 @@ import {
   type Build,
   type GalaxyData,
   type Ship,
+  type Signal,
 } from '@galaxy/shared';
 import { stockText } from './building.ts';
 import { freightCard, raidText, whoseFreighter } from './freight.ts';
 import type { OrderKind } from './net.ts';
 import { formatCountdown, formatRate } from './format.ts';
 import { seenAs, standing } from './court.ts';
-import type { BattleReport, GameStore } from './store.ts';
+import { NEWS_MS, type BattleReport, type GameStore } from './store.ts';
 import { signalCard, signalName } from './signals.ts';
 import { breakersText, defendersText, threatsToMe, type Friendly } from './tide.ts';
 import { fitIcon, keyedList, plural } from './ui.ts';
@@ -152,6 +153,11 @@ export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: 
       alerts.push({ key: `dilemma|${id}`, tone: 'warn', title: DILEMMAS[dilemma.kind].title, text: `At ${store.nameOfSystem(at)}. ${name} waits ${formatCountdown(Math.max(0, dilemma.until - now))} for your decision.`, governor: id, see: 'Decide' });
     }
   }
+  // Nothing happens at a signal until somebody flies there.
+  for (const signal of store.signals.values()) {
+    const there = store.myShips.filter((ship) => signalAt(ship.journey, now) === signal.id);
+    if (there.length > 0 && !heeded(`there|${signal.id}`)) alerts.push({ key: `there|${signal.id}`, tone: 'info', title: `Your ${there.length === 1 ? 'ship has' : 'ships have'} reached the signal`, text: `Near ${store.nameOfSystem(signal.base)}. Fades in ${formatCountdown(Math.max(0, signal.until - now))}.`, signal: signal.id, enter: true });
+  }
   // Signals are offers, not dangers: once looked at, the map is reminder enough.
   // The nearest stands for them all.
   const fresh = [...store.signals.values()]
@@ -224,7 +230,13 @@ export function setupPopovers(): { close(): boolean } {
 
 // --- The whole of it ----------------------------------------------------------------
 
+/** The news still fresh, the oldest first: all since number `read`, but no more than three. */
+export const latestNews = (store: GameStore, read: number): GameStore['news'] => store.news.filter(({ id, at }) => id > read && Date.now() - at < NEWS_MS).slice(-3);
+export const showNews = (box: Element, news: GameStore['news']): void => box.replaceChildren(...news.map(({ text }) => Object.assign(document.createElement('p'), { textContent: text })));
+
 export interface HudHandlers {
+  /** The system or signal the player is inside, or null on the galaxy map. */
+  place(): string | null;
   onRename(name: string): void;
   /** Chooses the ships that orders go to; `go` also takes the map to them. */
   onChoose(ships: ReadonlySet<string>, go: boolean): void;
@@ -246,6 +258,8 @@ export interface HudHandlers {
   /** Shows a signal on the map with its card, or opens the view of it. */
   onSignal(id: string): void;
   onEnterSignal(id: string): void;
+  /** How long ships would take to a signal, or null while any of them is under way. */
+  tripTo(signal: Signal, ships: readonly Ship[]): number | null;
   /** Sends the ships chosen to a signal. */
   onExplore(id: string): void;
   onEscort(home: string): void;
@@ -270,7 +284,6 @@ const PACT = {
 const PACT_NOTE = { none: '', invited: 'Offers an alliance · ', offered: 'Offer sent · ', ally: 'Ally · ' };
 const MAX_STANDINGS = 12;
 /** How long news stays up by itself. */
-const NEWS_MS = 14_000;
 
 export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandlers): void {
   const systemName = new Map(data.systems.map((s) => [s.id, s.name]));
@@ -314,7 +327,8 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
       say(el(`${id}Rate`), making[resource] > 0 ? formatRate(making[resource]) : '');
     }
     say(el('barSystems'), String(held));
-    say(el('barShips'), `${store.myShips.length}/${store.fleetCapOf(me.id)}`);
+    // Those being built take up room already.
+    say(el('barShips'), `${store.myShips.length + store.myBuilds.length}/${store.fleetCapOf(me.id)}`);
     say(el('barRenown'), String(me.renown));
     const chip = tideChip(store, handlers.friendly);
     const threats = threatsToMe(store, handlers.friendly);
@@ -381,11 +395,23 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
   };
 
   // --- Alerts ---
+  let told = new Set<string>();
   let alertsBuilt = '';
   const renderAlerts = () => {
-    const list = el('alerts');
-    const alerts = alertsOf(store, handlers.friendly, handlers.heeded);
-    const key = alerts.map((alert) => alert.key).join('\n');
+    const all = alertsOf(store, handlers.friendly, handlers.heeded);
+    // Inside a system they wait behind a button in the bar, less those about where the player is.
+    const place = handlers.place();
+    const alerts = place === null ? all : all.filter((alert) => alert.system !== place && alert.signal !== place && alert.key !== 'offline');
+    const list = el(place === null ? 'alerts' : 'elsewhereList');
+    el('elsewhereBtn').hidden = place === null || alerts.length === 0;
+    say(el('elsewhereCount'), String(alerts.length));
+    el('elsewhereBtn').className = `bar-icon elsewhere ${alerts.some(({ tone }) => tone === 'danger') ? 'danger' : alerts.some(({ tone }) => tone === 'warn') ? 'warn' : ''}`;
+    el('elsewhereNone').hidden = alerts.length > 0;
+    // Read out as each comes up, and not again with every second that it counts down.
+    const fresh = alerts.filter(({ key }) => !told.has(key));
+    if (fresh.length > 0) el('alertsTold').textContent = fresh.map(({ title }) => title).join('. ');
+    told = new Set(alerts.map(({ key }) => key));
+    const key = `${place === null}\n${alerts.map((alert) => alert.key).join('\n')}`;
     if (key !== alertsBuilt) {
       alertsBuilt = key;
       list.replaceChildren(
@@ -430,7 +456,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     const ships = store.myShips.filter((ship) => handlers.chosen().has(ship.id));
     const signal = store.signals.get(handlers.signal() ?? '');
     if (signal) {
-      const { title, text, enter, send } = signalCard(store, signal, ships);
+      const { title, text, enter, send } = signalCard(store, signal, ships, handlers.tripTo);
       return { title, text, action: { ...send, press: () => handlers.onExplore(signal.id) }, show: enter ? { label: 'Fly there', press: () => handlers.onEnterSignal(signal.id) } : null };
     }
     const freighter = store.freighters.get(handlers.freighter() ?? '');
@@ -459,23 +485,24 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
   };
 
   // --- News, and how battles out of sight went ---
-  let news: string | null = null;
-  let newsUntil = 0;
+  let newsRead = 0;
+  let newsShown = '';
   el('newsClose').addEventListener('click', () => {
-    newsUntil = 0;
+    newsRead = store.news.at(-1)?.id ?? newsRead;
     renderNews();
   });
   const report = el('battle');
   let reported: BattleReport | null = null;
   el('battleDismiss').addEventListener('click', () => store.dismissReport());
   const renderNews = () => {
-    if (store.notice !== news) {
-      news = store.notice;
-      // An offer has an alert of its own, with the buttons to answer it.
-      newsUntil = news?.match(/(offers you an alliance|needs a decision from you)\.$/) ? 0 : Date.now() + NEWS_MS;
-      say(el('newsText'), news ?? '');
+    // An offer has an alert of its own, with the buttons to answer it.
+    const news = latestNews(store, newsRead).filter(({ text }) => !/(offers you an alliance|needs a decision from you)\.$/.test(text));
+    const now = news.map(({ id }) => id).join();
+    if (now !== newsShown) {
+      newsShown = now;
+      if (news.length > 0) showNews(el('newsText'), news);
+      el('news').hidden = news.length === 0;
     }
-    el('news').hidden = !news || Date.now() > newsUntil;
     const latest = store.reports.at(-1) ?? null;
     if (latest === reported) return;
     reported = latest;
@@ -593,7 +620,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
         const button = row.children[n] as HTMLButtonElement;
         button.setAttribute('aria-pressed', String(chosen.has(ship.id)));
         const cargo = store.cargoOf(ship.id);
-        const order = ship.order.kind === 'relieve' ? 'relieves sieges' : ship.order.kind === 'escort' ? `escorts the freighter of ${nameOf(ship.order.of)}` : ship.order.kind === 'patrol' ? `patrols ${nameOf(ship.order.between[0])} to ${nameOf(ship.order.between[1])}` : 'on guard';
+        const order = ship.order.kind === 'relieve' ? 'answers calls for help' : ship.order.kind === 'escort' ? `escorts the freighter of ${nameOf(ship.order.of)}` : ship.order.kind === 'patrol' ? `patrols ${nameOf(ship.order.between[0])} to ${nameOf(ship.order.between[1])}` : 'on guard';
         const label = `${FITS[ship.fit].name} ${fleet.indexOf(ship) + 1}, ${order}${cargo ? `, carrying ${relicKind(cargo.id).name.replace(/^The/, 'the')}` : ''}`;
         if (button.title !== label) {
           button.title = label;

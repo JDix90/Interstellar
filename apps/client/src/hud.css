@@ -1564,3 +1564,80 @@ body.barred :is(.tutorial, .standoff, .dock) {
 .court-deeds .primary small {
   color: inherit;
 }
+
+/* --- What needs the player elsewhere, from inside a system ---------------------------- */
+
+body:not(.in-system) .elsewhere {
+  display: none !important;
+}
+
+.elsewhere b {
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #0a0f1c;
+  font-size: 12px;
+  text-align: center;
+}
+
+.elsewhere.warn b {
+  background: var(--warm);
+}
+
+.elsewhere.danger b {
+  background: #ff5d5d;
+}
+
+#elsewhereList li {
+  padding: 8px 10px;
+  background: rgb(255 255 255 / 4%);
+}
+
+.news p + p {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgb(255 255 255 / 10%);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Fingers need more room than a pointer, whatever the width of the screen. */
+@media (pointer: coarse) {
+  .alerts button,
+  .roles button,
+  .rows button,
+  .world-works button {
+    min-height: 40px;
+    padding-inline: 14px;
+  }
+}
+
+/* --- What happened while the player was away -------------------------------------------- */
+
+.missed-list {
+  margin: 10px 0 14px;
+  padding: 0;
+  max-height: 52vh;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.missed-list li {
+  padding: 8px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  line-height: 1.4;
+}
+
+.missed-list small {
+  display: block;
+  opacity: 0.65;
+}

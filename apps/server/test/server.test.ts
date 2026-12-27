@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { PROTOCOL_VERSION, generateGalaxy, type ServerMessage } from '@galaxy/shared';
+import { PROTOCOL_VERSION, generateGalaxy, type Governor, type ServerMessage } from '@galaxy/shared';
 import { startServer, type RunningServer } from '../src/server.ts';
 import { MemoryStore } from '../src/store.ts';
 import { World } from '../src/world.ts';
@@ -83,6 +83,29 @@ describe('game server', () => {
     bob.socket.close();
     const left = await ada.next('delta', (m) => m.players?.some((p) => p.id === bobWelcome.you && !p.online) ?? false);
     expect(left.players).toHaveLength(1);
+  });
+
+  it('tells only the pilot they serve what a governor thinks and asks', async () => {
+    const world = new World(galaxy, new MemoryStore());
+    server = await startServer({ world, port: 0, host: '127.0.0.1', allowedOrigins: [], tickMs: 20 });
+    const url = `ws://127.0.0.1:${server.port}/ws`;
+    const join = async (name: string) => {
+      const player = client(url);
+      await player.opened;
+      player.send({ type: 'hello', version: PROTOCOL_VERSION, name });
+      return { ...player, welcome: await player.next('welcome') };
+    };
+    const ada = await join('Ada');
+    const bob = await join('Bob');
+    const inside = world as unknown as { governors: Map<string, Governor>; changedGovernor(governor: Governor): void };
+    const governor: Governor = { id: 'g_1', name: 'Ilse Varga', owner: ada.welcome.you, at: null, strength: 'envoy', creed: 'strength', loyalty: 12, captor: null, dilemma: null, leavesAt: Date.now() + 60_000, startsAt: 0 };
+    inside.governors.set('g_1', governor);
+    inside.changedGovernor(governor);
+    const heard = async ({ next }: typeof ada) => (await next('delta', (m) => m.governors !== undefined)).governors![0]!;
+    expect(await heard(ada)).toMatchObject({ loyalty: 12, creed: 'strength', leavesAt: governor.leavesAt });
+    const rumour = { id: 'g_1', owner: ada.welcome.you, loyalty: 100, creed: 'people', leavesAt: null, dilemma: null };
+    expect(await heard(bob)).toMatchObject(rumour);
+    expect((await join('Cy')).welcome.governors[0]).toMatchObject(rumour);
   });
 
   it('answers bad input with errors instead of acting on it', async () => {

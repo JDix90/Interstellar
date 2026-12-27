@@ -23,7 +23,7 @@ function governed(strength: GovernorStrength = 'envoy', { at = outpost, store, r
   };
   rich();
   const id = 'g_1';
-  deep.governors.set(id, { id, name: 'Ilse Varga', owner: ada, at, strength, creed: 'people', loyalty: START_LOYALTY, captor: null, dilemma: null, leavesAt: null });
+  deep.governors.set(id, { id, name: 'Ilse Varga', owner: ada, at, strength, creed: 'people', loyalty: START_LOYALTY, captor: null, dilemma: null, leavesAt: null, startsAt: 0 });
   const governor = (which = id): Governor | undefined => world.snapshot().governors.find((g) => g.id === which);
   const ask = (kind: DilemmaKind) => world.ask(deep.governors.get(id)!, kind, clock.now);
   const works = (system: string) => deep.works.get(system)!;
@@ -214,6 +214,7 @@ describe('losing a governor', () => {
   it('starts with a warning, and ends with the system free, unless something changes', () => {
     const { world, deep, governor, clock, ada, run, news, inside, id, rich } = governed();
     deep.sway(deep.governors.get(id)!, -100, clock.now);
+    world.tick();
     expect(told(news, ada, /will declare .* free/)).toBe(true);
     // Sending them away now would be too easy a way out.
     expect(world.govern(ada, id, 'dismiss')).toMatchObject({ code: 'no-governor' });

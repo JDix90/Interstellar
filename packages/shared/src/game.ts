@@ -286,6 +286,13 @@ export interface Battle {
   forces?: { attacker: Force; defender: Force };
 }
 
+/** Something that happened to a player while they were away, and how often it did, if more than once. `at` is when it last did. */
+export interface Missed {
+  text: string;
+  at: number;
+  times: number;
+}
+
 /**
  * Tidies a name a player typed: allowed characters only, single spaces, a
  * length limit. Returns null if nothing usable is left.

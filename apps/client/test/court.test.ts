@@ -6,10 +6,10 @@ import { GameStore } from '../src/store.ts';
 
 const T = Date.now();
 const pilot = (id: string, name: string, credits = 500): Player => ({ id, name, color: '#fff', livery: { hull: 'ash', trim: 'pilot', mark: 'bands', fins: 'standard' }, online: true, credits, income: 0, stock: noStock(), output: noStock(), asOf: T, capital: 'alpha', watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] });
-const governor = (more: Partial<Governor> = {}): Governor => ({ id: 'g1', name: 'Ilse Varga', owner: 'p1', at: 'beta', strength: 'builder', creed: 'people', loyalty: 55, captor: null, dilemma: null, leavesAt: null, ...more });
+const governor = (more: Partial<Governor> = {}): Governor => ({ id: 'g1', name: 'Ilse Varga', owner: 'p1', at: 'beta', strength: 'builder', creed: 'people', loyalty: 55, captor: null, dilemma: null, leavesAt: null, startsAt: 0, ...more });
 function storeOf(governors: Governor[], more: Partial<Extract<ServerMessage, { type: 'welcome' }>> = {}): GameStore {
   const store = new GameStore((id) => id);
-  store.apply({ type: 'welcome', you: 'p1', token: 't', now: T, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob')], ships: [], builds: [], holdings: ['alpha', 'beta', 'gamma'].map((system) => ({ system, owner: 'p1', defence: 0, darkAt: null })), rifts: [], relics: [], chronicle: [], natives: true, works: [], freighters: [], piles: [], signals: [], governors, readings: [], scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: T + 5e7, startAt: T + 7e7, strikes: [], last: null }, ...more });
+  store.apply({ type: 'welcome', you: 'p1', token: 't', now: T, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob')], ships: [], builds: [], holdings: ['alpha', 'beta', 'gamma'].map((system) => ({ system, owner: 'p1', defence: 0, darkAt: null })), rifts: [], relics: [], chronicle: [], natives: true, works: [], freighters: [], piles: [], signals: [], governors, readings: [], scans: [], missed: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: T + 5e7, startAt: T + 7e7, strikes: [], last: null }, ...more });
   store.now = () => T;
   return store;
 }

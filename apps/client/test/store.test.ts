@@ -13,7 +13,7 @@ const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', 
   piles: [],
   signals: [],
   governors: [],
-  readings: [], scans: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, strikes: [], last: null } };
+  readings: [], scans: [], missed: [], wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, strikes: [], last: null } };
 
 describe('GameStore', () => {
   it('takes the whole state from a welcome and tells listeners', () => {
@@ -210,6 +210,34 @@ describe('GameStore', () => {
     store.apply({ type: 'delta', now: 0, tamed: ['gamma'] }, 0);
     expect(store.wild.size).toBe(0);
     expect(wreckText(undefined)).toBe('');
+  });
+
+  it('keeps news that other news follows, and counts the same news twice', () => {
+    const store = new GameStore((id) => id.toUpperCase());
+    store.apply(welcome, 0);
+    store.apply({ type: 'news', text: 'BETA has declared itself free.' }, 0);
+    store.apply({ type: 'delta', now: 0, holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: 9000 }] }, 0);
+    expect(store.news.map(({ text }) => text)).toEqual(['BETA has declared itself free.', 'ALPHA is cut off from your capital.']);
+    // Mended again, only that is no longer news.
+    store.apply({ type: 'delta', now: 0, holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }] }, 0);
+    expect(store.news.map(({ text }) => text)).toEqual(['BETA has declared itself free.']);
+    store.apply({ type: 'error', code: 'contested', message: 'Enemy ships are docked there.' }, 0);
+    const first = store.news.at(-1)!.id;
+    store.apply({ type: 'error', code: 'contested', message: 'Enemy ships are docked there.' }, 0);
+    expect(store.news).toHaveLength(2);
+    expect(store.news.at(-1)!.id).toBeGreaterThan(first);
+  });
+
+  it('knows where enemies stop work and journeys, and where they are only held off', () => {
+    const store = new GameStore((id) => id);
+    store.apply({ ...welcome, natives: true, ships: [adaShip, { ...bobShip, at: 'alpha' }] }, 0);
+    // Batteries hold them at the edge: worlds cannot be built on, but ships can.
+    expect([store.enemiesAt('alpha'), store.contested('alpha'), store.blockades.size]).toEqual([true, false, 0]);
+    store.apply({ type: 'delta', now: 0, holdings: [{ system: 'alpha', owner: 'p1', defence: 0, darkAt: null }] }, 0);
+    expect([store.enemiesAt('alpha'), store.contested('alpha'), [...store.blockades]]).toEqual([true, true, ['alpha']]);
+    // Where a broken alliance has not arrived yet they are friends still.
+    store.friendly = () => true;
+    expect([store.enemiesAt('alpha'), store.contested('alpha'), store.blockades.size]).toEqual([false, false, 0]);
   });
 
   it('does not let what came of it hide the news of helping an ally against the Tide', () => {

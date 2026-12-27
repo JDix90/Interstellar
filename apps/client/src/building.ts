@@ -22,6 +22,12 @@ import {
   workKindsAt,
   workMs,
   BUILDER_TIME,
+  SPARE,
+  fortifyCost,
+  nextForRole,
+  repairCost,
+  wantsBattery,
+  type Role,
   workPrice,
   workersOf,
   workersUsed,
@@ -111,6 +117,7 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
       : settling && !hasSettlers(system, works) ? 'Too few people live here to settle another world. It takes millions, or a city of level 2.'
       : store.supplyOf(system.id) === 'dark' ? 'This system has gone dark. Link it to your capital first.'
       : store.enemiesAt(system.id) ? 'Nothing can be built while there are enemies here.'
+      : store.tide?.strikes.some((strike) => strike.system === system.id && strike.outcome === null && store.now() >= strike.landsAt) ? 'Nothing can be built while the Tide is attacking.'
       : building ? 'Something is being built in this system already.'
       : WORK_YIELDS[kind] !== null && idle < 1 ? 'There are no workers to spare here. A larger city brings more.'
       : missing.length > 0 ? `You still need ${inWords(missing)}.`
@@ -155,6 +162,29 @@ export function stockText(store: GameStore): string {
   const onWay = totalOf(aboard) >= 1 ? ` Your freighters are carrying ${stockWords(aboard)}.` : '';
   const left = stockWords(waiting) !== 'nothing' ? ` Waiting for them: ${stockWords(waiting)}.` : '';
   return `In store: ${RESOURCES.map((resource) => `${Math.floor(stock[resource])} ${resource} (${formatRate(making[resource])})`).join(', ')}.${onWay}${left}`;
+}
+
+/** What a system with a role is about to do by itself, or waiting for, in words. */
+export function planOf(store: GameStore, seed: number, system: StarSystem, role: Role): string {
+  if (store.supplyOf(system.id) === 'dark') return 'Waiting for its link to your capital.';
+  if (store.enemiesAt(system.id)) return 'Waiting for the enemies here to leave.';
+  const works = store.worksAt(system.id);
+  const goods = store.goodsAt(system.id);
+  const when = (what: string, price: Partial<Stock> & { credits: number }) => {
+    const need = { credits: price.credits + SPARE.credits } as Partial<Stock> & { credits: number };
+    for (const resource of RESOURCES) if (price[resource]) need[resource] = price[resource]! + SPARE[resource];
+    return shortOf(need, store.myCredits, store.myStock).length === 0 ? `Next: ${what}.` : `Next: ${what}, once you have ${priceText(need)}.`;
+  };
+  if (role === 'watch') {
+    const hulls = store.batteryHulls.get(system.id);
+    if (hulls && repairCost(hulls, goods) > 0) return when('repairs', { credits: repairCost(hulls, goods) });
+    return wantsBattery(store.defences.get(system.id) ?? 0) ? when('a battery', { credits: fortifyCost(store.defenceLevelsOf(store.you!), goods) }) : 'It has all the batteries it can.';
+  }
+  const busy = works.find((work) => work.doneAt !== null);
+  if (busy) return `Building a ${WORK_INFO[busy.kind].name.toLowerCase()}, done in ${formatCountdown(Math.max(0, busy.doneAt! - store.now()))}.`;
+  const next = nextForRole(seed, system, store.populationAt(system.id), works, role, store.scans.get(system.id)?.bodies);
+  if (!next) return 'It has built all it can.';
+  return when(next.level === 1 ? `a ${WORK_INFO[next.kind].name.toLowerCase()}` : `level ${next.level} of its ${WORK_INFO[next.kind].name.toLowerCase()}`, workPrice(next.kind, next.level));
 }
 
 /** What a player needs besides credits for something, that they do not have. */

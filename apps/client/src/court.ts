@@ -100,11 +100,11 @@ export function setupCourt(store: GameStore, handlers: CourtHandlers): { offer(a
     const poor = store.myCredits < APPOINT_COST ? `This takes ${APPOINT_COST} credits.` : null;
     const others = store.myGovernors.sort((a, b) => Number(a.at !== null) - Number(b.at !== null));
     return {
-      title: `Who should run ${store.nameOfSystem(at)}?`,
-      lines: ['Each has one strength, and one belief that decides which of your choices please them.'],
+      title: `Who should run ${store.nameOfSystem(at)}? · ${APPOINT_COST} credits`,
+      lines: full && others.length > 0 ? [full] : [],
       deeds: [
-        ...others.map((g): Deed => ({ label: g.name, note: `${STRENGTH_INFO[g.strength].name} · ${CREED_INFO[g.creed].name} · ${g.at === null ? 'waiting for a post' : `now at ${store.nameOfSystem(g.at)}`}. ${STRENGTH_INFO[g.strength].text}`, bar: g.dilemma ? 'Waiting for an answer first.' : null, press: () => handlers.onPost(g.id, at) })),
-        ...(full && others.length > 0 ? [] : candidatesAt(store.seed, store.you!, at, courtTurn(store.now(), store.pace)).map((c): Deed => ({ label: `${c.name} · ${APPOINT_COST} credits`, note: `${STRENGTH_INFO[c.strength].name} · ${CREED_INFO[c.creed].name}. ${STRENGTH_INFO[c.strength].text}`, bar: full ?? poor, press: () => handlers.onAppoint(at, c.name) }))),
+        ...others.map((g): Deed => ({ label: g.name, note: `${STRENGTH_INFO[g.strength].text} ${CREED_INFO[g.creed].name}. ${g.at === null ? 'Waiting for a post' : `Now at ${store.nameOfSystem(g.at)}`}, so free.`, bar: g.dilemma ? 'Waiting for an answer first.' : null, press: () => handlers.onPost(g.id, at) })),
+        ...(full && others.length > 0 ? [] : candidatesAt(store.seed, store.you!, at, courtTurn(store.now(), store.pace)).map((c): Deed => ({ label: c.name, note: `${STRENGTH_INFO[c.strength].text} ${CREED_INFO[c.creed].name}.`, bar: full ?? poor, press: () => handlers.onAppoint(at, c.name) }))),
       ],
     };
   };
@@ -119,10 +119,10 @@ export function setupCourt(store: GameStore, handlers: CourtHandlers): { offer(a
       const owner = named(store, g.owner);
       return {
         title: g.name,
-        lines: [`${who}. Ran a system for ${owner} until you took it.`, `${owner} can pay you ${RANSOM} credits for them.`],
+        lines: [`${who}. Ran a system for ${owner} until you took it.`, `${owner} can pay you ${RANSOM} credits for them.${g.loyalty >= WAVERING ? ' They are too loyal to change sides.' : ''}`],
         loyalty: g.loyalty,
         deeds: [
-          act('turn', 'Win them over', 'They serve you from now on.', { bar: g.loyalty >= WAVERING ? `Still too loyal to ${owner}.` : courtFull(store), primary: true }),
+          ...(g.loyalty >= WAVERING ? [] : [act('turn', 'Win them over', 'They serve you from now on.', { bar: courtFull(store), primary: true })]),
           act('release', 'Let them go', 'They go home, and you ask nothing.'),
         ],
       };
@@ -139,27 +139,33 @@ export function setupCourt(store: GameStore, handlers: CourtHandlers): { offer(a
         ],
       };
     }
+    const capital = store.me?.capital === g.at;
+    const leaving = g.leavesAt === null ? undefined : `${first} ${g.at === null || capital ? 'resigns' : `declares ${store.nameOfSystem(g.at)} free`} in ${formatCountdown(Math.max(0, g.leavesAt - store.now()))} unless you win back some loyalty.`;
+    const reward = act('reward', `Reward them · ${REWARD_COST} credits`, `+${REWARD_LOYALTY} loyalty.`, { bar: g.loyalty >= MAX_LOYALTY ? 'They could not be more loyal.' : lacking(store, { credits: REWARD_COST }), stay: true, primary: g.leavesAt !== null });
     if (g.dilemma) {
       const { title, text, choices } = DILEMMAS[g.dilemma.kind];
       return {
         title,
         lines: [text],
-        clock: `${g.name} at ${store.nameOfSystem(g.at!)} waits ${formatCountdown(Math.max(0, g.dilemma.until - store.now()))} for an answer.`,
-        deeds: choices.map((choice, i): Deed => ({ label: choice.label, note: choiceNote(choice, g.creed, g.name), bar: lacking(store, choice.costs), press: () => handlers.onAnswer(id, i as 0 | 1) })),
+        clock: `${g.name} at ${store.nameOfSystem(g.at!)} waits ${formatCountdown(Math.max(0, g.dilemma.until - store.now()))} for an answer.${leaving ? ` ${leaving}` : ''}`,
+        deeds: [
+          ...choices.map((choice, i): Deed => ({ label: choice.label, note: choiceNote(choice, g.creed, g.name), bar: lacking(store, choice.costs) ?? (g.dilemma!.kind === 'deserters' && i === 0 && store.myShips.length + store.myBuilds.length >= store.fleetCapOf(store.you!) ? 'Your fleet is full.' : null), press: () => handlers.onAnswer(id, i as 0 | 1) })),
+          // With one foot out of the door, a reward may be the only thing that keeps them.
+          ...(leaving ? [reward] : []),
+        ],
       };
     }
-    const capital = store.me?.capital === g.at;
     return {
       title: g.name,
       lines: [
-        `${g.at === null ? 'Waits for a post: select a system of yours with a city to give them one.' : `Runs ${store.nameOfSystem(g.at)}.`}`,
+        `${g.at === null ? 'Waits for a post: select a system of yours with a city to give them one.' : g.startsAt > store.now() ? `On their way to ${store.nameOfSystem(g.at)}: of use there in ${formatCountdown(g.startsAt - store.now())}.` : `Runs ${store.nameOfSystem(g.at)}.`}`,
         `${STRENGTH_INFO[g.strength].name}: ${STRENGTH_INFO[g.strength].text}`,
         `${CREED_INFO[g.creed].name}: ${CREED_INFO[g.creed].text}`,
       ],
-      clock: g.leavesAt === null ? undefined : `${first} ${g.at === null || capital ? 'resigns' : `declares ${store.nameOfSystem(g.at)} free`} in ${formatCountdown(Math.max(0, g.leavesAt - store.now()))} unless you win back some loyalty.`,
+      clock: leaving,
       loyalty: g.loyalty,
       deeds: [
-        act('reward', `Reward them · ${REWARD_COST} credits`, `+${REWARD_LOYALTY} loyalty.`, { bar: g.loyalty >= MAX_LOYALTY ? 'They could not be more loyal.' : lacking(store, { credits: REWARD_COST }), stay: true, primary: g.leavesAt !== null }),
+        reward,
         act('dismiss', 'Dismiss them', 'They leave quietly, and the system stays yours.', { sure: true, bar: g.leavesAt === null ? null : 'Too late: win back some loyalty first.' }),
       ],
     };
@@ -172,7 +178,8 @@ export function setupCourt(store: GameStore, handlers: CourtHandlers): { offer(a
     const sheet = sheetNow();
     if (!sheet) return dialog.close();
     const { title, lines, clock, loyalty, deeds } = sheet;
-    const key = JSON.stringify([title, lines, loyalty, deeds.map(({ label, note, bar }) => [label, note, bar]), asked]);
+    // The buttons stay while only what is said on them changes, or a press as credits come in would be lost.
+    const key = JSON.stringify([title, lines, loyalty, deeds.map(({ label }) => label), asked]);
     if (key !== built) {
       built = key;
       // The buttons are made afresh, so keep the keyboard where it was.
@@ -195,8 +202,7 @@ export function setupCourt(store: GameStore, handlers: CourtHandlers): { offer(a
           button.type = 'button';
           button.className = deed.primary ? 'primary' : '';
           const sure = deed.sure && asked === deed.label;
-          button.append(Object.assign(document.createElement('b'), { textContent: sure ? 'Press again to do it' : deed.label }), Object.assign(document.createElement('small'), { textContent: deed.bar ?? deed.note }));
-          button.disabled = deed.bar !== null;
+          button.append(Object.assign(document.createElement('b'), { textContent: sure ? 'Press again to do it' : deed.label }), document.createElement('small'));
           button.addEventListener('click', () => {
             const now = sheetNow()?.deeds[i];
             if (!now || now.label !== deed.label || now.bar) return;
@@ -214,6 +220,12 @@ export function setupCourt(store: GameStore, handlers: CourtHandlers): { offer(a
       );
       dialog.querySelectorAll('button')[at]?.focus();
     }
+    [...el('courtDeeds').querySelectorAll('button')].forEach((button, i) => {
+      const { note, bar } = deeds[i]!;
+      const small = button.querySelector('small')!;
+      if (small.textContent !== (bar ?? note)) small.textContent = bar ?? note;
+      if (button.disabled !== (bar !== null)) button.disabled = bar !== null;
+    });
     const line = el('courtClock');
     line.hidden = clock === undefined;
     if (clock !== undefined && line.textContent !== clock) line.textContent = clock;

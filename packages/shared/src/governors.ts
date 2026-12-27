@@ -33,7 +33,13 @@ export interface Governor {
   dilemma: { kind: DilemmaKind; until: number } | null;
   /** When they break away, or null if their loyalty is not gone. */
   leavesAt: number | null;
+  /** When what they are good at begins to tell where they are: sent from one system to another, they need time to get there. */
+  startsAt: number;
 }
+
+/** What a player is told of a governor. How content they are and what they ask is known only to whoever they serve, or who holds them. */
+export const governorSeenBy = (governor: Governor, player: string | null): Governor =>
+  player !== null && (governor.owner === player || governor.captor === player) ? governor : { ...governor, creed: 'people', loyalty: MAX_LOYALTY, dilemma: null, leavesAt: null };
 
 /** Systems held for each governor, and the most governors of all. */
 export const SYSTEMS_EACH = 3;
@@ -58,6 +64,9 @@ export const LAST_WARNING_MS = 3 * 60_000;
 /** How long a dilemma waits for an answer, and how long after one the next comes. */
 export const DILEMMA_MS = 5 * 60_000;
 export const DILEMMA_GAP = { soonest: 3 * 60_000, latest: 5 * 60_000 };
+
+/** How long a governor sent to another system takes to be of use there. */
+export const POSTING_MS = 3 * 60_000;
 
 /** What a strength does, as shares of the usual time or price. */
 export const BUILDER_TIME = 0.5;

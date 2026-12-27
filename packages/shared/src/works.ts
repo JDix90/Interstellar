@@ -93,16 +93,15 @@ export const START_STOCK: Stock = { ore: 20, fuel: 0, food: 20 };
 export const noStock = (): Stock => ({ ore: 0, fuel: 0, food: 0 });
 
 const PRICES: Record<WorkKind, readonly Price[]> = {
-  city: [{ credits: 120, ore: 20, food: 20 }, { credits: 150, ore: 30, food: 40 }, { credits: 300, ore: 80, fuel: 40, food: 100 }],
-  // The first of each costs credits alone, so that nobody can be left with no way to begin.
-  farm: [{ credits: 40 }, { credits: 80, ore: 20 }, { credits: 160, ore: 50 }],
-  mine: [{ credits: 40 }, { credits: 80, ore: 20 }, { credits: 160, ore: 50, fuel: 10 }],
-  skimmer: [{ credits: 60 }, { credits: 100, ore: 30 }, { credits: 180, ore: 60 }],
-  shipyard: [{ credits: 400, ore: 120, fuel: 40 }],
-  relay: [{ credits: 300, ore: 60, fuel: 100 }],
-  fortress: [{ credits: 500, ore: 200, fuel: 60 }],
-  sensors: [{ credits: 250, ore: 60, fuel: 60 }],
-  drydock: [{ credits: 300, ore: 120 }],
+  city: [{ credits: 80, ore: 30, food: 30 }, { credits: 100, ore: 60, food: 80 }, { credits: 200, ore: 150, fuel: 80, food: 200 }],
+  farm: [{ credits: 40 }, { credits: 50, ore: 30 }, { credits: 100, ore: 80 }],
+  mine: [{ credits: 40 }, { credits: 50, ore: 30 }, { credits: 100, ore: 80, fuel: 20 }],
+  skimmer: [{ credits: 60 }, { credits: 70, ore: 40 }, { credits: 110, ore: 90 }],
+  shipyard: [{ credits: 250, ore: 200, fuel: 80 }],
+  relay: [{ credits: 200, ore: 100, fuel: 160 }],
+  fortress: [{ credits: 300, ore: 300, fuel: 100 }],
+  sensors: [{ credits: 150, ore: 100, fuel: 100 }],
+  drydock: [{ credits: 200, ore: 200 }],
 };
 /** What a level costs. */
 export const workPrice = (kind: WorkKind, level: number): Price => PRICES[kind][level - 1]!;
