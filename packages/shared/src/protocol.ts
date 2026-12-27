@@ -12,7 +12,7 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 26;
+export const PROTOCOL_VERSION = 28;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -26,6 +26,8 @@ export type ClientMessage =
   | { type: 'move'; ships: string[]; to: string }
   /** Buy a ship at a system I hold. */
   | { type: 'build'; at: string; fit: Fit }
+  /** Cancel a ship of mine that is being built or waiting its turn, for part of its price. */
+  | { type: 'cancel'; build: string }
   /** Change the fit of one of my ships, docked where I could build one. */
   | { type: 'refit'; ship: string; fit: Fit }
   /** Buy one defence level for a system I hold. */
@@ -103,13 +105,15 @@ export type ErrorCode =
   | 'removed'
   | 'unknown-system'
   | 'unknown-ship'
+  | 'unknown-build'
+  /** Under attack, and one ship ordered there has been cancelled already. */
+  | 'locked'
   | 'already-there'
   | 'not-yours'
   | 'contested'
   | 'cut-off'
   | 'no-industry'
   | 'fleet-full'
-  | 'busy'
   | 'max-defence'
   | 'no-damage'
   | 'no-enemy'
@@ -137,7 +141,7 @@ export type ServerMessage =
    * Only what changed. Each player, ship or holding listed replaces the copy
    * the client holds; `gone` lists ships that no longer exist, `rifts` ones
    * that have just opened and `healed` the ids of ones that have finished spreading.
-   * `builds` lists ships whose building has begun, `unbuilt` the ids of ones that are finished or lost.
+   * `builds` lists ships that have been ordered or whose times have changed, `unbuilt` the ids of ones that are finished, cancelled or lost.
    * `freed` lists systems that no longer have a holder; `tide` replaces the Tide.
    * Each relic listed replaces the client's copy of it. `chronicle` lists new entries in the galaxy's history, oldest first.
    * `left` lists players who are no longer in the galaxy, by id.
@@ -186,6 +190,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return isShipList(message.ships) && isShortString(message.to, 80) ? { type: 'move', ships: message.ships, to: message.to } : null;
     case 'build':
       return isShortString(message.at, 80) && isFit(message.fit) ? { type: 'build', at: message.at, fit: message.fit } : null;
+    case 'cancel':
+      return isShortString(message.build, 40) ? { type: 'cancel', build: message.build } : null;
     case 'refit':
       return isShortString(message.ship, 40) && isFit(message.fit) ? { type: 'refit', ship: message.ship, fit: message.fit } : null;
     case 'fortify':

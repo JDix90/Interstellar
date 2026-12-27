@@ -561,9 +561,18 @@ export class GameStore {
   }
 
   /** What is happening to a ship being built: `left` is the time until it is done, and `held` what it waits for once it is. */
-  buildState(build: Build): { left: number; held: 'dark' | 'enemy' | null } {
-    const left = Math.max(0, build.doneAt - this.now());
-    return { left, held: left > 0 ? null : this.supplyOf(build.at) === 'dark' ? 'dark' : 'enemy' };
+  buildState(build: Build): { left: number; held: 'dark' | 'enemy' | null; queued: boolean } {
+    const first = this.queueOf(build.owner, build.at)[0] ?? build;
+    const queued = first !== build;
+    // One that is finished but held keeps those behind it waiting.
+    const late = queued ? Math.max(0, this.now() - first.doneAt) : 0;
+    const left = Math.max(0, build.doneAt + late - this.now());
+    return { left, queued, held: left > 0 || queued ? null : this.supplyOf(build.at) === 'dark' ? 'dark' : 'enemy' };
+  }
+
+  /** The ships a player has ordered at a system, the one being built first. */
+  queueOf(owner: string, system: string): Build[] {
+    return [...this.builds.values()].filter((build) => build.owner === owner && build.at === system).sort((a, b) => a.doneAt - b.doneAt);
   }
 
   /** How many wardens still guard a system. */

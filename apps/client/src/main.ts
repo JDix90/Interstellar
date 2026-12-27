@@ -32,6 +32,7 @@ import {
   FIT_NEEDS,
   FIT_SOURCE,
   canFit,
+  cancelRefund,
   economyOf,
   supplyLine,
   refitPrice,
@@ -163,6 +164,7 @@ function start(data: GalaxyData): void {
     onViewSystem: (system) => enterSystem(indexOf(system)),
     onSend: (system) => sendTo(system),
     onBuild: (system) => game.build(system.id, chosenFit),
+    onCancel: (build) => game.cancel(build),
     onPickFit(fit) {
       chosenFit = fit;
       updateOrders();
@@ -319,6 +321,7 @@ function start(data: GalaxyData): void {
     if (!me || !selected) {
       panel.setOwner(null);
       panel.setSend(null);
+      panel.setQueue([], null);
       panel.setBuild(null);
       panel.setFits(null);
       panel.setRefit(null);
@@ -402,7 +405,7 @@ function start(data: GalaxyData): void {
     // Ships being built count towards the fleet already.
     const size = fleet.length + store.myBuilds.length;
     const full = size >= store.fleetCapOf(me.id);
-    const building = store.myBuilds.find((build) => build.at === selected);
+    const ordered = store.queueOf(me.id, selected);
     const refittable = yard && dockedHere;
     const name = FITS[chosenFit].name;
     const goods = store.goodsAt(selected);
@@ -419,15 +422,15 @@ function start(data: GalaxyData): void {
         source: source ? `Show ${store.nameOfSystem(source.system)}` : null,
       });
     }
-    if (building) {
-      const { left, held } = store.buildState(building);
-      const wait = held === 'dark' ? 'finished, held until this system is supplied' : held === 'enemy' ? 'finished, held while enemies are here' : `ready in ${formatCountdown(left)}`;
-      panel.setBuild({ label: `${FITS[building.fit].name} being built · ${wait}`, enabled: false });
-    } else if (!yard) panel.setBuild(null);
+    panel.setQueue(ordered.map((build) => {
+      const { left, held } = store.buildState(build);
+      return { id: build.id, fit: build.fit, refund: cancelRefund(build), locked: build.locked, text: held === 'dark' ? 'finished, held until supplied' : held === 'enemy' ? 'finished, held while enemies are here' : `ready in ${formatCountdown(left)}` };
+    }), ordered.some((build) => build.locked) ? 'You have cancelled one ship. The rest cannot be cancelled until the enemy ships leave.' : ordered.length > 1 && store.enemiesAt(selected) ? 'Enemy ships are here, so you can cancel only one of these until they leave.' : null);
+    if (!yard) panel.setBuild(null);
     else if (full) panel.setBuild({ label: 'Fleet is full', enabled: false });
     else {
       const cost = shipPrice(size, builders?.craft ?? null, goods);
-      panel.setBuild({ label: `Build a ${name} · ${cost} credits, ${formatSpan(populations.get(selected)!.buildMs * store.pace)}`, enabled: possible && credits >= cost });
+      panel.setBuild({ label: `${ordered.length > 0 ? 'Queue' : 'Build'} a ${name} · ${cost} credits · ${formatCountdown(populations.get(selected)!.buildMs * store.pace)}`, enabled: possible && credits >= cost });
     }
     if (!refittable || ship.fit === chosenFit) panel.setRefit(null);
     else {

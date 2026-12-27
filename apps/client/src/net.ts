@@ -13,6 +13,8 @@ export interface GameLink {
   enter(invite: string): void;
   move(ships: string[], to: string): void;
   build(at: string, fit: Fit): void;
+  /** Cancels a ship that is being built or waiting its turn. */
+  cancel(build: string): void;
   /** Changes the fit of a docked ship. */
   refit(ship: string, fit: Fit): void;
   fortify(at: string): void;
@@ -174,6 +176,7 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
     },
     move: (ships, to) => send({ type: 'move', ships, to }),
     build: (at, fit) => send({ type: 'build', at, fit }),
+    cancel: (build) => send({ type: 'cancel', build }),
     refit: (ship, fit) => send({ type: 'refit', ship, fit }),
     fortify: (at) => send({ type: 'fortify', at }),
     capital: (at) => send({ type: 'capital', at }),

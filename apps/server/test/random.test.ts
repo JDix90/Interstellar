@@ -64,7 +64,7 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
   const store = new MemoryStore();
   const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives);
   const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), builds: new Map<string, Build>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null, wild: new Map<string, Wild>(), raiders: new Map<string, number>(), colonies: new Map<string, Colonies>() };
-  const counts = { founded: 0, grown: 0, levied: 0, avenged: 0, built: 0, unfinished: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0 };
+  const counts = { founded: 0, grown: 0, levied: 0, avenged: 0, built: 0, unfinished: 0, queued: 0, cancelled: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0 };
   world.onDelta = (delta) => {
     for (const player of delta.players ?? []) {
       if (seen.players.get(player.id)?.capital && !player.capital) counts.exiles++;
@@ -189,6 +189,8 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
         counts.settled++;
         world.build(me, at);
       }
+      const ordered = world.snapshot().builds.filter((b) => b.owner === me);
+      if (ordered.length > 1 && rng.next() < 0.2) counts.cancelled += Number(world.cancel(me, rng.pick(ordered).id).ok);
     }
     else if (roll < 0.72) {
       const at = held.length ? rng.pick(held) : anywhere();
@@ -246,7 +248,7 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
   return { counts, store, world, clock };
 }
 
-function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; builds: Map<string, Build>; holdings: Map<string, Holding>; rifts: Map<string, Rift>; tide: Tide | null; wild: Map<string, Wild>; raiders: Map<string, number>; colonies: Map<string, Colonies> }, counts: { raided: number; held: number; sieges: number; shared: number; trade: number; fits: number }, natives: boolean): void {
+function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; builds: Map<string, Build>; holdings: Map<string, Holding>; rifts: Map<string, Rift>; tide: Tide | null; wild: Map<string, Wild>; raiders: Map<string, number>; colonies: Map<string, Colonies> }, counts: { raided: number; queued: number; held: number; sieges: number; shared: number; trade: number; fits: number }, natives: boolean): void {
   const { players, ships, builds, holdings, rifts, tide, wild } = world.snapshot();
   const player = new Map(players.map((p) => [p.id, p]));
   /** Enemies at a system: different, not allied, and any break between them has got that far. */
@@ -315,7 +317,13 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
   expect([...seen.holdings.values()].sort((a, b) => a.system.localeCompare(b.system))).toEqual([...holdings].sort((a, b) => a.system.localeCompare(b.system)));
 
   expect(byId([...seen.builds.values()])).toEqual(byId(builds));
-  expect(new Set(builds.map((b) => `${b.owner}|${b.at}`)).size).toBe(builds.length);
+  // Ships ordered at one system are built one after another.
+  const last = new Map<string, number>();
+  for (const { owner, at, startedAt, doneAt } of [...builds].sort((a, b) => a.doneAt - b.doneAt)) {
+    expect(startedAt).toBeGreaterThanOrEqual(last.get(`${owner}|${at}`) ?? 0);
+    if (last.has(`${owner}|${at}`)) counts.queued++;
+    last.set(`${owner}|${at}`, doneAt);
+  }
   const dark = (system: string) => holdings.some((h) => h.system === system && isDark(h, now));
   for (const build of builds) {
     // Only where its owner could build, and not overdue unless something there holds it up.
@@ -436,11 +444,13 @@ describe('World: random play', () => {
   }, 20_000);
 
   // The game's rules hold for any seed. In these, everything counted below also happens to come up.
-  it.each([8, 10, 13])('does so with wardens, and enemies sharing systems (seed %i)', (seed) => {
+  it.each([8, 12, 13])('does so with wardens, and enemies sharing systems (seed %i)', (seed) => {
     const { counts, store } = play(seed, 2500, true);
     expect(counts.settled).toBeGreaterThan(5);
     expect(counts.built).toBeGreaterThan(20);
     expect(counts.unfinished).toBeGreaterThan(0);
+    expect(counts.queued).toBeGreaterThan(5);
+    expect(counts.cancelled).toBeGreaterThan(5);
     expect(counts.trade).toBeGreaterThan(1);
     expect(counts.refits).toBeGreaterThan(5);
     expect(counts.fits).toBeGreaterThan(1);

@@ -23,18 +23,17 @@ export function formatSpan(ms: number): string {
   return count(seconds / 86_400, 'day');
 }
 
-/** Credits earned, per second in a quick game and per minute or hour in a slow one. */
+/** Credits earned, per minute, or per hour in a slow game. */
 export function formatRate(perSecond: number): string {
-  const tidy = (value: number) => String(Math.round(value * 100) / 100);
-  if (perSecond === 0 || perSecond >= 0.5) return `+${tidy(perSecond)}/s`;
-  if (perSecond * 60 >= 0.5) return `+${tidy(perSecond * 60)}/min`;
+  const tidy = (value: number) => String(value >= 100 ? Math.round(value) : Math.round(value * 10) / 10);
+  if (perSecond === 0 || perSecond * 60 >= 0.5) return `+${tidy(perSecond * 60)}/min`;
   return `+${tidy(perSecond * 3600)}/h`;
 }
 
 /** What a system pays at a server's pace, in words. The unit goes by the pace alone, so that any two systems can be compared. */
 export function formatPay(perSecond: number, pace: number): string {
-  const [seconds, unit] = pace < 5 ? [1, 'a second'] : pace < 120 ? [60, 'a minute'] : [3600, 'an hour'];
-  const pay = Math.round(((perSecond * seconds) / pace) * 100) / 100;
+  const [seconds, unit] = pace < 120 ? [60, 'a minute'] : [3600, 'an hour'];
+  const pay = Math.round(((perSecond * seconds) / pace) * 10) / 10;
   return `${pay} ${pay === 1 ? 'credit' : 'credits'} ${unit}`;
 }
 

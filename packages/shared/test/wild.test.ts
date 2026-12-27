@@ -48,7 +48,7 @@ describe('wild wardens', () => {
 
 describe('the wreck', () => {
   it('is worth more from a system that pays more or had more batteries', () => {
-    expect([wreckWorth(0.25, 0), wreckWorth(4, 0), wreckWorth(4, 2), wreckWorth(6, 3)]).toEqual([44, 100, 150, 205]);
+    expect([wreckWorth(0.0625, 0), wreckWorth(1, 0), wreckWorth(1, 2), wreckWorth(1.5, 3)]).toEqual([44, 100, 150, 205]);
   });
 
   it('is in plain sight, guarded, and recovered by holding a ship beside it once', () => {

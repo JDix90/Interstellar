@@ -19,9 +19,20 @@ describe('the dock', () => {
   it('puts ships together by where they are, and by the journey they are on', () => {
     const store = storeOf({
       ships: [ship('s1', 'p1', 'alpha'), ship('s2', 'p1', 'beta'), ship('s3', 'p1', 'alpha'), ship('x1', 'p2', 'alpha'), ship('f1', 'p1', 'alpha', { journey: { stops, convoy: 'c1' } }), ship('f2', 'p1', 'alpha', { journey: { stops, convoy: 'c1' } }), ship('f3', 'p1', 'alpha', { journey: { stops } })],
-      builds: [{ id: 'b1', owner: 'p1', at: 'delta', fit: 'lance', startedAt: 0, doneAt: 10 }],
+      builds: [{ id: 'b1', owner: 'p1', at: 'delta', fit: 'lance', paid: 50, locked: false, startedAt: 0, doneAt: 10 }],
     });
     expect(groupsOf(store).map((g) => [g.at, g.ships.map((s) => s.id), g.builds.length])).toEqual([[null, ['f1', 'f2'], 0], [null, ['f3'], 0], ['alpha', ['s1', 's3'], 0], ['beta', ['s2'], 0], ['delta', [], 1]]);
+  });
+
+  it('counts down ships queued at one system in turn, and keeps them waiting behind one that is held', () => {
+    const now = Date.now();
+    const build = (id: string, startedAt: number, doneAt: number, owner = 'p1') => ({ id, owner, at: 'alpha', fit: 'cutter' as const, paid: 50, locked: false, startedAt: now + startedAt, doneAt: now + doneAt });
+    const store = storeOf({ builds: [build('b2', 8000, 16_000), build('b1', 0, 8000), build('x1', 0, 9000, 'p2')] });
+    const states = () => store.queueOf('p1', 'alpha').map((b) => [b.id, Math.round(store.buildState(b).left / 1000), store.buildState(b).queued, store.buildState(b).held]);
+    expect(states()).toEqual([['b1', 8, false, null], ['b2', 16, true, null]]);
+    // Four seconds past done and still there: the next has its whole eight seconds to go.
+    store.now = () => now + 12_000;
+    expect(states()).toEqual([['b1', 0, false, 'enemy'], ['b2', 8, true, null]]);
   });
 
   it('chooses one ship, then adds and leaves out those beside it, and never leaves none', () => {

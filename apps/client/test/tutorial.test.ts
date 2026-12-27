@@ -81,9 +81,10 @@ describe('formatting', () => {
     expect(formatSpan(8000)).toBe('8 seconds');
     expect(formatSpan(4_800_000)).toBe('80 minutes');
     expect(formatSpan(2 * 86_400_000)).toBe('2 days');
-    expect(formatRate(4.5)).toBe('+4.5/s');
+    expect(formatRate(4.5)).toBe('+270/min');
     expect(formatRate(4 / 600)).toBe('+24/h');
     expect(formatRate(0.05)).toBe('+3/min');
-    expect(formatRate(0)).toBe('+0/s');
+    expect(formatRate(0.0625)).toBe('+3.8/min');
+    expect(formatRate(0)).toBe('+0/min');
   });
 });

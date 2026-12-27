@@ -18,14 +18,14 @@ export interface Population {
 
 /** Every size of population, fewest people first. */
 export const POPULATIONS: readonly Population[] = [
-  { name: 'A few outposts', pays: 0.25, wardens: 1, buildMs: 40_000 },
-  { name: 'Thousands', pays: 0.5, wardens: 1, buildMs: 32_000 },
-  { name: 'Hundreds of thousands', pays: 0.75, wardens: 2, buildMs: 25_000 },
-  { name: 'Millions', pays: 1, wardens: 2, buildMs: 20_000 },
-  { name: 'Tens of millions', pays: 1.5, wardens: 3, buildMs: 16_000 },
-  { name: 'Hundreds of millions', pays: 2, wardens: 3, buildMs: 12_000 },
-  { name: 'Billions', pays: 4, wardens: 4, buildMs: 8_000 },
-  { name: 'Tens of billions', pays: 6, wardens: 5, buildMs: 6_000 },
+  { name: 'A few outposts', pays: 0.0625, wardens: 1, buildMs: 40_000 },
+  { name: 'Thousands', pays: 0.125, wardens: 1, buildMs: 32_000 },
+  { name: 'Hundreds of thousands', pays: 0.1875, wardens: 2, buildMs: 25_000 },
+  { name: 'Millions', pays: 0.25, wardens: 2, buildMs: 20_000 },
+  { name: 'Tens of millions', pays: 0.375, wardens: 3, buildMs: 16_000 },
+  { name: 'Hundreds of millions', pays: 0.5, wardens: 3, buildMs: 12_000 },
+  { name: 'Billions', pays: 1, wardens: 4, buildMs: 8_000 },
+  { name: 'Tens of billions', pays: 1.5, wardens: 5, buildMs: 6_000 },
 ];
 
 const BY_NAME = new Map(POPULATIONS.map((population) => [population.name, population]));

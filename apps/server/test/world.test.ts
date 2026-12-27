@@ -93,6 +93,10 @@ const INCOME_BY_TIER = [0, 1, 2, 3, 4].map((tier) => populationOf({ tier } as St
 const buildMs = (id: string) => populationOf(galaxy.systems.find((s) => s.id === id) ?? ({ tier: 1 } as StarSystem)).buildMs;
 /** How long a docked ship would take to a system. */
 const travelMs = (ship: Ship, to: string) => planJourney(buildRouteGraph(galaxy), ship.at, to, 0)!.stops.at(-1)!.at;
+/** Gives a player credits, for tests that are not about earning them. */
+const fund = (world: World, playerId: string, credits = 1000) => {
+  (world as unknown as { accounts: Map<string, { credits: number }> }).accounts.get(playerId)!.credits += credits;
+};
 /** The time a world's clock shows. */
 const clock0 = (world: World) => (world as unknown as { now: () => number }).now();
 
@@ -115,6 +119,7 @@ function setup(store: Store = new MemoryStore(), map: GalaxyData = galaxy, tides
     },
     /** Has a ship built, and waits for it. */
     raise(playerId: string, at: string, fit?: Fit) {
+      fund(world, playerId);
       expect(world.build(playerId, at, fit)).toEqual({ ok: true });
       view.wait(buildMs(at));
     },
@@ -323,11 +328,11 @@ function twoPlayers(store?: Store, map?: GalaxyData, tides = false) {
 const peopled = (given: Record<string, string>): GalaxyData => ({ ...galaxy, systems: galaxy.systems.map((s) => (given[s.id] ? { ...s, facts: { ...s.facts!, population: given[s.id]! } } : s)) });
 
 describe('World: population and building', () => {
-  it('takes time to build a ship, one at a time at each system, counting it towards the fleet and its price', () => {
+  it('takes time to build a ship, counting it towards the fleet and its price', () => {
     const { world, clock, deltas, ships, player, wait, ada, adaHome } = twoPlayers();
     const news: string[] = [];
     world.onNews = (_to, text) => news.push(text);
-    wait(60_000);
+    fund(world, ada);
     deltas.length = 0;
     const credits = () => creditsAt(player(ada), clock.now);
     const had = credits();
@@ -336,7 +341,6 @@ describe('World: population and building', () => {
     const [build] = world.snapshot().builds;
     expect(build).toMatchObject({ owner: ada, at: adaHome, fit: 'cutter', startedAt: clock.now, doneAt: clock.now + buildMs(adaHome) });
     expect(deltas.at(-1)!.builds).toEqual([build]);
-    expect(world.build(ada, adaHome)).toMatchObject({ ok: false, code: 'busy' });
 
     wait(buildMs(adaHome) - 1);
     expect(ships(ada)).toHaveLength(1);
@@ -348,11 +352,170 @@ describe('World: population and building', () => {
     expect(news.at(-1)).toMatch(/^Your new Cutter is ready at /);
   });
 
+  it('queues more ships at a system, each paid for at once and begun when the one before it is done', () => {
+    const store = new SqliteStore(':memory:');
+    const { world, clock, ships, player, wait, ada, bob, adaHome, bobHome } = twoPlayers(store);
+    const each = buildMs(adaHome);
+    fund(world, ada);
+    const had = creditsAt(player(ada), clock.now);
+    for (let i = 0; i < 3; i++) expect(world.build(ada, adaHome)).toEqual({ ok: true });
+    expect(creditsAt(player(ada), clock.now)).toBeCloseTo(had - shipCost(1) - shipCost(2) - shipCost(3));
+    const start = clock.now;
+    expect(world.snapshot().builds.map((b) => [b.startedAt - start, b.doneAt - start])).toEqual([[0, each], [each, each * 2], [each * 2, each * 3]]);
+    // Another pilot's yard is their own, and a restart keeps the queue.
+    fund(world, bob);
+    expect(world.build(bob, bobHome)).toEqual({ ok: true });
+    expect(world.snapshot().builds.at(-1)!.startedAt).toBe(start);
+    expect(new World(galaxy, store, () => clock.now, () => 0, 1, false).snapshot().builds.filter((b) => b.owner === ada)).toEqual(world.snapshot().builds.filter((b) => b.owner === ada));
+    wait(each);
+    expect(ships(ada)).toHaveLength(2);
+    // However long the server sleeps, the rest are done in their turn.
+    wait(each * 10);
+    expect(ships(ada)).toHaveLength(4);
+    store.close();
+  });
+
+  it('counts queued ships towards the most a fleet can have', () => {
+    const { world, ada, adaHome } = twoPlayers();
+    fund(world, ada, 4000);
+    for (let i = 1; i < MAX_FLEET; i++) expect(world.build(ada, adaHome)).toEqual({ ok: true });
+    expect(world.build(ada, adaHome)).toMatchObject({ ok: false, code: 'fleet-full' });
+  });
+
+  it('keeps a queue waiting behind a ship that is held, and loses all of it with the system', () => {
+    const { world, clock, ship, ships, wait, sit, ada, bob, adaHome, bobHome } = twoPlayers();
+    const news: string[] = [];
+    world.onNews = (to, text) => to === ada && news.push(text);
+    const each = buildMs(adaHome);
+    fund(world, ada);
+    world.move(ada, ship(ada).id, elsewhere(150, adaHome));
+    const come = () => {
+      const arrival = travelMs(ship(bob), adaHome);
+      world.move(bob, ship(bob).id, adaHome);
+      wait(arrival - 1000);
+      for (let i = 0; i < 3; i++) expect(world.build(ada, adaHome)).toEqual({ ok: true });
+      wait(1000);
+    };
+    come();
+    wait(each * 2 + 500);
+    expect(ships(ada)).toHaveLength(1);
+    // He goes, the first is done at once, and the next takes its full time from then.
+    world.move(bob, ship(bob).id, bobHome);
+    world.tick();
+    expect(ships(ada)).toHaveLength(2);
+    expect(world.snapshot().builds.map((b) => b.doneAt - clock.now)).toEqual([each, each * 2]);
+    wait(each * 2);
+    expect(ships(ada)).toHaveLength(4);
+
+    for (const { id } of ships(ada)) world.move(ada, id, elsewhere(150, adaHome));
+    wait(ship(bob).journey ? ship(bob).journey!.stops.at(-1)!.at - clock.now : 0);
+    come();
+    sit(bob);
+    expect(world.snapshot().builds).toEqual([]);
+    expect(news.at(-1)).toMatch(/The 3 ships ordered there are lost\.$/);
+  });
+
+  it('cancels a ship for three quarters of what was paid, and moves up those behind it', () => {
+    const store = new SqliteStore(':memory:');
+    const { world, clock, ships, player, deltas, wait, ada, bob, adaHome } = twoPlayers(store);
+    const each = buildMs(adaHome);
+    fund(world, ada);
+    for (let i = 0; i < 4; i++) world.build(ada, adaHome);
+    const [first, second, third, fourth] = world.snapshot().builds;
+    expect([first, second, third, fourth].map((b) => b!.paid)).toEqual([50, 100, 150, 200]);
+    const start = clock.now;
+    const credits = () => creditsAt(player(ada), clock.now);
+    const left = () => world.snapshot().builds.map((b) => [b.id, b.startedAt - start, b.doneAt - start]);
+    expect(world.cancel(bob, first!.id)).toMatchObject({ ok: false, code: 'unknown-build' });
+
+    // One in the middle: the one being built is not disturbed.
+    wait(each / 2);
+    let before = credits();
+    deltas.length = 0;
+    expect(world.cancel(ada, second!.id)).toEqual({ ok: true });
+    expect(credits() - before).toBeCloseTo(75);
+    expect(left()).toEqual([[first!.id, 0, each], [third!.id, each, each * 2], [fourth!.id, each * 2, each * 3]]);
+    expect(deltas.flatMap((d) => d.unbuilt ?? [])).toEqual([second!.id]);
+    expect(deltas.flatMap((d) => d.builds ?? []).map((b) => b.id)).toEqual([third!.id, fourth!.id]);
+    // It cannot be cancelled twice, and leaves room for another at the lower price.
+    expect(world.cancel(ada, second!.id)).toMatchObject({ ok: false, code: 'unknown-build' });
+
+    // The one at the front: the next starts now, from the beginning.
+    before = credits();
+    expect(world.cancel(ada, first!.id)).toEqual({ ok: true });
+    expect(credits() - before).toBeCloseTo(38);
+    expect(left()).toEqual([[third!.id, each / 2, each * 1.5], [fourth!.id, each * 1.5, each * 2.5]]);
+    // A restart remembers the order and what was paid.
+    expect(new World(galaxy, store, () => clock.now, () => 0, 1, false).snapshot().builds).toEqual(world.snapshot().builds);
+    wait(each);
+    expect(ships(ada)).toHaveLength(2);
+    expect(world.cancel(ada, third!.id)).toMatchObject({ ok: false, code: 'unknown-build' });
+    store.close();
+  });
+
+  it('starts the next ship afresh when a finished one that is held is cancelled', () => {
+    const { world, clock, ship, ships, wait, ada, bob, adaHome, bobHome } = twoPlayers();
+    const each = buildMs(adaHome);
+    fund(world, ada);
+    world.move(ada, ship(ada).id, elsewhere(150, adaHome));
+    const arrival = travelMs(ship(bob), adaHome);
+    world.move(bob, ship(bob).id, adaHome);
+    wait(arrival - 1000);
+    for (let i = 0; i < 3; i++) world.build(ada, adaHome);
+    wait(each * 1.5);
+    const [held] = world.snapshot().builds;
+    expect(world.cancel(ada, held!.id)).toEqual({ ok: true });
+    expect(world.snapshot().builds.map((b) => [b.startedAt - clock.now, b.doneAt - clock.now])).toEqual([[0, each], [each, each * 2]]);
+    world.move(bob, ship(bob).id, bobHome);
+    wait(each);
+    expect(ships(ada)).toHaveLength(2);
+  });
+
+  it('lets only one ship be cancelled while enemies are at the system, until they have gone', () => {
+    const store = new SqliteStore(':memory:');
+    const { world, clock, ship, deltas, wait, ada, bob, adaHome, bobHome } = twoPlayers(store);
+    fund(world, ada, 3000);
+    world.move(ada, ship(ada).id, elsewhere(150, adaHome));
+    const visit = () => {
+      const arrival = travelMs(ship(bob), adaHome);
+      world.move(bob, ship(bob).id, adaHome);
+      wait(arrival - 1000);
+      while (world.snapshot().builds.length < 4) expect(world.build(ada, adaHome)).toEqual({ ok: true });
+      return () => wait(1000);
+    };
+    const ids = () => world.snapshot().builds.map((b) => b.id);
+    const locks = () => world.snapshot().builds.map((b) => b.locked);
+    const arrive = visit();
+    // Before he is there, as many as she likes.
+    expect(world.cancel(ada, ids()[3]!)).toEqual({ ok: true });
+    expect(locks()).toEqual([false, false, false]);
+    arrive();
+    deltas.length = 0;
+    expect(world.cancel(ada, ids()[1]!)).toEqual({ ok: true });
+    expect(locks()).toEqual([true, true]);
+    expect(deltas.at(-1)!.builds!.map((b) => b.locked)).toEqual([true, true]);
+    for (const id of ids()) expect(world.cancel(ada, id)).toMatchObject({ ok: false, code: 'locked' });
+    // A restart does not give her another.
+    const later = new World(galaxy, store, () => clock.now, () => 0, 1, false);
+    expect(later.cancel(ada, ids()[0]!)).toMatchObject({ ok: false, code: 'locked' });
+
+    // Once he goes she can again, and the next visit allows one more.
+    world.move(bob, ship(bob).id, bobHome);
+    expect(locks().every((locked) => !locked)).toBe(true);
+    expect(world.cancel(ada, ids()[0]!)).toEqual({ ok: true });
+    wait(ship(bob).journey!.stops.at(-1)!.at - clock.now);
+    for (const s of world.snapshot().ships) if (s.owner === ada) world.move(ada, s.id, elsewhere(150, adaHome));
+    visit()();
+    expect(world.cancel(ada, ids()[0]!)).toEqual({ ok: true });
+    expect(world.cancel(ada, ids()[0]!)).toMatchObject({ ok: false, code: 'locked' });
+    store.close();
+  });
+
   it('loses an unfinished ship with the system it is being built at', () => {
     const { world, ship, ships, holder, wait, sit, ada, bob, adaHome } = twoPlayers();
     const news: string[] = [];
     world.onNews = (to, text) => to === ada && news.push(text);
-    wait(60_000);
+    fund(world, ada);
     world.move(ada, ship(ada).id, elsewhere(150, adaHome));
     // Bob docks just after the work begins, and besieges the system until it falls.
     const arrival = travelMs(ship(bob), adaHome);
@@ -374,7 +537,7 @@ describe('World: population and building', () => {
 
   it('finishes a held ship as soon as the enemy has gone', () => {
     const { world, ship, ships, wait, ada, bob, adaHome, bobHome } = twoPlayers();
-    wait(60_000);
+    fund(world, ada);
     world.move(ada, ship(ada).id, elsewhere(150, adaHome));
     const arrival = travelMs(ship(bob), adaHome);
     world.move(bob, ship(bob).id, adaHome);
@@ -390,7 +553,7 @@ describe('World: population and building', () => {
   it('loses an unfinished ship at an ally\'s system when they part there, and keeps one across a restart', () => {
     const store = new SqliteStore(':memory:');
     const { world, clock, ships, wait, ada, bob, adaHome, bobHome } = twoPlayers(store);
-    wait(60_000);
+    fund(world, ada);
     world.ally(ada, bob);
     world.ally(bob, ada);
     expect(world.build(ada, bobHome)).toEqual({ ok: true });
@@ -415,7 +578,7 @@ describe('World: population and building', () => {
     const homes = pilots.map((id) => game.player(id).capital!);
     expect(homes).not.toContain(first);
     expect(homes.slice(0, rest.length).sort()).toEqual([...rest].sort());
-    expect(new Set(pilots.slice(0, rest.length).map((id) => game.player(id).income))).toEqual(new Set([4]));
+    expect(new Set(pilots.slice(0, rest.length).map((id) => game.player(id).income))).toEqual(new Set([1]));
     const relics = game.world.snapshot().relics.map((relic) => relic.at);
     expect(relics.length).toBeGreaterThan(0);
     for (const home of homes) expect(relics).not.toContain(home);
@@ -437,9 +600,8 @@ describe('World: population and building', () => {
     const before = me().income;
     inside.holdings.set(outpost, ada).set(city, ada);
     inside.reprice(ada, clock.now);
-    expect(me().income).toBeCloseTo(before + 0.25 + 6);
-    clock.now += 60_000;
-    // Before either has been cut off for long enough to go dark.
+    expect(me().income).toBeCloseTo(before + 0.0625 + 1.5);
+    fund(world, ada);
     expect(world.build(ada, city)).toMatchObject({ ok: true });
     expect(world.build(ada, outpost)).toMatchObject({ ok: true });
     const took = Object.fromEntries(world.snapshot().builds.map((b) => [b.at, b.doneAt - b.startedAt]));
@@ -594,10 +756,10 @@ describe('World: blockades', () => {
 
 describe('World: defences', () => {
   it('sells defence levels for a held system, up to a limit', () => {
-    const { world, player, defence, wait, clock, ada, bob, adaHome, bobHome } = twoPlayers();
+    const { world, player, defence, clock, ada, bob, adaHome, bobHome } = twoPlayers();
     expect(world.fortify(ada, adaHome)).toMatchObject({ ok: false, code: 'too-poor' });
     expect(world.fortify(ada, bobHome)).toMatchObject({ ok: false, code: 'not-yours' });
-    wait(100_000);
+    fund(world, ada);
     const before = creditsAt(player(ada), clock.now);
     for (let level = 0; level < MAX_DEFENCE; level++) expect(world.fortify(ada, adaHome)).toEqual({ ok: true });
     expect(defence(adaHome)).toBe(MAX_DEFENCE);
@@ -608,8 +770,8 @@ describe('World: defences', () => {
   });
 
   it('fights an enemy ship that arrives by strength, and keeps the damage it takes until it is repaired', () => {
-    const { raise, world, clock, player, deltas, ship, ships, holder, defence, wait, fly, ada, bob, adaHome, bobHome } = twoPlayers();
-    wait(20_000);
+    const { raise, world, clock, player, deltas, ship, ships, holder, defence, fly, ada, bob, adaHome, bobHome } = twoPlayers();
+    fund(world, ada);
     expect(world.fortify(ada, adaHome)).toEqual({ ok: true });
     const adaShip = ship(ada).id;
     const bobShip = ship(bob).id;
@@ -877,6 +1039,7 @@ describe('World: supply', () => {
     const [first] = reachD();
     expect(world.setCapital(ada, 'e')).toMatchObject({ ok: false, code: 'not-yours' });
     // D is cut off but still on its reserves: only the price stands in the way.
+    fund(world, ada, -creditsAt(player(ada), clock.now));
     expect(world.setCapital(ada, 'd')).toMatchObject({ ok: false, code: 'too-poor' });
     wait(STOCKPILE_MS);
     expect(world.setCapital(ada, 'd')).toMatchObject({ ok: false, code: 'cut-off' });
@@ -1004,6 +1167,7 @@ describe('World: wardens and flying a system by hand', () => {
     };
     /** Has a ship built, and waits for it. */
     const raise = (playerId: string, at: string, fit?: Fit) => {
+      fund(world, playerId);
       expect(world.build(playerId, at, fit)).toEqual({ ok: true });
       run(buildMs(at));
     };
@@ -1083,10 +1247,10 @@ describe('World: wardens and flying a system by hand', () => {
       const before = income();
       expect(world.colonise(ada, at, fit[0]!)).toMatchObject({ ok: false, code: 'not-scanned' });
       scan(fit[0]!);
-      const credits = account.credits;
+      const credits = creditsAt(world.snapshot().players.find((p) => p.id === ada)!, clock.now);
       expect(world.colonise(ada, at, fit[0]!)).toEqual({ ok: true });
       expect(account.credits).toBeCloseTo(credits - colonyCost(0), 0);
-      expect(income()).toBeCloseTo(before + 0.25, 1);
+      expect(income()).toBeCloseTo(before + 0.0625, 9);
       expect(colonies()).toEqual({ system: at, worlds: [{ body: fit[0], size: 0, growsAt: clock.now + growMs(0) }], guards: 0, returnsAt: clock.now + GUARD_MS });
       expect(world.colonise(ada, at, fit[0]!)).toMatchObject({ ok: false, code: 'no-colony' });
       run(GUARD_MS + 200);
@@ -1094,7 +1258,7 @@ describe('World: wardens and flying a system by hand', () => {
       run(growMs(0) + growMs(1) - GUARD_MS);
       expect(colonies()!.worlds[0]!.size).toBe(2);
       // By now her first system, which nothing links to this one, has gone dark.
-      expect(income()).toBeCloseTo(populationOf(galaxy.systems.find((s) => s.id === at)!).pays + 0.75, 9);
+      expect(income()).toBeCloseTo(populationOf(galaxy.systems.find((s) => s.id === at)!).pays + 0.1875, 9);
       const later = new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true);
       expect(later.snapshot().colonies).toEqual(world.snapshot().colonies);
       expect(later.snapshot().players[0]!.income).toBeCloseTo(income(), 9);
@@ -1846,6 +2010,7 @@ describe('World: wardens and flying a system by hand', () => {
     const g = guarded(store);
     const bob = g.world.join(undefined, 'Bob').playerId;
     g.world.tick();
+    fund(g.world, g.ada);
     g.run(90_000);
     for (let i = 0; i < batteries; i++) expect(g.world.fortify(g.ada, g.home)).toEqual({ ok: true });
     const inside = g.world as unknown as { ships: Map<string, Ship>; destroy(ship: Ship): void; changed(ship: Ship): void };
@@ -1875,6 +2040,13 @@ describe('World: wardens and flying a system by hand', () => {
     raise(ada, home);
     expect(ships(ada)).toHaveLength(2);
     expect(world.fortify(ada, home)).toEqual({ ok: true });
+    // They are at the system all the same, so she can cancel one ship and no more, also of those ordered since.
+    fund(world, ada);
+    for (let i = 0; i < 3; i++) expect(world.build(ada, home)).toEqual({ ok: true });
+    const [first, second] = world.snapshot().builds;
+    expect(world.cancel(ada, first!.id)).toEqual({ ok: true });
+    expect(world.build(ada, home)).toEqual({ ok: true });
+    for (const { id } of [second!, world.snapshot().builds.at(-1)!]) expect(world.cancel(ada, id)).toMatchObject({ ok: false, code: 'locked' });
   });
 
   it('lets a pilot fly in and take the batteries one at a time, after which the siege begins', () => {
@@ -2358,6 +2530,7 @@ describe('World: wardens and flying a system by hand', () => {
     run(30_000);
     // Docked among neutrals, it takes nothing and is let alone.
     expect(holder(target)).toBeUndefined();
+    fund(world, ada, 100);
     const credits = () => creditsAt(world.snapshot().players.find((p) => p.id === ada)!, clock.now);
     const before = credits();
     expect(world.gift(ada, target)).toEqual({ ok: true });
@@ -3207,7 +3380,7 @@ describe('World: saving', () => {
     const store = new SqliteStore(':memory:');
     const first = twoPlayers(store);
     const carol = first.world.join(undefined, 'Carol').playerId;
-    first.wait(60_000);
+    fund(first.world, first.ada);
     first.world.fortify(first.ada, first.adaHome);
     first.world.fortify(first.ada, first.adaHome);
     first.world.ally(first.ada, first.bob);
@@ -3232,6 +3405,8 @@ describe('parseClientMessage', () => {
     expect(parseClientMessage('{"type":"build","at":"abc","fit":"toString"}')).toBeNull();
     expect(parseClientMessage('{"type":"refit","ship":"s1","fit":"tender"}')).toEqual({ type: 'refit', ship: 's1', fit: 'tender' });
     expect(parseClientMessage('{"type":"refit","ship":"s1","fit":"yacht"}')).toBeNull();
+    expect(parseClientMessage('{"type":"cancel","build":"b1","refund":900}')).toEqual({ type: 'cancel', build: 'b1' });
+    expect(parseClientMessage('{"type":"cancel"}')).toBeNull();
     expect(parseClientMessage('{"type":"fortify","at":"abc","level":3}')).toEqual({ type: 'fortify', at: 'abc' });
     expect(parseClientMessage('{"type":"capital","at":"abc"}')).toEqual({ type: 'capital', at: 'abc' });
     expect(parseClientMessage('{"type":"ally","with":"p_1"}')).toEqual({ type: 'ally', with: 'p_1' });

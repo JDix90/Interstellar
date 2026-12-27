@@ -964,6 +964,85 @@ body:has(#tutorial:not([hidden])) .hint {
   opacity: 0.5;
 }
 
+.dock-build.queued {
+  padding: 0 2px;
+  border-color: transparent;
+}
+
+.dock-build.queued canvas {
+  opacity: 0.3;
+}
+
+/* What has been ordered at a system, in the order it is built. */
+.queue {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.queue li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--muted);
+}
+
+.queue li:first-child {
+  color: var(--text);
+}
+
+.queue canvas {
+  position: static;
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+
+.queue small {
+  margin-left: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.queue button {
+  flex: none;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.queue button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.queue-note {
+  margin: 0 0 8px;
+  color: var(--warm);
+  font-size: 12px;
+}
+
+.queue button:not(:disabled):hover {
+  border-color: var(--muted);
+  color: var(--text);
+}
+
+@media (pointer: coarse) {
+  .queue button {
+    min-height: 40px;
+    padding: 4px 12px;
+  }
+}
+
 .dock-build small {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -1213,6 +1292,11 @@ body.barred :is(.tutorial, .standoff, .dock) {
 
   body:has(#panel:not([hidden])) .tutorial {
     max-height: calc(48dvh - 130px);
+  }
+
+  /* The card asking what to do about enemies needs the room, and its close button must be in reach. */
+  body:not(.in-system):has(#standoff:not([hidden])) .tools {
+    display: none;
   }
 
   /* Fingers pinch to zoom, so only sound and the way back to the whole map stay. */
