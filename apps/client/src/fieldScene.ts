@@ -18,7 +18,7 @@ const TRAIL_S = 1.3;
 const MISSING_MS = 900;
 
 /** How large each thing is drawn: half its length, in map units. */
-const SIZE: Partial<Record<Craft, number>> = { bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, freighter: 2, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'depot-city': 1.7, 'depot-farm': 1.6, 'depot-mine': 1.6, 'depot-skimmer': 1.6, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9 };
+const SIZE: Partial<Record<Craft, number>> = { bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, freighter: 2, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'depot-city': 1.7, 'depot-farm': 1.6, 'depot-mine': 1.6, 'depot-skimmer': 1.6, 'depot-shipyard': 2.7, 'depot-relay': 2.4, 'depot-fortress': 2.9, 'depot-sensors': 2.3, 'depot-drydock': 2.5, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9 };
 const sizeOf = (craft: Craft) => SIZE[craft] ?? 1;
 
 /** What something fires, for show: the damage is the server's business, dealt steadily while it has a target. */
@@ -41,6 +41,7 @@ const GUNS: Partial<Record<Craft, Gun>> = {
   raider: { shot: 'bolt', every: 0.28, width: 0.1, ahead: 0.9, aside: 0.2 },
   breaker: { shot: 'arc', every: 0.45, width: 0.09, ahead: 0.8, aside: 0.4 },
   battery: { shot: 'bolt', every: 0.42, width: 0.2, ahead: 1.4, aside: 0.2 },
+  'depot-fortress': { shot: 'bolt', every: 0.24, width: 0.24, ahead: 1.5, aside: 0.8 },
   'site-den': { shot: 'bolt', every: 0.36, width: 0.18, ahead: 0, aside: 1 },
   'warden-sentry': { shot: 'bolt', every: 0.4, width: 0.1, ahead: 0, aside: 0 },
   'warden-hulk': { shot: 'bolt', every: 0.8, width: 0.24, ahead: 0, aside: 0 },

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { isLaden, BATTERY, type Build, WATCH_WINDOW_MS, journeyProgress, paced, relicKind, type GalaxyData, type Journey, type Ship } from '@galaxy/shared';
+import { ORBIT, isLaden, BATTERY, type Build, WATCH_WINDOW_MS, journeyProgress, paced, relicKind, type GalaxyData, type Journey, type Ship } from '@galaxy/shared';
 import type { RouteHop } from './overlays.ts';
 import { formatCountdown } from './format.ts';
 import type { Box } from './camera.ts';
@@ -147,6 +147,19 @@ export class ShipLayer {
         ctx.lineWidth = 1.5;
         ctx.stroke();
       }
+      // Stations: a small square for each, on an arc above it.
+      const stations = store.worksAt(system).filter((work) => work.body === ORBIT && work.level > 0);
+      stations.forEach((work, i) => {
+        const angle = -Math.PI / 2 + (i - (stations.length - 1) / 2) * 0.42;
+        const reach = owner!.capital === system ? 16.5 : 13.5;
+        const [x, y] = [p.x + Math.cos(angle) * reach, p.y + Math.sin(angle) * reach];
+        ctx.lineWidth = 1.2;
+        if (work.hurt) ctx.strokeRect(x - 2, y - 2, 4, 4);
+        else {
+          ctx.fillStyle = color!;
+          ctx.fillRect(x - 2.2, y - 2.2, 4.4, 4.4);
+        }
+      });
       // One pip under the ring for each defence level.
       const levels = store.defences.get(system) ?? 0;
       const hulls = store.batteryHulls.get(system);

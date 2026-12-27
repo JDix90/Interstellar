@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LIVERY, type Player, type ServerMessage, type Ship, type Stop } from '@galaxy/shared';
+import { DEFAULT_LIVERY, ORBIT, type Player, type ServerMessage, type Ship, type Stop } from '@galaxy/shared';
 import { alertsOf, groupsOf, pickOne, tideChip } from '../src/hud.ts';
 import { GameStore } from '../src/store.ts';
 
@@ -65,6 +65,27 @@ describe('alerts', () => {
     expect(alerts[0]!.text).toContain('Bob takes it in 1:00');
     expect(alerts[0]!.system).toBe('gamma');
     expect(alerts[2]!.from).toBe('p2');
+  });
+
+  it('warns of enemies on their way to what a sensor array watches', () => {
+    const now = Date.now();
+    const coming = { stops: [{ id: 'gamma', at: now, lane: null }, { id: 'alpha', at: now + 30_000, lane: null }] };
+    const seen = (level: number) => alertsOf(storeOf({
+      natives: true,
+      ships: [ship('s1', 'p1', 'alpha'), ship('x1', 'p2', 'gamma', { journey: coming }), ship('x2', 'p2', 'gamma', { journey: coming, fit: 'lance' })],
+      works: [{ system: 'alpha', works: [{ body: ORBIT, kind: 'sensors', level, doneAt: null, hurt: false, mendsAt: null }], guards: 0, returnsAt: null }],
+    }), friendly);
+    expect(seen(0)).toEqual([]);
+    expect(seen(1)).toMatchObject([{ tone: 'warn', title: 'Enemies on their way to alpha', system: 'alpha' }]);
+    expect(seen(1)[0]!.text).toMatch(/^Your sensors see Bob's 1 Cutter and 1 Lance, there in 0:(30|29)\.$/);
+  });
+
+  it('counts down two ships at once where a shipyard builds both', () => {
+    const now = Date.now();
+    const build = (id: string, startedAt: number, doneAt: number) => ({ id, owner: 'p1', at: 'alpha', fit: 'cutter' as const, paid: 50, locked: false, startedAt: now + startedAt, doneAt: now + doneAt });
+    const store = storeOf({ builds: [build('b1', 0, 8000), build('b2', 0, 8000), build('b3', 8000, 16_000)] });
+    store.now = () => now + 1000;
+    expect(store.queueOf('p1', 'alpha').map((b) => [b.id, Math.round(store.buildState(b).left / 1000), store.buildState(b).queued])).toEqual([['b1', 7, false], ['b2', 7, false], ['b3', 15, true]]);
   });
 
   it('says when there is no capital, and when the server cannot be reached', () => {

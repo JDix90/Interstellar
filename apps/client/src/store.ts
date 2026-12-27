@@ -1,4 +1,4 @@
-import { addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
+import { FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -209,6 +209,34 @@ export class GameStore {
   /** What is built on the worlds of a system. */
   worksAt(system: string): readonly Work[] {
     return this.works.get(system)?.works ?? [];
+  }
+
+  /** Whether a system has a station of a kind that works, for whoever holds it. */
+  stationAt(system: string, kind: StationKind): boolean {
+    return this.natives && this.holdings.has(system) && this.supplyOf(system) !== 'dark' && hasStation(this.worksAt(system), kind);
+  }
+
+  /** Whether this player has the use of a station of a kind at a system: their own, or an ally's. */
+  hasUse(system: string, kind: StationKind): boolean {
+    const holder = this.holdings.get(system);
+    return holder !== undefined && this.stationAt(system, kind) && (holder === this.you || this.relation(holder) === 'ally');
+  }
+
+  /** The hull of a system's fortress, as far as it can be seen. */
+  fortHull(system: string): number {
+    return (this.field?.system === system ? [...this.field.units.values()].find((unit) => isFortress(unit.id))?.hull : undefined) ?? FORTRESS.hull;
+  }
+
+  /** The systems one step from another, which the map knows. */
+  near: (system: string) => readonly string[] = () => [];
+
+  /** The systems of this player's that a sensor array of theirs watches: where it is, and those next to it. */
+  get watched(): Set<string> {
+    const systems = new Set<string>();
+    for (const [system, holder] of this.holdings) {
+      if (holder === this.you && this.stationAt(system, 'sensors')) for (const at of [system, ...this.near(system)]) if (this.holdings.get(at) === this.you) systems.add(at);
+    }
+    return systems;
   }
 
   /** How many wardens of its cities defend a system. */
@@ -468,7 +496,7 @@ export class GameStore {
   heldOff(owner: string, system: string): boolean {
     const holder = this.holdings.get(system);
     if (!this.natives || holder === undefined || holder === owner) return false;
-    if (this.guardsAt(system) === 0 && (!this.defences.has(system) || this.supplyOf(system) === 'dark')) return false;
+    if (this.guardsAt(system) === 0 && !this.stationAt(system, 'fortress') && (!this.defences.has(system) || this.supplyOf(system) === 'dark')) return false;
     return !this.players.get(holder)?.allies.includes(owner);
   }
 
@@ -510,7 +538,7 @@ export class GameStore {
       return;
     }
     if (arrived && enemy && this.holdings.get(after.at) === this.you && this.heldOff(after.owner, after.at)) {
-      this.notice = `${this.nameOf(after.owner)}'s ship has reached ${this.systemName(after.at)}. Its batteries hold it off for now.`;
+      this.notice = `${this.nameOf(after.owner)}'s ship has reached ${this.systemName(after.at)}. Its defences hold it off for now.`;
       return;
     }
     if (!after.claim || before?.claim || after.owner === this.you || this.holdings.get(after.at) !== this.you) return;
@@ -616,10 +644,11 @@ export class GameStore {
 
   /** What is happening to a ship being built: `left` is the time until it is done, and `held` what it waits for once it is. */
   buildState(build: Build): { left: number; held: 'dark' | 'enemy' | null; queued: boolean } {
-    const first = this.queueOf(build.owner, build.at)[0] ?? build;
-    const queued = first !== build;
+    // Those it follows. With a shipyard there may be one beside it that it does not.
+    const before = this.queueOf(build.owner, build.at).filter((other) => other !== build && other.doneAt <= build.startedAt);
+    const queued = before.length > 0 || build.startedAt > this.now();
     // One that is finished but held keeps those behind it waiting.
-    const late = queued ? Math.max(0, this.now() - first.doneAt) : 0;
+    const late = before.length > 0 ? Math.max(0, this.now() - before[0]!.doneAt) : 0;
     const left = Math.max(0, build.doneAt + late - this.now());
     return { left, queued, held: left > 0 || queued ? null : this.supplyOf(build.at) === 'dark' ? 'dark' : 'enemy' };
   }

@@ -2,7 +2,7 @@ import { type Build, NAME_MAX_LENGTH, type Battle, type Holding, type Player, ty
 import type { ChronicleEntry } from './chronicle.ts';
 import type { Freighter, Pile } from './freight.ts';
 import type { Scans } from './surveys.ts';
-import { isWorkKind, type Stock, type WorkKind, type Works } from './works.ts';
+import { ORBIT, isWorkKind, type Stock, type WorkKind, type Works } from './works.ts';
 import { FIELD_RADIUS, type FieldView } from './field.ts';
 import { isFit, type Fit } from './fits.ts';
 import { isFormation, type Formation } from './formations.ts';
@@ -14,7 +14,7 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 30;
+export const PROTOCOL_VERSION = 31;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -265,8 +265,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'raise':
     case 'raze': {
       const { at, body, kind } = message;
-      if (!isShortString(at, 80) || !Number.isInteger(body) || (body as number) < 0 || (body as number) >= 64) return null;
-      if (message.type === 'scan') return { type: 'scan', at, body: body as number };
+      if (!isShortString(at, 80) || !Number.isInteger(body) || (body as number) < ORBIT || (body as number) >= 64) return null;
+      if (message.type === 'scan') return body === ORBIT ? null : { type: 'scan', at, body: body as number };
       return isWorkKind(kind) ? { type: message.type, at, body: body as number, kind } : null;
     }
     case 'rename':

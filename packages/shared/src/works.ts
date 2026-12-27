@@ -21,6 +21,10 @@ import { systemDetail, type BodyKind, type SystemDetail } from './system.ts';
 // Enemies who fly in can destroy it: that puts what it belongs to out of action
 // until it has mended by itself. So does a change of hands, or the Tide. Nothing
 // built is ever lost to an enemy, except what was not finished.
+//
+// Stations stand in orbit, where depots do, and are built and damaged in the
+// same way: see stations.ts for what they do. Here they are works like any
+// other, whose place is not a world but the space round them.
 
 export const RESOURCES = ['ore', 'fuel', 'food'] as const;
 export type Resource = (typeof RESOURCES)[number];
@@ -28,13 +32,21 @@ export type Stock = Record<Resource, number>;
 /** A price: credits, and what resources go with them. */
 export type Price = { credits: number } & Partial<Stock>;
 
-export const WORK_KINDS = ['city', 'farm', 'mine', 'skimmer'] as const;
-export type WorkKind = (typeof WORK_KINDS)[number];
+/** What goes on a world, and what goes in orbit. */
+export const GROUND_KINDS = ['city', 'farm', 'mine', 'skimmer'] as const;
+export const STATION_KINDS = ['shipyard', 'relay', 'fortress', 'sensors', 'drydock'] as const;
+export type GroundKind = (typeof GROUND_KINDS)[number];
+export type StationKind = (typeof STATION_KINDS)[number];
+export type WorkKind = GroundKind | StationKind;
+export const WORK_KINDS: readonly WorkKind[] = [...GROUND_KINDS, ...STATION_KINDS];
+export const isStation = (kind: WorkKind): kind is StationKind => STATION_KINDS.includes(kind as StationKind);
+/** Where stations are, in place of the number of a world. */
+export const ORBIT = -1;
 export const isWorkKind = (value: unknown): value is WorkKind => WORK_KINDS.includes(value as WorkKind);
 
 /** Something built on a world. */
 export interface Work {
-  /** Which of the system's worlds it is on. The one after the last is its asteroid belt. */
+  /** Which of the system's worlds it is on. The one after the last is its asteroid belt, and ORBIT is none of them. */
   body: number;
   kind: WorkKind;
   /** 1 to 3, or 0 while the first level goes up. */
@@ -62,7 +74,11 @@ export const STOCK_CAP = 1000;
 export const YIELD = 0.15;
 /** How long a level takes to build, by the level. */
 const BUILD_MS = [20_000, 45_000, 90_000];
-export const workMs = (level: number): number => BUILD_MS[level - 1]!;
+/** How long a station takes. */
+const STATION_MS = 120_000;
+export const workMs = (level: number, kind: WorkKind = 'city'): number => (isStation(kind) ? STATION_MS : BUILD_MS[level - 1]!);
+/** How many levels something has. */
+export const mostLevels = (kind: WorkKind): number => (isStation(kind) ? 1 : MAX_LEVEL);
 /** How long something out of action takes to mend. It is done only once no enemy is there. */
 export const MEND_MS = 180_000;
 /** How long a city takes to put up a warden in place of one it has lost. */
@@ -79,12 +95,17 @@ const PRICES: Record<WorkKind, readonly Price[]> = {
   farm: [{ credits: 40 }, { credits: 80, ore: 20 }, { credits: 160, ore: 50 }],
   mine: [{ credits: 40 }, { credits: 80, ore: 20 }, { credits: 160, ore: 50, fuel: 10 }],
   skimmer: [{ credits: 60 }, { credits: 100, ore: 30 }, { credits: 180, ore: 60 }],
+  shipyard: [{ credits: 400, ore: 120, fuel: 40 }],
+  relay: [{ credits: 300, ore: 60, fuel: 100 }],
+  fortress: [{ credits: 500, ore: 200, fuel: 60 }],
+  sensors: [{ credits: 250, ore: 60, fuel: 60 }],
+  drydock: [{ credits: 300, ore: 120 }],
 };
 /** What a level costs. */
 export const workPrice = (kind: WorkKind, level: number): Price => PRICES[kind][level - 1]!;
 
 /** What each kind brings in, if it does. */
-export const WORK_YIELDS: Record<WorkKind, Resource | null> = { city: null, farm: 'food', mine: 'ore', skimmer: 'fuel' };
+export const WORK_YIELDS: Record<WorkKind, Resource | null> = { city: null, farm: 'food', mine: 'ore', skimmer: 'fuel', shipyard: null, relay: null, fortress: null, sensors: null, drydock: null };
 
 /** What a city's level gives. */
 const CITY = [
@@ -122,13 +143,13 @@ export const fleetLimit = (levels: number): number => Math.min(MOST_FLEET, BASE_
 /** Workers a system's own people provide. */
 export const localWorkers = (population: Population): number => 1 + Math.floor(sizeOf(population) / 2);
 export const workersOf = (population: Population, works: readonly Work[]): number => localWorkers(population) + cities(works).reduce((sum, { level }) => sum + cityAt(level).workers, 0);
-/** Workers taken up: one for each level of a farm, mine or skimmer, counting the level being built. */
-export const workersUsed = (works: readonly Work[]): number => works.reduce((sum, work) => sum + (work.kind === 'city' ? 0 : work.level + (work.doneAt === null ? 0 : 1)), 0);
+/** Workers taken up: one for each level of a farm, mine or skimmer, counting the level being built. Stations need none. */
+export const workersUsed = (works: readonly Work[]): number => works.reduce((sum, work) => sum + (WORK_YIELDS[work.kind] === null ? 0 : work.level + (work.doneAt === null ? 0 : 1)), 0);
 
 /** What a system brings in each second. With too few workers everything in it goes slower by as much. */
 export function yieldsOf(population: Population, works: readonly Work[]): Stock {
   const stock = noStock();
-  const needed = works.reduce((sum, work) => sum + (work.kind !== 'city' && inAction(work) ? work.level : 0), 0);
+  const needed = works.reduce((sum, work) => sum + (WORK_YIELDS[work.kind] !== null && inAction(work) ? work.level : 0), 0);
   if (needed === 0) return stock;
   const share = Math.min(1, workersOf(population, works) / needed);
   for (const work of works) {
@@ -161,11 +182,12 @@ const DUG: readonly BodyKind[] = ['temperate', 'jungle', 'city', 'desert', 'ice'
 
 /** Where a system's asteroid belt comes among its worlds, or null if it has none. */
 export const beltIndex = (detail: SystemDetail): number | null => (detail.beltAfter === null ? null : detail.bodies.length);
-/** Whether there is anywhere of that number in a system: a world, or its belt. */
-export const isPlace = (detail: SystemDetail, index: number): boolean => detail.bodies[index] !== undefined || index === beltIndex(detail);
+/** Whether there is anywhere of that number in a system: a world, its belt, or its orbit. */
+export const isPlace = (detail: SystemDetail, index: number): boolean => index === ORBIT || detail.bodies[index] !== undefined || index === beltIndex(detail);
 
-/** What a world, or the belt, can have built on it, whoever holds the system. */
+/** What a world, the belt or the orbit can have built on it, whoever holds the system. */
 export function workKindsAt(seed: number, system: StarSystem, index: number): WorkKind[] {
+  if (index === ORBIT) return [...STATION_KINDS];
   const detail = systemDetail(seed, system);
   const body = detail.bodies[index];
   if (!body) return index === beltIndex(detail) ? ['mine'] : [];
@@ -178,8 +200,9 @@ export function workKindsAt(seed: number, system: StarSystem, index: number): Wo
   return kinds;
 }
 
-/** How many different things there is room for on a world. */
-export function roomAt(detail: SystemDetail, index: number): number {
+/** How many different things there is room for on a world. In orbit there is room for a station for each level of the largest city, of what is built there. */
+export function roomAt(detail: SystemDetail, index: number, works: readonly Work[] = []): number {
+  if (index === ORBIT) return Math.max(0, ...works.filter((work) => work.kind === 'city').map((work) => work.level));
   const body = detail.bodies[index];
   if (!body) return 1;
   if (body.main) return 3;
@@ -203,22 +226,33 @@ export const DEPOT_HULL = 160;
 /** What a player gets for destroying one, for each level of what it belongs to: its resource, or for a city, credits. */
 export const RAID_STOCK = 15;
 export const RAID_CREDITS = 25;
-/** What a depot is called in a field: `p`, the number of its world, and what it belongs to. */
+/** What a player gets for destroying a station, in credits. */
+export const RAID_STATION = 75;
+/** What a depot is called in a field: `p`, the number of its world, and what it belongs to. A station is its own depot. */
 export const depotId = (work: Pick<Work, 'body' | 'kind'>): string => `p${work.body}-${work.kind}`;
-export const isDepot = (id: string): boolean => /^p\d+-/.test(id);
+export const isDepot = (id: string): boolean => /^p-?\d+-/.test(id);
 export function readDepot(id: string): { body: number; kind: WorkKind } | null {
-  const [, body, kind] = /^p(\d+)-(\w+)$/.exec(id) ?? [];
+  const [, body, kind] = /^p(-?\d+)-(\w+)$/.exec(id) ?? [];
   return isWorkKind(kind) ? { body: Number(body), kind } : null;
 }
 
 /** Where the depot of something stands: the same place every time, for a given map. Most are beyond the middle of the haven, where batteries only just reach. */
 export function depotPost(seed: number, systemId: string, { body, kind }: Pick<Work, 'body' | 'kind'>): { x: number; y: number } {
-  const slot = body * WORK_KINDS.length + WORK_KINDS.indexOf(kind);
+  if (isStation(kind)) return stationPost(seed, systemId, kind);
+  const slot = body * GROUND_KINDS.length + GROUND_KINDS.indexOf(kind);
   const turn = createRng((hashString(`depots|${systemId}`) ^ seed) >>> 0).range(0, Math.PI * 2);
   const angle = turn + slot * Math.PI * (3 - Math.sqrt(5));
   const radius = 40 + ((slot * 7) % 5) * 5;
   return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
 }
+
+/** Stations stand in a ring of their own, between the batteries and the depots. */
+function stationPost(seed: number, systemId: string, kind: StationKind): { x: number; y: number } {
+  const turn = createRng((hashString(`stations|${systemId}`) ^ seed) >>> 0).range(0, Math.PI * 2);
+  const angle = turn + (STATION_KINDS.indexOf(kind) / STATION_KINDS.length) * Math.PI * 2;
+  return { x: Math.cos(angle) * STATION_RADIUS, y: Math.sin(angle) * STATION_RADIUS };
+}
+const STATION_RADIUS = 31;
 
 /** Whether a unit in a field is the warden of a city, by its id. */
 export const isGuard = (id: string): boolean => /^c\d+$/.test(id);
@@ -231,4 +265,9 @@ export const WORK_INFO: Record<WorkKind, { name: string; depot: string; text: st
   farm: { name: 'Farm', depot: 'granary', text: 'Food, which cities need to grow.' },
   mine: { name: 'Mine', depot: 'ore depot', text: 'Ore, for building and for tougher ships.' },
   skimmer: { name: 'Fuel skimmer', depot: 'fuel depot', text: 'Fuel, for faster and sharper ships.' },
+  shipyard: { name: 'Shipyard', depot: 'shipyard', text: 'Builds two ships at once.' },
+  relay: { name: 'Relay', depot: 'relay', text: 'Ships and freighters that set out from here take half as long.' },
+  fortress: { name: 'Fortress', depot: 'fortress', text: 'A great gun platform. Nobody can besiege this system while it stands.' },
+  sensors: { name: 'Sensor array', depot: 'sensor array', text: 'Warns you of enemies on their way here and next door, shows the outskirts, and gives you twice as long to answer raiders.' },
+  drydock: { name: 'Drydock', depot: 'drydock', text: 'Ships here mend four times as fast, and refitting costs no credits.' },
 };

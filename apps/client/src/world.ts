@@ -1,4 +1,4 @@
-import { BODY_LABEL, MAX_LEVEL, SCAN_MS, canSettle, hasSettlers, populationOf, surveyOf, type StarSystem, type SystemDetail, type WorkKind } from '@galaxy/shared';
+import { BODY_LABEL, ORBIT, mostLevels, SCAN_MS, canSettle, hasSettlers, populationOf, surveyOf, type StarSystem, type SystemDetail, type WorkKind } from '@galaxy/shared';
 import { roomText, stockText, workRows, type Offer, type WorkRow } from './building.ts';
 import type { GameStore } from './store.ts';
 import { bodyColor } from './systemView.ts';
@@ -33,6 +33,10 @@ export function worldFacts(store: GameStore, seed: number, system: StarSystem, d
   const works = workRows(store, seed, system, index);
   const room = roomText(store, seed, system, index);
   const stock = room ? stockText(store) : '';
+  if (index === ORBIT) {
+    const mine = store.you !== null && store.holdings.get(system.id) === store.you;
+    return { title: 'Orbit', kind: 'Stations', rows: [], verdict: works.length === 0 && !mine ? 'Nothing has been built here.' : mine ? 'Each station does one thing. Enemies can put one out of action, but never for good.' : '', good: false, scan: null, progress: null, works, room, stock };
+  }
   if (!body) {
     return { title: 'Asteroid belt', kind: 'Rocks', rows: [], verdict: 'Its rocks wear down ships that fly through it, all but Bulwarks. Ore can be mined here.', good: false, scan: null, progress: null, works, room, stock };
   }
@@ -140,8 +144,8 @@ export function setupWorldCard(store: GameStore, seed: number, handlers: { onSca
       const look = level === null ? 'empty' : tone;
       if (item.className !== look) item.className = look;
       say(head!, name);
-      say(pips!, level === null ? '' : `${'●'.repeat(level)}${'○'.repeat(MAX_LEVEL - level)}`);
-      pips!.setAttribute('aria-label', `Level ${level ?? 0} of ${MAX_LEVEL}`);
+      say(pips!, level === null ? '' : `${'●'.repeat(level)}${'○'.repeat(mostLevels(kind) - level)}`);
+      pips!.setAttribute('aria-label', `Level ${level ?? 0} of ${mostLevels(kind)}`);
       const asked = sure?.kind === kind && sure.until > Date.now();
       say(raze!, !mine ? '' : asked ? 'Demolish it for good?' : 'Demolish');
       raze!.classList.toggle('sure', asked);
@@ -160,7 +164,7 @@ export function setupWorldCard(store: GameStore, seed: number, handlers: { onSca
     const facts = worldFacts(store, seed, system, detail, index);
     el('worldName').textContent = facts.title;
     el('worldKind').textContent = facts.kind;
-    el('worldSwatch').style.background = detail.bodies[index] ? bodyColor(detail.bodies[index]!) : '#9a8a74';
+    el('worldSwatch').style.background = detail.bodies[index] ? bodyColor(detail.bodies[index]!) : index === ORBIT ? '#7ff0dc' : '#9a8a74';
     // Rows are built afresh only when what they say has changed.
     const key = JSON.stringify(facts.rows);
     if (key !== built) {
