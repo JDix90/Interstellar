@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
-import { RELICS, isFit, type Freighter, type Pile, readLivery, type Livery, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
+import { RELICS, isFit, type Freighter, type Pile, readLivery, type Livery, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
 
 /** A saved player. The token itself is never stored, only its hash. */
 export interface Account {
@@ -333,7 +333,7 @@ function parseWorks(text: unknown): Work[] {
     if (!Array.isArray(list)) return [];
     const works = list.map((work): Work => (work.size === undefined ? work : { body: work.body, kind: 'city', level: Math.min(MAX_LEVEL, Math.max(1, work.size)), doneAt: null, hurt: false, mendsAt: null }));
     const when = (value: unknown) => value === null || typeof value === 'number';
-    return works.filter((work) => Number.isInteger(work.body) && isWorkKind(work.kind) && Number.isInteger(work.level) && work.level >= 0 && work.level <= MAX_LEVEL && when(work.doneAt) && when(work.mendsAt));
+    return works.filter((work) => Number.isInteger(work.body) && isWorkKind(work.kind) && Number.isInteger(work.level) && work.level >= 0 && work.level <= mostLevels(work.kind) && when(work.doneAt) && when(work.mendsAt));
   } catch {
     return [];
   }

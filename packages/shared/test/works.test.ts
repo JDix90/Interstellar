@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BASE_FLEET, DEPOT_HULL, FIT_STOCK, Field, HAVEN_RADIUS, MAX_GUARDS, MAX_LEVEL, MOST_FLEET, RESOURCES, STOCK_CAP, WORK_KINDS, YIELD, beltIndex, cityGuards, cityPays, depotId, depotPost, fleetLimit, generateGalaxy, isDepot, isPost, localWorkers, noStock, populationOf, priceText, readDepot, resourcesAt, roomAt, shortOf, stockAt, stockRefund, systemDetail, workKindsAt, workMs, workPrice, workersOf, workersUsed, yieldsOf, type Work, type WorkKind } from '../src/index.ts';
+import { BASE_FLEET, DEPOT_HULL, FIT_STOCK, Field, HAVEN_RADIUS, GROUND_KINDS, MAX_GUARDS, MOST_FLEET, RESOURCES, STOCK_CAP, YIELD, beltIndex, cityGuards, cityPays, depotId, depotPost, fleetLimit, generateGalaxy, isDepot, isPost, localWorkers, mostLevels, noStock, populationOf, priceText, readDepot, resourcesAt, roomAt, shortOf, stockAt, stockRefund, systemDetail, workKindsAt, workMs, workPrice, workersOf, workersUsed, yieldsOf, type Work, type WorkKind } from '../src/index.ts';
 
 const galaxy = generateGalaxy(20261223, 300);
 const work = (body: number, kind: WorkKind, level: number, more: Partial<Work> = {}): Work => ({ body, kind, level, doneAt: null, hurt: false, mendsAt: null, ...more });
@@ -34,8 +34,8 @@ describe('what can be built where', () => {
 
 describe('prices', () => {
   it('rise with each level, and the first of all but a city takes credits alone', () => {
-    for (const kind of WORK_KINDS) {
-      for (let level = 2; level <= MAX_LEVEL; level++) {
+    for (const kind of GROUND_KINDS) {
+      for (let level = 2; level <= mostLevels(kind); level++) {
         expect(workPrice(kind, level).credits).toBeGreaterThan(workPrice(kind, level - 1).credits);
         expect(workMs(level)).toBeGreaterThan(workMs(level - 1));
       }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LIVERY, generateGalaxy, resourcesAt, systemDetail, workKindsAt, type Work, type WorkKind, type Player, type ServerMessage, type Ship, type StarSystem, type Stance } from '@galaxy/shared';
+import { DEFAULT_LIVERY, ORBIT, generateGalaxy, resourcesAt, systemDetail, workKindsAt, type Work, type WorkKind, type Player, type ServerMessage, type Ship, type StarSystem, type Stance } from '@galaxy/shared';
 import { missionOf } from '../src/mission.ts';
 import { GameStore } from '../src/store.ts';
 
@@ -55,6 +55,8 @@ describe('taking a hostile system', () => {
 describe("another pilot's system", () => {
   it('has its batteries to destroy, and then a siege to sit out', () => {
     expect(steps(storeOf({ holdings: holding('p2', 2) }))).toEqual([['Destroy the batteries', '2 left', 'now'], ['Hold on until the siege is won', '', 'next']]);
+    const orbit = (...kinds: WorkKind[]) => [{ system: 'alpha', works: kinds.map((kind): Work => ({ body: ORBIT, kind, level: 1, doneAt: null, hurt: false, mendsAt: null })), guards: 0, returnsAt: null }];
+    expect(steps(storeOf({ holdings: holding('p2'), works: orbit('fortress', 'relay') }))).toEqual([['Destroy the fortress', '800 hull left', 'now'], ['Hold on until the siege is won', '', 'next'], ['Rob its depots and stations', 'click one', 'extra']]);
     const now = Date.now();
     const siege = storeOf({ holdings: holding('p2'), ships: [ship('s1', 'p1', 'alpha', { claim: { startedAt: now, doneAt: now + 60_000 } })] });
     expect(steps(siege)[0]!.slice(1)).toEqual(['1:00', 'now']);

@@ -1,4 +1,4 @@
-import { DEN, FIELD_RADIUS, FITS, HAVEN_RADIUS, isBreaker, isDepot, isFreighter, isPost, type Belt, type FieldUnit, type WardenKind, WARDENS } from '@galaxy/shared';
+import { isFortress, DEN, FIELD_RADIUS, FITS, HAVEN_RADIUS, isBreaker, isDepot, isFreighter, isPost, type Belt, type FieldUnit, type WardenKind, WARDENS } from '@galaxy/shared';
 import { TIDE_COLOR } from './events.ts';
 import { RAIDER_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
 import type { GameStore } from './store.ts';
@@ -147,7 +147,7 @@ export class Radar {
       // Depots are small squares, and freighters larger ones, so that they are not taken for ships.
       if (isDepot(unit.id) || isFreighter(unit.id)) {
         const p = at(unit.x, unit.y);
-        const side = isDepot(unit.id) ? 3.5 : 5;
+        const side = isFortress(unit.id) ? 6 : isDepot(unit.id) ? 3.5 : 5;
         ctx.fillRect(p.x - side / 2, p.y - side / 2, side, side);
         continue;
       }

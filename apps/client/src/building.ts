@@ -1,5 +1,9 @@
 import {
-  MAX_LEVEL,
+  ORBIT,
+  inWords,
+  STATION_KINDS,
+  isStation,
+  mostLevels,
   RESOURCES,
   WORK_INFO,
   WORK_YIELDS,
@@ -72,7 +76,7 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
   const here = works.filter((work) => work.body === index);
   const mine = store.you !== null && store.holdings.get(system.id) === store.you;
   const body = detail.bodies[index];
-  const full = here.length >= roomAt(detail, index);
+  const full = here.length >= roomAt(detail, index, works);
   const building = works.find((work) => work.doneAt !== null);
   const idle = workersOf(store.populationAt(system.id), works) - workersUsed(works);
   const rows: WorkRow[] = [];
@@ -81,7 +85,7 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
     if (!work && (!mine || full)) continue;
     const { name, text } = WORK_INFO[kind];
     const level = work?.level ?? 0;
-    const row: WorkRow = { kind, name, level: work ? level : null, text: level > 0 ? gives(kind, level, store.pace) : text, note: '', tone: 'plain', offer: null, mine: mine && work !== undefined };
+    const row: WorkRow = { kind, name, level: work ? level : null, text: level > 0 && !isStation(kind) ? gives(kind, level, store.pace) : text, note: '', tone: 'plain', offer: null, mine: mine && work !== undefined };
     rows.push(row);
     if (work?.hurt) {
       row.tone = 'hurt';
@@ -94,12 +98,12 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
       continue;
     }
     if (!mine) continue;
-    if (level >= MAX_LEVEL) {
-      row.note = 'As large as it can be.';
+    if (level >= mostLevels(kind)) {
+      row.note = isStation(kind) ? 'Working.' : 'As large as it can be.';
       continue;
     }
     const price = workPrice(kind, level + 1);
-    row.note = `${level > 0 ? `Level ${level + 1} gives ${gives(kind, level + 1, store.pace)}. ` : ''}${capital(priceText(price))}. Takes ${formatCountdown(paced(workMs(level + 1), store.pace))}.`;
+    row.note = `${level > 0 ? `Level ${level + 1} gives ${gives(kind, level + 1, store.pace)}. ` : ''}${capital(priceText(price))}. Takes ${formatCountdown(paced(workMs(level + 1, kind), store.pace))}.`;
     const missing = shortOf(price, store.myCredits, store.myStock);
     const settling = !work && kind === 'city' && !body!.main;
     const why = settling && !(store.scans.get(system.id)?.bodies.includes(index) ?? false) ? 'Scan this world first.'
@@ -107,8 +111,8 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
       : store.supplyOf(system.id) === 'dark' ? 'This system has gone dark. Link it to your capital first.'
       : store.enemiesAt(system.id) ? 'Nothing can be built while there are enemies here.'
       : building ? 'Something is being built in this system already.'
-      : kind !== 'city' && idle < 1 ? 'There are no workers to spare here. A larger city brings more.'
-      : missing.length > 0 ? `You still need ${missing.join(' and ')}.`
+      : WORK_YIELDS[kind] !== null && idle < 1 ? 'There are no workers to spare here. A larger city brings more.'
+      : missing.length > 0 ? `You still need ${inWords(missing)}.`
       : '';
     row.offer = { label: level === 0 ? 'Build' : 'Upgrade', enabled: why === '' && store.link === 'online', why };
   }
@@ -119,12 +123,20 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
 export function roomText(store: GameStore, seed: number, system: StarSystem, index: number): string {
   if (!store.natives || workKindsAt(seed, system, index).length === 0) return '';
   const works = store.worksAt(system.id);
-  const room = roomAt(systemDetail(seed, system), index);
+  const room = roomAt(systemDetail(seed, system), index, works);
   if (store.holdings.get(system.id) !== store.you || store.you === null) return '';
+  if (index === ORBIT) return room === 0 ? 'A city here makes room for a station: one for each level of the largest.' : `Room for ${room} ${room === 1 ? 'station' : 'stations'}: one for each level of the largest city here.`;
   const workers = workersOf(store.populationAt(system.id), works);
   const used = workersUsed(works);
   // Only while a city is out of action can there be fewer than are needed.
   return `Room for ${room} here. ${used > workers ? `This system needs ${used} workers and has ${workers}, so everything goes slower.` : `${used} of ${workers} workers in this system are busy.`}`;
+}
+
+/** The stations of a system in a few words, or just how many where there are more than `most`. */
+export function orbitNote(works: readonly Work[], most = Infinity): string {
+  const stations = works.filter((work) => work.body === ORBIT);
+  if (stations.length > most) return `${stations.length} stations`;
+  return stations.map((work) => `${WORK_INFO[work.kind].name.toLowerCase()}${work.hurt ? ' down' : work.level === 0 ? '…' : ''}`).join(', ');
 }
 
 /** What is on a world in a few words, for the list of them: "city 2, farm 1". */
@@ -191,8 +203,12 @@ export function spareGoals(store: GameStore, seed: number, system: StarSystem): 
   const room = (i: number) => works.filter((work) => work.body === i).length < roomAt(detail, i);
   const idle = workersOf(store.populationAt(system.id), works) - workersUsed(works);
   const open = [...detail.bodies, null].some((_, i) => room(i) && workKindsAt(seed, system, i).some((kind) => kind !== 'city' && !works.some((work) => work.body === i && work.kind === kind)));
-  const larger = works.some((work) => work.kind !== 'city' && inAction(work) && work.level < MAX_LEVEL);
+  const larger = works.some((work) => work.kind !== 'city' && inAction(work) && work.level < mostLevels(work.kind));
   if (idle > 0 && (open || larger) && !works.some((work) => work.doneAt !== null)) goals.push({ text: 'Build on its worlds', value: `${idle} ${idle === 1 ? 'worker' : 'workers'} free` });
   if (hasSettlers(system, works) && detail.bodies.some((_, i) => canSettle(seed, system, i) && room(i) && !works.some((work) => work.body === i && work.kind === 'city'))) goals.push({ text: 'Settle one of its other worlds', value: 'scan with a Cutter' });
+  // Orbit is for systems that have grown: a first city is no reason to say so yet.
+  const orbit = roomAt(detail, ORBIT, works);
+  const stations = works.filter((work) => work.body === ORBIT).length;
+  if (orbit >= 2 && stations < Math.min(orbit, STATION_KINDS.length)) goals.push({ text: 'Build a station in orbit', value: `room for ${orbit - stations}` });
   return goals;
 }

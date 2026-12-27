@@ -495,15 +495,30 @@ export interface SystemPanel {
   hide(): void;
   /** Marks the followed world in the list, or none with -1. */
   setFocus(body: number): void;
-  /** A few words beside each world, and the belt after the last: what is built there, or that it has been scanned. */
-  setMarks(marks: readonly { text: string; good: boolean }[]): void;
+  /** A few words beside each world, and the belt after the last: what is built there, or that it has been scanned. `orbit` is the same for its stations, or null where there can be none. */
+  setMarks(marks: readonly { text: string; good: boolean }[], orbit: string | null): void;
 }
 
 /** The list of a system's worlds, and its name and the way back in the bar along the top. */
-export function setupSystemPanel(handlers: { onBack(): void; onFocus(body: number): void }): SystemPanel {
+export function setupSystemPanel(handlers: { onBack(): void; onFocus(body: number): void; onOrbit(): void }): SystemPanel {
   const panel = el<HTMLElement>('systemPanel');
   const list = el('sysBodies');
   let buttons: HTMLButtonElement[] = [];
+  // Stations come first: they are nearest to where ships fly.
+  const orbit = document.createElement('button');
+  orbit.type = 'button';
+  orbit.title = 'What stands in orbit here';
+  const ring = document.createElement('i');
+  ring.className = 'orbit';
+  const label = document.createElement('b');
+  label.className = 'main';
+  label.textContent = 'Orbit';
+  const what = document.createElement('span');
+  what.textContent = 'Stations';
+  orbit.append(ring, label, what, document.createElement('small'));
+  orbit.addEventListener('click', handlers.onOrbit);
+  const orbitRow = document.createElement('li');
+  orbitRow.append(orbit);
 
   el('sysBack').addEventListener('click', handlers.onBack);
   // Where there is no room for the list beside the ships, it is there when asked for.
@@ -523,7 +538,7 @@ export function setupSystemPanel(handlers: { onBack(): void; onFocus(body: numbe
       el('sysName').textContent = system.name;
       const kinds = detail.stars.map((star) => star.kind.toLowerCase());
       el('sysMeta').textContent = kinds[0]!.replace(/^./, (c) => c.toUpperCase()) + kinds.slice(1).map((kind) => `, ${kind}`).join('');
-      list.replaceChildren();
+      list.replaceChildren(orbitRow);
       let belt: HTMLButtonElement | null = null;
       buttons = detail.bodies.map((body, i) => {
         const button = document.createElement('button');
@@ -570,7 +585,12 @@ export function setupSystemPanel(handlers: { onBack(): void; onFocus(body: numbe
       panel.hidden = true;
     },
     setFocus,
-    setMarks(marks) {
+    setMarks(marks, stations) {
+      orbitRow.hidden = stations === null;
+      const note = orbit.querySelector('small')!;
+      if (note.textContent !== (stations ?? '')) note.textContent = stations ?? '';
+      note.className = stations ? 'good' : '';
+      what.hidden = Boolean(stations);
       buttons.forEach((button, i) => {
         const small = button.querySelector('small')!;
         const { text, good } = marks[i] ?? { text: '', good: false };

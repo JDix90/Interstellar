@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Work, WorkKind } from '@galaxy/shared';
+import { type GroundKind, type Work } from '@galaxy/shared';
 
 // What stands on a world that has been built on, in the system view: towers,
 // fields under glass, rigs, and platforms above the clouds. More of them the
@@ -21,7 +21,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 type Piece = (size: [number, number, number], at: [number, number, number], color: string, lit?: boolean) => void;
 
 /** One of each kind, on the ground at its middle, with up as the way out from the world. Sizes are in radii of it. */
-const BUILD: Record<WorkKind, (piece: Piece) => void> = {
+const BUILD: Record<GroundKind, (piece: Piece) => void> = {
   city: (piece) => {
     for (const [x, z, h] of [[0, 0, 0.24], [0.09, 0.05, 0.15], [-0.08, 0.06, 0.17], [0.03, -0.09, 0.13], [-0.07, -0.07, 0.1], [0.13, -0.06, 0.08]] as const) {
       piece([0.055, h, 0.055], [x, h / 2, z], '#aebbd0');
@@ -50,7 +50,7 @@ const BUILD: Record<WorkKind, (piece: Piece) => void> = {
 function stand(work: Work, scale: number): THREE.Group {
   const group = new THREE.Group();
   const going = work.level === 0;
-  BUILD[work.kind]((size, at, color, lit = false) => {
+  BUILD[work.kind as GroundKind]((size, at, color, lit = false) => {
     const mesh = new THREE.Mesh(box, paint(work.hurt ? (lit ? EMBER : DARK) : going ? (lit ? '#7ff0dc' : '#566378') : color));
     mesh.scale.set(...size).multiplyScalar(scale);
     mesh.position.set(...at).multiplyScalar(scale);

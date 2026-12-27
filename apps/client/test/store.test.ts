@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FieldUnit, Fit, Player, ServerMessage, Ship } from '@galaxy/shared';
-import { BASE_FLEET, type Work, ALLY_TRUST, DEFAULT_LIVERY, peopleOf } from '@galaxy/shared';
+import { ORBIT, BASE_FLEET, type Work, ALLY_TRUST, DEFAULT_LIVERY, peopleOf } from '@galaxy/shared';
 import { tideStatus, wildNote, wreckText } from '../src/tide.ts';
 import { GameStore } from '../src/store.ts';
 
@@ -397,5 +397,27 @@ describe('GameStore: worlds, cities and what is out of sight', () => {
     expect([store.heldOff('p2', 'alpha'), store.fleetCapOf('p1')]).toEqual([false, BASE_FLEET]);
     store.apply({ type: 'scans', system: 'alpha', bodies: [1], scanning: { body: 2, doneAt: 50 } }, 0);
     expect(store.scans.get('alpha')).toEqual({ system: 'alpha', bodies: [1], scanning: { body: 2, doneAt: 50 } });
+  });
+
+  it('knows what stations are for: whose they are, and that they do nothing out of action or in the dark', () => {
+    const store = new GameStore();
+    const of = (kind: Work['kind'], more: Partial<Work> = {}): Work => ({ body: ORBIT, kind, level: 1, doneAt: null, hurt: false, mendsAt: null, ...more });
+    const have = (...works: Work[]) => store.apply({ type: 'delta', now: 0, works: [{ system: 'alpha', works, guards: 0, returnsAt: null }] }, 0);
+    store.near = (id) => (id === 'alpha' ? ['beta', 'gamma'] : ['alpha']);
+    store.apply({ ...welcome, natives: true, holdings: [{ system: 'alpha', owner: 'p1', defence: 0, darkAt: null }, { system: 'beta', owner: 'p1', defence: 0, darkAt: null }] }, 0);
+    expect([store.heldOff('p2', 'alpha'), store.watched.size]).toEqual([false, 0]);
+    have(of('fortress'), of('sensors'));
+    expect([store.heldOff('p2', 'alpha'), store.hasUse('alpha', 'fortress'), store.hasUse('alpha', 'relay')]).toEqual([true, true, false]);
+    expect([...store.watched].sort()).toEqual(['alpha', 'beta']);
+    have(of('fortress', { hurt: true, mendsAt: 9 }), of('sensors'));
+    expect(store.heldOff('p2', 'alpha')).toBe(false);
+    have(of('fortress'), of('sensors'));
+    store.apply({ type: 'delta', now: 0, holdings: [{ system: 'alpha', owner: 'p1', defence: 0, darkAt: 1 }] }, 0);
+    expect([store.heldOff('p2', 'alpha'), store.watched.size]).toEqual([false, 0]);
+    // An enemy's is no use to this player, and an ally's is.
+    store.apply({ type: 'delta', now: 0, holdings: [{ system: 'alpha', owner: 'p2', defence: 0, darkAt: null }] }, 0);
+    expect(store.hasUse('alpha', 'fortress')).toBe(false);
+    store.apply({ type: 'delta', now: 0, players: [{ ...ada, allies: ['p2'] }, { ...bob, allies: ['p1'] }] }, 0);
+    expect(store.hasUse('alpha', 'fortress')).toBe(true);
   });
 });

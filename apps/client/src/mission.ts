@@ -1,9 +1,9 @@
-import { isLaden, stockWords, inAction, CRAFT_GIFT, WARDENS, fleetText, inWords, wardenKindOf, wardenNames, type StarSystem } from '@galaxy/shared';
+import { isStation, isLaden, stockWords, inAction, CRAFT_GIFT, WARDENS, fleetText, inWords, wardenKindOf, wardenNames, type StarSystem } from '@galaxy/shared';
 import { openingSteps, spareGoals } from './building.ts';
 import { formatCountdown } from './format.ts';
 import { whoseFreighter } from './freight.ts';
 import type { GameStore } from './store.ts';
-import { breakersText, threatTo, type Friendly } from './tide.ts';
+import { breakersText, defendersText, threatTo, type Friendly } from './tide.ts';
 
 // What there is for this player to do at the system in view, as a title, a
 // line and a few steps that are ticked off: worked out from the store alone.
@@ -52,8 +52,8 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
 
   const threat = threatTo(store, id, friendly);
   if (threat && threat.stage !== 'coming' && (holder?.id === store.you || (mine.length > 0 && friendly(holder!.id, id)))) {
-    const { breakers, stage, left, wouldHold, ships, batteries, guards: posts } = threat;
-    const alone = ships.length + batteries + posts.length === 0 ? 'Nothing defends this system.' : wouldHold ? 'What is here would hold without you.' : 'What is here would not hold without you.';
+    const { breakers, stage, left, wouldHold } = threat;
+    const alone = defendersText(threat) === null ? 'Nothing defends this system.' : wouldHold ? 'What is here would hold without you.' : 'What is here would not hold without you.';
     return {
       title: stage === 'in' ? 'The Tide is attacking' : 'The Tide is gathering',
       line: `${stage === 'in' ? '' : `It attacks in ${formatCountdown(left)}. `}${alone}`,
@@ -96,20 +96,22 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
   if (holder && holder.id !== store.you && !friendly(holder.id, id)) {
     const batteries = store.supplyOf(id) === 'dark' ? 0 : store.defences.get(id) ?? 0;
     const posts = store.guardsAt(id);
+    const fort = store.stationAt(id, 'fortress');
     const claim = mine.find((ship) => ship.claim)?.claim;
     return {
       title: `Take it from ${holder.name}`,
-      line: batteries + posts + enemies.length > 0 ? 'They fire when you come inside a red ring.' : 'Nothing is left to stop you. Stay until it falls.',
+      line: batteries + posts + enemies.length + Number(fort) > 0 ? 'They fire when you come inside a red ring.' : 'Nothing is left to stop you. Stay until it falls.',
       tone: 'danger',
       goals: [
         ...inOrder([
           ...(batteries > 0 ? [{ text: 'Destroy the batteries', value: `${batteries} left`, done: false }] : []),
+          ...(fort ? [{ text: 'Destroy the fortress', value: `${Math.ceil(store.fortHull(id))} hull left`, done: false }] : []),
           ...(posts > 0 ? [{ text: "Destroy its cities' wardens", value: `${posts} ${wardenNames(kind, posts)}`, done: false }] : []),
           ...(enemies.length > 0 ? [beat] : []),
           { text: 'Hold on until the siege is won', value: claim ? formatCountdown(claim.doneAt - store.now()) : '', done: false },
         ]),
         ...extras,
-        ...(store.worksAt(id).some(inAction) ? [{ text: 'Rob its depots', value: 'click one', state: 'extra' as const }] : []),
+        ...(store.worksAt(id).some((work) => inAction(work) && work.kind !== 'fortress') ? [{ text: store.worksAt(id).some((work) => inAction(work) && isStation(work.kind) && work.kind !== 'fortress') ? 'Rob its depots and stations' : 'Rob its depots', value: 'click one', state: 'extra' as const }] : []),
         ...(store.freightersAt(id).some((freighter) => !friendly(freighter.owner, id) && (isLaden(freighter) || freighter.home === id)) ? [{ text: 'Rob the freighter here', value: 'click it', state: 'extra' as const }] : []),
       ],
     };

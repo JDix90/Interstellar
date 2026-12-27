@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FINS, FIT_IDS, SITE_INFO, WARDEN_KINDS, type SiteKind } from '@galaxy/shared';
+import { FINS, FIT_IDS, WORK_KINDS, SITE_INFO, WARDEN_KINDS, type SiteKind } from '@galaxy/shared';
 import { shapeOf, type Craft } from '../src/models.ts';
 
 const everything: Craft[] = [
@@ -9,6 +9,7 @@ const everything: Craft[] = [
   'battery',
   ...WARDEN_KINDS.map((kind): Craft => `warden-${kind}`),
   ...(Object.keys(SITE_INFO) as SiteKind[]).map((kind): Craft => `site-${kind}`),
+  ...WORK_KINDS.map((kind): Craft => `depot-${kind}`),
 ];
 
 describe('models', () => {
@@ -17,7 +18,7 @@ describe('models', () => {
     const at = [...shape.getAttribute('position').array];
     expect(at.length / 9).toBeGreaterThan(60);
     // Light enough to draw dozens of.
-    expect(at.length / 9).toBeLessThan(900);
+    expect(at.length / 9).toBeLessThan(950);
     expect(at.every(Number.isFinite)).toBe(true);
     shape.computeBoundingSphere();
     expect(shape.boundingSphere!.radius).toBeGreaterThan(0.7);

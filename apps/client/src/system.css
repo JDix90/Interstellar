@@ -387,8 +387,8 @@ kbd {
 }
 
 #sysBodies small {
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: 0 0 auto;
+  max-width: 62%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1084,4 +1084,10 @@ kbd {
     width: 300px;
     max-height: calc(100dvh - 70px);
   }
+}
+
+#sysBodies .orbit {
+  border: 2px solid #7ff0dc;
+  border-radius: 50%;
+  background: transparent;
 }

@@ -96,6 +96,19 @@ export function alertsOf(store: GameStore, friendly: Friendly): Alert[] {
     if (ship.owner === me.id || !ship.claim || ship.journey || store.holdings.get(ship.at) !== me.id) continue;
     alerts.push({ key: `siege|${ship.at}|${ship.owner}`, tone: 'danger', title: `${store.nameOfSystem(ship.at)} is under siege`, text: `${store.players.get(ship.owner)?.name ?? 'Another pilot'} takes it in ${formatCountdown(ship.claim.doneAt - now)} unless a ship of yours gets there.`, system: ship.at });
   }
+  // What a sensor array picks up: enemies on their way to a system it watches.
+  const inbound = new Map<string, Ship[]>();
+  const watched = store.watched;
+  for (const ship of watched.size > 0 ? store.ships.values() : []) {
+    const to = ship.journey?.stops.at(-1)!.id;
+    if (to === undefined || !watched.has(to) || friendly(ship.owner, to)) continue;
+    inbound.set(`${ship.owner}|${to}`, [...(inbound.get(`${ship.owner}|${to}`) ?? []), ship]);
+  }
+  for (const [key, ships] of inbound) {
+    const to = ships[0]!.journey!.stops.at(-1)!.id;
+    const first = Math.min(...ships.map((ship) => ship.journey!.stops.at(-1)!.at));
+    alerts.push({ key: `inbound|${key}`, tone: 'warn', title: `Enemies on their way to ${store.nameOfSystem(to)}`, text: `Your sensors see ${store.players.get(ships[0]!.owner)?.name ?? 'another pilot'}'s ${fleetText(ships.map((ship) => ship.fit))}, there in ${formatCountdown(Math.max(0, first - now))}.`, system: to });
+  }
   for (const freighter of store.raided()) {
     const mine = freighter.owner === me.id;
     const here = store.myShips.some((ship) => !ship.journey && ship.at === freighter.at);

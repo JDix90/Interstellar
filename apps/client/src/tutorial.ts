@@ -41,7 +41,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Build up your worlds',
-    body: () => `Select your capital, press "Enter system", then click a world, or its name in the list on the right, to see what can be built on it. Farms on green worlds grow food, mines dig ore, and skimmers over gas giants draw fuel; the bar along the top shows how much you have. Each needs workers, who live in cities. Cities also pay you, let you have more ships (${BASE_FLEET} without any, ${MOST_FLEET} at most) and from level 2 put up wardens. Everything has three levels, and a system builds one thing at a time. To build a city on another world, scan it with a Cutter first. Enemies can fly in and destroy the depots of what you have built, which stops it until it mends.`,
+    body: () => `Select your capital, press "Enter system", then click a world, or its name in the list on the right, to see what can be built on it. Farms on green worlds grow food, mines dig ore, and skimmers over gas giants draw fuel; the bar along the top shows how much you have. Each needs workers, who live in cities. Cities also pay you, let you have more ships (${BASE_FLEET} without any, ${MOST_FLEET} at most) and from level 2 put up wardens. Everything has three levels, and a system builds one thing at a time. To build a city on another world, scan it with a Cutter first. A city also makes room for a station in orbit with each level: a shipyard, a relay, a fortress, sensors or a drydock. Enemies can fly in and destroy the depots of what you have built, which stops it until it mends.`,
     task: 'Enter your capital and build a farm or a mine.',
     done: (now, atStart) => now.works > atStart.works,
     spot: '#pSystem',

@@ -365,6 +365,48 @@ const DEPOT: Record<WorkKind, (kit: Kit) => void> = {
     for (const [x, z] of [[0.5, 0.5], [0.5, -0.5], [-0.5, 0.5], [-0.5, -0.5]] as const) k.ball([x, 0, z], [0.44, 0.44, 0.44], HULL, 10).ring([x, 0, z], 0.46, 0.05, TRIM, 14);
     k.box([0, 0, 0], [1.3, 0.12, 0.16], PLATE).box([0, 0, 0], [0.16, 0.12, 1.3], PLATE).tube([0, 0.1, 0], 0.5, 0.18, 0.12, PILOT, true, 8);
   },
+  // Two slips side by side, a gantry over each, and a hull half built in one of them.
+  shipyard: (k) => {
+    k.box([0, 0, 0], [2.3, 0.22, 0.2], HULL).box([0, 0.13, 0], [2, 0.05, 0.08], PILOT).pair([0, 0, 0.98], [2.1, 0.16, 0.12], HULL).pair([0, 0.1, 0.98], [1.9, 0.04, 0.05], TRIM);
+    for (const x of [-0.85, -0.15, 0.55]) k.pair([x, 0.4, 0.54], [0.1, 0.09, 0.98], PLATE).pair([x, 0.2, 0.98], [0.1, 0.44, 0.09], PLATE).box([x, 0.2, 0], [0.1, 0.44, 0.09], PLATE).pair([x, 0.31, 0.54], [0.07, 0.1, 0.07], TRIM);
+    k.loft([[0.7, 0.05, 0.05, 0.05], [0.3, 0.2, 0.14, 0.1], [-0.4, 0.24, 0.16, 0.12]], METAL, 0.5, 0.52);
+    k.box([-1.2, 0.1, 0], [0.3, 0.5, 0.7], HULL).box([-1.02, 0.18, 0], [0.04, 0.14, 0.5], TRIM);
+  },
+  // Three rings in a row, wide enough to fly through.
+  relay: (k) => {
+    for (const [x, r] of [[-0.75, 0.66], [0, 0.8], [0.75, 0.94]] as const) {
+      const at = (a: number, reach: number): V3 => [x, Math.sin(a) * reach, Math.cos(a) * reach];
+      for (let i = 0; i < 16; i++) {
+        const [a, b] = [(i / 16) * Math.PI * 2, ((i + 1) / 16) * Math.PI * 2];
+        const shift = (p: V3, by: number): V3 => [p[0] + by, p[1], p[2]];
+        k.quad(shift(at(a, r + 0.1), 0.08), shift(at(b, r + 0.1), 0.08), shift(at(b, r + 0.1), -0.08), shift(at(a, r + 0.1), -0.08), HULL);
+        k.quad(shift(at(a, r), 0.08), shift(at(b, r), 0.08), shift(at(b, r), -0.08), shift(at(a, r), -0.08), TRIM);
+        k.quad(shift(at(a, r), 0.08), shift(at(b, r), 0.08), shift(at(b, r + 0.1), 0.08), shift(at(a, r + 0.1), 0.08), PLATE);
+        k.quad(shift(at(a, r), -0.08), shift(at(b, r), -0.08), shift(at(b, r + 0.1), -0.08), shift(at(a, r + 0.1), -0.08), PLATE);
+      }
+    }
+    k.pair([0, 0, 0.94], [1.7, 0.1, 0.1], PLATE).pair([0, 0.06, 0.96], [1.5, 0.03, 0.05], PILOT);
+  },
+  // A keep with a gun at each corner.
+  fortress: (k) => {
+    k.tube([0, -0.28, 0], 0.3, 1.15, 0.95, PLATE, true, 8).tube([0, 0, 0], 0.32, 0.95, 0.7, HULL, true, 8).ring([0, 0.02, 0], 0.98, 0.05, PILOT, 8);
+    k.tube([0, 0.3, 0], 0.3, 0.44, 0.34, HULL, true, 8).ball([0, 0.68, 0], [0.16, 0.14, 0.16], TRIM);
+    spokes(4, (a) => {
+      const [x, z] = [Math.cos(a + 0.785), Math.sin(a + 0.785)];
+      k.tube([x * 0.98, 0, z * 0.98], 0.24, 0.3, 0.24, HULL, true, 8).box([x * 1.24, 0.18, z * 1.24], [0.62, 0.11, 0.11], METAL, a + 0.785).box([x * 1.52, 0.18, z * 1.52], [0.1, 0.16, 0.16], TRIM, a + 0.785);
+    });
+  },
+  // A wide dish on a mast, and two small ones.
+  sensors: (k) => {
+    k.tube([0, -0.55, 0], 0.7, 0.14, 0.1, HULL, true, 8).tube([0, -0.7, 0], 0.16, 0.5, 0.36, PLATE, true, 8).tube([0, 0.12, 0], 0.34, 0.24, 1.05, HULL, false, 18).ring([0, 0.46, 0], 1.05, 0.05, TRIM, 18).tube([0, 0.16, 0], 0.6, 0.03, 0.02, METAL, true).ball([0, 0.8, 0], [0.1, 0.1, 0.1], PILOT);
+    k.pair([0, -0.45, 0.55], [0.1, 0.08, 0.7], PLATE);
+    for (const z of [-0.95, 0.95]) k.tube([0, -0.42, z], 0.14, 0.08, 0.32, HULL, false, 12).ring([0, -0.28, z], 0.32, 0.03, TRIM, 12);
+  },
+  // A long cradle, with arms reaching in from both sides.
+  drydock: (k) => {
+    k.box([0, -0.34, 0], [2.4, 0.14, 0.5], HULL).box([0, -0.26, 0], [2.1, 0.03, 0.08], PILOT).box([-1.15, 0, 0], [0.24, 0.6, 1.3], PLATE).box([-1.02, 0.1, 0], [0.04, 0.12, 1], TRIM);
+    for (const x of [-0.6, 0.1, 0.8]) k.pair([x, -0.12, 0.62], [0.14, 0.46, 0.12], HULL).pair([x, -0.32, 0.4], [0.14, 0.1, 0.5], HULL).pair([x, 0.12, 0.46], [0.08, 0.07, 0.34], METAL).pair([x, 0.12, 0.28], [0.1, 0.1, 0.05], TRIM);
+  },
 };
 
 // --- Geometry and paint --------------------------------------------------------

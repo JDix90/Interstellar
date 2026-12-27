@@ -14,6 +14,9 @@ import {
   MAX_GUARDS,
   WORK_INFO,
   isDepot,
+  isFortress,
+  FORTRESS,
+  type WorkKind,
   readDepot,
   isBattery,
   isGuard,
@@ -40,6 +43,8 @@ const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 export const RENDER_DELAY_MS = 110;
 /** The T key goes round enemies no further off than this. */
 const NEAR_ENEMY = 70;
+/** How small depots and stations look, in pixels, when they are too close together to name. */
+const CROWDED_PX = 21;
 const DANGER = '#ff6a4d';
 
 /** Turns a point in the field into a place on the screen. `up` is how far above the plane it is, in map units. */
@@ -73,6 +78,8 @@ export class FieldLayer {
   private placed: { id: string; x: number; y: number; r: number }[] = [];
   /** The same for what they can be sent after, with where each is in the field. */
   private prey: { id: string; x: number; y: number; r: number; at: Point }[] = [];
+  /** Where friends' stations and depots were last drawn. */
+  private built: { kind: WorkKind; body: number; x: number; y: number; r: number }[] = [];
   /** Where the ships that orders go to are in the field, on average. */
   private heart: Point | null = null;
   animate = true;
@@ -104,12 +111,17 @@ export class FieldLayer {
     return near && near.d <= Math.max(reach, near.r) ? near.id : null;
   }
 
+  /** What this player or a friend has built that is under a point on the screen, by its world and kind, or null. */
+  pickBuilt(x: number, y: number): { body: number; kind: WorkKind } | null {
+    return this.built.find((at) => Math.hypot(at.x - x, at.y - y) <= Math.max(14, at.r * 0.8)) ?? null;
+  }
+
   /** The enemy to turn to after `current`, going outwards from the ships orders go to and round again. */
   nextEnemy(current: string | null): string | null {
     const { heart } = this;
     if (!heart) return null;
     const off = (enemy: { at: Point }) => Math.hypot(enemy.at.x - heart.x, enemy.at.y - heart.y);
-    const near = this.prey.filter((enemy) => !isDepot(enemy.id) && !isFreighter(enemy.id) && off(enemy) <= NEAR_ENEMY).sort((a, b) => off(a) - off(b));
+    const near = this.prey.filter((enemy) => (!isDepot(enemy.id) || isFortress(enemy.id)) && !isFreighter(enemy.id) && (off(enemy) <= NEAR_ENEMY || isFortress(enemy.id))).sort((a, b) => off(a) - off(b));
     return near[(near.findIndex((enemy) => enemy.id === current) + 1) % near.length]?.id ?? null;
   }
 
@@ -219,11 +231,11 @@ export class FieldLayer {
       this.ring(project, post.x, post.y, WARDENS[kind].aggro);
     });
     // How far batteries reach: a warning round an enemy's, and just a mark round a friend's.
-    for (const battery of units.filter((unit) => isBattery(unit.id))) {
+    for (const battery of units.filter((unit) => isBattery(unit.id) || isFortress(unit.id))) {
       const friend = battery.owner === store.you || store.relation(battery.owner!) === 'ally';
       ctx.strokeStyle = friend ? 'rgba(127, 240, 220, 0.22)' : 'rgba(255, 93, 93, 0.5)';
       ctx.setLineDash(friend ? [2, 6] : [5, 5]);
-      this.ring(project, battery.x, battery.y, BATTERY.range);
+      this.ring(project, battery.x, battery.y, isFortress(battery.id) ? FORTRESS.range : BATTERY.range);
     }
     // And how far a den's guns do.
     for (const site of field.sites) {
@@ -308,6 +320,7 @@ export class FieldLayer {
 
     const boxed = new Set(this.box ? this.within(this.box) : []);
     const named = new Set<string>();
+    this.built = [];
     for (const { unit, at } of placed.values()) {
       const battery = isBattery(unit.id);
       const guard = isGuard(unit.id);
@@ -316,9 +329,12 @@ export class FieldLayer {
       const what = depot ? depot.kind : freighter ? unit.id : battery ? 'battery' : guard ? 'guard' : 'ship';
       const color = isBreaker(unit.id) ? TIDE_COLOR : unit.id.startsWith('w') ? wardenColor : /^[rh]\d+$/.test(unit.id) ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
       const r = solid.reach(unit.id);
+      if (depot && (unit.owner === store.you || store.relation(unit.owner!) === 'ally')) this.built.push({ ...depot, x: at.x, y: at.y, r });
       if (this.box ? boxed.has(unit.id) : this.chosen.has(unit.id) && this.chosen.size < mine.length) this.drawChosen(at.x, at.y, Math.max(15, r * 0.95));
       this.drawHull(at.x, at.y + Math.max(13, r * 0.8), unit, color);
       if (unit.owner === null || named.has(`${unit.owner}|${what}`)) continue;
+      // From far off, depots and stations crowd together, and so would their names.
+      if (depot && r < CROWDED_PX) continue;
       named.add(`${unit.owner}|${what}`);
       ctx.font = `500 11px ${FONT_FAMILY}`;
       ctx.lineWidth = 3;
