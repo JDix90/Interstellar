@@ -1,7 +1,8 @@
 import { BREAKER } from './breakers.ts';
 import { BATTERY } from './defences.ts';
-import { FITS, FIT_IDS, TENDER_RATE, isFit, type Fit } from './fits.ts';
+import { FITS, FIT_IDS, SCREENS, TENDER_UNDER_FIRE, isFit, type Fit } from './fits.ts';
 import { DEN, RAIDER } from './outskirts.ts';
+import { PATROL } from './patrols.ts';
 import { FORTRESS } from './stations.ts';
 import { WARDENS, WARDEN_KINDS, wardenNames, type WardenKind } from './wardens.ts';
 import { wildWarden } from './wild.ts';
@@ -25,11 +26,11 @@ const CLOSING = 3.2;
 const LONGEST = 300;
 
 /** What can fight a battle: ships by their fit, wardens by their kind, batteries, fortresses, raiders and their dens, and the Tide's breakers. */
-export type Combatant = Fit | WardenKind | 'battery' | 'fortress' | 'breaker' | 'raider' | 'den';
+export type Combatant = Fit | WardenKind | 'patrol' | 'battery' | 'fortress' | 'breaker' | 'raider' | 'den';
 
-const statsOf = (kind: Combatant): { hull: number; damage: number; range: number } => (kind === 'battery' ? BATTERY : kind === 'fortress' ? FORTRESS : kind === 'breaker' ? BREAKER : kind === 'raider' ? RAIDER : kind === 'den' ? DEN : isFit(kind) ? FITS[kind] : WARDENS[kind]);
+const statsOf = (kind: Combatant): { hull: number; damage: number; range: number } => (kind === 'battery' ? BATTERY : kind === 'patrol' ? PATROL : kind === 'fortress' ? FORTRESS : kind === 'breaker' ? BREAKER : kind === 'raider' ? RAIDER : kind === 'den' ? DEN : isFit(kind) ? FITS[kind] : WARDENS[kind]);
 /** What one fighter deals each second: a wild system's wardens hit harder than others of their kind. */
-const damageOf = ({ fit, wild }: Fighter): number => (wild ? wildWarden(statsOf(fit)) : statsOf(fit)).damage;
+const damageOf = ({ fit, wild, tough }: Fighter): number => (wild ? wildWarden(statsOf(fit)) : statsOf(fit)).damage * (tough?.damage ?? 1);
 
 export interface Fighter {
   id: string;
@@ -37,8 +38,10 @@ export interface Fighter {
   hull: number;
   /** Whether it is a warden of a wild system. */
   wild?: boolean;
+  /** How much more it takes to destroy, and how much harder it hits, for being far from the other side's home: see reach.ts. */
+  tough?: { hull: number; damage: number };
   /** For one that joins a battle already going on: after how many seconds, and what it is inside until then. If that is destroyed first, it never joins. */
-  joins?: { after: number; from: string };
+  joins?: { after: number; from?: string };
 }
 
 /** One side of a battle, for telling its owner what happened. */
@@ -71,7 +74,9 @@ export const slipsPast = (convoy: readonly Fit[], other: readonly Fit[]): boolea
  * defenders in their own system.
  */
 export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand: 'both' | 'b' | null = null): BattleResult {
-  const sides = [a, b].map((side) => side.map((ship) => ({ ...ship })));
+  // Toughness is worked out as hull it has more of, and taken off again at the end.
+  const [before, against] = [a, b].map((side) => side.map((ship) => ({ ...ship, hull: ship.hull * (ship.tough?.hull ?? 1) }))) as [Fighter[], Fighter[]];
+  const sides = [before, against].map((side) => side.map((ship) => ({ ...ship })));
   const [first, second] = sides as [Fighter[], Fighter[]];
   let round = 0;
   /** Those that were still inside something when it was destroyed. */
@@ -82,21 +87,26 @@ export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand
   /** Loses whatever is inside something that has been destroyed. */
   const bury = (side: Fighter[]) => {
     for (const ship of standing(side)) {
-      if (!waiting(ship) || side.some((other) => other.id === ship.joins!.from && other.hull > 0)) continue;
+      if (!waiting(ship) || ship.joins!.from === undefined || side.some((other) => other.id === ship.joins!.from && other.hull > 0)) continue;
       ship.hull = 0;
       buried.add(ship);
     }
   };
+  /** Whether a side is out of the battle, with nobody left and nobody still to come. */
+  const over = (side: Fighter[]) => alive(side).length === 0 && !standing(side).some((ship) => waiting(ship));
   const beaten = (side: Fighter[]) => alive(side).length <= side.length / 2;
   let fled = [false, false];
 
   /** What one side's fire does to the other, by ship. Worked out for both before either is applied, so that they fire at once. */
   const volley = (from: Fighter[], to: Fighter[], gap: number): [Fighter, number][] => {
-    let left = alive(from).reduce((sum, ship) => sum + (statsOf(ship.fit).range >= gap ? damageOf(ship) : 0), 0);
+    const firing = alive(from).filter((ship) => statsOf(ship.fit).range >= gap);
+    let left = firing.reduce((sum, ship) => sum + damageOf(ship), 0);
+    // A bulwark draws the fire of only so many. The rest goes on to the others, if there are any.
+    const drawn = to.some((ship) => ship.fit !== 'bulwark' && ship.hull > 0) ? (left / Math.max(1, firing.length)) * SCREENS : Infinity;
     const hits: [Fighter, number][] = [];
     const targets = alive(to).sort((x, y) => Number(y.fit === 'bulwark') - Number(x.fit === 'bulwark') || x.hull - y.hull || x.id.localeCompare(y.id));
     for (const ship of targets) {
-      const hit = Math.min(left, ship.hull);
+      const hit = Math.min(left, ship.hull, ship.fit === 'bulwark' ? drawn : Infinity);
       hits.push([ship, hit]);
       left -= hit;
     }
@@ -108,7 +118,7 @@ export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand
       const patient = alive(side)
         .filter((ship) => ship !== tender && isFit(ship.fit) && share(ship) < 1)
         .sort((x, y) => share(x) - share(y))[0];
-      if (patient) patient.hull = Math.min(statsOf(patient.fit).hull, patient.hull + TENDER_RATE);
+      if (patient) patient.hull = Math.min(statsOf(patient.fit).hull, patient.hull + TENDER_UNDER_FIRE);
     }
   };
 
@@ -117,7 +127,7 @@ export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand
     for (const [ship, hit] of [...volley(first, second, gap), ...volley(second, first, gap)]) ship.hull -= hit;
     bury(first);
     bury(second);
-    if (alive(first).length === 0 || alive(second).length === 0) break;
+    if (over(first) || over(second)) break;
     if (stand === 'both') continue;
     fled = [beaten(first), stand === null && beaten(second)];
     if (round >= LONGEST) fled = [true, stand === null];
@@ -139,11 +149,11 @@ export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand
       fled,
     };
   };
-  const over = alive(first).length === 0 || alive(second).length === 0;
+  const done = over(first) || over(second);
   return {
-    left: new Map([...standing(first), ...standing(second)].map((ship) => [ship.id, Math.max(0.1, Math.round(ship.hull * 10) / 10)])),
-    a: force(a, first, !over && fled[0]!),
-    b: force(b, second, !over && fled[1]!),
+    left: new Map([...standing(first), ...standing(second)].map((ship) => [ship.id, Math.max(0.1, Math.round((ship.hull / (ship.tough?.hull ?? 1)) * 10) / 10)])),
+    a: force(before, first, !done && fled[0]!),
+    b: force(against, second, !done && fled[1]!),
   };
 }
 
@@ -185,11 +195,11 @@ export function battleReasons(winner: Force, loser: Force): string[] {
 /** Phrases as a list in words. */
 export const inWords = (parts: readonly string[]): string => (parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
 
-const nameOf = (kind: Combatant, n: number): string => (kind === 'battery' ? (n === 1 ? 'Battery' : 'Batteries') : kind === 'fortress' ? (n === 1 ? 'Fortress' : 'Fortresses') : kind === 'breaker' ? (n === 1 ? 'Breaker' : 'Breakers') : kind === 'raider' ? (n === 1 ? 'Raider' : 'Raiders') : kind === 'den' ? (n === 1 ? 'Raider den' : 'Raider dens') : isFit(kind) ? `${FITS[kind].name}${n === 1 ? '' : 's'}` : wardenNames(kind, n));
+const nameOf = (kind: Combatant, n: number): string => (kind === 'patrol' ? (n === 1 ? 'patrol ship' : 'patrol ships') : kind === 'battery' ? (n === 1 ? 'Battery' : 'Batteries') : kind === 'fortress' ? (n === 1 ? 'Fortress' : 'Fortresses') : kind === 'breaker' ? (n === 1 ? 'Breaker' : 'Breakers') : kind === 'raider' ? (n === 1 ? 'Raider' : 'Raiders') : kind === 'den' ? (n === 1 ? 'Raider den' : 'Raider dens') : isFit(kind) ? `${FITS[kind].name}${n === 1 ? '' : 's'}` : wardenNames(kind, n));
 
 /** Ships and whatever else fights in words, such as "2 Lances and 1 Bulwark". */
 export function fleetText(fits: readonly Combatant[]): string {
-  const kinds: Combatant[] = [...FIT_IDS, 'fortress', 'battery', ...WARDEN_KINDS, 'raider', 'den', 'breaker'];
+  const kinds: Combatant[] = [...FIT_IDS, 'fortress', 'battery', ...WARDEN_KINDS, 'patrol', 'raider', 'den', 'breaker'];
   const parts = kinds
     .map((fit) => ({ fit, n: fits.filter((other) => other === fit).length }))
     .filter(({ n }) => n > 0)

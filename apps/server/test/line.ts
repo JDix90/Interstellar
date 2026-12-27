@@ -17,7 +17,7 @@ import {
   type Stock,
   type Work,
 } from '@galaxy/shared';
-import { MemoryStore, type Store } from '../src/store.ts';
+import { MemoryStore, type Store, type Troubles } from '../src/store.ts';
 import { World, type Delta } from '../src/world.ts';
 
 /** The usual map, without economies, so that everything takes and earns the same. */
@@ -45,7 +45,7 @@ export interface Inside {
   holdings: Map<string, string>;
   ships: Map<string, Ship>;
   freighters: Map<string, Freighter>;
-  accounts: Map<string, { credits: number; stock: Stock; capital: string | null; raidDue: number }>;
+  accounts: Map<string, { credits: number; stock: Stock; capital: string | null; raidDue: number; troubles: Troubles }>;
   supplyStale: boolean;
   setWardens(system: string, left: number): void;
   setDefence(system: string, hulls: number[]): void;
@@ -57,9 +57,9 @@ export interface Inside {
 }
 
 /** Ada with her capital at one end of the line and a mine of level 3 at the other, where her one ship is not. No raids until asked for. */
-export function line(store: Store = new MemoryStore(), roll: () => number = () => 0, signals = false) {
+export function line(store: Store = new MemoryStore(), roll: () => number = () => 0, signals = false, dangers = false) {
   const clock = { now: 1_000_000 };
-  const world = new World(galaxy, store, () => clock.now, roll, 1, false, false, true, signals);
+  const world = new World(galaxy, store, () => clock.now, roll, 1, false, false, true, signals, dangers);
   const inside = world as unknown as Inside;
   const deltas: Delta[] = [];
   world.onDelta = (delta) => deltas.push(structuredClone(delta));
@@ -96,6 +96,8 @@ export function line(store: Store = new MemoryStore(), roll: () => number = () =
   inside.holdings.delete(first.at === capital || first.at === middle || first.at === outpost ? '' : first.at);
   const body = mineAt(outpost);
   inside.changeWorks(outpost, { works: [{ body: detail(outpost).bodies.findIndex((b) => b.main), kind: 'city', level: 3, doneAt: null, hurt: false, mendsAt: null }, { body, kind: 'mine', level: 3, doneAt: null, hurt: false, mendsAt: null }], guards: 0, returnsAt: 1e12 }, clock.now);
+  // Enough of the rest for what is there to keep going.
+  Object.assign(inside.accounts.get(ada)!.stock, { fuel: 450, food: 450 });
   inside.reprice(ada, clock.now);
   world.tick();
   world.tick();

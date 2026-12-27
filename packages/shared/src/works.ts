@@ -148,23 +148,23 @@ export const workersOf = (population: Population, works: readonly Work[]): numbe
 /** Workers taken up: one for each level of a farm, mine or skimmer, counting the level being built. Stations need none. */
 export const workersUsed = (works: readonly Work[]): number => works.reduce((sum, work) => sum + (WORK_YIELDS[work.kind] === null ? 0 : work.level + (work.doneAt === null ? 0 : 1)), 0);
 
-/** What a system brings in each second. With too few workers everything in it goes slower by as much. */
-export function yieldsOf(population: Population, works: readonly Work[]): Stock {
+/** What a system brings in each second. With too few workers everything in it goes slower by as much, and `pace` says how fast each kind can work besides. */
+export function yieldsOf(population: Population, works: readonly Work[], pace: (kind: WorkKind) => number = () => 1): Stock {
   const stock = noStock();
   const needed = works.reduce((sum, work) => sum + (WORK_YIELDS[work.kind] !== null && inAction(work) ? work.level : 0), 0);
   if (needed === 0) return stock;
   const share = Math.min(1, workersOf(population, works) / needed);
   for (const work of works) {
     const resource = WORK_YIELDS[work.kind];
-    if (resource && inAction(work)) stock[resource] += work.level * YIELD * share;
+    if (resource && inAction(work)) stock[resource] += work.level * YIELD * share * pace(work.kind);
   }
   return stock;
 }
 
-/** What is left of a player's stores at a given time, and what has come in since. */
+/** What is left of a player's stores at a given time, after what has come in and been used up since. */
 export function stockAt({ stock, output, asOf }: { stock: Stock; output: Stock; asOf: number }, now: number): Stock {
   const after = noStock();
-  for (const resource of RESOURCES) after[resource] = Math.max(stock[resource], Math.min(STOCK_CAP, stock[resource] + (output[resource] * Math.max(0, now - asOf)) / 1000));
+  for (const resource of RESOURCES) after[resource] = output[resource] > 0 ? Math.max(stock[resource], Math.min(STOCK_CAP, stock[resource] + (output[resource] * Math.max(0, now - asOf)) / 1000)) : Math.max(0, stock[resource] + (output[resource] * Math.max(0, now - asOf)) / 1000);
   return after;
 }
 

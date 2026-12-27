@@ -72,7 +72,7 @@ export const FITS: Record<Fit, FitInfo> = {
   },
   bulwark: {
     name: 'Bulwark',
-    text: 'Twice the hull, and enemies in range fire on it before anything else. Slow, with light guns.',
+    text: 'Twice the hull, and draws the fire of up to two enemies in range. Slow, with light guns.',
     hull: 200,
     damage: 5,
     range: 22,
@@ -83,7 +83,7 @@ export const FITS: Record<Fit, FitInfo> = {
   },
   tender: {
     name: 'Tender',
-    text: 'Mends the ship beside it that needs it most, even under fire, and gets twice as much from a derelict. Barely armed.',
+    text: 'Mends the ship beside it that needs it most, at half the pace under fire, and gets twice as much from a derelict. Barely armed.',
     hull: 80,
     damage: 4,
     range: 21,
@@ -99,8 +99,11 @@ export const isFit = (value: unknown): value is Fit => typeof value === 'string'
 
 /** What changing a ship's fit costs. */
 export const REFIT_COST = 25;
-/** Hull a tender mends each second on one other ship, and how near that must be. It does nothing for itself beyond what every ship does. */
+/** Hull a tender mends each second on one other ship, or on one that has just been hit, and how near that must be. It does nothing for itself beyond what every ship does. */
 export const TENDER_RATE = 6;
+export const TENDER_UNDER_FIRE = 3;
 export const TENDER_RANGE = 24;
+/** How many enemies a bulwark draws the fire of at once. The rest go for whatever is nearest. */
+export const SCREENS = 2;
 /** How many times over a derelict pays if a tender is among the ships stripping it. */
 export const TENDER_SALVAGE = 2;

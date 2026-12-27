@@ -34,6 +34,14 @@ export const DEN = { hull: 400, damage: 10, range: 28 };
 export const DEN_CREW = { least: 2, most: 10, atOnce: 3, soonestMs: 5000, latestMs: 10_000 };
 /** Raiders from inside a den are numbered from here on, clear of those the map seeds. */
 export const DEN_RAIDERS = 100;
+/**
+ * And from here on, those who came from elsewhere: word gets round when a large
+ * force goes for a system, and three more raiders turn up for each ship of it
+ * beyond the first three.
+ */
+export const DRAWN_RAIDERS = 200;
+export const MOST_DRAWN = 15;
+export const drawnBy = (ships: number): number => Math.min(MOST_DRAWN, 3 * Math.max(0, ships - 3));
 /** Credits for destroying a den, and for each raider. */
 export const DEN_BOUNTY = 60;
 export const RAIDER_BOUNTY = 8;

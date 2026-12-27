@@ -1,0 +1,61 @@
+import { REACHES } from './reach.ts';
+import { WORK_YIELDS, depotId, inAction, isStation, noStock, type GroundKind, type Stock, type Work } from './works.ts';
+
+// Raids: raiders do not only stop freighters. Every so often some leave a den
+// for a system near it where somebody has built, to break into the depot of
+// what is there and carry off what they can. They are seen coming, and they
+// look for easy pickings: what is well guarded they leave alone. Ships,
+// batteries and the wardens of cities all count, and all fight them. What they
+// break into is out of action until it mends, and what they take is in their
+// den, for whoever destroys that.
+
+export interface Raid {
+  /** The system they are making for, or are at, and the one their den is in. */
+  system: string;
+  from: string;
+  /** The depot they are after, by its id. */
+  target: string;
+  /** How many of them are left. */
+  left: number;
+  /** Set once they are there. */
+  here?: boolean;
+  /** When they get there, and when they have what they came for if nobody has stopped them. */
+  comesAt: number;
+  until: number;
+}
+
+/** How long they are seen coming, and how long they then need. Warned by sensors or a watch post, a system's holder has twice as long. */
+export const RAID_WARNING_MS = 45_000;
+export const SACK_MS = 45_000;
+/** About how long there is between raids on one player's systems, and the least there is however many they have. Raids on whoever is away are rarer. */
+export const SACK_GAP_MS = 6 * 60_000;
+export const SACK_GAP_LEAST_MS = 150_000;
+const AWAY_GAP = 3;
+/** They leave a player alone who holds fewer systems than this. */
+export const RAIDED_FROM = 2;
+
+/** How long until raiders next look for something of a player's to raid. */
+export const sackGap = (systems: number, here: boolean, random: () => number): number =>
+  Math.max(SACK_GAP_LEAST_MS, SACK_GAP_MS / (1 + Math.max(0, systems - RAIDED_FROM) / 6)) * (here ? 1 : AWAY_GAP) * (0.75 + random() * 0.5);
+
+/** What in a system raiders would go for: whatever makes or holds something. */
+export const raidable = (works: readonly Work[]): Work[] => works.filter((work) => inAction(work) && !isStation(work.kind));
+
+/** How many raiders come for a system: more, the more there is, and further out. */
+export const sackersFor = (works: readonly Work[], reach: number): number =>
+  Math.min(8, 2 + Math.floor(raidable(works).reduce((sum, { level }) => sum + level, 0) / 4) + REACHES[reach]!.help);
+
+/** How much a system's guards count for, each battery, warden and ship as one and a fortress as five, before raiders turn round at the sight of them. */
+export const putsOff = (guards: number, raiders: number): boolean => guards >= raiders;
+
+/** What raiders carry off from the depot of something, for each level it has. */
+export const SACK_STOCK = 20;
+export function haulFrom({ kind, level }: Pick<Work, 'kind' | 'level'>): Stock {
+  return { ...noStock(), [WORK_YIELDS[kind as GroundKind] ?? 'food']: SACK_STOCK * level };
+}
+
+/** Of a system's works, the one raiders choose: the largest, or the first of those. */
+export const prizeOf = (works: readonly Work[]): string | null => {
+  const [best] = raidable(works).sort((a, b) => b.level - a.level || a.body - b.body || a.kind.localeCompare(b.kind));
+  return best ? depotId(best) : null;
+};

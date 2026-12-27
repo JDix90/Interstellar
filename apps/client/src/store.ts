@@ -1,4 +1,4 @@
-import { NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type Missed, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
+import { reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type Missed, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -85,6 +85,8 @@ export class GameStore {
   seed = 0;
   /** What a system lives by. Set once, by whoever loads the map. */
   economyAt: (system: string) => Economy | null = () => null;
+  /** Where a system or a signal is on the map. Set once, by whoever loads the map. */
+  placeOf: (system: string) => { gx: number; gy: number } | null = () => null;
   /** How many live at a system, and what that means. Set once, by whoever loads the map. */
   populationAt: (system: string) => Population = () => populationOf({ tier: 4 });
   /** Whether a system is one that a warlord held to begin with. Set once, by whoever loads the map. */
@@ -836,13 +838,20 @@ export class GameStore {
     return isSignal(place) ? signalAt(ship.journey, this.now()) === place : !ship.journey && ship.at === place;
   }
 
+  /** How far from home a system or a signal is, as an index of REACHES. */
+  reachOf(system: string): number {
+    const home = this.me?.capital ?? this.piracy.mine?.den;
+    const [from, to] = [home ? this.placeOf(home) : null, this.placeOf(system)];
+    return from && to && this.natives ? reachFrom(from, to) : 0;
+  }
+
   /** The people of a free system, with their trust in this player, or null if it has none. */
   peopleAt(system: string): (People & { stance: Stance }) | null {
     if (this.wardensAt(system) === 0 || this.isWild(system)) return null;
     const people = peopleOf(this.seed, system, this.economyAt(system));
-    const trust = this.trust.get(system) ?? people.trust;
+    const trust = this.trust.get(system) ?? trustOf(people.temper, this.reachOf(system));
     const stance = stanceAt(trust);
-    return { craft: people.craft, trust, stance: this.me?.pirate ? stanceToPirate(stance, this.lairAt(system) === this.you) : stance };
+    return { ...people, trust, stance: this.me?.pirate ? stanceToPirate(stance, this.lairAt(system) === this.you) : stance };
   }
 
   /** Whether a system's economy works for this player when it is on their supply line. */

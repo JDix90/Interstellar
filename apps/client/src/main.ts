@@ -238,6 +238,7 @@ function start(data: GalaxyData): void {
   store.seed = data.seed;
   const economies = new Map(data.systems.map((system) => [system.id, economyOf(system)]));
   store.economyAt = (system) => economies.get(system) ?? null;
+  store.placeOf = (id) => store.signals.get(id) ?? data.systems[indexById.get(id) ?? -1] ?? null;
   const populations = new Map(data.systems.map((system) => [system.id, guardedBy(data.seed, system)]));
   const strongholds = new Set(data.systems.filter((system) => isStronghold(data.seed, system)).map((system) => system.id));
   store.offHome = ({ gx, gy }) => {

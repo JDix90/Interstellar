@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
-import { type Hideout, type Pirate, CREEDS, DILEMMA_KINDS, GOVERNOR_STRENGTHS, isRole, type Governor, SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Pile, readLivery, type Livery, type Missed, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
+import { type Patrol, type Raid, type Hideout, type Pirate, CREEDS, DILEMMA_KINDS, GOVERNOR_STRENGTHS, isRole, type Governor, SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Pile, readLivery, type Livery, type Missed, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
 
 /** A saved player. The token itself is never stored, only its hash. */
 export interface Account {
@@ -33,9 +33,23 @@ export interface Account {
   offers: string[];
   /** Set once they have lost everything, until they choose how to go on: the last system they lost, and the one they have been given a ship at, if any. */
   ruin: { from: string; start: string | null } | null;
+  /** What they have run into, if anything. */
+  troubles: Troubles;
   /** How they stand as a pirate, if they are one. */
   pirate: SavedPirate | null;
 }
+
+/** What stands in a player's way, or is after what they have. */
+export interface Troubles {
+  /** A patrol that has stopped some of their ships, with which those are, when that was, and how they were to go on. */
+  patrol: (Patrol & { ships: string[]; stoppedAt: number; from: string; journey: Journey }) | null;
+  /** Until when the patrols of each region let their ships through, by region. */
+  passes: Record<string, number>;
+  /** Raiders after something they have built, and when the next will look for something. */
+  raid: Raid | null;
+  sackDue: number;
+}
+export const noTroubles = (): Troubles => ({ patrol: null, passes: {}, raid: null, sackDue: 0 });
 
 /** A pirate as the server keeps them. */
 export interface SavedPirate extends Pirate, Hideout {
@@ -426,6 +440,12 @@ const parseObject = (value: unknown): Record<string, unknown> | null => {
 const textOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 const count = (value: unknown): number => (Number.isFinite(value) ? Math.max(0, value as number) : 0);
 
+function parseTroubles(value: unknown): Troubles {
+  const saved = parseObject(value);
+  // Only the server writes this, all of it at once.
+  return saved ? { ...noTroubles(), ...(saved as Partial<Troubles>) } : noTroubles();
+}
+
 function parseRuin(value: unknown): Account['ruin'] {
   const ruin = parseObject(value);
   return ruin && typeof ruin.from === 'string' ? { from: ruin.from, start: textOrNull(ruin.start) } : null;
@@ -633,6 +653,7 @@ export class SqliteStore implements Store {
     this.addColumn('accounts', 'stock', 'TEXT');
     this.addColumn('accounts', 'raid_due', 'INTEGER');
     this.addColumn('accounts', 'ruin', 'TEXT');
+    this.addColumn('accounts', 'troubles', 'TEXT');
     this.addColumn('accounts', 'pirate', 'TEXT');
     this.db.exec('CREATE TABLE IF NOT EXISTS alive (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS tide (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL);');
@@ -700,7 +721,7 @@ export class SqliteStore implements Store {
 
   load(): Saved {
     const accounts = this.db
-      .prepare('SELECT id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted, livery, stock, raid_due, ruin, pirate FROM accounts ORDER BY created_at')
+      .prepare('SELECT id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted, livery, stock, raid_due, ruin, troubles, pirate FROM accounts ORDER BY created_at')
       .all()
       .map((row) => ({
         id: String(row.id),
@@ -726,6 +747,7 @@ export class SqliteStore implements Store {
         renown: Number(row.renown),
         tideRenown: Number(row.tide_renown),
         ruin: parseRuin(row.ruin),
+        troubles: parseTroubles(row.troubles),
         pirate: parsePirate(row.pirate),
       }));
     const ships = this.db
@@ -839,14 +861,14 @@ export class SqliteStore implements Store {
 
   saveAccount(account: Account): void {
     this.write(
-      `INSERT INTO accounts (id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted, livery, stock, raid_due, ruin, pirate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO accounts (id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted, livery, stock, raid_due, ruin, troubles, pirate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET name = excluded.name, color = excluded.color, credits = excluded.credits,
          as_of = excluded.as_of, allies = excluded.allies, offers = excluded.offers, capital = excluded.capital, watch = excluded.watch,
-         renown = excluded.renown, tide_renown = excluded.tide_renown, seen_at = excluded.seen_at, acted = excluded.acted, livery = excluded.livery, stock = excluded.stock, raid_due = excluded.raid_due, ruin = excluded.ruin, pirate = excluded.pirate`,
+         renown = excluded.renown, tide_renown = excluded.tide_renown, seen_at = excluded.seen_at, acted = excluded.acted, livery = excluded.livery, stock = excluded.stock, raid_due = excluded.raid_due, ruin = excluded.ruin, troubles = excluded.troubles, pirate = excluded.pirate`,
       account.id, account.name, account.color, account.tokenHash, account.createdAt, account.credits, account.asOf,
       JSON.stringify(account.allies), JSON.stringify(account.offers), account.capital, account.watch, account.renown, account.tideRenown,
       account.seenAt, Number(account.acted), JSON.stringify(account.livery), JSON.stringify(account.stock), Math.round(account.raidDue),
-      account.ruin && JSON.stringify(account.ruin), account.pirate && JSON.stringify(account.pirate),
+      account.ruin && JSON.stringify(account.ruin), JSON.stringify(account.troubles), account.pirate && JSON.stringify(account.pirate),
     );
   }
 
