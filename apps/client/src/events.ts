@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { LIGHT_RANGE, PARTS, greatInAction, isFinished, PATROL_MS, RAID_WARNING_MS, REACHES, SACK_MS, gridToWorld, paced, type RouteGraph } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
+import { clearBelow, type Placed } from './place.ts';
 import { PATROL_COLOR, RAIDER_COLOR, drawGreat } from './glyphs.ts';
 import { GREAT_COLOR, works } from './greatworks.ts';
 import type { RouteHop } from './overlays.ts';
@@ -412,19 +413,14 @@ export class EventLayer {
   }
 
   /** Where labels have been put in this frame, so that those of systems close together do not cover each other. */
-  private readonly labels: { x: number; y: number; width: number }[] = [];
+  private readonly labels: Placed[] = [];
 
   /** A few words on the map, moved down as far as it takes to be clear of the others. */
   private label(text: string, x: number, y: number, color: string): void {
     const { ctx } = this;
     ctx.font = `600 11px ${FONT_FAMILY}`;
     const width = ctx.measureText(text).width;
-    for (let i = 0; i < this.labels.length; i++) {
-      const other = this.labels[i]!;
-      if (Math.abs(other.y - y) >= 14 || x > other.x + other.width + 6 || other.x > x + width + 6) continue;
-      y = other.y + 14;
-      i = -1;
-    }
+    y = clearBelow(this.labels, { x, y, width });
     this.labels.push({ x, y, width });
     ctx.lineWidth = 3;
     ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
