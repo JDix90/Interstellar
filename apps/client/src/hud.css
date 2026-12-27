@@ -1631,6 +1631,13 @@ body:not(.in-system) .elsewhere {
   list-style: none;
 }
 
+#missedClose {
+  border-color: var(--warm);
+  background: var(--warm);
+  color: #1a1305;
+  font-weight: 650;
+}
+
 .missed-list li {
   padding: 8px 0;
   border-top: 1px solid rgba(255, 255, 255, 0.08);

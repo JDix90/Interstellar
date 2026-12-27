@@ -225,6 +225,8 @@ export function setupPopovers(): { close(): boolean } {
       button.focus();
     });
   }
+  // Whatever is done about something elsewhere happens somewhere else.
+  el('elsewhereList').addEventListener('click', (event) => (event.target as Element).closest('button') && close());
   return { close };
 }
 
