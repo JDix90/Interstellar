@@ -23,7 +23,8 @@ export interface SignalCard {
   text: string;
   /** Whether this player has ships there to fly. */
   enter: boolean;
-  send: { label: string; enabled: boolean; why: string };
+  /** Null once there is nothing left to do but enter it. */
+  send: { label: string; enabled: boolean; why: string } | null;
 }
 
 /** Everything about one signal. `chosen` are the ships that orders go to. */
@@ -32,10 +33,15 @@ export function signalCard(store: GameStore, signal: Signal, chosen: readonly Sh
   const kind = store.readings.get(signal.id);
   const mine = store.myShips.filter((ship) => signalAt(ship.journey, now) === signal.id);
   const heart = kind === 'heart';
+  const coming = store.myShips.flatMap((ship) => { const ahead = signalAhead(ship.journey, now); return ahead?.id === signal.id && ahead.arrives > now ? [ahead.arrives] : []; });
+  // How far this player has got with it, so that nobody is told to send ships that are there.
+  const step = mine.length > 0 ? ` Your ${mine.length === 1 ? 'ship is' : 'ships are'} there. Enter to fly ${mine.length === 1 ? 'it' : 'them'} by hand.`
+    : coming.length > 0 ? ` Your ${coming.length === 1 ? 'ship gets' : 'ships get'} there in ${formatCountdown(Math.min(...coming) - now)}.`
+    : kind ? '' : ' Send ships to find out what.';
   const fades = `It ${heart ? 'is settled' : 'fades'} in ${formatCountdown(Math.max(0, signal.until - now))}.`;
   const reach = reachNote(store, signal.id);
   const far = reach ? ` ${reach.name}: ${reach.far ? 'patrols are likely on the way there, and whatever is out there is tough' : 'a patrol may stop your ships on the way'}.` : '';
-  const text = heart && store.season?.heart ? `${weightsText(weightsNow(store))}. ${holdingText(store)} ${fades}` : kind ? `${SIGNAL_INFO[kind].text}${far} ${fades}` : `Something is out there in empty space, near ${store.nameOfSystem(signal.base)}. Send ships to find out what, and fly them yourself once they are there.${far} ${fades}`;
+  const text = heart && store.season?.heart ? `${weightsText(weightsNow(store))}. ${holdingText(store)} ${fades}` : `${kind ? SIGNAL_INFO[kind].text : `Something is out there in empty space, near ${store.nameOfSystem(signal.base)}.`}${step}${mine.length > 0 ? '' : far} ${fades}`;
   const going = chosen.filter((ship) => signalAhead(ship.journey, now)?.id !== signal.id);
   const ships = fleetText(going.map((ship) => ship.fit));
   const trip = going.length > 0 ? tripTo(signal, going) : null;
@@ -44,8 +50,8 @@ export function signalCard(store: GameStore, signal: Signal, chosen: readonly Sh
     title: signalName(store, signal),
     text,
     enter: mine.length > 0,
-    send: {
-      label: chosen.length === 0 ? 'Send ships' : going.length === 0 ? (mine.length > 0 ? 'Your ships are there' : 'On their way') : `Send ${ships}${trip === null ? '' : ` · ${formatCountdown(trip)}`}`,
+    send: going.length === 0 && mine.length > 0 ? null : {
+      label: chosen.length === 0 ? 'Send ships' : going.length === 0 ? 'On their way' : `Send ${ships}${trip === null ? '' : ` · ${formatCountdown(trip)}`}`,
       enabled: going.length > 0 && !late,
       why: chosen.length === 0 ? 'Choose ships first.' : late ? `It will have ${heart ? 'been settled' : 'faded'} before they get there.` : going.length > 0 ? 'When it fades they come back to the nearest system by themselves.' : '',
     },

@@ -69,7 +69,7 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'signals', group: 'Getting about', title: 'Signals',
     card: 'A violet light on the map is something in empty space, and it fades after a while. Press it to send ships there. It may be a dead fleet, settlers, or a trap.',
-    text: (pace) => `Now and then something is picked up from empty space: a violet light on the map, there for ${formatSpan(SIGNAL_MS * pace)}. Press it and send some ships, then "Fly there" to look for it by hand. It may be a dead fleet to strip, a lost ship to bring home, settlers for one of your cities, or a trap. The first to get it has it. Your ships come back by themselves when it fades.`,
+    text: (pace) => `Now and then something is picked up from empty space: a violet light on the map, there for ${formatSpan(SIGNAL_MS * pace)}. Press it and send some ships, then "Enter" once they arrive, to look for it by hand. It may be a dead fleet to strip, a lost ship to bring home, settlers for one of your cities, or a trap. The first to get it has it. Your ships come back by themselves when it fades.`,
     view: 'map',
     met: ({ store }) => [...store.signals.values()].some(({ id }) => id !== store.season?.heart?.signal),
   },

@@ -479,7 +479,8 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     const all = alertsOf(store, handlers.friendly, handlers.heeded);
     // Inside a system they wait behind a button in the bar, less those about where the player is.
     const place = handlers.place();
-    const alerts = place === null ? all : all.filter((alert) => alert.system !== place && alert.signal !== place && alert.key !== 'offline');
+    // On the map the card that is open says it all about its signal.
+    const alerts = place === null ? all.filter((alert) => !alert.signal || alert.signal !== handlers.signal()) : all.filter((alert) => alert.system !== place && alert.signal !== place && alert.key !== 'offline');
     const list = el(place === null ? 'alerts' : 'elsewhereList');
     el('elsewhereBtn').hidden = place === null || alerts.length === 0;
     say(el('elsewhereCount'), String(alerts.length));
@@ -488,7 +489,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     // Read out as each comes up, and not again with every second that it counts down.
     const fresh = alerts.filter(({ key }) => !told.has(key));
     if (fresh.length > 0) el('alertsTold').textContent = fresh.map(({ title }) => title).join('. ');
-    told = new Set(alerts.map(({ key }) => key));
+    told = new Set(all.filter((alert) => alerts.includes(alert) || told.has(alert.key)).map(({ key }) => key));
     const key = `${place === null}\n${alerts.map((alert) => alert.key).join('\n')}`;
     if (key !== alertsBuilt) {
       alertsBuilt = key;
@@ -509,9 +510,9 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
             button('Turn back', () => handlers.onPatrol('back'));
           }
           if (story) button(see!, () => handlers.onStory(story));
-          if (signal && enter) button('Fly there', () => handlers.onEnterSignal(signal));
+          if (signal && enter) button('Enter', () => handlers.onEnterSignal(signal));
           if (signal) button('Show', () => handlers.onSignal(signal));
-          if (system && enter) button('Fly there', () => handlers.onEnter(system));
+          if (system && enter) button('Enter', () => handlers.onEnter(system));
           if (system) button('Show', () => handlers.onGo(system));
           if (fallen) button('Choose', handlers.onFallen);
           if (governor) button(see!, () => handlers.onGovernor(governor));
@@ -543,7 +544,8 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     const signal = store.signals.get(handlers.signal() ?? '');
     if (signal) {
       const { title, text, enter, send } = signalCard(store, signal, ships, handlers.tripTo);
-      return { title, text, action: { ...send, press: () => handlers.onExplore(signal.id) }, second: openHeart(store)?.signal.id === signal.id ? { label: openHeart(store)!.mine ? 'Think again' : 'Choose what to do with it', enabled: true, why: '', quiet: openHeart(store)!.mine !== null, press: () => handlers.onStory('heart') } : null, show: enter ? { label: 'Fly there', press: () => handlers.onEnterSignal(signal.id) } : null };
+      const inside = { label: 'Enter', press: () => handlers.onEnterSignal(signal.id) };
+      return { title, text, action: send ? { ...send, press: () => handlers.onExplore(signal.id) } : { ...inside, enabled: true, why: '' }, second: openHeart(store)?.signal.id === signal.id ? { label: openHeart(store)!.mine ? 'Think again' : 'Choose what to do with it', enabled: true, why: '', quiet: openHeart(store)!.mine !== null, press: () => handlers.onStory('heart') } : null, show: enter && send ? inside : null };
     }
     const freighter = store.freighters.get(handlers.freighter() ?? '');
     if (!freighter) return null;
