@@ -399,11 +399,15 @@
           <label>New password, at least 8 characters <input id="newPassword" name="password" type="password" required autocomplete="new-password" /></label>
           <p class="pop-row"><button class="primary" type="submit">Change</button><button id="changeBack" type="button">Back</button></p>
         </form>
+        <form id="claimForm" class="fields">
+          <label>Admin code <input id="claimCode" required maxlength="60" autocomplete="off" autocapitalize="characters" spellcheck="false" /></label>
+          <p class="pop-row"><button class="primary" type="submit">Become admin</button><button id="claimBack" type="button">Back</button></p>
+        </form>
         <div id="accountTold">
           <p class="recovery"><code id="accountRecovery"></code><button id="accountCopy" type="button">Copy</button></p>
           <button id="accountDone" class="primary" type="button">I have kept it</button>
         </div>
-        <p id="accountActs" class="pop-row"><button id="changeBtn" type="button">Change password</button><button id="signOut" type="button">Sign out</button></p>
+        <p id="accountActs" class="pop-row"><button id="changeBtn" type="button">Change password</button><button id="signOut" type="button">Sign out</button><button id="claimBtn" type="button">I run this game</button><a id="adminLink" class="button" href="/admin.html" target="_blank">Admin dashboard</a></p>
         <p id="accountOpen" class="in-the-open">This connection is not encrypted. Use a password that you use nowhere else.</p>
         <p id="accountWhy" class="gate-why" role="alert" hidden></p>
         <p id="accountElse" class="account-else">Saved a pilot already? <button id="otherPilot" type="button">Sign in</button></p>

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#05070d" />
+    <meta name="robots" content="noindex" />
+    <title>The Long Tide: admin</title>
+    <link rel="stylesheet" href="/src/admin.css" />
+  </head>
+  <body>
+    <header>
+      <h1>The Long Tide <span>admin</span></h1>
+      <p id="state" role="status"></p>
+      <a href="/">To the game</a>
+    </header>
+
+    <main id="shut" class="shut">
+      <h2 id="shutTitle">One moment</h2>
+      <p id="shutText"></p>
+    </main>
+
+    <main id="board" hidden>
+      <section class="tiles" aria-label="Now">
+        <div><b id="tOnline"></b><span>playing now</span><small id="tOnlineMore"></small></div>
+        <div><b id="tPilots"></b><span>pilots</span><small id="tPilotsMore"></small></div>
+        <div><b id="tHeld"></b><span>systems held</span><small id="tHeldMore"></small></div>
+        <div id="tServerBox"><b id="tServer"></b><span>server running</span><small id="tServerMore"></small></div>
+        <div id="tCopyBox"><b id="tCopy"></b><span>since the last backup</span><small id="tCopyMore"></small><button id="backup" type="button">Back up now</button></div>
+      </section>
+
+      <section class="wide">
+        <h2 id="tellTitle">Message to everyone</h2>
+        <form id="tell">
+          <input id="tellText" required autocomplete="off" aria-labelledby="tellTitle" placeholder="The game will restart at nine tonight." />
+          <button class="primary" type="submit">Send</button>
+        </form>
+        <p class="note">Those playing see it at once, the rest when they are next here.</p>
+      </section>
+
+      <section class="wide">
+        <div class="head">
+          <h2>Pilots</h2>
+          <input id="find" type="search" autocomplete="off" placeholder="Find a pilot" aria-label="Find a pilot" />
+        </div>
+        <div class="scroll">
+          <table>
+            <thead><tr id="heads"></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <p id="none" class="note" hidden></p>
+      </section>
+
+      <section class="wide">
+        <h2>What admins have done</h2>
+        <ul id="deeds"></ul>
+        <p id="noDeeds" class="note">Nothing yet.</p>
+      </section>
+      <p id="settings" class="note"></p>
+    </main>
+
+    <dialog id="pilot" aria-labelledby="pName">
+      <button id="pClose" class="close" type="button" aria-label="Close">&times;</button>
+      <h2 id="pName"></h2>
+      <dl id="pFacts"></dl>
+      <form id="pRename">
+        <input id="pNew" required maxlength="20" autocomplete="off" aria-label="New name" />
+        <button type="submit">Rename</button>
+      </form>
+      <p class="acts"><button id="pReset" type="button">New recovery code</button><button id="pSignOut" type="button">Sign out everywhere</button><button id="pAdmin" type="button"></button></p>
+      <p id="pCode" class="code" hidden></p>
+      <form id="pRemove">
+        <label for="pSure" id="pSureLabel"></label>
+        <input id="pSure" required autocomplete="off" />
+        <button class="danger" type="submit">Remove for good</button>
+      </form>
+      <p id="pSaid" role="alert"></p>
+    </dialog>
+    <script type="module" src="/src/admin.ts"></script>
+  </body>
+</html>
