@@ -1,4 +1,4 @@
-import { GREAT_INFO, PARTS, isFinished, starvers, isStation, isLaden, stockWords, inAction, CRAFT_GIFT, WARDENS, fleetText, inWords, wardenKindOf, wardenNames, type StarSystem } from '@galaxy/shared';
+import { risenId, systemDetail, unrestWord, GREAT_INFO, PARTS, isFinished, starvers, isStation, isLaden, stockWords, inAction, CRAFT_GIFT, WARDENS, fleetText, inWords, wardenKindOf, wardenNames, type StarSystem } from '@galaxy/shared';
 import { openingSteps, spareGoals } from './building.ts';
 import { patrolText, sackText } from './dangers.ts';
 import { formatCountdown } from './format.ts';
@@ -107,8 +107,30 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
     };
   }
 
+  // Worlds that have risen have to be besieged, whoever they rose against.
+  const risen = store.risenAt(id);
+  if (risen && enemies.length === 0) {
+    const { bodies } = systemDetail(seed, system);
+    const hullOf = (body: number, hull: number) => Math.ceil(field?.units.get(risenId(body))?.hull ?? hull);
+    return {
+      title: `${system.name} has risen`,
+      line: mine.length > 0 ? 'Fire on its worlds until they sue for peace. They send out ships.' : 'It answers to nobody until it is besieged. Send ships here from the galaxy map.',
+      tone: 'danger',
+      goals: [
+        ...inOrder([
+          ...risen.map(({ body, hull }) => ({ text: `Besiege ${bodies[body]!.name}`, value: `${hullOf(body, hull)} left`, done: false })),
+          ...(raiders > 0 || den ? [{ text: 'Then beat the raiders who come', value: `${raiders} left`, done: false }] : []),
+        ]),
+        ...extras,
+      ],
+    };
+  }
+
   /** A system of this player's with nobody in it to fight: what to build. */
   const own = (line: string): Mission => {
+    const unrest = store.unrest.get(id);
+    if (unrest?.risesAt != null) return { title: 'Its people are about to rise', line: 'Finish building something here in time and they will not.', tone: 'danger', goals: [{ text: 'Finish building something', value: formatCountdown(Math.max(0, unrest.risesAt - store.now())), state: 'now' }, ...extras] };
+    if (unrest) extras.unshift({ text: 'Win its people over: build here', value: unrestWord(unrest.level).toLowerCase(), state: 'extra' });
     const steps = openingSteps(store, seed, system);
     if (steps.length > 0) return { title: 'Build up your home', line: 'Choose a world to build on it.', tone: 'good', goals: [...inOrder(steps), ...extras] };
     return { title: holder?.capital === id ? 'Your capital' : 'Your system', line, tone: 'good', goals: [...spareGoals(store, seed, system).map((goal): Goal => ({ ...goal, state: 'extra' })), ...extras] };

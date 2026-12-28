@@ -4,6 +4,7 @@ import { FITS, FIT_IDS, SCREENS, SIEGE_DAMAGE, TENDER_UNDER_FIRE, isFit, mends, 
 import { DEN, RAIDER } from './outskirts.ts';
 import { PATROL } from './patrols.ts';
 import { FORTRESS } from './stations.ts';
+import { RISEN_GUNS, RISEN_HULL } from './unrest.ts';
 import { WARDENS, WARDEN_KINDS, wardenNames, type WardenKind } from './wardens.ts';
 import { wildWarden } from './wild.ts';
 
@@ -25,15 +26,15 @@ const CLOSING = 3.2;
 /** A battle nobody has won after this many seconds is broken off by both sides. */
 const LONGEST = 300;
 
-/** What can fight a battle: ships by their fit, wardens by their kind, batteries, fortresses, raiders and their dens, and the Tide's breakers. */
-export type Combatant = Fit | WardenKind | 'patrol' | 'battery' | 'fortress' | 'breaker' | 'raider' | 'den';
+/** What can fight a battle: ships by their fit, wardens by their kind, batteries, fortresses, raiders and their dens, the ships and worlds of a system that has risen, and the Tide's breakers. */
+export type Combatant = Fit | WardenKind | 'patrol' | 'battery' | 'fortress' | 'breaker' | 'raider' | 'den' | 'rebel' | 'world';
 
-const statsOf = (kind: Combatant): { hull: number; damage: number; range: number } => (kind === 'battery' ? BATTERY : kind === 'patrol' ? PATROL : kind === 'fortress' ? FORTRESS : kind === 'breaker' ? BREAKER : kind === 'raider' ? RAIDER : kind === 'den' ? DEN : isFit(kind) ? FITS[kind] : WARDENS[kind]);
+const statsOf = (kind: Combatant): { hull: number; damage: number; range: number } => (kind === 'battery' ? BATTERY : kind === 'patrol' ? PATROL : kind === 'fortress' ? FORTRESS : kind === 'breaker' ? BREAKER : kind === 'raider' || kind === 'rebel' ? RAIDER : kind === 'world' ? { hull: RISEN_HULL, ...RISEN_GUNS } : kind === 'den' ? DEN : isFit(kind) ? FITS[kind] : WARDENS[kind]);
 /** What one fighter deals each second: a wild system's wardens hit harder than others of their kind. */
 const damageOf = ({ fit, wild, tough }: Fighter): number => (wild ? wildWarden(statsOf(fit)) : statsOf(fit)).damage * (tough?.damage ?? 1);
 
 /** What stands still, which a flagship hits harder. */
-const STANDING: ReadonlySet<Combatant> = new Set<Combatant>(['battery', 'fortress', 'den']);
+const STANDING: ReadonlySet<Combatant> = new Set<Combatant>(['battery', 'fortress', 'den', 'world']);
 
 export interface Fighter {
   id: string;
@@ -207,11 +208,11 @@ export function battleReasons(winner: Force, loser: Force): string[] {
 /** Phrases as a list in words. */
 export const inWords = (parts: readonly string[]): string => (parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
 
-const nameOf = (kind: Combatant, n: number): string => (kind === 'patrol' ? (n === 1 ? 'patrol ship' : 'patrol ships') : kind === 'battery' ? (n === 1 ? 'Battery' : 'Batteries') : kind === 'fortress' ? (n === 1 ? 'Fortress' : 'Fortresses') : kind === 'breaker' ? (n === 1 ? 'Breaker' : 'Breakers') : kind === 'raider' ? (n === 1 ? 'Raider' : 'Raiders') : kind === 'den' ? (n === 1 ? 'Raider den' : 'Raider dens') : isFit(kind) ? `${FITS[kind].name}${n === 1 ? '' : 's'}` : wardenNames(kind, n));
+const nameOf = (kind: Combatant, n: number): string => (kind === 'patrol' ? (n === 1 ? 'patrol ship' : 'patrol ships') : kind === 'battery' ? (n === 1 ? 'Battery' : 'Batteries') : kind === 'fortress' ? (n === 1 ? 'Fortress' : 'Fortresses') : kind === 'breaker' ? (n === 1 ? 'Breaker' : 'Breakers') : kind === 'raider' ? (n === 1 ? 'Raider' : 'Raiders') : kind === 'den' ? (n === 1 ? 'Raider den' : 'Raider dens') : kind === 'rebel' ? (n === 1 ? 'Rebel ship' : 'Rebel ships') : kind === 'world' ? (n === 1 ? 'Rebel world' : 'Rebel worlds') : isFit(kind) ? `${FITS[kind].name}${n === 1 ? '' : 's'}` : wardenNames(kind, n));
 
 /** Ships and whatever else fights in words, such as "2 Lances and 1 Bulwark". */
 export function fleetText(fits: readonly Combatant[]): string {
-  const kinds: Combatant[] = ['flagship', ...FIT_IDS, 'fortress', 'battery', ...WARDEN_KINDS, 'patrol', 'raider', 'den', 'breaker'];
+  const kinds: Combatant[] = ['flagship', ...FIT_IDS, 'fortress', 'battery', ...WARDEN_KINDS, 'patrol', 'raider', 'den', 'rebel', 'world', 'breaker'];
   const parts = kinds
     .map((fit) => ({ fit, n: fits.filter((other) => other === fit).length }))
     .filter(({ n }) => n > 0)

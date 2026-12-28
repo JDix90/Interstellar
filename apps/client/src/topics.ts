@@ -36,6 +36,8 @@ export interface Topic {
   view?: 'map' | 'system';
   /** Whether it cannot wait its turn. */
   urgent?: boolean;
+  /** Whether its card is only about what is going on, and goes with it. */
+  passing?: boolean;
   /** The control it is about. */
   spot?: string;
   /** Only in a game with seasons. */
@@ -61,7 +63,7 @@ export const TOPICS: readonly Topic[] = [
   },
   {
     id: 'flying', group: 'Getting about', title: 'Flying a system',
-    text: () => 'Click where to fly, or use W, A, S and D; on a phone, the round thumb control. Inside the dotted ring you are safe from raiders in any system that is held or guarded. The keyboard button at the top lists every control.',
+    text: () => 'Click where to fly, or use W, A, S and D; on a phone, the round thumb control. The arrow keys, or the mouse against an edge of the window, look round and leave your ships where they are; on a phone, drag with one finger. Follow goes back to them. Inside the dotted ring you are safe from raiders in any system that is held or guarded. The keyboard button at the top lists every control.',
   },
   {
     id: 'outskirts', group: 'Getting about', title: 'The outskirts',
@@ -102,6 +104,13 @@ export const TOPICS: readonly Topic[] = [
     text: () => 'A den has guns, and raiders inside who come out a few at a time once it is hit. While it stands the raiders you destroy are replaced. What raiders steal is kept there, for whoever destroys it. Bring four ships or more.',
     view: 'system',
     met: (sight) => mineIn(sight) && sight.store.field?.system === sight.inside && sight.store.field.sites.some((site) => site.kind === 'den' && !site.spent),
+  },
+  {
+    id: 'risings', group: 'Fighting', title: 'Systems that rise',
+    card: 'Its ships come a few at a time, and give up with the last of its worlds. What is built there suffers, but can be mended.',
+    text: () => 'Not everyone comes quietly. A people you ask to join may refuse, and one whose wardens you destroyed may fight on. Their settled worlds then send out ships, a few at a time, and fire on whatever comes inside their red rings. Besiege each world until it sues for peace, which wrecks some of what is built there. A system taken by force also stays restless. It gets worse while you build nothing there, and in the end it may rise and break away: you are warned a minute before. Two or three things finished there win its people over for good. Your capital never rises, and nothing gets worse while you are away.',
+    view: 'system', urgent: true, passing: true,
+    met: (sight) => mineIn(sight) && sight.store.risenAt(sight.inside!) !== null,
   },
   {
     id: 'fits', group: 'Fighting', title: 'Kinds of ship',
@@ -176,8 +185,8 @@ export const TOPICS: readonly Topic[] = [
   },
   {
     id: 'orbit', group: 'Your empire', title: 'Stations in orbit',
-    card: 'A city of yours has grown enough for a station in orbit. Enter its system and press the orbit row in the list of worlds.',
-    text: () => 'Each level of a system\'s largest city makes room for one station above it: a shipyard, a relay, a fortress, a sensor array or a drydock. Each does something nothing else can. You can fly past them, defend them, and have them raided.',
+    card: 'A city of yours has grown enough for a station in orbit. Enter its system and press Orbit in the list of worlds.',
+    text: () => 'Each level of a system\'s largest city makes room for one station above it: a relay, a fortress, a sensor array or a drydock. A shipyard takes no room, but needs a city on the main world: it is fixed to the spaceport there, and builds ships. Your capital always has one. Each does something nothing else can. You can fly past them, defend them, and have them raided.',
     view: 'map',
     met: ({ store }) => works(store).some((list) => list.some((work) => work.kind === 'city' && work.level >= 2)),
   },
@@ -191,7 +200,7 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'peoples', group: 'Other pilots', title: 'Peoples you can win over',
     card: 'These people are neutral. Gifts and clearing the raiders round them win their trust, and at full trust they become allies who build and fight for you. Or press "Attack them".',
-    text: () => `You need not fight everyone. Gifts of ${GIFT_COST} credits earn trust, and so does clearing raiders from a people's outskirts, which can even turn an enemy. At full trust they are your allies: they build ships for you, mend them, carry your supply, and their wardens fight beside you. Traders also pay you, shipwrights build for less, and wayfarers chart what is hidden near them. With the raiders there gone you can ask them to join you, at a price, or for nothing if you destroyed the raiders' den yourself. Enemies can be starved out: keep as many ships waiting at the edge as they have wardens, and at least two.`,
+    text: () => `You need not fight everyone. Gifts of ${GIFT_COST} credits earn trust, and so does clearing raiders from a people's outskirts, which can even turn an enemy. At full trust they are your allies: they build ships for you, mend them, carry your supply, and their wardens fight beside you. Traders also pay you, shipwrights build for less, and wayfarers chart what is hidden near them. With the raiders there gone you can ask them to join you, at a price, or for nothing if you destroyed the raiders' den yourself. Now and then they refuse, and rise. Enemies can be starved out: keep as many ships waiting at the edge as they have wardens, and at least two.`,
     view: 'system',
     met: (sight) => mineIn(sight) && !sight.store.holdings.has(sight.inside!) && sight.store.peopleAt(sight.inside!)?.stance === 'neutral',
   },
@@ -226,7 +235,7 @@ export const TOPICS: readonly Topic[] = [
   },
   {
     id: 'relics', group: 'The galaxy', title: 'Relics',
-    card: 'A relic rests at this system. Hold the system, supplied, and its power is yours: the details panel says what it does.',
+    card: 'A relic rests at this system. Hold the system, supplied, and its power is yours: enter the system and click it to read about it.',
     text: () => `The gold signs on the map are relics: ${RELICS.length} of them, each resting at a system. Hold that system, supplied, and you wield the relic. A docked ship can take a relic aboard and set it down at another system. It does nothing while it is carried, and if the ship is lost it falls where that happened.`,
     view: 'map',
     met: ({ store, selected }) => selected !== null && store.relicAt(selected) !== null,

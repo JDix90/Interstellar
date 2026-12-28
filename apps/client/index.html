@@ -108,6 +108,7 @@
           <h2>Controls</h2>
           <dl class="with-keys">
             <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Fly by hand</dd>
+            <dt><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd></dt><dd>Look round, as does the mouse at an edge of the window</dd>
             <dt>Click</dt><dd>Fly there, or go for an enemy</dd>
             <dt><kbd>T</kbd></dt><dd>Go for the nearest enemy, then the next</dd>
             <dt><kbd>Space</kbd></dt><dd>Use your ships' specials</dd>
@@ -298,6 +299,7 @@
             <button id="sysPatrolFight" type="button">Fight</button>
             <button id="sysTurnBack" type="button">Turn back</button>
           </div>
+          <div id="sysYard" class="mission-actions" hidden><button id="sysYardOpen" type="button">Build ships</button></div>
           <div id="sysHeart" class="mission-actions" hidden><button id="sysChoose" class="primary" type="button"></button></div>
           <div id="sysDen" class="mission-actions" hidden><button id="sysTakeDen" class="primary" type="button">Take over this den</button></div>
           <div id="sysAuto" class="mission-actions" hidden><button id="sysAutoFight" type="button">Let them fight without me</button></div>
@@ -324,12 +326,15 @@
           <button id="worldClose" class="icon" type="button" aria-label="Close">&times;</button>
           <h2><i id="worldSwatch"></i><span id="worldName"></span></h2>
           <p id="worldKind" class="region"></p>
+          <p id="worldLore" class="world-lore" hidden></p>
           <p id="worldVerdict" class="world-verdict" role="status"></p>
           <div id="worldProgress" class="world-progress" hidden><i></i></div>
           <div class="world-actions">
             <button id="worldScan" class="primary" type="button">Scan</button>
             <p id="worldWhy"></p>
+            <button id="worldYard" class="primary" type="button" hidden>Build ships</button>
           </div>
+          <div id="worldSlip" class="world-slip" hidden></div>
           <ul id="worldWorks" class="world-works"></ul>
           <p id="worldRoom" class="world-room"></p>
           <p id="worldStock" class="world-room world-stock"></p>
@@ -342,6 +347,7 @@
         <div class="dock-bar">
           <b id="flightChosen" aria-live="polite"></b>
           <button id="flightAll" type="button">Choose all</button>
+          <button id="flightFind" type="button" title="Bring the view back to these ships" hidden>Follow</button>
           <div id="sysForms" class="flight-forms" role="group" aria-label="Formation" hidden>
             <button id="sysForm" type="button" title="Gather these ships into formation (F)">Form up</button>
           </div>

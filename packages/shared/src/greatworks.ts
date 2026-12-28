@@ -3,7 +3,7 @@ import type { Costs } from './upkeep.ts';
 import type { RouteGraph } from './route.ts';
 import type { StarSystem } from './schema.ts';
 import { systemDetail } from './system.ts';
-import { ORBIT, RESOURCES, depotPost, noStock, workKindsAt, type Resource, type Stock, type Work } from './works.ts';
+import { ORBIT, RESOURCES, depotPost, noStock, workKindsAt, workPost, type Resource, type Stock, type Work } from './works.ts';
 
 // Great works: the largest things anyone builds, and more than most can pay
 // for alone. One goes up in five parts beside a great city. Each part needs a
@@ -132,7 +132,7 @@ export function greatPost(seed: number, system: StarSystem, id: string): { x: nu
   const key = `${seed}|${system.id}`;
   let posts = greatPosts.get(key);
   if (!posts) {
-    const taken = systemDetail(seed, system).bodies.flatMap((_, body) => workKindsAt(seed, system, body).map((kind) => depotPost(seed, system.id, { body, kind })));
+    const taken = systemDetail(seed, system).bodies.flatMap((_, body) => workKindsAt(seed, system, body).map((kind) => depotPost(seed, system.id, { body, kind }))).concat(workPost(seed, system, { body: ORBIT, kind: 'shipyard' }));
     const places = Array.from({ length: 48 }, (_, i) => {
       const at = { x: Math.cos((i / 24) * Math.PI) * GREAT_RADIUS, y: Math.sin((i / 24) * Math.PI) * GREAT_RADIUS };
       return { ...at, room: Math.min(20, ...taken.map((post) => Math.hypot(post.x - at.x, post.y - at.y))) };

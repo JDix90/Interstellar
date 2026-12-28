@@ -1,6 +1,6 @@
-import { isGreat, isPatrol, isFortress, DEN, FIELD_RADIUS, FITS, HAVEN_RADIUS, isBreaker, isDepot, isFreighter, isPost, type Belt, type FieldUnit, type WardenKind, WARDENS } from '@galaxy/shared';
+import { isRebel, isRisen, RISEN_GUNS, isGreat, isPatrol, isFortress, DEN, FIELD_RADIUS, FITS, HAVEN_RADIUS, isBreaker, isDepot, isFreighter, isPost, type Belt, type FieldUnit, type WardenKind, WARDENS } from '@galaxy/shared';
 import { TIDE_COLOR } from './events.ts';
-import { PATROL_COLOR, RAIDER_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
+import { PATROL_COLOR, RAIDER_COLOR, REBEL_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
 import type { GameStore } from './store.ts';
 
 // A small chart of all the space round a system's main world, haven and
@@ -87,6 +87,11 @@ export class Radar {
       circle(site.x, site.y, DEN.range * scale);
       ctx.stroke();
     }
+    for (const unit of units) {
+      if (!isRisen(unit.id)) continue;
+      circle(unit.x, unit.y, RISEN_GUNS.range * scale);
+      ctx.stroke();
+    }
     if (stance === 'enemy') {
       for (const unit of units) {
         if (!/^w\d+$/.test(unit.id)) continue;
@@ -143,7 +148,7 @@ export class Radar {
     // This player's ships last, so that nothing hides them.
     for (const unit of [...units].sort((a, b) => Number(a.owner === store.you) - Number(b.owner === store.you))) {
       const own = unit.owner === store.you && !isPost(unit.id);
-      ctx.fillStyle = isBreaker(unit.id) ? TIDE_COLOR : isPatrol(unit.id) ? PATROL_COLOR : unit.owner !== null ? store.players.get(unit.owner)?.color ?? '#ffffff' : /^[rh]\d+$/.test(unit.id) ? RAIDER_COLOR : STANCE_COLOR[stance];
+      ctx.fillStyle = isBreaker(unit.id) ? TIDE_COLOR : isPatrol(unit.id) ? PATROL_COLOR : unit.owner !== null ? store.players.get(unit.owner)?.color ?? '#ffffff' : isRisen(unit.id) || isRebel(unit.id) ? REBEL_COLOR : /^[rh]\d+$/.test(unit.id) ? RAIDER_COLOR : STANCE_COLOR[stance];
       // Depots are small squares, and freighters larger ones, so that they are not taken for ships.
       if (isDepot(unit.id) || isFreighter(unit.id)) {
         const p = at(unit.x, unit.y);
@@ -151,7 +156,7 @@ export class Radar {
         ctx.fillRect(p.x - side / 2, p.y - side / 2, side, side);
         continue;
       }
-      circle(unit.x, unit.y, own ? 3 : 2.4);
+      circle(unit.x, unit.y, own ? 3 : isRisen(unit.id) ? 4 : 2.4);
       ctx.fill();
       if (!own || !chosen.has(unit.id)) continue;
       ctx.strokeStyle = '#ffffff';

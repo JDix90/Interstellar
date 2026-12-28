@@ -1,5 +1,8 @@
 import { 
   isSignal,
+  isRebel,
+  isRisen,
+  RISEN_GUNS,
   BATTERY,
   BREAKER,
   DEN,
@@ -42,11 +45,11 @@ import {
   type WardenKind,
 } from '@galaxy/shared';
 import { denToTake } from './pirates.ts';
-import { HEART_COLOR, PATROL_COLOR, RAIDER_COLOR, SITE_COLOR, STANCE_COLOR, drawBox } from './glyphs.ts';
+import { HEART_COLOR, PATROL_COLOR, RAIDER_COLOR, REBEL_COLOR, SITE_COLOR, STANCE_COLOR, drawBox } from './glyphs.ts';
 import type { Box } from './camera.ts';
 import { formatCountdown } from './format.ts';
 import { TIDE_COLOR } from './events.ts';
-import { RUIN_ID, type FieldScene } from './fieldScene.ts';
+import { RUIN_ID, YARD_ID, RELIC_ID, type FieldScene } from './fieldScene.ts';
 import type { GameStore } from './store.ts';
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
@@ -89,6 +92,8 @@ export class FieldLayer {
   private placed: { id: string; x: number; y: number; r: number }[] = [];
   /** The same for what they can be sent after, with where each is in the field. */
   private prey: { id: string; x: number; y: number; r: number; at: Point }[] = [];
+  /** Where a capital's own shipyard and a relic were last drawn, by what each goes by in the scene. */
+  private marks: { id: typeof YARD_ID | typeof RELIC_ID; x: number; y: number; r: number }[] = [];
   /** Where friends' stations and depots were last drawn. */
   private built: { kind: WorkKind; body: number; x: number; y: number; r: number }[] = [];
   /** Where the ships that orders go to are in the field, on average. */
@@ -127,12 +132,52 @@ export class FieldLayer {
     return this.built.find((at) => Math.hypot(at.x - x, at.y - y) <= Math.max(14, at.r * 0.8)) ?? null;
   }
 
+  /** The capital's shipyard or the relic under a point on the screen, or null. */
+  pickMark(x: number, y: number): typeof YARD_ID | typeof RELIC_ID | null {
+    return this.marks.find((at) => Math.hypot(at.x - x, at.y - y) <= Math.max(16, at.r * 0.85))?.id ?? null;
+  }
+
+  /** Names what stands here that is not in the field: a capital's shipyard, and a relic. `hover` is the one being pointed at. */
+  drawMarks(solid: FieldScene, names: Partial<Record<typeof YARD_ID | typeof RELIC_ID, { text: string; color: string }>>, hover: string | null, project: Project, dpr: number): void {
+    const { ctx } = this;
+    this.marks = [];
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    for (const id of [YARD_ID, RELIC_ID] as const) {
+      const at = solid.spot(id);
+      const name = names[id];
+      if (!at || !name) continue;
+      const [p, r] = [project(at.x, at.y, solid.height(id)), solid.reach(id)];
+      this.marks.push({ id, ...p, r });
+      if (hover === id) {
+        ctx.strokeStyle = 'rgba(238, 243, 251, 0.7)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r * 1.3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // From far off names would crowd together. A relic's is worth it from anywhere.
+      if (id === YARD_ID && r < CROWDED_PX && hover !== id) continue;
+      ctx.font = `${id === RELIC_ID ? '600 12px' : '500 11px'} ${FONT_FAMILY}`;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
+      // The spaceport is on the near side of its shipyard as often as not, and has a name of its own below.
+      const y = id === YARD_ID ? p.y - Math.max(18, r * 1.15 + 8) : p.y + Math.max(24, r * 1.25 + 14);
+      ctx.strokeText(name.text, p.x, y);
+      ctx.fillStyle = name.color;
+      ctx.fillText(name.text, p.x, y);
+    }
+    ctx.textAlign = 'left';
+  }
+
   /** The enemy to turn to after `current`, going outwards from the ships orders go to and round again. */
   nextEnemy(current: string | null): string | null {
     const { heart } = this;
     if (!heart) return null;
     const off = (enemy: { at: Point }) => Math.hypot(enemy.at.x - heart.x, enemy.at.y - heart.y);
-    const near = this.prey.filter((enemy) => (!isDepot(enemy.id) || isFortress(enemy.id)) && !isFreighter(enemy.id) && (off(enemy) <= NEAR_ENEMY || isFortress(enemy.id))).sort((a, b) => off(a) - off(b));
+    const near = this.prey.filter((enemy) => (!isDepot(enemy.id) || isFortress(enemy.id)) && !isFreighter(enemy.id) && (off(enemy) <= NEAR_ENEMY || isFortress(enemy.id) || isRisen(enemy.id))).sort((a, b) => off(a) - off(b));
     return near[(near.findIndex((enemy) => enemy.id === current) + 1) % near.length]?.id ?? null;
   }
 
@@ -195,7 +240,7 @@ export class FieldLayer {
     // Raiders with whom this player has a truce are not to be fired on by mistake. One who wants their den has to, though, and one at a signal may.
     const truce = store.raidersAtPeace(system) && !denToTake(store, system) && !isSignal(system);
     const enemyWardens = (field.roused ? 'enemy' : store.peopleAt(system)?.stance ?? 'enemy') === 'enemy';
-    const isEnemy = (unit: FieldUnit) => (unit.owner === null ? (unit.id.startsWith('w') ? enemyWardens : isPatrol(unit.id) ? store.me?.patrol?.fighting === true : !truce || isBreaker(unit.id)) : unit.owner !== store.you && store.relation(unit.owner) !== 'ally');
+    const isEnemy = (unit: FieldUnit) => (unit.owner === null ? (unit.id.startsWith('w') ? enemyWardens : isPatrol(unit.id) ? store.me?.patrol?.fighting === true : !truce || isBreaker(unit.id) || isRebel(unit.id) || isRisen(unit.id)) : unit.owner !== store.you && store.relation(unit.owner) !== 'ally');
     this.prey = [
       ...units.filter(isEnemy).map((unit) => ({ id: unit.id, r: solid.reach(unit.id), at: { x: unit.x, y: unit.y }, ...placed.get(unit.id)!.at })),
       ...field.sites.filter((site) => site.kind === 'den' && !site.spent && !truce).map((site) => ({ id: `d${site.id}`, r: solid.reach(`d${site.id}`), at: { x: site.x, y: site.y }, ...project(site.x, site.y, solid.height(`d${site.id}`)) })),
@@ -251,6 +296,12 @@ export class FieldLayer {
       ctx.strokeStyle = friend ? 'rgba(127, 240, 220, 0.22)' : 'rgba(255, 93, 93, 0.5)';
       ctx.setLineDash(friend ? [2, 6] : [5, 5]);
       this.ring(project, battery.x, battery.y, isFortress(battery.id) ? FORTRESS.range : BATTERY.range);
+    }
+    // The same for worlds that have risen.
+    for (const world of units.filter((unit) => isRisen(unit.id))) {
+      ctx.strokeStyle = 'rgba(255, 93, 93, 0.5)';
+      ctx.setLineDash([5, 5]);
+      this.ring(project, world.x, world.y, RISEN_GUNS.range);
     }
     // And how far a den's guns do.
     for (const site of field.sites) {
@@ -343,11 +394,12 @@ export class FieldLayer {
       const freighter = isFreighter(unit.id) ? store.freighters.get(unit.id) ?? null : null;
       const wonder = unit.id === GREAT_ID ? store.greats.get(system) : undefined;
       const what = isGreat(unit.id) ? unit.id : depot ? depot.kind : freighter ? unit.id : battery ? 'battery' : guard ? 'guard' : 'ship';
-      const color = isBreaker(unit.id) ? TIDE_COLOR : isPatrol(unit.id) ? PATROL_COLOR : unit.id.startsWith('w') ? wardenColor : /^[rh]\d+$/.test(unit.id) ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
+      const color = isBreaker(unit.id) ? TIDE_COLOR : isPatrol(unit.id) ? PATROL_COLOR : unit.id.startsWith('w') ? wardenColor : isRebel(unit.id) || isRisen(unit.id) ? REBEL_COLOR : /^[rh]\d+$/.test(unit.id) ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
       const r = solid.reach(unit.id);
       if (depot && (unit.owner === store.you || store.relation(unit.owner!) === 'ally')) this.built.push({ ...depot, x: at.x, y: at.y, r });
       if (this.box ? boxed.has(unit.id) : this.chosen.has(unit.id) && this.chosen.size < mine.length) this.drawChosen(at.x, at.y, Math.max(15, r * 0.95));
-      this.drawHull(at.x, at.y + Math.max(13, r * 0.8), unit, color);
+      if (isRisen(unit.id)) this.drawHull(at.x, at.y + r + 12, unit, color, 64);
+      else this.drawHull(at.x, at.y + Math.max(13, r * 0.8), unit, color);
       if (isPatrol(unit.id) && !named.has('patrol')) {
         named.add('patrol');
         ctx.font = `500 11px ${FONT_FAMILY}`;
@@ -503,11 +555,11 @@ export class FieldLayer {
     ctx.stroke();
   }
 
-  /** A short bar under a unit: how much of its hull is left. Hidden while it is whole. */
-  private drawHull(x: number, y: number, unit: Pick<FieldUnit, 'hull' | 'max'>, color: string): void {
-    if (unit.hull >= unit.max) return;
+  /** A short bar under a unit: how much of its hull is left. Hidden while it is whole, but for a world under siege, whose bar is `wide`. */
+  private drawHull(x: number, y: number, unit: Pick<FieldUnit, 'hull' | 'max'>, color: string, wide?: number): void {
+    if (unit.hull >= unit.max && !wide) return;
     const { ctx } = this;
-    const width = 22;
+    const width = wide ?? 22;
     const share = Math.max(0, unit.hull / unit.max);
     ctx.fillStyle = 'rgba(4, 6, 12, 0.85)';
     ctx.fillRect(x - width / 2 - 1, y - 1, width + 2, 5);

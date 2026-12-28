@@ -657,10 +657,14 @@ export interface SystemPanel {
   setFocus(body: number): void;
   /** A few words beside each world, and the belt after the last: what is built there, or that it has been scanned. `orbit` is the same for its stations, or null where there can be none. */
   setMarks(marks: readonly { text: string; good: boolean }[], orbit: string | null): void;
+  /** Folds the list away, on a phone, where it covers what is behind it. */
+  fold(): void;
+  /** Names the relic that rests here, or null. */
+  setRelic(name: string | null): void;
 }
 
 /** The list of a system's worlds, and its name and the way back in the bar along the top. */
-export function setupSystemPanel(handlers: { onBack(): void; onFocus(body: number): void; onOrbit(): void }): SystemPanel {
+export function setupSystemPanel(handlers: { onBack(): void; onFocus(body: number): void; onOrbit(): void; onRelic(): void }): SystemPanel {
   const panel = el<HTMLElement>('systemPanel');
   const list = el('sysBodies');
   let buttons: HTMLButtonElement[] = [];
@@ -679,6 +683,20 @@ export function setupSystemPanel(handlers: { onBack(): void; onFocus(body: numbe
   orbit.addEventListener('click', handlers.onOrbit);
   const orbitRow = document.createElement('li');
   orbitRow.append(orbit);
+  // So does a relic, which is what most who come here have come to see.
+  const relic = document.createElement('button');
+  relic.type = 'button';
+  relic.title = 'What rests here, and what it does';
+  const sign = document.createElement('i');
+  sign.className = 'relic-sign';
+  const called = document.createElement('b');
+  called.className = 'main';
+  const sort = document.createElement('span');
+  sort.textContent = 'Relic';
+  relic.append(sign, called, sort);
+  relic.addEventListener('click', handlers.onRelic);
+  const relicRow = document.createElement('li');
+  relicRow.append(relic);
 
   el('sysBack').addEventListener('click', handlers.onBack);
   // Where there is no room for the list beside the ships, it is there when asked for.
@@ -707,7 +725,7 @@ export function setupSystemPanel(handlers: { onBack(): void; onFocus(body: numbe
       }
       const kinds = detail.stars.map((star) => star.kind.toLowerCase());
       el('sysMeta').textContent = kinds[0]!.replace(/^./, (c) => c.toUpperCase()) + kinds.slice(1).map((kind) => `, ${kind}`).join('');
-      list.replaceChildren(orbitRow);
+      list.replaceChildren(orbitRow, relicRow);
       let belt: HTMLButtonElement | null = null;
       buttons = detail.bodies.map((body, i) => {
         const button = document.createElement('button');
@@ -754,6 +772,11 @@ export function setupSystemPanel(handlers: { onBack(): void; onFocus(body: numbe
       panel.hidden = true;
     },
     setFocus,
+    fold: () => setOpen(false),
+    setRelic(name) {
+      relicRow.hidden = name === null;
+      if (name !== null && called.textContent !== name) called.textContent = name;
+    },
     setMarks(marks, stations) {
       orbitRow.hidden = stations === null;
       const note = orbit.querySelector('small')!;

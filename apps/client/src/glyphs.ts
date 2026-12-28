@@ -7,6 +7,8 @@ import type { Fit, GreatKind, RelicPower, SiteKind, Stance } from '@galaxy/share
 
 export const RELIC_COLOR = '#ffd27a';
 export const RAIDER_COLOR = '#ff9f45';
+/** Worlds that have risen, and the ships they send up. */
+export const REBEL_COLOR = '#f06bdc';
 /** Patrols, who stop strangers far from home. */
 export const PATROL_COLOR = '#d4f06a';
 /** Wardens and their peoples, by what they are to this player. */

@@ -196,6 +196,8 @@ export function setupCoach(store: GameStore, atlas: Atlas, storageKey: string, p
     const view = handlers.inside() === null ? 'map' : 'system';
     // One left open where it cannot be seen is shown when the player is back.
     if (topic && topic.view !== view) topic = null;
+    // And one that is only about what was going on goes with it.
+    if (topic?.passing && !topic.met!(sight())) heed();
     if (topic || !memory.topics || fighting()) return;
     // On the map the first steps come before anything new; in a system only what cannot wait is said beside them.
     const learning = !memory.progress.over;
@@ -248,6 +250,7 @@ export function setupCoach(store: GameStore, atlas: Atlas, storageKey: string, p
     const step = stepNow(memory.progress, store, atlas);
     if (inside) {
       if (step?.id === 'take' && handlers.inside() === memory.progress.target && store.peopleAt(handlers.inside()!)?.stance === 'neutral') return spot('#sysAttack');
+      if (step?.id === 'ship' && handlers.inside() === store.me?.capital && store.myBuilds.length === 0) return spot('#sysYardOpen');
       return spot(step && (step.id === 'ship' || step.id === 'freight') && handlers.inside() === store.me?.capital ? '#sysBack' : null);
     }
     const about = topic?.spot ? { selector: topic.spot, system: null } : step ? step.spot : now?.mode === 'goal' ? goal?.spot : undefined;

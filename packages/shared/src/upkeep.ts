@@ -19,7 +19,7 @@ const USES: Record<Exclude<WorkKind, 'city'>, Partial<Costs>> = {
   farm: { credits: 1.5, ore: 1 },
   mine: { credits: 1.5, fuel: 2 },
   skimmer: { credits: 1.5, ore: 2 },
-  shipyard: { credits: 8, fuel: 4 },
+  shipyard: { credits: 4, fuel: 2 },
   relay: { credits: 8, fuel: 6 },
   fortress: { credits: 8, ore: 5 },
   sensors: { credits: 6, fuel: 3 },

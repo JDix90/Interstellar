@@ -1,5 +1,5 @@
 import {
-  HAVEN_RADIUS, HOME_RAIDERS, ORBIT, REACHES, RESOURCES, WORK_INFO, WORK_YIELDS, cityAt, isBeginners, hasGreatCity, inWords, isLaden, mostLevels, planJourney, resourcesAt, roomAt, shipCost, shortOf,
+  HAVEN_RADIUS, HOME_RAIDERS, ORBIT, REACHES, RESOURCES, WORK_INFO, WORK_YIELDS, cityAt, isBeginners, roomTaken, hasGreatCity, inWords, isLaden, mostLevels, planJourney, resourcesAt, roomAt, shipCost, shortOf,
   systemDetail, workKindsAt, workPrice, workersOf, workersUsed, type Resource, type RouteGraph, type StarSystem, type WorkKind,
 } from '@galaxy/shared';
 import { openingSteps } from './building.ts';
@@ -77,7 +77,7 @@ export function openWork(store: GameStore, atlas: Atlas, id: string, of?: Resour
   if (works.some((work) => work.doneAt !== null) || workersOf(store.populationAt(id), works) <= workersUsed(works)) return null;
   const detail = systemDetail(atlas.seed, system);
   for (let body = 0; body <= detail.bodies.length; body++) {
-    if (works.filter((work) => work.body === body).length >= roomAt(detail, body, works)) continue;
+    if (roomTaken(works, body) >= roomAt(detail, body, works)) continue;
     const kind = workKindsAt(atlas.seed, system, body).find((other) => WORK_YIELDS[other] !== null && (of === undefined || WORK_YIELDS[other] === of) && !works.some((work) => work.body === body && work.kind === other));
     if (kind) return { kind, body, name: detail.bodies[body] ? `on ${detail.bodies[body]!.name}` : 'in the belt' };
   }
@@ -180,7 +180,7 @@ export function stepMission(progress: Progress, store: GameStore, atlas: Atlas, 
     };
   }
   if (system === store.me.capital && step === 'ship') {
-    return { title: 'Well flown', line: 'Now go back to the galaxy map and build a second ship.', tone: 'good', goals: [goal('Fly out past the dotted ring', '', 'done'), goal('Beat the raider out there', '', 'done'), goal('Build a second ship', store.myBuilds.length > 0 ? 'on its way' : 'from the galaxy map', 'now')] };
+    return { title: 'Well flown', line: 'Now build a second ship, at your shipyard.', tone: 'good', goals: [goal('Fly out past the dotted ring', '', 'done'), goal('Beat the raider out there', '', 'done'), goal('Build a second ship', store.myBuilds.length > 0 ? 'on its way' : 'press Build ships', 'now')] };
   }
   if (step === 'take' && system === progress.target && docked(store, system).length > 0 && store.peopleAt(system)?.stance === 'neutral') {
     return {
@@ -190,7 +190,7 @@ export function stepMission(progress: Progress, store: GameStore, atlas: Atlas, 
       goals: [goal('Press "Attack them"', 'twice', 'now'), goal('Destroy the warden', '', 'next'), goal('Beat the raiders', `${store.raidersOf(system).left} left`, 'next')],
     };
   }
-  if (step === 'work' && system !== store.me.capital && store.holdings.get(system) === store.you) {
+  if (step === 'work' && system !== store.me.capital && store.holdings.get(system) === store.you && store.unrest.get(system)?.risesAt == null) {
     const busy = store.worksAt(system).find((work) => work.doneAt !== null);
     const work = openWork(store, atlas, system);
     if (!busy && !work) return null;

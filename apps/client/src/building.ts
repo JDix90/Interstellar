@@ -16,6 +16,9 @@ import {
   paced,
   priceText,
   roomAt,
+  roomTaken,
+  takesRoom,
+  hasPort,
   shortOf,
   stockWords,
   totalOf,
@@ -86,13 +89,15 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
   const here = works.filter((work) => work.body === index);
   const mine = store.you !== null && store.holdings.get(system.id) === store.you;
   const body = detail.bodies[index];
-  const full = here.length >= roomAt(detail, index, works);
+  const full = roomTaken(works, index) >= roomAt(detail, index, works);
+  // A capital has a shipyard of its own already.
+  const hasYard = store.players.get(store.holdings.get(system.id) ?? '')?.capital === system.id;
   const building = works.find((work) => work.doneAt !== null);
   const idle = workersOf(store.populationAt(system.id), works) - workersUsed(works);
   const rows: WorkRow[] = [];
   for (const kind of workKindsAt(seed, system, index)) {
     const work = here.find((other) => other.kind === kind);
-    if (!work && (!mine || full)) continue;
+    if (!work && (!mine || (full && takesRoom({ kind })) || (kind === 'shipyard' && (hasYard || !hasPort(detail, works))))) continue;
     const { name, text } = WORK_INFO[kind];
     const level = work?.level ?? 0;
     const row: WorkRow = { kind, name, level: work ? level : null, text: `${level > 0 && !isStation(kind) ? `${gives(kind, level, store.pace)}.` : text} ${usesNote(kind, level, store.pace)}`.trim(), note: '', tone: 'plain', offer: null, mine: mine && work !== undefined };
@@ -210,7 +215,7 @@ export function openingSteps(store: GameStore, seed: number, system: StarSystem)
   const left = (work: Work | undefined) => (work?.doneAt != null ? formatCountdown(Math.max(0, work.doneAt - store.now())) : '');
   const step = (kind: WorkKind, text: string): Step[] => {
     // Somewhere with room for it: a world with nothing on it yet for choice.
-    const spots = [...detail.bodies, null].flatMap((_, i) => (workKindsAt(seed, system, i).includes(kind) && here.filter((work) => work.body === i).length < roomAt(detail, i) ? [i] : []));
+    const spots = [...detail.bodies, null].flatMap((_, i) => (workKindsAt(seed, system, i).includes(kind) && roomTaken(here, i) < roomAt(detail, i) ? [i] : []));
     const spot = spots.find((i) => !here.some((work) => work.body === i) && !detail.bodies[i]?.main) ?? spots[0];
     const done = own.some((work) => work.kind === kind && work.level > 0);
     if (!done && spot === undefined && !here.some((work) => work.kind === kind)) return [];
@@ -236,7 +241,7 @@ export function spareGoals(store: GameStore, seed: number, system: StarSystem): 
   const goals: { text: string; value: string }[] = [];
   const hurt = works.filter((work) => work.hurt).length;
   if (hurt > 0) goals.push({ text: 'Wait for the damage to mend', value: `${hurt} out of action` });
-  const room = (i: number) => works.filter((work) => work.body === i).length < roomAt(detail, i);
+  const room = (i: number) => roomTaken(works, i) < roomAt(detail, i);
   const idle = workersOf(store.populationAt(system.id), works) - workersUsed(works);
   const open = [...detail.bodies, null].some((_, i) => room(i) && workKindsAt(seed, system, i).some((kind) => kind !== 'city' && !works.some((work) => work.body === i && work.kind === kind)));
   const larger = works.some((work) => work.kind !== 'city' && inAction(work) && work.level < mostLevels(work.kind));
@@ -244,8 +249,8 @@ export function spareGoals(store: GameStore, seed: number, system: StarSystem): 
   if (hasSettlers(system, works) && detail.bodies.some((_, i) => canSettle(seed, system, i) && room(i) && !works.some((work) => work.body === i && work.kind === 'city'))) goals.push({ text: 'Settle one of its other worlds', value: 'scan with a Cutter' });
   // Orbit is for systems that have grown: a first city is no reason to say so yet.
   const orbit = roomAt(detail, ORBIT, works);
-  const stations = works.filter((work) => work.body === ORBIT).length;
-  if (orbit >= 2 && stations < Math.min(orbit, STATION_KINDS.length)) goals.push({ text: 'Build a station in orbit', value: `room for ${orbit - stations}` });
+  const stations = roomTaken(works, ORBIT);
+  if (orbit >= 2 && stations < Math.min(orbit, STATION_KINDS.length - 1)) goals.push({ text: 'Build a station in orbit', value: `room for ${orbit - stations}` });
   if (hasGreatCity(works) && !store.greats.has(system.id) && !myGreat(store)) goals.push({ text: 'Begin a great work', value: 'from the galaxy map' });
   return goals;
 }

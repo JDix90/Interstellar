@@ -25,7 +25,8 @@ import { systemDetail, type BodyKind, type SystemDetail } from './system.ts';
 //
 // Stations stand in orbit, where depots do, and are built and damaged in the
 // same way: see stations.ts for what they do. Here they are works like any
-// other, whose place is not a world but the space round them.
+// other, whose place is not a world but the space round them. Ships are built
+// only where there is a shipyard, which a capital always has.
 
 export const RESOURCES = ['ore', 'fuel', 'food'] as const;
 export type Resource = (typeof RESOURCES)[number];
@@ -77,9 +78,10 @@ export const STOCK_CAP = 1000;
 export const YIELD = 0.15;
 /** How long a level takes to build, by the level. */
 const BUILD_MS = [20_000, 45_000, 90_000];
-/** How long a station takes. */
+/** How long a station takes. A shipyard, which every system needs before ships can be built there, is up sooner. */
 const STATION_MS = 120_000;
-export const workMs = (level: number, kind: WorkKind = 'city'): number => (isStation(kind) ? STATION_MS : BUILD_MS[level - 1]!);
+const SHIPYARD_MS = 45_000;
+export const workMs = (level: number, kind: WorkKind = 'city'): number => (kind === 'shipyard' ? SHIPYARD_MS : isStation(kind) ? STATION_MS : BUILD_MS[level - 1]!);
 /** How many levels something has. */
 export const mostLevels = (kind: WorkKind): number => (isStation(kind) ? 1 : MAX_LEVEL);
 /** How long something out of action takes to mend. It is done only once no enemy is there. */
@@ -97,7 +99,7 @@ const PRICES: Record<WorkKind, readonly Price[]> = {
   farm: [{ credits: 40 }, { credits: 50, ore: 30 }, { credits: 100, ore: 80 }],
   mine: [{ credits: 40 }, { credits: 50, ore: 30 }, { credits: 100, ore: 80, fuel: 20 }],
   skimmer: [{ credits: 60 }, { credits: 70, ore: 40 }, { credits: 110, ore: 90 }],
-  shipyard: [{ credits: 250, ore: 200, fuel: 80 }],
+  shipyard: [{ credits: 120, ore: 60, fuel: 20 }],
   relay: [{ credits: 200, ore: 100, fuel: 160 }],
   fortress: [{ credits: 300, ore: 300, fuel: 100 }],
   sensors: [{ credits: 150, ore: 100, fuel: 100 }],
@@ -211,6 +213,13 @@ export function roomAt(detail: SystemDetail, index: number, works: readonly Work
   return body.kind === 'gas' || body.radius < 1 ? 1 : body.radius < 1.3 ? 2 : 3;
 }
 
+/** Whether something takes up room where it stands. A shipyard does not: it is part of the spaceport over the main world, and so needs the city there. */
+export const takesRoom = ({ kind }: Pick<Work, 'kind'>): boolean => kind !== 'shipyard';
+/** How much of the room on a world or in orbit is taken. */
+export const roomTaken = (works: readonly Work[], index: number): number => works.filter((work) => work.body === index && takesRoom(work)).length;
+/** Whether the main world of a system has a city, if only one out of action, whose spaceport a shipyard can be fixed to. */
+export const hasPort = ({ bodies }: SystemDetail, works: readonly Work[]): boolean => works.some((work) => work.kind === 'city' && work.level > 0 && bodies[work.body]?.main);
+
 /** The fewest people on the main world, as an index of POPULATIONS, for some to leave for another by themselves. */
 const SETTLERS = 3;
 /** Whether there are people enough in a system to settle another of its worlds: millions on the main world, or a city there or elsewhere of level 2. */
@@ -238,7 +247,7 @@ export function readDepot(id: string): { body: number; kind: WorkKind } | null {
   return isWorkKind(kind) ? { body: Number(body), kind } : null;
 }
 
-/** Where the depot of something stands: the same place every time, for a given map. Most are beyond the middle of the haven, where batteries only just reach. */
+/** Where the depot of something stands: the same place every time, for a given map. For a shipyard see workPost(). Most are beyond the middle of the haven, where batteries only just reach. */
 export function depotPost(seed: number, systemId: string, { body, kind }: Pick<Work, 'body' | 'kind'>): { x: number; y: number } {
   if (isStation(kind)) return stationPost(seed, systemId, kind);
   const slot = body * GROUND_KINDS.length + GROUND_KINDS.indexOf(kind);
@@ -246,6 +255,16 @@ export function depotPost(seed: number, systemId: string, { body, kind }: Pick<W
   const angle = turn + slot * Math.PI * (3 - Math.sqrt(5));
   const radius = 40 + ((slot * 7) % 5) * 5;
   return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
+}
+
+/** How far beyond the spaceport it is fixed to a shipyard stands. */
+export const YARD_REACH = 9;
+/** Where whatever is built in a system stands in its field. A shipyard is fixed to the outer side of the spaceport over the main world. */
+export function workPost(seed: number, system: StarSystem, work: Pick<Work, 'body' | 'kind'>): { x: number; y: number } {
+  if (work.kind !== 'shipyard') return depotPost(seed, system.id, work);
+  const port = depotPost(seed, system.id, { body: Math.max(0, systemDetail(seed, system).bodies.findIndex((body) => body.main)), kind: 'city' });
+  const k = 1 + YARD_REACH / Math.hypot(port.x, port.y);
+  return { x: port.x * k, y: port.y * k };
 }
 
 /** Stations stand in a ring of their own, between the batteries and the depots. */
@@ -267,7 +286,7 @@ export const WORK_INFO: Record<WorkKind, { name: string; depot: string; text: st
   farm: { name: 'Farm', depot: 'granary', text: 'Food, which cities need to grow.' },
   mine: { name: 'Mine', depot: 'ore depot', text: 'Ore, for building and for tougher ships.' },
   skimmer: { name: 'Fuel skimmer', depot: 'fuel depot', text: 'Fuel, for faster and sharper ships.' },
-  shipyard: { name: 'Shipyard', depot: 'shipyard', text: 'Builds two ships at once.' },
+  shipyard: { name: 'Shipyard', depot: 'shipyard', text: 'Builds ships here, two at a time. Your capital always has one.' },
   relay: { name: 'Relay', depot: 'relay', text: 'Ships and freighters that set out from here take half as long.' },
   fortress: { name: 'Fortress', depot: 'fortress', text: 'A great gun platform. Nobody can besiege this system while it stands.' },
   sensors: { name: 'Sensor array', depot: 'sensor array', text: 'Warns you of enemies on their way here and next door, shows the outskirts, and gives you twice as long to answer raiders.' },

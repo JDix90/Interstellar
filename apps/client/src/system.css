@@ -489,6 +489,23 @@ kbd {
   color: var(--accent);
 }
 
+/* What is told of a relic. */
+.world-lore {
+  margin-top: 10px !important;
+  color: #cdbb94;
+  font-style: italic;
+  line-height: 1.5;
+}
+
+/* Where ships are ordered: the same controls as in a system's details on the map. */
+.world-slip .panel-part {
+  margin-top: 12px;
+}
+
+.world-slip h3 {
+  display: none;
+}
+
 .world-progress {
   height: 4px;
   margin-top: 10px;
@@ -1117,6 +1134,12 @@ kbd {
     width: 300px;
     max-height: calc(100dvh - 70px);
   }
+}
+
+#sysBodies .relic-sign {
+  border-radius: 2px;
+  background: var(--relic);
+  transform: rotate(45deg) scale(0.8);
 }
 
 #sysBodies .orbit {

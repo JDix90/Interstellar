@@ -3,9 +3,11 @@ import { ORBIT, inAction, type StationKind, type Work } from './works.ts';
 // Stations: what a large city lets its holder put in orbit. Each has one level
 // and gives one ability. They are built, damaged and mended as everything else
 // is (see works.ts), and do nothing while their system is dark. The holder's
-// allies can use a shipyard, a relay and a drydock.
+// allies can use a shipyard, a relay and a drydock. A shipyard is fixed to a
+// city's spaceport, so it takes no room of its own. A capital has one that
+// cannot be fired on, for as long as it is the capital.
 
-/** Ships each pilot can have under construction at once where there is a shipyard. */
+/** Ships each pilot can have under construction at once at a shipyard that works. */
 export const SHIPYARD_SHIPS = 2;
 /** How long a journey from a relay takes, as a share of what it would. */
 export const RELAY_TIME = 0.5;

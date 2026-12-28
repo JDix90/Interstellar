@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DEFAULT_LIVERY, HULL_PAINTS, MARKS, TRIM_PAINTS, type Fit, type GreatKind, type Livery, type SiteKind, type WorkKind, type WardenKind } from '@galaxy/shared';
+import { DEFAULT_LIVERY, HULL_PAINTS, MARKS, TRIM_PAINTS, type Fit, type GreatKind, type Livery, type RelicPower, type SiteKind, type WorkKind, type WardenKind } from '@galaxy/shared';
 
 // Everything that flies or stands in a system, built from simple solids:
 // matte hulls with lit trim, in the manner of Pyxis. Shapes are made in code
@@ -312,6 +312,15 @@ const OTHERS = {
     k.tube([0, 0.12, 0], 0.3, 0.46, 0.34, HULL, true).box([-0.3, 0.14, 0], [0.44, 0.3, 0.5], PLATE);
     k.pair([0.78, 0.14, 0.2], [1.16, 0.13, 0.13], METAL).pair([1.36, 0.14, 0.2], [0.1, 0.18, 0.18], TRIM).box([0.12, 0.3, 0], [0.24, 0.06, 0.3], TRIM);
   },
+  // What a world that has risen puts up: a chain of gun platforms right round it, with room for the world inside.
+  rising: (k: Kit) => {
+    k.ring([0, 0, 0], 1, 0.012, METAL, 40);
+    spokes(8, (a) => {
+      const [x, z] = [Math.cos(a), Math.sin(a)];
+      k.box([x, 0, z], [0.13, 0.05, 0.2], HULL, a).box([x, 0.035, z], [0.09, 0.02, 0.15], TRIM, a).tube([x, 0.06, z], 0.06, 0.05, 0.035, PLATE, true, 6);
+      for (const side of [-0.022, 0.022]) k.box([x * 1.09 - z * side, 0.07, z * 1.09 + x * side], [0.15, 0.018, 0.018], METAL, a);
+    });
+  },
 };
 
 const SITE: Record<SiteKind, (kit: Kit) => void> = {
@@ -400,12 +409,25 @@ const DEPOT: Record<WorkKind, (kit: Kit) => void> = {
     for (const [x, z] of [[0.5, 0.5], [0.5, -0.5], [-0.5, 0.5], [-0.5, -0.5]] as const) k.ball([x, 0, z], [0.44, 0.44, 0.44], HULL, 10).ring([x, 0, z], 0.46, 0.05, TRIM, 14);
     k.box([0, 0, 0], [1.3, 0.12, 0.16], PLATE).box([0, 0, 0], [0.16, 0.12, 1.3], PLATE).tube([0, 0.1, 0], 0.5, 0.18, 0.12, PILOT, true, 8);
   },
-  // Two slips side by side, a gantry over each, and a hull half built in one of them.
+  // Two slips side by side, a gantry over each and a hull half built in one, behind them tanks and stacks, and a boom that joins it all to the spaceport.
   shipyard: (k) => {
-    k.box([0, 0, 0], [2.3, 0.22, 0.2], HULL).box([0, 0.13, 0], [2, 0.05, 0.08], PILOT).pair([0, 0, 0.98], [2.1, 0.16, 0.12], HULL).pair([0, 0.1, 0.98], [1.9, 0.04, 0.05], TRIM);
-    for (const x of [-0.85, -0.15, 0.55]) k.pair([x, 0.4, 0.54], [0.1, 0.09, 0.98], PLATE).pair([x, 0.2, 0.98], [0.1, 0.44, 0.09], PLATE).box([x, 0.2, 0], [0.1, 0.44, 0.09], PLATE).pair([x, 0.31, 0.54], [0.07, 0.1, 0.07], TRIM);
-    k.loft([[0.7, 0.05, 0.05, 0.05], [0.3, 0.2, 0.14, 0.1], [-0.4, 0.24, 0.16, 0.12]], METAL, 0.5, 0.52);
-    k.box([-1.2, 0.1, 0], [0.3, 0.5, 0.7], HULL).box([-1.02, 0.18, 0], [0.04, 0.14, 0.5], TRIM);
+    k.box([0.1, 0, 0], [2.1, 0.22, 0.2], HULL).box([0.1, 0.13, 0], [1.9, 0.05, 0.08], PILOT).pair([0.1, 0, 0.98], [2, 0.16, 0.12], HULL).pair([0.1, 0.1, 0.98], [1.8, 0.04, 0.05], TRIM);
+    for (const x of [-0.55, 0.1, 0.75]) k.pair([x, 0.4, 0.54], [0.1, 0.09, 0.98], PLATE).pair([x, 0.2, 0.98], [0.1, 0.44, 0.09], PLATE).box([x, 0.2, 0], [0.1, 0.44, 0.09], PLATE).pair([x, 0.31, 0.54], [0.07, 0.1, 0.07], TRIM);
+    k.loft([[0.95, 0.05, 0.05, 0.05], [0.5, 0.2, 0.14, 0.1], [-0.2, 0.24, 0.16, 0.12]], METAL, 0.5, 0.52);
+    // Bare ribs, where the next hull is only begun.
+    for (const x of [-0.2, 0.05, 0.3, 0.55]) k.box([x, -0.02, -0.52], [0.04, 0.2, 0.4], METAL);
+    k.box([0.18, -0.12, -0.52], [0.95, 0.05, 0.06], METAL);
+    // A crane at the far end, reaching back over the slips.
+    k.box([1.12, 0.36, 0], [0.12, 0.9, 0.12], PLATE).box([0.72, 0.8, 0.2], [1, 0.08, 0.08], HULL, 0.5).box([0.34, 0.66, 0], [0.03, 0.24, 0.03], METAL).box([1.12, 0.84, 0], [0.14, 0.08, 0.14], TRIM);
+    // Works, stacks and tanks.
+    k.box([-0.95, 0.06, 0], [0.42, 0.42, 1.1], HULL).box([-0.95, 0.3, 0.2], [0.3, 0.14, 0.4], PLATE).box([-0.73, 0.1, 0], [0.03, 0.12, 0.9], TRIM);
+    for (const [z, h] of [[-0.42, 0.62], [-0.22, 0.46], [-0.02, 0.54]] as const) k.tube([-1.02, 0.24 + h / 2, z], h, 0.075, 0.055, METAL, true, 6).box([-1.02, 0.26 + h, z], [0.07, 0.04, 0.07], TRIM);
+    k.pair([-0.98, -0.02, 0.76], [0.1, 0.1, 0.4], METAL);
+    for (const z of [0.86, -0.86]) k.ball([-0.98, 0.02, z], [0.24, 0.24, 0.24], PLATE, 6).ring([-0.98, 0.02, z], 0.245, 0.03, PILOT, 8);
+    // The boom: two rails with struts between, and a collar where it meets the port.
+    k.pair([-1.45, 0.02, 0.13], [0.72, 0.09, 0.07], HULL);
+    for (const x of [-1.25, -1.45, -1.65]) k.box([x, 0.02, 0], [0.05, 0.06, 0.3], METAL, 0.5);
+    k.box([-1.45, 0.09, 0], [0.6, 0.03, 0.05], TRIM).tube([-1.8, 0.02, 0], 0.14, 0.24, 0.24, PLATE, false, 8);
   },
   // Three rings in a row, wide enough to fly through.
   relay: (k) => {
@@ -511,9 +533,86 @@ const GREAT: Record<GreatKind, (kit: Kit, parts: number) => void> = {
   },
 };
 
+/** A hoop of square bars about the middle of something, tipped by `tilt` and then turned by `turn`. */
+function tipped(k: Kit, y: number, r: number, thick: number, part: Part, tilt: number, turn: number, steps = 28): void {
+  const at = (i: number, out: number, up: number): V3 => {
+    const a = (i / steps) * Math.PI * 2;
+    const [x, z] = [Math.cos(a) * (r + out * thick), Math.sin(a) * (r + out * thick)];
+    const [ty, tz] = [up * thick * Math.cos(tilt) - z * Math.sin(tilt), up * thick * Math.sin(tilt) + z * Math.cos(tilt)];
+    return [x * Math.cos(turn) - tz * Math.sin(turn), y + ty, x * Math.sin(turn) + tz * Math.cos(turn)];
+  };
+  const square = [[-1, -1], [-1, 1], [1, 1], [1, -1]] as const;
+  for (let i = 0; i < steps; i++) square.forEach(([out, up], j) => {
+    const [out2, up2] = square[(j + 1) % 4]!;
+    k.quad(at(i, out, up), at(i + 1, out, up), at(i + 1, out2, up2), at(i, out2, up2), part);
+  });
+}
+
+/** The relics: each a thing no yard could build. */
+const RELIC: Record<RelicPower, (kit: Kit) => void> = {
+  // A small star in a cage, hung between two spires.
+  lantern: (k) => {
+    k.ball([0, 0, 0], [0.46, 0.46, 0.46], TRIM, 12).ring([0, 0, 0], 1.02, 0.07, HULL, 24).ring([0, 0.1, 0], 1.02, 0.03, TRIM, 24);
+    for (let i = 0; i < 4; i++) tipped(k, 0, 0.9, 0.035, PLATE, Math.PI / 2, (i / 4) * Math.PI, 24);
+    for (const up of [1, -1]) k.tube([0, up * 1.02, 0], 0.26, up > 0 ? 0.34 : 0.12, up > 0 ? 0.12 : 0.34, HULL, true, 8).tube([0, up * 1.42, 0], 0.6, up > 0 ? 0.09 : 0.02, up > 0 ? 0.02 : 0.09, HULL, true, 6);
+    spokes(4, (a) => k.box([Math.cos(a) * 1.24, 0, Math.sin(a) * 1.24], [0.4, 0.1, 0.1], PLATE, a).box([Math.cos(a) * 1.46, 0, Math.sin(a) * 1.46], [0.08, 0.22, 0.16], TRIM, a));
+  },
+  // A horned block, white-hot along the top, under a hammer that hangs from nothing much.
+  anvil: (k) => {
+    k.loft([[1.62, 0.04, 0.02, 0.04], [0.95, 0.3, 0.12, 0.2], [0.7, 0.46, 0.16, 0.26], [-0.9, 0.46, 0.16, 0.26]], HULL, 0.8, 0, 0).box([-0.1, 0.17, 0], [1.5, 0.05, 0.5], TRIM);
+    k.box([-0.1, -0.44, 0], [0.7, 0.42, 0.56], PLATE).box([-0.1, -0.76, 0], [1.5, 0.26, 1.1], HULL).box([-0.1, -0.62, 0], [1.2, 0.03, 0.9], TRIM);
+    k.box([-0.1, 0.86, 0], [0.56, 0.5, 0.76], METAL).box([-0.1, 0.6, 0], [0.5, 0.05, 0.7], TRIM).box([-0.1, 1.2, 0], [0.3, 0.24, 0.4], HULL);
+    k.pair([-0.1, 0.3, 0.86], [0.2, 2, 0.14], HULL).pair([-0.1, 0.3, 0.78], [0.08, 1.7, 0.03], TRIM).box([-0.1, 1.36, 0], [0.34, 0.16, 1.9], PLATE);
+    spokes(5, (a) => k.box([Math.cos(a + 0.6) * 1.2 - 0.1, -0.9 + Math.sin(a * 2) * 0.1, Math.sin(a + 0.6) * 1.1], [0.16, 0.1, 0.12], METAL, a));
+  },
+  // Spires in a ring, no two alike, round a seat that nobody has.
+  crown: (k) => {
+    k.ring([0, -0.3, 0], 1.16, 0.13, HULL, 27).ring([0, -0.12, 0], 1.16, 0.05, TRIM, 27).ring([0, -0.5, 0], 1.06, 0.07, PLATE, 27);
+    const heights = [1.5, 0.8, 1.15, 0.7, 1.35, 0.9, 1.05, 0.75, 1.25];
+    spokes(9, (a) => {
+      const h = heights[Math.round((a / (Math.PI * 2)) * 9)]!;
+      const [x, z] = [Math.cos(a) * 1.16, Math.sin(a) * 1.16];
+      k.tube([x, -0.2 + h / 2, z], h, 0.13, 0.03, HULL, true, 5).ball([x, -0.14 + h, z], [0.07, 0.1, 0.07], TRIM, 6);
+      const b = a + Math.PI / 9;
+      k.box([Math.cos(b) * 1.18, 0.02, Math.sin(b) * 1.18], [0.06, 0.26, 0.12], TRIM, b);
+    });
+    k.tube([0, -0.36, 0], 0.16, 0.44, 0.36, PLATE, true, 9).box([-0.04, -0.14, 0], [0.34, 0.28, 0.34], HULL).box([-0.2, 0.16, 0], [0.08, 0.7, 0.34], HULL).box([-0.15, 0.36, 0], [0.03, 0.2, 0.12], TRIM);
+    spokes(3, (a) => k.box([Math.cos(a) * 0.72, -0.4, Math.sin(a) * 0.72], [0.8, 0.07, 0.09], METAL, a));
+  },
+  // Three rings, one inside another and each tipped its own way, round a needle.
+  compass: (k) => {
+    tipped(k, 0, 1.6, 0.075, HULL, 0.32, 0, 36);
+    tipped(k, 0, 1.45, 0.025, TRIM, 0.32, 0, 36);
+    tipped(k, 0, 1.18, 0.065, PLATE, 1.05, 1.1, 30);
+    tipped(k, 0, 1.07, 0.022, TRIM, 1.05, 1.1, 30);
+    tipped(k, 0, 0.78, 0.055, HULL, 1.9, 2.4, 24);
+    k.ball([0, 0, 0], [0.2, 0.2, 0.2], TRIM, 10).loft([[0.66, 0.01, 0.01, 0.01], [0.16, 0.12, 0.08, 0.08]], TRIM, 0.4).loft([[-0.16, 0.12, 0.08, 0.08], [-0.66, 0.01, 0.01, 0.01]], METAL, 0.4);
+  },
+  // An anchor's weight at the end of a chain, whose links thin out into nothing.
+  anchor: (k) => {
+    k.tube([0, -0.5, 0], 1.3, 0.2, 0.13, HULL, true, 6).box([0, -0.02, 0], [0.16, 0.14, 1.24], PLATE).pair([0, -0.02, 0.66], [0.2, 0.2, 0.12], TRIM);
+    // Two arms curving up from the foot, with a fluke on each.
+    for (const side of [1, -1]) {
+      for (let i = 0; i < 7; i++) {
+        const [a, b] = [(i / 7) * 1.25, ((i + 1) / 7) * 1.25];
+        const m = (a + b) / 2;
+        k.box([0, -0.2 - Math.cos(m) * 0.95, side * Math.sin(m) * 0.95], [0.24 - i * 0.015, 0.2 - i * 0.012, 0.2], HULL, 0, -side * m);
+      }
+      k.loft([[0.3, 0.02, 0.02, 0.02], [0, 0.17, 0.14, 0.14], [-0.3, 0.02, 0.02, 0.02]], PLATE, 0.4, side * 1.0, -0.44).box([0, -0.4, side * 1.12], [0.08, 0.2, 0.04], TRIM);
+    }
+    k.ball([0, -1.2, 0], [0.3, 0.24, 0.34], HULL, 8).box([0, -0.5, 0], [0.3, 0.05, 0.3], TRIM).box([0, -0.7, 0], [0.33, 0.05, 0.33], TRIM);
+    let y = 0.3;
+    for (let i = 0; i < 6; i++) {
+      const r = 0.2 - i * 0.018;
+      tipped(k, y, r, 0.045 - i * 0.005, i > 3 ? TRIM : METAL, Math.PI / 2, (i % 2) * (Math.PI / 2), 12);
+      y += r * 1.55;
+    }
+  },
+};
+
 // --- Geometry and paint --------------------------------------------------------
 
-export type Craft = Fit | 'freighter' | 'raider' | 'breaker' | 'battery' | `warden-${WardenKind}` | `site-${SiteKind}` | `depot-${WorkKind}` | `great-${GreatKind}-${number}` | 'great-ring';
+export type Craft = Fit | 'freighter' | 'raider' | 'breaker' | 'battery' | 'rising' | `relic-${RelicPower}` | `warden-${WardenKind}` | `site-${SiteKind}` | `depot-${WorkKind}` | `great-${GreatKind}-${number}` | 'great-ring';
 
 const made = new Map<string, THREE.BufferGeometry>();
 
@@ -532,7 +631,8 @@ export function shapeOf(craft: Craft, fins = 'none'): THREE.BufferGeometry {
     else if (craft.startsWith('great-')) {
       const [, kind, parts] = craft.split('-');
       GREAT[kind as GreatKind](kit, Number(parts));
-    } else if (craft.startsWith('depot-')) DEPOT[craft.slice(6) as WorkKind](kit);
+    } else if (craft.startsWith('relic-')) RELIC[craft.slice(6) as RelicPower](kit);
+    else if (craft.startsWith('depot-')) DEPOT[craft.slice(6) as WorkKind](kit);
     else OTHERS[craft as keyof typeof OTHERS](kit);
     made.set(key, (geometry = kit.done()));
   }

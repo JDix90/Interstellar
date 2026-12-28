@@ -1,3 +1,4 @@
+import { WORLD_SIZE } from './belt.ts';
 import { createRng, hashString } from './rng.ts';
 import type { StarSystem } from './schema.ts';
 import { systemDetail, type Body, type BodyKind } from './system.ts';
@@ -8,11 +9,15 @@ import { systemDetail, type Body, type BodyKind } from './system.ts';
 
 /** How long a cutter takes to scan a world. In real time, whatever the game's pace. */
 export const SCAN_MS = 4000;
-/** What one player's cutters have found out at a system: worlds scanned, and the scan under way. */
+/** How near a world a cutter has to be to scan it, from its middle, and how near it goes when it is sent to: further from a large one. */
+export const scanReach = ({ radius }: Pick<Body, 'radius'>): number => radius * WORLD_SIZE + 16;
+export const scanBerth = ({ radius }: Pick<Body, 'radius'>): number => radius * WORLD_SIZE + 8;
+
+/** What one player's cutters have found out at a system: worlds scanned, and the scan under way, with when it is done, or null while the cutter is on its way there. */
 export interface Scans {
   system: string;
   bodies: number[];
-  scanning: { body: number; doneAt: number } | null;
+  scanning: { body: number; doneAt: number | null } | null;
 }
 
 /** What a scan of a world finds. */
