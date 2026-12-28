@@ -1,11 +1,14 @@
 // The whole game from one terminal, for playing on this computer: npm run play
+// With -- --phone, a phone on the same Wi-Fi can play too.
 // Starts the game server and the page. Type c and Enter for a checkup if it freezes; Ctrl+C stops everything.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const PAGE_PORT = 5173;
+const phone = process.argv.includes('--phone');
 const port = Number(process.env.PORT ?? 8787);
 /** How long either has to stop by itself. A server that has frozen never would. */
 const PATIENCE_MS = 4000;
@@ -83,9 +86,10 @@ function start(name: string, args: string[], cwd: string): void {
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, () => void stop(0));
 
 start('game server', ['--no-warnings', 'src/main.ts'], `${root}apps/server`);
-start('page', [`${root}node_modules/vite/bin/vite.js`, '--port', String(PAGE_PORT), '--strictPort', '--clearScreen', 'false'], `${root}apps/client`);
+start('page', [`${root}node_modules/vite/bin/vite.js`, '--port', String(PAGE_PORT), '--strictPort', '--clearScreen', 'false', ...(phone ? ['--host'] : [])], `${root}apps/client`);
 await wait(2500);
-if (!stopping) console.log(`\n  Open http://localhost:${PAGE_PORT} to play.\n  If it freezes, leave it as it is, then type c and Enter here for a checkup.\n  Ctrl+C stops everything.\n`);
+const here = phone ? Object.values(networkInterfaces()).flat().find((at) => at && at.family === 'IPv4' && !at.internal)?.address : undefined;
+if (!stopping) console.log(`\n  Open http://localhost:${PAGE_PORT} to play.\n${here ? `  On a phone on the same Wi-Fi, open http://${here}:${PAGE_PORT}\n  Save your pilot here first, then sign in there to play the same one.\n` : ''}  If it freezes, leave it as it is, then type c and Enter here for a checkup.\n  Ctrl+C stops everything.\n`);
 
 let checking = false;
 for (;;) {

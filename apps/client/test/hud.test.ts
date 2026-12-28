@@ -6,7 +6,7 @@ import { GameStore } from '../src/store.ts';
 const pilot = (id: string, name: string, more: Partial<Player> = {}): Player => ({ id, name, color: '#fff', livery: { ...DEFAULT_LIVERY }, online: true, credits: 10, income: 5, stock: { ore: 0, fuel: 0, food: 0 }, output: { ore: 0, fuel: 0, food: 0 }, asOf: 0, capital: 'alpha', watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [], ...more });
 const ship = (id: string, owner: string, at: string, more: Partial<Ship> = {}): Ship => ({ id, owner, at, journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter', ...more });
 const stops: Stop[] = [{ id: 'alpha', at: 0, lane: null }, { id: 'gamma', at: 9000, lane: null }];
-const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', map: 0, season: null, found: [], you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob', { capital: 'beta' })], ships: [ship('s1', 'p1', 'alpha')], builds: [], holdings: [{ system: 'alpha', owner: 'p1', defence: 0, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, dangers: false, works: [],
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', login: null, map: 0, season: null, found: [], you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob', { capital: 'beta' })], ships: [ship('s1', 'p1', 'alpha')], builds: [], holdings: [{ system: 'alpha', owner: 'p1', defence: 0, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, dangers: false, works: [],
   greats: [], freighters: [],
   piles: [],
   signals: [],

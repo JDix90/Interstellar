@@ -11,7 +11,7 @@ const at = (id: string): Ship['journey'] => detour({ stops: [{ id: 'alpha', at: 
 const ship = (id: string, journey: Ship['journey'] = null): Ship => ({ id, owner: 'p1', at: 'alpha', journey, claim: null, order: { kind: 'guard' }, fit: 'lance' });
 const storeOf = (ships: Ship[], signals: Signal[], readings: { id: string; kind: SignalKind }[] = [], more: Partial<Extract<ServerMessage, { type: 'welcome' }>> = {}): GameStore => {
   const store = new GameStore((id) => id);
-  store.apply({ type: 'welcome', map: 0, season: null, found: [], you: 'p1', token: 't', now: T, pace: 1, players: [pilot('p1', 'Ada')], ships, builds: [], holdings: [], rifts: [], relics: [], chronicle: [], natives: true, dangers: false, works: [], greats: [], freighters: [], piles: [], signals, governors: [], readings, scans: [], missed: [], piracy: { offer: null, mine: null, known: [] }, wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: T + 5e7, startAt: T + 7e7, strikes: [], last: null }, ...more });
+  store.apply({ type: 'welcome', login: null, map: 0, season: null, found: [], you: 'p1', token: 't', now: T, pace: 1, players: [pilot('p1', 'Ada')], ships, builds: [], holdings: [], rifts: [], relics: [], chronicle: [], natives: true, dangers: false, works: [], greats: [], freighters: [], piles: [], signals, governors: [], readings, scans: [], missed: [], piracy: { offer: null, mine: null, known: [] }, wardens: [], raiders: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: T + 5e7, startAt: T + 7e7, strikes: [], last: null }, ...more });
   store.now = () => T;
   return store;
 };

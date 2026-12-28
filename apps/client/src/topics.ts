@@ -52,6 +52,10 @@ export const TOPICS: readonly Topic[] = [
     text: () => 'Move round the map with W, A, S and D, turn it with Q and E or by dragging with the right button, and scroll to zoom. On a phone, drag and pinch. A ring in your colour marks a system you hold, and the double ring is your capital. Search at the top right finds any system by name.',
   },
   {
+    id: 'account', group: 'Getting about', title: 'Playing on another device',
+    text: () => 'Until you save your pilot, only the browser you started in can open them. Press your credits at the top, then "Save your pilot", and choose a name and password. Sign in with those on any computer or phone to carry on with the same pilot, on several at once if you like. You are given a recovery code too: keep it, as it is the only way back in if you forget your password.',
+  },
+  {
     id: 'ships', group: 'Getting about', title: 'Sending ships',
     text: () => 'Choose who goes in the dock along the bottom: press the name of a place for all the ships there, or a ship to add it or leave it out. On the map, click ships or drag a box round them (on a phone, hold a finger down before you drag). Then select a system and press Send, or right-click it. Ships that leave from the same place fly together, and follow the lanes where they can. You can change your mind on the way.',
   },

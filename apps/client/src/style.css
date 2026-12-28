@@ -206,15 +206,85 @@ button:hover {
   line-height: 1.45;
 }
 
-.gate form {
+.gate-row {
   display: flex;
   gap: 8px;
   margin-top: 12px;
 }
 
-.gate input {
+.gate-row[hidden],
+.fields[hidden] {
+  display: none;
+}
+
+.gate .pop-row {
+  margin-top: 14px;
+}
+
+.gate button {
+  min-height: 38px;
+}
+
+.fields {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.fields .pop-row {
+  margin: 4px 0 0;
+}
+
+.fields > button {
+  justify-self: start;
+}
+
+.fields label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Never smaller than 16 pixels, or a phone zooms in on it. */
+.fields input {
+  font-size: 16px;
+}
+
+.in-the-open,
+.account-else {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.gate-why {
+  color: var(--warm);
+}
+
+.recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 !important;
+}
+
+.recovery code {
+  padding: 8px 10px;
+  font-size: 17px;
+  letter-spacing: 0.04em;
+  user-select: all;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 8px;
+}
+
+.gate-row input {
   flex: 1;
   min-width: 0;
+}
+
+.gate-row input,
+.fields input {
   padding: 8px 10px;
   color: var(--text);
   background: rgba(255, 255, 255, 0.05);
@@ -222,7 +292,8 @@ button:hover {
   border-radius: 8px;
 }
 
-.gate .primary {
+.gate .primary,
+#account .primary {
   padding: 8px 18px;
   border-color: var(--route);
   color: var(--route);

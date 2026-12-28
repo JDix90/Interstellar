@@ -3,12 +3,13 @@ import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 import { PARTS, isGreatKind, validateGalaxy, type GalaxyData, type PastSeason, type Season, type GreatWork, type Patrol, type Raid, type Hideout, type Pirate, CREEDS, DILEMMA_KINDS, GOVERNOR_STRENGTHS, isRole, type Governor, SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Pile, readLivery, type Livery, type Missed, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
 
-/** A saved player. The token itself is never stored, only its hash. */
+/** A saved player. */
 export interface Account {
   id: string;
   name: string;
   color: string;
   livery: Livery;
+  /** The hash of the key they first came with. What opens a pilot now is in the keys. */
   tokenHash: string;
   createdAt: number;
   /** When this player was last connected, not counting time the server was down since. */
@@ -39,6 +40,25 @@ export interface Account {
   troubles: Troubles;
   /** How they stand as a pirate, if they are one. */
   pirate: SavedPirate | null;
+}
+
+/** A key that opens a pilot in one browser. Only its hash is kept. */
+export interface SavedKey {
+  hash: string;
+  player: string;
+  madeAt: number;
+  seenAt: number;
+}
+
+/** The name and password a pilot is saved under, so that they can be opened in any browser. See logins.ts. */
+export interface SavedLogin {
+  player: string;
+  name: string;
+  salt: string;
+  hash: string;
+  /** The hash of the recovery code. */
+  recovery: string;
+  madeAt: number;
 }
 
 /** What stands in a player's way, or is after what they have. */
@@ -197,6 +217,8 @@ export interface Saved {
   missed: SavedMissed[];
   tide: SavedTide | null;
   accounts: Account[];
+  keys: SavedKey[];
+  logins: SavedLogin[];
   ships: Ship[];
   builds: Build[];
   holdings: Holding[];
@@ -221,6 +243,10 @@ export interface Store {
   saveAccount(account: Account): void;
   /** Forgets a player, and what peoples think of them and what they have found. Their ships and systems must have gone first. */
   deleteAccount(id: string): void;
+  saveKey(key: SavedKey): void;
+  deleteKey(hash: string): void;
+  saveLogin(login: SavedLogin): void;
+  deleteLogin(player: string): void;
   saveStory(story: SavedStory): void;
   /** The galaxy this is played in, if it is not the first one, and what was written of an earlier season. */
   galaxy(): GalaxyData | null;
@@ -270,6 +296,8 @@ export const CHRONICLE_KEPT = 200;
 /** Keeps nothing between runs. For tests. */
 export class MemoryStore implements Store {
   readonly accounts = new Map<string, Account>();
+  readonly keys = new Map<string, SavedKey>();
+  readonly logins = new Map<string, SavedLogin>();
   readonly ships = new Map<string, Ship>();
   readonly builds = new Map<string, Build>();
   readonly holdings = new Map<string, Holding>();
@@ -300,6 +328,8 @@ export class MemoryStore implements Store {
     return {
       story: structuredClone(this.story),
       accounts: [...this.accounts.values()].map((account) => structuredClone(account)),
+      keys: [...this.keys.values()].map((key) => ({ ...key })),
+      logins: [...this.logins.values()].map((login) => ({ ...login })),
       ships: [...this.ships.values()].map((ship) => structuredClone(ship)),
       builds: [...this.builds.values()].map((build) => ({ ...build })),
       holdings: [...this.holdings.values()].map((holding) => ({ ...holding })),
@@ -335,6 +365,22 @@ export class MemoryStore implements Store {
     for (const map of [this.trust, this.charts, this.surveys]) for (const [key, { player }] of map) if (player === id) map.delete(key);
   }
 
+  saveKey(key: SavedKey): void {
+    this.keys.set(key.hash, { ...key });
+  }
+
+  deleteKey(hash: string): void {
+    this.keys.delete(hash);
+  }
+
+  saveLogin(login: SavedLogin): void {
+    this.logins.set(login.player, { ...login });
+  }
+
+  deleteLogin(player: string): void {
+    this.logins.delete(player);
+  }
+
   saveStory(story: SavedStory): void {
     this.story = structuredClone(story);
   }
@@ -348,8 +394,8 @@ export class MemoryStore implements Store {
   }
 
   turn({ galaxy, past, story, accounts, chronicle }: Turn): void {
-    const { aliveAt, seasons } = this;
-    Object.assign(this, new MemoryStore(), { aliveAt, seasons, map: structuredClone(galaxy) });
+    const { aliveAt, seasons, keys, logins } = this;
+    Object.assign(this, new MemoryStore(), { aliveAt, seasons, keys, logins, map: structuredClone(galaxy) });
     this.seasons.set(past.n, structuredClone(past));
     this.saveStory(story);
     for (const account of accounts) this.saveAccount(account);
@@ -676,7 +722,7 @@ function parseJourney(text: unknown): Journey | null {
 }
 
 /** What a new galaxy leaves as it is. */
-const KEPT_TABLES = new Set(['accounts', 'alive', 'galaxy', 'seasons', 'story']);
+const KEPT_TABLES = new Set(['accounts', 'keys', 'logins', 'alive', 'galaxy', 'seasons', 'story']);
 
 export class SaveInUse extends Error {}
 
@@ -790,6 +836,8 @@ export class SqliteStore implements Store {
     this.db.exec('CREATE TABLE IF NOT EXISTS story (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS galaxy (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS seasons (n INTEGER PRIMARY KEY, state TEXT NOT NULL);');
+    this.db.exec('CREATE TABLE IF NOT EXISTS keys (hash TEXT PRIMARY KEY, player TEXT NOT NULL, made_at INTEGER NOT NULL, seen_at INTEGER NOT NULL);');
+    this.db.exec('CREATE TABLE IF NOT EXISTS logins (player TEXT PRIMARY KEY, name TEXT NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL, recovery TEXT NOT NULL, made_at INTEGER NOT NULL);');
     this.addColumn('accounts', 'trims', "TEXT NOT NULL DEFAULT '[]'");
     this.addColumn('colonies', 'role', 'TEXT');
     this.addColumn('outskirts', 'loot', 'TEXT');
@@ -963,7 +1011,9 @@ export class SqliteStore implements Store {
       .all()
       .map((row) => ({ ship: String(row.ship), hull: row.hull === null ? null : Number(row.hull), at: Number(row.at), shaken: Number(row.shaken) }));
     const alive = this.db.prepare('SELECT at FROM alive WHERE id = 1').get();
-    return { aliveAt: alive ? Number(alive.at) : null, damage, accounts, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, outskirts, charts, works, freighters, piles, signals, governors, greats, surveys, missed, trust, story: parseStory(this.db.prepare('SELECT state FROM story WHERE id = 1').get()?.state) };
+    const keys = this.db.prepare('SELECT hash, player, made_at, seen_at FROM keys').all().map((row) => ({ hash: String(row.hash), player: String(row.player), madeAt: Number(row.made_at), seenAt: Number(row.seen_at) }));
+    const logins = this.db.prepare('SELECT player, name, salt, hash, recovery, made_at FROM logins').all().map((row) => ({ player: String(row.player), name: String(row.name), salt: String(row.salt), hash: String(row.hash), recovery: String(row.recovery), madeAt: Number(row.made_at) }));
+    return { aliveAt: alive ? Number(alive.at) : null, damage, accounts, keys, logins, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, outskirts, charts, works, freighters, piles, signals, governors, greats, surveys, missed, trust, story: parseStory(this.db.prepare('SELECT state FROM story WHERE id = 1').get()?.state) };
   }
 
   saveAccount(account: Account): void {
@@ -985,6 +1035,22 @@ export class SqliteStore implements Store {
     this.write('DELETE FROM surveys WHERE player = ?', id);
     this.write('DELETE FROM missed WHERE player = ?', id);
     this.write('DELETE FROM accounts WHERE id = ?', id);
+  }
+
+  saveKey({ hash, player, madeAt, seenAt }: SavedKey): void {
+    this.write('INSERT OR REPLACE INTO keys (hash, player, made_at, seen_at) VALUES (?, ?, ?, ?)', hash, player, Math.round(madeAt), Math.round(seenAt));
+  }
+
+  deleteKey(hash: string): void {
+    this.write('DELETE FROM keys WHERE hash = ?', hash);
+  }
+
+  saveLogin({ player, name, salt, hash, recovery, madeAt }: SavedLogin): void {
+    this.write('INSERT OR REPLACE INTO logins (player, name, salt, hash, recovery, made_at) VALUES (?, ?, ?, ?, ?, ?)', player, name, salt, hash, recovery, Math.round(madeAt));
+  }
+
+  deleteLogin(player: string): void {
+    this.write('DELETE FROM logins WHERE player = ?', player);
   }
 
   saveStory(story: SavedStory): void {

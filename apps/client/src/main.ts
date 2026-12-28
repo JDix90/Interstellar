@@ -111,8 +111,9 @@ import { setupPaint } from './paint.ts';
 import { raidText, whoseFreighter } from './freight.ts';
 import { missionOf, type Mission } from './mission.ts';
 import { Radar } from './radar.ts';
+import { setupAccount, setupGate } from './account.ts';
 import { setupCoach } from './coach.ts';
-import { fitIcon, setupChronicle, setupGate, setupLayers, setupPanel, setupSearch, setupSystemPanel, type Stat, type Tag } from './ui.ts';
+import { fitIcon, setupChronicle, setupLayers, setupPanel, setupSearch, setupSystemPanel, type Stat, type Tag } from './ui.ts';
 import { courtFull, mood, setupCourt } from './court.ts';
 import { setupMissed } from './missed.ts';
 import { pirateChoice, setupFallen } from './pirates.ts';
@@ -296,9 +297,11 @@ function start(data: GalaxyData): void {
     store,
     import.meta.env.VITE_SERVER_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`,
     profile ? `atlas.token.${profile}` : 'atlas.token',
+    profile ? `atlas.guide.${profile}` : 'atlas.guide',
   );
 
-  setupGate(store, game.enter);
+  setupGate(store, game);
+  const openAccount = setupAccount(store, game);
 
   /** The fit that the next ship built, or refitted, will have. */
   let chosenFit: Fit = 'cutter';
@@ -773,6 +776,7 @@ function start(data: GalaxyData): void {
     inside: () => (closeUp ? closeUp.signal ?? closeUp.place.id : null),
     onLead(lead) {
       popovers.close();
+      if (lead.kind === 'account') return openAccount();
       if (lead.kind === 'enter') return enterSystem(indexById.get(lead.system)!);
       if (lead.kind === 'show') {
         if (lead.send) {

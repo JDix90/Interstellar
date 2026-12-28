@@ -1,5 +1,5 @@
 import { type Ending, type GreatKind, type GovernorAct, type Role, PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type Formation, type Livery, type Order, type ServerMessage, type WorkKind, type PatrolAct } from '@galaxy/shared';
-import type { GameStore } from './store.ts';
+import type { GameStore, Shut } from './store.ts';
 
 export type OrderKind = Order['kind'];
 
@@ -9,11 +9,35 @@ const RELOADED_KEY = 'atlas.reloaded';
 const MAP_KEY = 'atlas.map';
 const INVITE_KEY = 'atlas.invite';
 /** Refusals that trying again will not change, unless the player does something. */
-const BARRED = new Set<ErrorCode>(['invite-needed', 'too-many', 'removed']);
+const BARRED: Partial<Record<ErrorCode, Shut>> = { 'invite-needed': 'invite', 'too-many': 'busy', removed: 'removed', 'no-pilot': 'lost', 'signed-out': 'signed-out' };
+/** What the server says when a name or password will not do. */
+const REFUSED = new Set<ErrorCode>(['wrong-login', 'name-taken', 'bad-password', 'bad-name', 'too-many', 'too-fast']);
+/** Keys to earlier pilots that are kept, the latest first. */
+const EARLIER_KEPT = 6;
+const ASK_MS = 20_000;
+
+/** What came of asking the server something about a name and password. */
+export type Answer = { ok: true; recovery: string | null } | { ok: false; message: string };
+const NO_ANSWER: Answer = { ok: false, message: 'The game server cannot be reached. Try again in a moment.' };
 
 export interface GameLink {
-  /** Tries again to come in, with an invitation code if there is one. */
+  /** Starts a new pilot in this browser, with an invitation code if there is one. */
+  start(): void;
   enter(invite: string): void;
+  /** Goes back to the pilot this browser has, or had last. */
+  resume(): void;
+  /** Whether this browser has had a pilot before. */
+  earlier(): boolean;
+  /** Stops playing to sign in to another pilot. What becomes of the one there is, in words, if there is one. */
+  leave(): void;
+  leaves(): string | null;
+  /** Get this browser a key to a saved pilot. The page is to be loaded afresh for it. */
+  signIn(name: string, password: string): Promise<Answer>;
+  recover(name: string, code: string, password: string): Promise<Answer>;
+  /** Saves this pilot under a name and password, or changes the password. */
+  secure(name: string, password: string): Promise<Answer>;
+  password(old: string, password: string): Promise<Answer>;
+  signOut(): void;
   move(ships: string[], to: string): void;
   build(at: string, fit: Fit): void;
   /** Cancels a ship that is being built or waiting its turn. */
@@ -97,10 +121,10 @@ export interface GameLink {
 }
 
 // Storage can be blocked, for example in private windows; the game still
-// works, it just starts a new pilot each visit.
+// works, it just asks who is playing at each visit.
 function readToken(key: string): string | undefined {
   try {
-    return localStorage.getItem(key) ?? undefined;
+    return localStorage.getItem(key) || undefined;
   } catch {
     return undefined;
   }
@@ -113,6 +137,25 @@ function writeToken(key: string, token: string | null): void {
   } catch {
     // See above.
   }
+}
+
+/** The keys to pilots this browser had before. */
+function readEarlier(key: string): string[] {
+  try {
+    const kept: unknown = JSON.parse(readToken(`${key}.before`) ?? '[]');
+    return Array.isArray(kept) ? kept.filter((token) => typeof token === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Makes a token this browser's own. The one it had is kept, in case it is wanted again: it may be the only way to that pilot. */
+function changeToken(key: string, token: string): void {
+  const old = readToken(key);
+  if (old === token) return;
+  const earlier = [old, ...readEarlier(key)].filter((kept): kept is string => kept !== undefined && kept !== token);
+  writeToken(`${key}.before`, earlier.length > 0 ? JSON.stringify([...new Set(earlier)].slice(0, EARLIER_KEPT)) : null);
+  writeToken(key, token);
 }
 
 /** Takes the invitation out of a link such as /?invite=CODE and keeps it, so that it is not passed on with the address. */
@@ -157,14 +200,30 @@ function reloadFor(map: number): boolean {
 /**
  * Keeps a connection to the game server open, feeding what arrives into the
  * store and reconnecting with growing pauses when the connection drops.
- * `tokenKey` is where this browser keeps the token that identifies its pilot.
+ * `tokenKey` is where this browser keeps the token that identifies its pilot,
+ * and `guideKey` how far it has shown that pilot round. Without a token it
+ * waits to be told whether to start a new pilot.
  */
-export function connectGame(store: GameStore, url: string, tokenKey: string): GameLink {
+export function connectGame(store: GameStore, url: string, tokenKey: string, guideKey: string): GameLink {
   let socket: WebSocket | null = null;
   let retryMs = RETRY_MIN_MS;
   let stopped = false;
   let viewing: string | null = null;
   let invite = inviteFromLink() ?? readToken(INVITE_KEY);
+  /** Whether to start a new pilot, whatever tokens there are. */
+  let fresh = false;
+  /** The token last let in, for browsers that keep nothing. */
+  let mine: string | undefined;
+  /** Tokens the server has said it does not know, while others are tried. */
+  const unknown = new Set<string>();
+  /** Whoever is waiting to hear what came of their name and password. */
+  let waiting: ((answer: Answer) => void) | null = null;
+  const settle = (answer: Answer) => {
+    waiting?.(answer);
+    waiting = null;
+  };
+  /** The token to come in with: this browser's, or the latest from before that the server might know. */
+  const token = (): string | undefined => (fresh ? undefined : [readToken(tokenKey), mine, ...readEarlier(tokenKey)].find((kept) => kept !== undefined && !unknown.has(kept)));
 
   const send = (message: ClientMessage) => {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
@@ -179,8 +238,10 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
   const open = () => {
     const ws = new WebSocket(url);
     socket = ws;
+    let tried: string | undefined;
     ws.addEventListener('open', () => {
-      ws.send(JSON.stringify({ type: 'hello', version: PROTOCOL_VERSION, token: readToken(tokenKey), ...(invite && { invite }) } satisfies ClientMessage));
+      tried = token();
+      ws.send(JSON.stringify({ type: 'hello', version: PROTOCOL_VERSION, token: tried, ...(invite && { invite }) } satisfies ClientMessage));
     });
     ws.addEventListener('message', (event) => {
       let message: ServerMessage;
@@ -190,11 +251,14 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
         return;
       }
       if (message.type === 'welcome') {
-        writeToken(tokenKey, message.token);
+        changeToken(tokenKey, message.token);
+        mine = message.token;
+        fresh = false;
+        unknown.clear();
         if (message.map !== store.seed) {
           stopped = true;
           ws.close();
-          if (!reloadFor(message.map)) store.bar('The game has moved on to a new galaxy. Reload the page to go there.', false);
+          if (!reloadFor(message.map)) store.bar('moved', 'The game has moved on to a new galaxy. Reload the page to go there.');
           return;
         }
         retryMs = RETRY_MIN_MS;
@@ -205,15 +269,28 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
         stopped = true;
         reloadOnce();
       }
-      if (message.type === 'error' && BARRED.has(message.code)) {
+      if (message.type === 'login') settle({ ok: true, recovery: message.recovery });
+      if (waiting && message.type === 'error' && REFUSED.has(message.code)) return settle({ ok: false, message: message.message });
+      const shut = message.type === 'error' ? BARRED[message.code] : undefined;
+      if (message.type === 'error' && shut) {
+        if (shut === 'lost' && tried) {
+          unknown.add(tried);
+          // The server may have gone back to a save with an earlier pilot of this browser's.
+          if (token() !== undefined) return void (retryMs = 0);
+          unknown.clear();
+        }
         stopped = true;
-        if (message.code === 'removed') writeToken(tokenKey, null);
+        // These keys open nothing any more, here or anywhere.
+        if (shut === 'removed' || shut === 'signed-out') {
+          mine = undefined;
+          if (readToken(tokenKey) === tried) writeToken(tokenKey, null);
+        }
         // One that did not work is not worth offering again.
-        if (message.code !== 'too-many') {
+        if (shut === 'invite') {
           invite = undefined;
           writeToken(INVITE_KEY, null);
         }
-        store.bar(message.message, message.code === 'invite-needed');
+        store.bar(shut, shut === 'lost' || shut === 'signed-out' ? '' : message.message);
         return;
       }
       store.apply(message);
@@ -221,25 +298,87 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
     ws.addEventListener('close', () => {
       if (socket !== ws) return;
       socket = null;
+      settle(NO_ANSWER);
       if (stopped && store.link === 'barred') return;
-      store.setLink('offline');
+      if (retryMs > 0) store.setLink('offline');
       if (stopped) return;
-      setTimeout(open, retryMs);
-      retryMs = Math.min(retryMs * 2, RETRY_MAX_MS);
+      setTimeout(() => !stopped && !socket && open(), retryMs);
+      retryMs = Math.min(Math.max(retryMs * 2, RETRY_MIN_MS), RETRY_MAX_MS);
     });
   };
-  open();
+  if (readToken(tokenKey) === undefined) {
+    stopped = true;
+    store.bar('new');
+  } else open();
+
+  /** Comes in again, by the token there is or as a new pilot. */
+  const comeIn = (anew: boolean) => {
+    if (!stopped) return;
+    // One that was refused may not have closed yet.
+    const old = socket;
+    socket = null;
+    old?.close();
+    fresh = anew;
+    stopped = false;
+    retryMs = RETRY_MIN_MS;
+    store.setLink('connecting');
+    open();
+  };
+
+  /** Asks for a key to a saved pilot, on a connection of its own. */
+  const askForKey = (message: ClientMessage): Promise<Answer> =>
+    new Promise((resolve) => {
+      const ws = new WebSocket(url);
+      const done = (answer: Answer) => {
+        clearTimeout(timer);
+        resolve(answer);
+        ws.close();
+      };
+      const timer = setTimeout(() => done(NO_ANSWER), ASK_MS);
+      ws.addEventListener('open', () => ws.send(JSON.stringify(message)));
+      ws.addEventListener('close', () => done(NO_ANSWER));
+      ws.addEventListener('message', (event) => {
+        const answer = JSON.parse(String(event.data)) as ServerMessage;
+        if (answer.type === 'error') return done({ ok: false, message: answer.code === 'bad-message' ? 'Fill in every box, and try again.' : answer.message });
+        if (answer.type !== 'signed') return;
+        changeToken(tokenKey, answer.token);
+        // How far whoever played here before had been shown round says nothing about this pilot.
+        writeToken(guideKey, null);
+        done({ ok: true, recovery: answer.recovery });
+      });
+    });
+
+  /** Asks something about this pilot's name and password. */
+  const ask = (message: ClientMessage): Promise<Answer> =>
+    new Promise((resolve) => {
+      if (socket?.readyState !== WebSocket.OPEN || waiting) return resolve(NO_ANSWER);
+      waiting = resolve;
+      socket.send(JSON.stringify(message));
+    });
 
   return {
+    start: () => comeIn(true),
     enter: (code) => {
-      if (!stopped || socket) return;
       invite = code.trim() || undefined;
       if (invite) writeToken(INVITE_KEY, invite);
-      stopped = false;
-      retryMs = RETRY_MIN_MS;
-      store.setLink('connecting');
-      open();
+      comeIn(true);
     },
+    // With nothing to go back to, it is a new pilot that was asked for and could not be had.
+    resume: () => comeIn(token() === undefined),
+    earlier: () => readEarlier(tokenKey).length > 0,
+    leave: () => {
+      stopped = true;
+      const old = socket;
+      socket = null;
+      store.bar('switch');
+      old?.close();
+    },
+    leaves: () => (store.shut === 'switch' && store.login === null && store.me ? `${store.me.name} is not saved, and will be left behind in this browser.` : null),
+    signIn: (name, password) => askForKey({ type: 'signin', name, password }),
+    recover: (name, code, password) => askForKey({ type: 'recover', name, code, password }),
+    secure: (name, password) => ask({ type: 'secure', name, password }),
+    password: (old, password) => ask({ type: 'password', old, password }),
+    signOut: () => send({ type: 'signout' }),
     move: (ships, to) => send({ type: 'move', ships, to }),
     build: (at, fit) => send({ type: 'build', at, fit }),
     cancel: (build) => send({ type: 'cancel', build }),

@@ -309,6 +309,11 @@ export interface Missed {
   times: number;
 }
 
+/** The fewest characters in the name a pilot is saved under, and in its password, and the most in a password. */
+export const SIGN_IN_NAME_MIN = 3;
+export const PASSWORD_MIN = 8;
+export const PASSWORD_MAX = 100;
+
 /**
  * Tidies a name a player typed: allowed characters only, single spaces, a
  * length limit. Returns null if nothing usable is left.

@@ -38,7 +38,7 @@ function scene({ me, held = [home.id], works = {}, ...more }: Scene = {}): GameS
   store.offHome = ({ gx, gy }) => Math.hypot(home.gx - gx, home.gy - gy);
   const all: Record<string, Work[]> = { [home.id]: [work('city', main)], ...works };
   store.apply({
-    type: 'welcome', map: galaxy.seed, season: null, found: [], you: 'p1', token: 't', now: Date.now(), pace: 1, players: [pilot('p1', me)], ships: [ship('s1')], builds: [],
+    type: 'welcome', login: 'Ada', map: galaxy.seed, season: null, found: [], you: 'p1', token: 't', now: Date.now(), pace: 1, players: [pilot('p1', me)], ships: [ship('s1')], builds: [],
     holdings: held.map((system) => ({ system, owner: 'p1', defence: 0, darkAt: null })), rifts: [], relics: [], chronicle: [], natives: true, dangers: true,
     works: Object.entries(all).map(([system, list]) => ({ system, works: list, guards: 0, returnsAt: null })), greats: [], freighters: [], piles: [], signals: [], governors: [], readings: [], scans: [], missed: [],
     piracy: { offer: null, mine: null, known: [] }, wardens: [], raiders: [{ system: home.id, left: HOME_RAIDERS, den: false }], wild: [], trust: [],
@@ -210,6 +210,13 @@ describe('the next goal', () => {
     expect(nextGoal(rich, atlas)!.id).toMatch(/^(make|home)/);
     const busy = scene({ me: { credits: 500, stock: { ore: 99, fuel: 99, food: 99 } }, works: { [home.id]: [work('city', main), work('farm', farm, { level: 0, doneAt: Date.now() + 9e4 })] } });
     expect(nextGoal(busy, atlas)?.lead).not.toMatchObject({ kind: 'enter', system: home.id });
+  });
+
+  it('is to save the pilot, once there is something to lose', () => {
+    const held = [home.id, target.id];
+    expect(nextGoal(scene({ held, login: null }), atlas)).toMatchObject({ id: 'save', lead: { kind: 'account' } });
+    expect(nextGoal(scene({ login: null }), atlas)?.id).not.toBe('save');
+    expect(nextGoal(scene({ held }), atlas)?.id).not.toBe('save');
   });
 
   it('is a system to take once there are ships enough for it, and ships until then', () => {
