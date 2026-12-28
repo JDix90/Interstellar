@@ -134,6 +134,8 @@ export interface Player {
   allies: string[];
   /** Ids of the players this one has offered an alliance to and is waiting on. */
   offers: string[];
+  /** Set while they build and fly at the quick pace of a new pilot's first hour, to when that is over: see opening.ts. */
+  headStart?: number;
   /** Set while a patrol has some of their ships: see patrols.ts. */
   patrol?: Patrol;
   /** Set while raiders are after something they have built: see raids.ts. */

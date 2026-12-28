@@ -64,6 +64,12 @@ import {
   RAID_WARNING_MS,
   REACHES,
   SACK_MS,
+  SACK_GAP_MS,
+  HOME_RAIDERS,
+  firstTargets,
+  HEAD_START_MS,
+  QUICK_PACE,
+  hasHeadStart,
   drawnBy,
   friendsOf,
   hardened,
@@ -1232,7 +1238,7 @@ export class World {
         const journey = group[0]!.journey;
         if (!journey) this.depart(group, to, now);
         else if (journey.stops.at(-1)!.id !== to || signalAhead(journey, now)) {
-          const redirected = redirectJourney(this.graphOf(playerId), journey, to, now, this.blockadesAgainst(playerId), this.paceOf(group));
+          const redirected = redirectJourney(this.graphOf(playerId), journey, to, now, this.blockadesAgainst(playerId), this.paceOf(group, to));
           if (!redirected) return fail('unknown-system', 'No route leads there.');
           this.fly(group, redirected);
         }
@@ -1301,14 +1307,26 @@ export class World {
   }
 
   /** The pace ships travel at together: that of the slowest. */
-  private paceOf(ships: Ship[]): number {
-    return Math.max(...ships.map((ship) => this.speedOf(ship)));
+  private paceOf(ships: Ship[], to: string): number {
+    return Math.max(...ships.map((ship) => this.speedOf(ship, to)));
+  }
+
+  /** The pace a player builds and carries at: the game's, or quicker while they are new to it. */
+  private paceFor(owner: string, t: number): number {
+    const account = this.accounts.get(owner);
+    return this.natives && account && hasHeadStart(this.pace, account.createdAt, t, this.heldBy(owner)) ? QUICK_PACE : this.pace;
+  }
+
+  private heldBy(owner: string): number {
+    let held = 0;
+    for (const holder of this.holdings.values()) if (holder === owner) held++;
+    return held;
   }
 
   /** Sends ships docked together on their way. Leaving abandons a claim in progress; a fleetmate still docked there starts it afresh. */
   private depart(ships: Ship[], to: string, t: number): void {
     const from = ships[0]!.at;
-    const journey = planJourney(this.graphOf(ships[0]!.owner), from, to, t, this.blockadesAgainst(ships[0]!.owner), this.paceOf(ships) * this.relayAt(ships[0]!.owner, from, t));
+    const journey = planJourney(this.graphOf(ships[0]!.owner), from, to, t, this.blockadesAgainst(ships[0]!.owner), this.paceOf(ships, to) * this.relayAt(ships[0]!.owner, from, t));
     if (journey) this.setOut(ships, journey, t);
   }
 
@@ -1464,7 +1482,7 @@ export class World {
       // A yard works on one ship of each pilot's at a time, or two where there is a shipyard: this one starts when those of theirs before it are done.
       const queue = this.queueOf(playerId, at);
       const startedAt = yardFree(now, queue.map((build) => build.doneAt), this.slipsAt(playerId, at, now));
-      const build: Build = { id: newShipId(now), owner: playerId, at, fit, paid: cost, locked: queue.some((other) => other.locked), startedAt, doneAt: startedAt + paced(fit === 'flagship' ? FLAGSHIP_MS : this.lairs.get(at) === playerId ? DEN_BUILD_MS : this.population.get(at)!.buildMs, this.pace) };
+      const build: Build = { id: newShipId(now), owner: playerId, at, fit, paid: cost, locked: queue.some((other) => other.locked), startedAt, doneAt: startedAt + paced(fit === 'flagship' ? FLAGSHIP_MS : this.lairs.get(at) === playerId ? DEN_BUILD_MS : this.population.get(at)!.buildMs, this.paceFor(playerId, now)) };
       this.builds.set(build.id, build);
       this.store.saveBuild(build);
       this.touched.builds.add(build.id);
@@ -1718,9 +1736,9 @@ export class World {
     return relic !== undefined && relicWielder(relic, (system) => this.holdings.get(system), (system) => this.dark.has(system)) === playerId;
   }
 
-  /** The pace a ship travels at: the game's, or quicker for a quick fit and for whoever wields the Compass. */
-  private speedOf(ship: Ship): number {
-    return this.pace * FITS[ship.fit].travel * (this.wields(ship.owner, 'compass') ? COMPASS_TIME : 1);
+  /** The pace a ship travels at to a system: the game's, or quicker for a quick fit, for whoever wields the Compass, and for a new pilot who is not on their way to another's. */
+  private speedOf(ship: Ship, to: string): number {
+    return ((this.holdings.get(to) ?? ship.owner) === ship.owner ? this.paceFor(ship.owner, this.clock) : this.pace) * FITS[ship.fit].travel * (this.wields(ship.owner, 'compass') ? COMPASS_TIME : 1);
   }
 
   /** Offers another player an alliance, or accepts the one they offered. */
@@ -2776,7 +2794,7 @@ export class World {
     const level = (work?.level ?? 0) + 1;
     const missing = this.spend(account, workPrice(kind, level), now);
     if (missing.length > 0) return fail('too-poor', `You still need ${inWords(missing)}.`);
-    const doneAt = now + paced(workMs(level, kind), this.pace) * (this.runs(at, 'builder') ? BUILDER_TIME : 1);
+    const doneAt = now + paced(workMs(level, kind), this.paceFor(playerId, now)) * (this.runs(at, 'builder') ? BUILDER_TIME : 1);
     this.changeWorks(at, { works: work ? works.map((other) => (other === work ? { ...work, doneAt } : other)) : [...works, { body, kind, level: 0, doneAt, hurt: false, mendsAt: null }] }, now);
     return { ok: true };
   }
@@ -2835,7 +2853,7 @@ export class World {
     if (next.lane !== GATE_LANE || this.gateBetween(owner, here.id, next.id)) return false;
     const out = stops.findIndex((stop, i) => i > passed! && stop.signal);
     const end = out < 0 ? stops.at(-1)! : stops[out - 1]!;
-    const onward = planJourney(this.graphOf(owner), here.id, end.id, t, this.blockadesAgainst(owner), this.paceOf(convoy)) ?? { stops: [{ id: here.id, at: t, lane: null }] };
+    const onward = planJourney(this.graphOf(owner), here.id, end.id, t, this.blockadesAgainst(owner), this.paceOf(convoy, end.id)) ?? { stops: [{ id: here.id, at: t, lane: null }] };
     const signal = stops[out]?.signal;
     this.fly(convoy, signal ? detour(onward, { ...signal, until: signal.leaves }, signal.arrives - end.at) : onward);
     for (const ship of convoy) {
@@ -4232,7 +4250,7 @@ export class World {
       let sent = 0;
       for (const group of groups.values()) {
         const lead = group[0]!;
-        const pace = this.paceOf(group);
+        const pace = this.paceOf(group, signal.base);
         const from = lead.journey ? 1 : this.relayAt(playerId, lead.at, now);
         const avoid = this.blockadesAgainst(playerId);
         const course = lead.journey
@@ -6132,7 +6150,7 @@ export class World {
         // A patrol turns round at each end, unless it has found something to claim.
         const [a, b] = ship.order.between;
         if (ship.claim || this.contested(ship.owner, at, t) || (at !== a && at !== b)) ship.order = { kind: 'guard' };
-        else ship.journey = planJourney(this.graphOf(ship.owner), at, at === a ? b : a, t, this.blockadesAgainst(ship.owner), this.speedOf(ship) * this.relayAt(ship.owner, at, t));
+        else ship.journey = planJourney(this.graphOf(ship.owner), at, at === a ? b : a, t, this.blockadesAgainst(ship.owner), this.speedOf(ship, at === a ? b : a) * this.relayAt(ship.owner, at, t));
         if (ship.order.kind === 'patrol' && !ship.journey) ship.order = { kind: 'guard' };
       }
       this.changed(ship);
@@ -6192,7 +6210,7 @@ export class World {
       ship.claim = this.wardensAt(ship.at) > 0 || this.warlordsFort(ship.at) || this.raidersHold(ship.at) ? null : { startedAt: t, doneAt: t };
       return;
     }
-    ship.claim = { startedAt: t, doneAt: siege ? siegeEndsAt(this.accounts.get(holder!)!.watch, t, this.pace) : t + paced(CLAIM_MS, this.pace) };
+    ship.claim = { startedAt: t, doneAt: siege ? siegeEndsAt(this.accounts.get(holder!)!.watch, t, this.pace) : t + paced(CLAIM_MS, holder === undefined ? this.paceFor(ship.owner, t) : this.pace) };
     if (siege) this.reliefStale = true;
   }
 
@@ -6204,6 +6222,11 @@ export class World {
     if (previous && !this.hostile(previous, ship.owner, ship.at, t)) return;
     this.capture(this.governorAt(ship.at), ship.owner, ship.at);
     this.holdings.set(ship.at, ship.owner);
+    // Raiders give a pilot with something new to lose time to look after it.
+    if (this.heldBy(ship.owner) === RAIDED_FROM) {
+      const { troubles } = this.accounts.get(ship.owner)!;
+      troubles.sackDue = Math.max(troubles.sackDue, t + paced(SACK_GAP_MS, this.pace));
+    }
     this.stoodBefore.delete(ship.at);
     // Whether it is supplied is worked out afresh for its new holder.
     this.darkAt.delete(ship.at);
@@ -6308,7 +6331,8 @@ export class World {
     const befriended = new Set([...this.trust.keys()].flatMap((id) => this.alliedPeoples(id)));
     // Nor on a relic, which must be won.
     const relics = new Set([...this.relics.values()].map((relic) => relic.at));
-    for (const systems of this.starts) {
+    // The first time round, only those with a system near them that is easy to take.
+    for (const systems of [...this.starts.map((group) => group.filter((system) => this.hasFirst(system))), ...this.starts]) {
       if (candidates.length > 0) break;
       const free = systems.filter((system) => !this.holdings.has(system) && !occupied.has(system) && !befriended.has(system) && !relics.has(system) && system !== this.story?.season.home && !this.wild.has(system) && !this.strongholds.has(system) && !this.raidersHold(system) && !this.lairs.has(system));
       candidates = this.furthestFromOthers(owner, free);
@@ -6318,6 +6342,8 @@ export class World {
     const ship: Ship = { id: newShipId(t), owner, at: pick(candidates), journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' };
     // Whoever starts somewhere new finds it unguarded.
     if (!this.holdings.has(ship.at) && this.wardensAt(ship.at) > 0) this.scatter(ship.at, t, []);
+    // Nor is there much to fear round it: one raider, and no den for more to come from.
+    if (this.natives && !this.holdings.has(ship.at)) this.pacify(ship.at);
     // And with a small city to begin with.
     const main = systemDetail(this.seed, this.systems.get(ship.at)!).bodies.findIndex((body) => body.main);
     if (this.natives && !this.holdings.has(ship.at) && !this.worksAt(ship.at).some((work) => work.kind === 'city' && work.body === main)) {
@@ -6330,6 +6356,19 @@ export class World {
     // Nor do its raiders come for it.
     if (this.raidersHold(ship.at) && !this.contested(owner, ship.at, t)) ship.claim = { startedAt: t, doneAt: t };
     this.changed(ship);
+  }
+
+  /** Whether a system has another near it that a new pilot there could take first. */
+  private hasFirst(home: string): boolean {
+    if (!this.natives) return true;
+    return firstTargets(this.seed, this.systems.get(home)!, [...this.systems.values()].filter(({ id }) => !this.holdings.has(id) && !this.wild.has(id) && this.wardensAt(id) > 0)).length > 0;
+  }
+
+  /** Leaves one raider in a system's outskirts, and no den. */
+  private pacify(system: string): void {
+    const den = this.denAt(system);
+    const all = this.planOf(system).raiders.map((_, n) => n);
+    this.changeOutskirts(system, { ...(den !== null && { gone: den }), downed: all.slice(0, Math.max(0, all.length - HOME_RAIDERS)), crew: null, out: [], loot: null });
   }
 
   /**
@@ -6536,7 +6575,7 @@ export class World {
         account.raidDue = Math.max(account.raidDue, t + paced(RAID_GAP_MS, this.pace));
         this.store.saveAccount(account);
       }
-      this.changedFreighter({ id: newId('f'), owner, home: system, at: system, journey: null, cargo: noStock(), back: false, since: t, until: t + paced(LOAD_MS, this.pace), raid: null });
+      this.changedFreighter({ id: newId('f'), owner, home: system, at: system, journey: null, cargo: noStock(), back: false, since: t, until: t + paced(LOAD_MS, this.paceFor(owner, t)), raid: null });
       if (first) this.tell(owner, `A freighter now carries what ${this.placeName(system)} makes to your capital. Raiders may try to stop it on its way.`);
     }
     // Ships that escort one go back to where it sets out from if they have lost it, and wait for it there.
@@ -6608,7 +6647,7 @@ export class World {
       const cargo = loadFrom(pile ? pileAt(pile, t) : noStock());
       const way = this.wayIn(owner, home);
       if (!way || way.length < 2 || this.dark.has(home) || this.contested(owner, home, t) || totalOf(cargo) < LEAST_LOAD) {
-        freighter.until = t + paced(RETRY_MS, this.pace);
+        freighter.until = t + paced(RETRY_MS, this.paceFor(owner, t));
         return;
       }
       const left = pileAt(pile!, t);
@@ -6647,10 +6686,11 @@ export class World {
     const laden = isLaden(freighter);
     freighter.back = !laden;
     let journey: Journey | null = null;
-    const pace = this.pace * FREIGHT_TRAVEL * this.relayAt(owner, at, t);
+    const quick = this.paceFor(owner, t);
+    const pace = quick * FREIGHT_TRAVEL * this.relayAt(owner, at, t);
     if (laden) {
       const way = freighter.to ? this.wayOut(freighter, t) : this.wayIn(owner, at);
-      if (way?.length === 1) freighter.until = t + paced(UNLOAD_MS, this.pace);
+      if (way?.length === 1) freighter.until = t + paced(UNLOAD_MS, quick);
       else {
         // With no way on, whoever has the system it is at has its cargo too, if they are an enemy.
         const captor = way || freighter.to ? null : this.strandedAmong(freighter, t);
@@ -6664,7 +6704,7 @@ export class World {
       }
     } else if (at === home) {
       freighter.back = false;
-      freighter.until = t + paced(LOAD_MS, this.pace);
+      freighter.until = t + paced(LOAD_MS, quick);
     } else {
       const way = this.wayIn(owner, home);
       const from = way?.indexOf(at) ?? -1;
@@ -6977,7 +7017,7 @@ export class World {
       let sent = false;
       for (const from of new Set(docked.map((ship) => ship.at))) {
         const group = docked.filter((ship) => ship.at === from);
-        const course = this.courseTo(freighter, from, this.paceOf(group), playerId, now);
+        const course = this.courseTo(freighter, from, this.paceOf(group, freighter.home), playerId, now);
         if (!course) continue;
         for (const ship of group) if (ship.order.kind !== 'guard' && ship.order.kind !== 'relieve') ship.order = { kind: 'guard' };
         this.setOut(group, course, now);
@@ -7050,6 +7090,7 @@ export class World {
       stock: { ...account.stock },
       output: { ...(this.output.get(account.id) ?? noStock()) },
       ...(this.shortOf(account.id).length > 0 && { short: [...this.shortOf(account.id)] }),
+      ...(this.natives && hasHeadStart(this.pace, account.createdAt, this.clock, this.heldBy(account.id)) && { headStart: account.createdAt + HEAD_START_MS }),
       ...(account.troubles.patrol && { patrol: publicPatrol(account.troubles.patrol) }),
       ...(account.troubles.raid && { raid: { ...account.troubles.raid } }),
       asOf: account.asOf,
