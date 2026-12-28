@@ -89,7 +89,7 @@ export const GUARD_MS = 60_000;
 
 /** What a new pilot sets out with, beside a small city in their first system. */
 export const START_CREDITS = 150;
-export const START_STOCK: Stock = { ore: 20, fuel: 0, food: 20 };
+export const START_STOCK: Stock = { ore: 20, fuel: 20, food: 20 };
 export const noStock = (): Stock => ({ ore: 0, fuel: 0, food: 0 });
 
 const PRICES: Record<WorkKind, readonly Price[]> = {

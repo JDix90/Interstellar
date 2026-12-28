@@ -1,0 +1,261 @@
+import {
+  BASE_FLEET, DILEMMA_MS, FIT_IDS, FIT_STOCK, FRAGMENTS, FREE_SHIPS, GIFT_COST, GREAT_CITY, HAVEN_RADIUS, MAX_DEFENCE, MOST_FLEET, PARTS, PART_MS, POPULATIONS, PUBLISH_RENOWN, RAID_WARNING_MS, RELICS, RELOCATE_COST,
+  SIGNAL_MS, SPARE, STOCKPILE_MS, SYSTEMS_EACH, WATCH_CYCLE_MS, WATCH_WINDOW_MS, canFit, hasGreatCity, shortOf, RESOURCES, type Ending,
+} from '@galaxy/shared';
+import { runsLow } from './dangers.ts';
+import { formatSpan } from './format.ts';
+import type { GameStore } from './store.ts';
+
+// Everything there is to know about the game, a topic at a time. Each is shown
+// once as a short card when it first comes up, and can be looked up in full in
+// the handbook.
+
+/** What the page is showing, for telling what has come up. */
+export interface Sight {
+  store: GameStore;
+  /** The system selected on the map, and the one in view, or null. */
+  selected: string | null;
+  inside: string | null;
+}
+
+export const GROUPS = ['Getting about', 'Fighting', 'Your empire', 'Other pilots', 'The galaxy'] as const;
+
+export interface Topic {
+  id: string;
+  group: (typeof GROUPS)[number];
+  title: string;
+  /** What its card says, in two or three sentences. Without one it is only in the handbook. */
+  card?: string;
+  /** The same for fingers, where it is about keys. */
+  touch?: string;
+  /** What the handbook says. `pace` is how much slower than the quick game the server runs, and `after` how the season before this one ended. */
+  text: (pace: number, after: Ending | null) => string;
+  /** Whether it has come up. */
+  met?: (sight: Sight) => boolean;
+  /** Whether its card is for the galaxy map or for the view of a system. */
+  view?: 'map' | 'system';
+  /** Whether it cannot wait its turn. */
+  urgent?: boolean;
+  /** The control it is about. */
+  spot?: string;
+  /** Only in a game with seasons. */
+  seasons?: boolean;
+}
+
+const mineIn = ({ store, inside }: Sight): boolean => inside !== null && store.myShips.some((ship) => store.isAt(ship, inside));
+const own = (store: GameStore): string[] => [...store.holdings].filter(([, owner]) => owner === store.you).map(([system]) => system);
+const works = (store: GameStore) => own(store).map((system) => store.worksAt(system));
+
+export const TOPICS: readonly Topic[] = [
+  {
+    id: 'map', group: 'Getting about', title: 'The map',
+    text: () => 'Move round the map with W, A, S and D, turn it with Q and E or by dragging with the right button, and scroll to zoom. On a phone, drag and pinch. A ring in your colour marks a system you hold, and the double ring is your capital. Search at the top right finds any system by name.',
+  },
+  {
+    id: 'ships', group: 'Getting about', title: 'Sending ships',
+    text: () => 'Choose who goes in the dock along the bottom: press the name of a place for all the ships there, or a ship to add it or leave it out. On the map, click ships or drag a box round them (on a phone, hold a finger down before you drag). Then select a system and press Send, or right-click it. Ships that leave from the same place fly together, and follow the lanes where they can. You can change your mind on the way.',
+  },
+  {
+    id: 'flying', group: 'Getting about', title: 'Flying a system',
+    text: () => 'Click where to fly, or use W, A, S and D; on a phone, the round thumb control. Inside the dotted ring you are safe from raiders in any system that is held or guarded. The keyboard button at the top lists every control.',
+  },
+  {
+    id: 'outskirts', group: 'Getting about', title: 'The outskirts',
+    card: 'Out here you see only what is near your ships. Ripples off a ship, and a faint beam on the radar, point to what you have not found yet. Wrecks pay when you stay beside them.',
+    text: () => 'Beyond the dotted ring you see only what is near your ships: wrecks to strip, beacons, drydocks, and raider dens with guns. Ripples off a ship, and a faint beam on the radar, point to what you have not found. When only one raider is left, it comes looking for you.',
+    view: 'system',
+    met: (sight) => mineIn(sight) && sight.store.field?.system === sight.inside && sight.store.field.hidden > 0 && [...sight.store.field.units.values()].some((unit) => unit.owner === sight.store.you && Math.hypot(unit.x, unit.y) > HAVEN_RADIUS),
+  },
+  {
+    id: 'signals', group: 'Getting about', title: 'Signals',
+    card: 'A violet light on the map is something in empty space, and it fades after a while. Press it to send ships there. It may be a dead fleet, settlers, or a trap.',
+    text: (pace) => `Now and then something is picked up from empty space: a violet light on the map, there for ${formatSpan(SIGNAL_MS * pace)}. Press it and send some ships, then "Fly there" to look for it by hand. It may be a dead fleet to strip, a lost ship to bring home, settlers for one of your cities, or a trap. The first to get it has it. Your ships come back by themselves when it fades.`,
+    view: 'map',
+    met: ({ store }) => [...store.signals.values()].some(({ id }) => id !== store.season?.heart?.signal),
+  },
+  {
+    id: 'far', group: 'Getting about', title: 'Far from home',
+    card: 'You are looking beyond your home space. Out there wardens and raiders are tougher, more peoples are hostile, and patrols may stop your ships.',
+    text: () => 'Faint rings on the map show how far from home you are. Near your capital there are raiders, foes and friends side by side. Further out most peoples are hostile, their wardens and raiders are tougher, and neighbours send ships to help a people you attack. Go far with a real fleet, or hold systems out there: round what you hold is home too.',
+    view: 'map',
+    met: ({ store, selected }) => selected !== null && store.reachOf(selected) > 0 && !store.holdings.has(selected),
+  },
+  {
+    id: 'fighting', group: 'Fighting', title: 'Aiming and specials',
+    card: 'Your guns fire by themselves. Click an enemy, or press T for the nearest, to go for it first. Space sets off your ships\' specials: a Cutter fires twice as hard for a while.',
+    touch: 'Your guns fire by themselves. Tap an enemy to go for it first. The button at the bottom left sets off your ships\' specials: a Cutter fires twice as hard for a while.',
+    text: () => 'Your ships fire by themselves on whatever comes in range. Click an enemy, or press T for the nearest, and the ships chosen go after it. Each kind of ship has a special, set off with Space or the Specials button: a Cutter fires twice as hard for a while, a Runner surges ahead, a Lance pierces, a Bulwark braces, and a Tender mends all beside it at once. A red circle is where a heavy shot is about to land: move out of it.',
+    view: 'system', urgent: true,
+    met: (sight) => mineIn(sight) && sight.store.wardensAt(sight.inside!) > 0 && !sight.store.holdings.has(sight.inside!) && sight.store.peopleAt(sight.inside!)?.stance !== 'ally',
+  },
+  {
+    id: 'taking', group: 'Fighting', title: 'Taking a system',
+    text: () => `Most free systems have a people, guarded by wardens: ${POPULATIONS[0]!.wardens} where few live, ${POPULATIONS.at(-1)!.wardens} where most do. A hostile warden wakes when you come inside its red ring; neutral peoples leave you alone until you press "Attack them". Once the wardens are gone the raiders in the outskirts come in for the system. Destroy those too, and their den if they have one, and it is yours. If you lose or leave, the raiders keep it.`,
+  },
+  {
+    id: 'dens', group: 'Fighting', title: 'Raider dens',
+    card: 'Raiders have a den here, with guns of its own. Fire on it and more of them come out, a few at a time. Bring four ships or more.',
+    text: () => 'A den has guns, and raiders inside who come out a few at a time once it is hit. While it stands the raiders you destroy are replaced. What raiders steal is kept there, for whoever destroys it. Bring four ships or more.',
+    view: 'system',
+    met: (sight) => mineIn(sight) && sight.store.field?.system === sight.inside && sight.store.field.sites.some((site) => site.kind === 'den' && !site.spent),
+  },
+  {
+    id: 'fits', group: 'Fighting', title: 'Kinds of ship',
+    card: 'You can build more than Cutters now. A Lance hits hard from afar, a Bulwark takes the fire for the others, and a Tender mends. Choose one above the Build button.',
+    text: () => 'A Cutter does a bit of everything and takes credits alone. A Runner is quick, a Lance hits hard from afar, a Bulwark draws fire away from the others, and a Tender mends them. Those also need ore or fuel, and the right kind of system on your supply line: the panel says which. A mixed group does better than one kind alone.',
+    view: 'map', spot: '#pBuild',
+    met: ({ store }) => store.myShips.length >= 2 && FIT_IDS.some((fit) => fit !== 'cutter' && canFit(store.line.goods, fit) && shortOf(FIT_STOCK[fit], 0, store.myStock).length === 0),
+  },
+  {
+    id: 'warlords', group: 'Fighting', title: 'Warlords',
+    card: 'A warlord holds this system, with tougher wardens and a fortress. They deal with nobody. Leave it until you have a large fleet: whoever wins keeps the fortress.',
+    text: () => 'Now and then a system belongs to a warlord: more wardens, twice as tough as others, and a fortress whose guns reach further than any battery. They deal with nobody. Whoever takes the system keeps the fortress.',
+    view: 'map',
+    met: ({ store, selected }) => selected !== null && store.isWarlords(selected),
+  },
+  {
+    id: 'meeting', group: 'Fighting', title: 'Meeting enemies',
+    text: () => 'When your ships reach a system held against them, you choose. "Take command" opens the system, where you fly them yourself. "Let them fight" settles it at once by numbers, fits and damage. Until you choose they wait out of reach. Enemies that meet on the way settle it at once too, so send ships together: a group that loses half its ships turns back. Lost ships are gone for good, and you build new ones. A pilot with no ships and nowhere to build is given one.',
+  },
+  {
+    id: 'building', group: 'Your empire', title: 'Building on worlds',
+    text: () => `Enter a system of yours and click a world. Farms make food, mines ore, and skimmers fuel. Each needs a worker, and cities bring more of them, along with credits and room for ships (${BASE_FLEET} without any, ${MOST_FLEET} at most). A system builds one thing at a time.`,
+  },
+  {
+    id: 'upkeep', group: 'Your empire', title: 'Running short',
+    card: 'Everything you have uses something up. An amber number at the top will soon run out, and a red one has. Nothing breaks, but what needs it slows down.',
+    text: () => `Mines burn fuel, farms and skimmers wear out ore, cities eat, stations take credits, and so does every ship past your first ${FREE_SHIPS}, with food besides. The bar at the top shows what is left over each minute, amber for a store that will soon run dry and red for one that has. Running out breaks nothing, but slows what needs it. More credits come from fighting and exploring than from sitting still.`,
+    view: 'map', spot: '#barStock',
+    met: ({ store }) => (store.me?.short?.length ?? 0) > 0 || RESOURCES.some((resource) => runsLow(store.myStock[resource], store.myMaking[resource], store.pace)),
+  },
+  {
+    id: 'supply', group: 'Your empire', title: 'Supply lines',
+    card: 'A system pays only while a chain of your systems links it to your capital. This one is off the chain. It has reserves for a while, and then goes dark. Take what lies between.',
+    text: (pace) => `A system pays only while a chain of your systems links it to your capital, each a lane or a short jump from the next. The dashes flowing out from your capital show the chain. A system off it has a broken ring: it runs on reserves for ${formatSpan(STOCKPILE_MS * pace)}, then goes dark. A dark system earns nothing, cannot build, loses its defences and is taken as fast as a free one. What each system lives by works for the whole chain: shipbuilding makes ships cheaper, trade raises what you earn, farming makes reserves last longer. You can move your capital for ${RELOCATE_COST} credits, or abandon a system at the bottom of its card.`,
+    view: 'map',
+    met: ({ store }) => own(store).some((system) => store.supplyOf(system) !== 'supplied'),
+  },
+  {
+    id: 'freight', group: 'Your empire', title: 'Freighters',
+    card: 'Raiders have stopped your freighter. Get ships there and drive them off before they empty it, or win the cargo back from their den.',
+    text: () => 'What a system makes has to be carried to your capital. A freighter does it by itself, along your supply line. Press one on the map to see what it carries. Now and then raiders stop one: drive them off, by hand or with ships ordered to "Relieve", or they carry the cargo to their den, where you can win it back. The "Escort" order sends your ships along with one. Rivals\' freighters can be robbed: choose ships, press the freighter, and send them to meet it.',
+    view: 'map', urgent: true,
+    met: ({ store }) => store.raided().some((freighter) => freighter.owner === store.you),
+  },
+  {
+    id: 'raids', group: 'Your empire', title: 'Raids',
+    card: 'Raiders are coming for something you have built. A few ships or a battery there turn them away or fight them off. What they break mends by itself.',
+    text: (pace) => `Raiders come for farms, mines and cities now and then, where little guards them. You have ${formatSpan(RAID_WARNING_MS * pace)}' warning. Batteries or a few ships left there keep most away. What they break into is out of action until it mends, and what they take is in their den.`,
+    view: 'map', urgent: true,
+    met: ({ store }) => store.me?.raid !== undefined,
+  },
+  {
+    id: 'defences', group: 'Your empire', title: 'Defences',
+    card: 'You hold enough to be worth robbing. Select a system of yours and press "Add defences": each level is a battery that fires on enemies by itself.',
+    text: () => `Each defence level is a battery, with guns and a hull of its own. While one stands, enemy ships can neither besiege the system nor cut your supply there. One battery beats any one ship, but not most pairs. A system takes up to ${MAX_DEFENCE}, shown as pips under its ring, hollow when damaged: they do not mend by themselves, so repair them.`,
+    view: 'map', spot: '#pFortify',
+    met: ({ store }) => own(store).length >= 3 && store.defences.size === 0,
+  },
+  {
+    id: 'orders', group: 'Your empire', title: 'Standing orders',
+    card: 'The game goes on while you are away. Ships told to "Relieve" fly to your sieges and robbed freighters by themselves, and "Patrol" goes back and forth between two systems.',
+    text: () => '"Guard" stays where it is sent. "Relieve" flies by itself to sieges, Tide attacks and robbed freighters, yours or an ally\'s. "Patrol" shuttles between where the ship is and the system you have selected, fighting what it meets and stopping to claim anything free. "Escort" flies with the freighter of a system of yours. The buttons are in the dock, and go to all the ships you have chosen.',
+    view: 'map', spot: '#dockOrders',
+    met: ({ store }) => store.myShips.length >= 3,
+  },
+  {
+    id: 'roles', group: 'Your empire', title: 'Letting others run it',
+    card: 'You need not build everything yourself. Select a system other than your capital and give it a role: it then builds by itself with what you have to spare.',
+    text: (pace) => `Select a system other than your capital and give it a role, under "Who runs it": it then builds mines, farms, skimmers or batteries by itself, once you have ${SPARE.credits} credits and ${SPARE.ore} of each resource to spare. For every ${SYSTEMS_EACH} systems you hold you can also appoint a governor to one with a city. Each has a strength that only they bring, and now and then one asks you to decide something. Answer within ${formatSpan(DILEMMA_MS * pace)}: choices they agree with make them loyal, and one with no loyalty left takes the system with them.`,
+    view: 'map',
+    met: ({ store }) => own(store).length >= SYSTEMS_EACH,
+  },
+  {
+    id: 'orbit', group: 'Your empire', title: 'Stations in orbit',
+    card: 'A city of yours has grown enough for a station in orbit. Enter its system and press the orbit row in the list of worlds.',
+    text: () => 'Each level of a system\'s largest city makes room for one station above it: a shipyard, a relay, a fortress, a sensor array or a drydock. Each does something nothing else can. You can fly past them, defend them, and have them raided.',
+    view: 'map',
+    met: ({ store }) => works(store).some((list) => list.some((work) => work.kind === 'city' && work.level >= 2)),
+  },
+  {
+    id: 'great', group: 'Your empire', title: 'Great works',
+    card: `A city of yours is large enough for a great work: a gate between far systems, a lighthouse that turns the Tide aside, or a yard that builds a flagship. You can have one.`,
+    text: (pace) => `Once a system of yours has a city of level ${GREAT_CITY}, select it on the map to begin a great work there. You can have one. A gate lets ships cross between two far systems in moments. A lighthouse turns the Tide aside from every system near it. A great yard builds a flagship, a match for four ordinary ships. Each rises in ${PARTS} parts of at least ${formatSpan(PART_MS * pace)}, with materials that freighters bring. Everyone sees it on the map, and whoever takes the system takes the work.`,
+    view: 'map',
+    met: ({ store }) => works(store).some(hasGreatCity),
+  },
+  {
+    id: 'peoples', group: 'Other pilots', title: 'Peoples you can win over',
+    card: 'These people are neutral. Gifts and clearing the raiders round them win their trust, and at full trust they become allies who build and fight for you. Or press "Attack them".',
+    text: () => `You need not fight everyone. Gifts of ${GIFT_COST} credits earn trust, and so does clearing raiders from a people's outskirts, which can even turn an enemy. At full trust they are your allies: they build ships for you, mend them, carry your supply, and their wardens fight beside you. Traders also pay you, shipwrights build for less, and wayfarers chart what is hidden near them. With the raiders there gone you can ask them to join you, at a price, or for nothing if you destroyed the raiders' den yourself. Enemies can be starved out: keep as many ships waiting at the edge as they have wardens, and at least two.`,
+    view: 'system',
+    met: (sight) => mineIn(sight) && !sight.store.holdings.has(sight.inside!) && sight.store.peopleAt(sight.inside!)?.stance === 'neutral',
+  },
+  {
+    id: 'allies', group: 'Other pilots', title: 'Allies, and breaking with them',
+    card: 'You share this galaxy. Pilots, in the bar at the top, lists the others: press "Ally" beside one to offer an alliance. Allies do not fight, and share supply lines.',
+    text: () => 'Pilots, in the bar along the top, lists the others. Press "Ally" beside one to offer an alliance; it starts when they accept. Allies do not fight, block or take from each other, and supply runs through an ally\'s systems as if they were yours. Either side can break it, but not everywhere at once: the break starts at one system the breaker holds or has a ship at, and spreads from there at ship speed. Where it has not arrived, you are still allies.',
+    view: 'map', spot: '#pilotsBtn',
+    met: ({ store }) => [...store.players.values()].some((player) => player.id !== store.you && player.online),
+  },
+  {
+    id: 'sieges', group: 'Other pilots', title: 'Sieges and your watch',
+    card: 'Another pilot is taking a system of yours. It lasts until your next watch is over, so there is time: get a ship there and fight theirs.',
+    text: (pace) => `Another pilot's ship takes a supplied system from you by siege: a ring in their colour tightening round it. A siege lasts until your next watch is over. A watch comes round every ${formatSpan(WATCH_CYCLE_MS * pace)} and lasts ${formatSpan(WATCH_WINDOW_MS * pace)}; when it opens, the ring turns solid. That is your last chance to break the siege, by getting a ship there to fight the besieger. Set your watch for when you will be playing: press your credits at the top, then "Start now". A system that has gone dark gets no such grace. If your capital falls, plant a new one at any system you still hold.`,
+    view: 'map', urgent: true,
+    met: ({ store }) => [...store.ships.values()].some((ship) => ship.claim !== null && ship.owner !== store.you && !ship.journey && store.holdings.get(ship.at) === store.you),
+  },
+  {
+    id: 'blockades', group: 'Other pilots', title: 'Blockades',
+    text: () => 'A docked ship blockades its system against enemy ships flying through, and enemies that meet head-on in a lane fight. A docked enemy also stops supply passing: a barred ring marks one sitting on your chain, and everything beyond it is cut off.',
+  },
+  {
+    id: 'patrols', group: 'Other pilots', title: 'Patrols',
+    card: 'A patrol has stopped your ships on their way. Pay what they ask, turn back, or fight them.',
+    text: () => 'Away from home, patrols of the powers out there may stop your ships on the way. Pay what they ask, turn back, or fight. Having paid, or beaten one, you pass freely for a while.',
+    view: 'map', urgent: true,
+    met: ({ store }) => store.me?.patrol !== undefined,
+  },
+  {
+    id: 'pirates', group: 'Other pilots', title: 'Turning pirate',
+    text: () => 'If you lose your last system you can start again, or turn pirate: live from a raiders\' den, rob freighters, and store what you take there. Other pilots can put a bounty on your den. Taking a system by force brings you back among the powers.',
+  },
+  {
+    id: 'relics', group: 'The galaxy', title: 'Relics',
+    card: 'A relic rests at this system. Hold the system, supplied, and its power is yours: the details panel says what it does.',
+    text: () => `The gold signs on the map are relics: ${RELICS.length} of them, each resting at a system. Hold that system, supplied, and you wield the relic. A docked ship can take a relic aboard and set it down at another system. It does nothing while it is carried, and if the ship is lost it falls where that happened.`,
+    view: 'map',
+    met: ({ store, selected }) => selected !== null && store.relicAt(selected) !== null,
+  },
+  {
+    id: 'tide', group: 'The galaxy', title: 'The Tide',
+    card: 'The Tide is coming. The map shows every system it will strike. Move ships there, build defences, or give a system up: one that holds is kept just as it was, and earns you Renown.',
+    text: (_pace, after) => after === 'break' ? 'There is no Tide in this galaxy: its Heart was broken in the season before. Raiders are the bolder for it, and come for what you have built more often.' : 'Every so often a Tide comes for what pilots have built. A tremor gives it away well ahead: the map shows where it comes from and every system it will strike, never more than a third of what you hold. Its Breakers gather in the outskirts, more of them the more you hold, and after a while they come in. Fight them by hand, or leave it to your ships and batteries: an alert says whether they would hold. A system that holds is kept just as it was and earns you Renown, which is never lost and is what the standings rank by. One that falls turns wild, and what the Tide carried off lies in its outskirts for whoever recovers it. Helping an ally hold a system earns you half its Renown.',
+    view: 'map', spot: '#tideBtn', urgent: true,
+    met: ({ store }) => store.tide?.strikes.some((strike) => strike.outcome === null && store.holdings.get(strike.system) === store.you) ?? false,
+  },
+  {
+    id: 'story', group: 'The galaxy', title: 'The story', seasons: true,
+    card: 'You have found part of a story: why the Tide keeps coming. It is under Story in the chronicle. Keep it, give copies away, or publish it for everyone.',
+    text: () => `Why does the Tide keep coming? The answer is in ${FRAGMENTS} fragments, which turn up in what you do anyway: stripping derelicts, scanning worlds, reading beacons, answering signals. With others about nobody can find them all, so give copies away, or publish one for everyone and earn ${PUBLISH_RENOWN} Renown. Once all are public the Heart of the Tide opens, and everybody has a say in what is done with it. That ends the season, and shapes the next galaxy.`,
+    view: 'map', spot: '#chronicleBtn',
+    met: ({ store }) => store.found.size > 0,
+  },
+  {
+    id: 'chronicle', group: 'The galaxy', title: 'The chronicle',
+    text: () => 'Everything that matters is written down: each Tide and who earned the most in it, capitals taken, alliances made and broken, and what becomes of the relics. Its button at the top shows a dot when there is something new.',
+  },
+];
+
+/** Those there are in this game. */
+export const topicsOf = (store: GameStore): Topic[] => TOPICS.filter((topic) => !topic.seasons || store.season !== null);
+
+/** Everything that has come up already, for someone who has played before. */
+export const metAlready = (sight: Sight): string[] => topicsOf(sight.store).filter((topic) => topic.met?.(sight)).map(({ id }) => id);
+
+/** The next to explain where the player is looking, if any: those that cannot wait before the others. */
+export function nextTopic(sight: Sight, seen: ReadonlySet<string>, urgentOnly = false): Topic | null {
+  const view = sight.inside === null ? 'map' : 'system';
+  const open = topicsOf(sight.store).filter((topic) => topic.card !== undefined && topic.view === view && !seen.has(topic.id) && (topic.urgent || !urgentOnly));
+  return [...open.filter(({ urgent }) => urgent), ...open.filter(({ urgent }) => !urgent)].find((topic) => topic.met!(sight)) ?? null;
+}

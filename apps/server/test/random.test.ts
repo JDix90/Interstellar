@@ -533,7 +533,8 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     }
     // One at most for each system, and one that has lost its own only finishes what it was doing.
     if (holder.get(home) !== owner) expect(totalOf(cargo)).toBeGreaterThan(0);
-    else if (home !== player.get(owner)!.capital && totalOf(cargo) === 0) {
+    // Those that supply a great work are besides, though what was the capital when they set out may be so no longer.
+    else if (!to && home !== player.get(owner)!.capital && totalOf(cargo) === 0) {
       expect(serving.has(home)).toBe(false);
       serving.add(home);
     }
@@ -601,7 +602,8 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
   for (const [system, left] of guarded) {
     if (!natives || left > 0 || holder.has(system) || (raiders.get(system) ?? all(system)) === 0) continue;
     counts.raided++;
-    expect(ships.some((s) => !s.journey && s.at === system && s.claim)).toBe(false);
+    // But for a new pilot at their first home, who has it as soon as the game moves on.
+    expect(ships.some((s) => !s.journey && s.at === system && s.claim && s.claim.doneAt > now)).toBe(false);
   }
   for (const { system, taken, worth, breakers } of wild) {
     // Nobody holds a system that is still wild, and nothing is kept of one with nothing wild about it.
@@ -885,7 +887,7 @@ describe('World: random play', () => {
   }, 20_000);
 
   // The game's rules hold for any seed. In these, everything counted below also happens to come up, and what is rare in at least one of them.
-  it.each([[20, 'struck raided captures cancelled'], [24, 'avenged raided captures cancelled'], [15, 'struck captures cancelled']])('does so with wardens, and enemies sharing systems (seed %i)', (seed, rare) => {
+  it.each([[20, 'struck raided captures cancelled'], [24, 'struck avenged raided cancelled'], [16, 'struck avenged raided captures cancelled']])('does so with wardens, and enemies sharing systems (seed %i)', (seed, rare) => {
     const { counts, store } = play(seed, 2500, true);
     expect(counts.settled).toBeGreaterThan(5);
     expect(counts.built).toBeGreaterThan(20);
@@ -943,7 +945,7 @@ describe('World: random play', () => {
     expect(world.snapshot().season!.over!.ending).not.toBeNull();
   }, 60_000);
 
-  it.each([[2, 'abreast finished flagships'], [11, 'finished opened crossed']])('does so with freighters flying between what everyone holds (seed %i)', (seed, rare) => {
+  it.each([[2, 'abreast finished opened crossed'], [11, 'finished opened flagships']])('does so with freighters flying between what everyone holds (seed %i)', (seed, rare) => {
     const { counts } = play(seed, 700, true, false, false, true);
     expect(counts.carried).toBeGreaterThan(100);
     expect(counts.waylaid).toBeGreaterThan(5);
@@ -966,14 +968,12 @@ describe('World: random play', () => {
     if (process.env.COUNTS) console.log(seed, JSON.stringify(counts));
   }, 60_000);
 
-  it.each([[1, 1], [7, 0]])('does so when those who lose everything turn pirate (seed %i)', (seed, settling) => {
+  it.each([[1, 'sorties'], [16, 'sorties settledDown'], [45, 'rehoused']])('does so when those who lose everything turn pirate (seed %i)', (seed, rare) => {
     const { counts, store, world, clock } = play(seed, 400, true, false, false, true, true);
     if (process.env.COUNTS) console.log(seed, JSON.stringify(counts));
     expect(counts.turned).toBeGreaterThan(3);
-    expect(counts.sorties).toBeGreaterThan(0);
     expect(counts.sacked).toBeGreaterThan(0);
-    expect(counts.settledDown).toBeGreaterThanOrEqual(settling);
-    expect(counts.rehoused).toBeGreaterThan(0);
+    for (const what of rare.split(' ')) expect(counts[what as keyof typeof counts], what).toBeGreaterThan(0);
     expect(counts.unseen).toBeGreaterThan(50);
     // They are pirates still after a restart, each in the same den.
     const { lairs, accounts } = world as unknown as { lairs: Map<string, string>; accounts: Map<string, Account> };

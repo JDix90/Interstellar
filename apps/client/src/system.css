@@ -235,6 +235,39 @@ kbd {
   margin-top: 12px;
 }
 
+/* Something met for the first time, explained where the player is looking. */
+.mission-tip {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 10px;
+  margin-top: 12px;
+  padding: 9px 10px;
+  background: rgb(255 207 112 / 8%);
+  border-left: 3px solid var(--warm);
+  border-radius: 0 6px 6px 0;
+}
+
+.mission-tip[hidden] {
+  display: none;
+}
+
+.mission-tip h3 {
+  align-self: center;
+  color: var(--warm);
+  font-size: 13px;
+}
+
+.mission-tip p {
+  grid-column: 1 / -1;
+  line-height: 1.4;
+}
+
+.mission-tip button {
+  grid-area: 1 / 2;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
 .trust-row {
   display: flex;
   justify-content: space-between;

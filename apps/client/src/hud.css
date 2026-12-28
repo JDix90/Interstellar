@@ -30,7 +30,7 @@
 .alerts li,
 .news,
 .battle,
-.tutorial,
+.guide,
 .standoff,
 .panel,
 .dock-bar,
@@ -763,7 +763,7 @@ body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn) {
   line-height: 1.45;
 }
 
-/* --- Alerts, news and the tutorial, on the left ----------------------------- */
+/* --- Alerts, news and the guide, on the left ----------------------------- */
 
 .hud-left {
   grid-area: 2 / 1;
@@ -898,24 +898,24 @@ body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn) {
   font-weight: 600;
 }
 
-.tutorial {
+.guide {
   position: relative;
   display: flex;
   flex: 0 1 auto !important;
   flex-direction: column;
-  gap: 8px;
-  min-height: 190px;
+  gap: 6px;
   padding: 12px 14px;
   font-size: 13px;
+  line-height: 1.45;
   border-color: var(--route);
 }
 
-.tutorial > * {
+.guide > * {
   flex: none;
 }
 
 /* Only what there is to read scrolls: the buttons stay in reach. */
-#tutorialBody {
+#guideText {
   flex: 0 1 auto;
   min-height: 40px;
   overflow-y: auto;
@@ -951,7 +951,7 @@ body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn) {
 }
 
 .hint.gone,
-body:has(#tutorial:not([hidden])) .hint {
+body:has(#guide:not([hidden])) .hint {
   opacity: 0;
 }
 
@@ -1447,7 +1447,7 @@ body:has(#tutorial:not([hidden])) .hint {
 
 body.in-system :is(.topbar > h1, .hud-left, .hud-middle, .panel, #dock, .search, #helpBtn, #mapBtn, #chronicleBtn, #pilotsBtn, .bar-tide),
 body:not(.in-system) :is(.bar-system, #worldsBtn, #keysBtn),
-body.barred :is(.tutorial, .standoff, .dock) {
+body.barred :is(.guide, .standoff, .dock) {
   display: none !important;
 }
 
@@ -1603,18 +1603,13 @@ body.barred :is(.tutorial, .standoff, .dock) {
     padding-right: 54px;
   }
 
-  .tutorial {
-    min-height: 150px;
+  .guide {
     max-height: 46dvh;
     padding: 10px 12px;
   }
 
-  .tutorial-task {
-    padding: 6px 10px;
-  }
-
   /* One thing at a time: a choice to make comes before what there is to learn. */
-  body.standing-off .tutorial,
+  body.standing-off .guide,
   body.popped :is(.hud-left, .hud-middle) {
     visibility: hidden;
   }
@@ -1684,8 +1679,13 @@ body.barred :is(.tutorial, .standoff, .dock) {
     display: none;
   }
 
-  body:has(#panel:not([hidden])) .tutorial {
+  body:has(#panel:not([hidden])) .guide {
     max-height: calc(48dvh - 130px);
+  }
+
+  /* No room for passing news beside the guide, with the details open. */
+  body:has(#panel:not([hidden])) .hud-left:has(#guide:not([hidden])) .news {
+    display: none;
   }
 
   /* The card asking what to do about enemies needs the room, and its close button must be in reach. */
@@ -1748,7 +1748,7 @@ body.barred :is(.tutorial, .standoff, .dock) {
     left: 0;
   }
 
-  /* Alerts and the tutorial stand at the side too, until the details need the room. */
+  /* Alerts and the guide stand at the side too, until the details need the room. */
   .hud-left {
     grid-area: 2 / 2 / 4 / 3;
   }
@@ -1758,16 +1758,16 @@ body.barred :is(.tutorial, .standoff, .dock) {
     padding-right: 0;
   }
 
-  .tutorial {
+  .guide {
     max-height: 100%;
   }
 
-  body:has(#panel:not([hidden])) .tutorial {
+  body:has(#panel:not([hidden])) .guide {
     min-height: 0;
     max-height: none;
   }
 
-  body:has(#panel:not([hidden])) .tutorial > :not(#tutorialTask, #tutorialTitle) {
+  body:has(#panel:not([hidden])) .guide > :not(#guideText, #guideTitle) {
     display: none;
   }
 
@@ -1793,8 +1793,8 @@ body.barred :is(.tutorial, .standoff, .dock) {
 }
 
 @media (max-height: 500px) and (min-width: 500px) {
-  /* No room for passing news beside a lesson. */
-  .hud-left:has(#tutorial:not([hidden])) .news {
+  /* No room for passing news beside the guide. */
+  .hud-left:has(#guide:not([hidden])) .news {
     display: none;
   }
 }
@@ -1840,6 +1840,59 @@ body.barred :is(.tutorial, .standoff, .dock) {
   margin: 8px 0 0;
   color: var(--muted);
   line-height: 1.45;
+}
+
+/* The handbook: what there is to read scrolls, between its title and its switches. */
+.handbook .paint-card {
+  max-height: calc(100dvh - 26px);
+  display: flex;
+  flex-direction: column;
+}
+
+.book-topics {
+  min-height: 0;
+  margin-top: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.book-topics h3 {
+  margin: 14px 0 4px;
+  color: var(--route);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.book-topics details {
+  border-bottom: 1px solid var(--border);
+}
+
+.book-topics summary {
+  padding: 9px 2px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.book-topics details p {
+  margin: 0 0 12px;
+  padding: 0 2px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.book-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+.book-foot label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
 }
 
 .court .court-clock {

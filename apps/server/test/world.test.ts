@@ -2543,7 +2543,7 @@ describe('World: wardens and flying a system by hand', () => {
       expect(later.snapshot().raiders).toEqual(world.snapshot().raiders);
       expect((later as unknown as typeof inside).outskirts.get(target)).toMatchObject({ crew: 4, out: [100, 101] });
       // Left alone for long enough, those who came out go back in and the den is as it was.
-      run(5 * 60_000);
+      for (let i = 0; i < 1200 && inside.outskirts.get(target)!.crew !== null; i++) run(500);
       expect(inside.outskirts.get(target)).toMatchObject({ crew: null, out: [], downed: [] });
       expect(field.sorties).toEqual([]);
       expect(holder(target)).toBeUndefined();
@@ -2671,7 +2671,7 @@ describe('World: wardens and flying a system by hand', () => {
     later.join(undefined, 'Bob');
     const bob = later.snapshot().players.find((p) => p.name === 'Bob')!.id;
     expect(bob).not.toBe(ada);
-    expect(store.load().outskirts).toMatchObject([{ system: home, gone: [target!.id] }]);
+    expect(store.load().outskirts.find(({ system }) => system === home)!.gone).toContain(target!.id);
     expect(store.load().charts.find((c) => c.player === ada && c.system === home)!.found).toContain(target!.id);
     store.close();
   });

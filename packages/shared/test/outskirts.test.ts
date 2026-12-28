@@ -39,6 +39,33 @@ function play(field: Field, from: number, ms: number, watching: string[] = ['ada
   return events;
 }
 
+describe('the last raider', () => {
+  const far = { sites: [], raiders: [[{ x: -150, y: 0 }, { x: -150, y: 10 }]] };
+
+  it('comes looking for whoever flies out, and leaves those in the haven alone', () => {
+    const out = new Field([], 0, far);
+    out.add('s1', 'ada', SHIP_HULL, 0);
+    out.steer('ada', 110, 0);
+    play(out, 0, 30_000);
+    const last = out.frame().find(({ owner }) => owner === null);
+    // It has crossed the system to them, or been destroyed there.
+    if (last) expect(Math.hypot(last.x - at(out, 's1').x, last.y - at(out, 's1').y)).toBeLessThan(45);
+
+    const home = new Field([], 0, far);
+    home.add('s1', 'ada', SHIP_HULL, 0);
+    play(home, 0, 30_000);
+    expect(home.frame().find(({ owner }) => owner === null)!.x).toBeLessThan(-140);
+  });
+
+  it('keeps to its beat while there are others', () => {
+    const two = new Field([], 0, { sites: [], raiders: [...far.raiders, [{ x: -150, y: 60 }, { x: -150, y: 70 }]] });
+    two.add('s1', 'ada', SHIP_HULL, 0);
+    two.steer('ada', 110, 0);
+    play(two, 0, 30_000);
+    expect(two.frame().filter(({ owner }) => owner === null).every(({ x }) => x < -140)).toBe(true);
+  });
+});
+
 describe('outskirtsOf', () => {
   const galaxy = generateGalaxy(5, 300);
 

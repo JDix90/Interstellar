@@ -1186,11 +1186,12 @@ export class Field {
       this.hunt(guard, this.targetOf(guard, prey.filter((enemy) => distance(enemy, guard.post) <= within), range), guard.post, range, handling, dt);
     }
     // Raiders do the same, and between times they fly their beats. They keep to the outskirts, unless the system stands open.
-    // Those from inside a den stay by it while it stands.
+    // Those from inside a den stay by it while it stands. One left with nobody and no den goes looking for whoever flies out, so that nobody has to look for it.
+    const alone = this.raiders.length === 1 && !this.denStands;
     for (const raider of this.raiders) {
       const home = this.opened && !this.homes(raider) ? this.orbit(raider, t) : raider.beat[raider.leg]!;
       if (distance(raider, raider.beat[raider.leg]!) < 6) raider.leg = (raider.leg + 1) % raider.beat.length;
-      const within = raider.prey !== null ? RAIDER_CHASE : RAIDER_SIGHT;
+      const within = alone ? Infinity : raider.prey !== null ? RAIDER_CHASE : RAIDER_SIGHT;
       this.hunt(raider, this.targetOf(raider, fair.filter((ship) => (this.opened || !inHaven(ship)) && distance(ship, raider) <= within), RAIDER.range, true), home, RAIDER.range, RAIDER_HANDLING, dt);
     }
 
