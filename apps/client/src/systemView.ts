@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { beltMine, furniture } from './furniture.ts';
-import { BELT_HALF, FIELD_SCALE, ORBIT_START, ORBIT_STEP, createRng, type Body, type BodyKind, type SystemDetail, type Work } from '@galaxy/shared';
+import { BELT_HALF, FIELD_SCALE, ORBIT_START, ORBIT_STEP, bodyAngle, createRng, type Body, type BodyKind, type SystemDetail, type Work } from '@galaxy/shared';
 import { buildBackdrop } from './scene.ts';
 
 // The close-up is a diagram, not a scale model: orbits are evenly spaced and
@@ -361,7 +361,7 @@ export interface SystemView {
   /** How far above the plane something at a place must fly to clear the world or sun there. */
   clearance(x: number, z: number): number;
   sunColor: string;
-  /** Moves everything along its orbit. `time` is in seconds. */
+  /** Turns the worlds and moves the suns and moons. `time` is in seconds. */
   update(time: number): void;
   drawLabels(canvas: HTMLCanvasElement, camera: THREE.PerspectiveCamera, dpr: number, state: SystemLabelState): void;
   /** Index of the body under a canvas position, or -1. Uses the last drawn frame. `exact` leaves out near misses. */
@@ -421,9 +421,9 @@ export function buildSystemView(detail: SystemDetail, options: { animate: boolea
     });
 
     scene.add(pivot);
-    // Inner worlds orbit faster, as real ones do. The main world keeps its place: the space ships fly in is measured
-    // from it, and a belt has to be in the same part of that for everyone.
-    return { body, orbit, radius, pivot, globe, moons, speed: body.main ? 0 : 0.11 / Math.pow(1 + index, 1.2), position: new THREE.Vector3() };
+    // Worlds keep their places, which are the same for everyone: a Cutter has to fly to one to scan it. They turn, and their moons go round.
+    const angle = bodyAngle(detail, index);
+    return { body, orbit, radius, pivot, globe, moons, position: new THREE.Vector3(Math.cos(angle) * orbit, 0, Math.sin(angle) * orbit) };
   });
 
   if (detail.beltAfter !== null) {
@@ -434,7 +434,7 @@ export function buildSystemView(detail: SystemDetail, options: { animate: boolea
   const mainAt = Math.max(0, detail.bodies.findIndex((body) => body.main));
   const beltSpot = new THREE.Group();
   if (detail.beltAfter !== null) {
-    const [angle, out] = [detail.bodies[mainAt]!.phase * Math.PI * 2, ORBIT_START + (detail.beltAfter + 0.5) * ORBIT_STEP];
+    const [angle, out] = [bodyAngle(detail, mainAt), ORBIT_START + (detail.beltAfter + 0.5) * ORBIT_STEP];
     beltSpot.position.set(Math.cos(angle) * out, 0.6, Math.sin(angle) * out);
     scene.add(beltSpot);
   }
@@ -477,8 +477,6 @@ export function buildSystemView(detail: SystemDetail, options: { animate: boolea
         star.mesh.position.set(Math.cos(a) * star.offset, 0, Math.sin(a) * star.offset);
       }
       for (const item of bodies) {
-        const a = item.body.phase * Math.PI * 2 + t * item.speed;
-        item.position.set(Math.cos(a) * item.orbit, 0, Math.sin(a) * item.orbit);
         item.pivot.position.copy(item.position);
         item.globe.rotation.y = item.body.seed + t * 0.12;
         for (const moon of item.moons) {

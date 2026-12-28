@@ -51,6 +51,8 @@ export class OrbitRig {
   boxes: () => boolean = () => false;
   /** Told of a box as it is drawn, and when it is `done`; `null` if it is given up. `add` is whether Shift is held. */
   onBox: (box: Box | null, done: boolean, add: boolean) => void = () => {};
+  /** Told when a pointer drags the view along. */
+  onDrag: () => void = () => {};
   /** The view that reset() returns to. */
   home: RigHome;
 
@@ -107,6 +109,12 @@ export class OrbitRig {
       view.target.z += dz;
     }
     this.clampGoal();
+  }
+
+  /** Moves the view along the ground from the keyboard or an edge of the screen: `right` and `up` are shares of full speed. */
+  drift(right: number, up: number, dt: number): void {
+    const step = this.dom.clientHeight * 0.9 * dt;
+    this.pan(-right * step, up * step);
   }
 
   /** Point on the ground plane under a client position, or null if the ray misses. */
@@ -276,6 +284,7 @@ export class OrbitRig {
       // Where the left button draws boxes, the right one turns the view.
       if (e.pointerType === 'touch' || e.shiftKey || (e.buttons === 2 && !this.boxes())) {
         this.pan(dx, dy);
+        this.onDrag();
       } else {
         this.goal.azimuth -= dx * 0.005;
         this.goal.polar -= dy * 0.004;

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { FITS, GREAT_ID, PARTS, RING_ID, type GreatKind, type GreatWork, isPatrol, isFreighter, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
+import { isRebel, isRisen, risenBody, type RelicPower, FITS, GREAT_ID, PARTS, RING_ID, type GreatKind, type GreatWork, isPatrol, isFreighter, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
 import { Effects, tint } from './effects.ts';
 import { TIDE_COLOR } from './events.ts';
-import { PATROL_COLOR, RAIDER_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
+import { PATROL_COLOR, RAIDER_COLOR, REBEL_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
 import { RENDER_DELAY_MS } from './field.ts';
 import { GREAT_COLOR } from './greatworks.ts';
 import { buildCraft, darkLook, repaint, shipLook, type Craft, type CraftMesh, type Look } from './models.ts';
@@ -21,7 +21,8 @@ const MISSING_MS = 900;
 /** How large each thing is drawn: half its length, in map units. */
 const SIZE: Partial<Record<Craft, number>> = { 'site-heart': 2.6, flagship: 2.1, bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, freighter: 2, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'depot-city': 1.7, 'depot-farm': 1.6, 'depot-mine': 1.6, 'depot-skimmer': 1.6, 'depot-shipyard': 2.7, 'depot-relay': 2.4, 'depot-fortress': 2.9, 'depot-sensors': 2.3, 'depot-drydock': 2.5, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9 };
 const GREAT_SIZE: Record<string, number> = { gate: 5.2, lighthouse: 5, yard: 4.6, ring: 3.8 };
-const sizeOf = (craft: Craft) => (craft.startsWith('great-') ? GREAT_SIZE[craft.split('-')[1]!]! : SIZE[craft] ?? 1);
+const RELIC_SIZE = 4.6;
+const sizeOf = (craft: Craft) => (craft.startsWith('relic-') ? RELIC_SIZE : craft.startsWith('great-') ? GREAT_SIZE[craft.split('-')[1]!]! : SIZE[craft] ?? 1);
 
 /** What something fires, for show: the damage is the server's business, dealt steadily while it has a target. */
 interface Gun {
@@ -43,6 +44,7 @@ const GUNS: Partial<Record<Craft, Gun>> = {
   flagship: { shot: 'bolt', every: 0.2, width: 0.2, ahead: 0.5, aside: 0.7 },
   raider: { shot: 'bolt', every: 0.28, width: 0.1, ahead: 0.9, aside: 0.2 },
   breaker: { shot: 'arc', every: 0.45, width: 0.09, ahead: 0.8, aside: 0.4 },
+  rising: { shot: 'bolt', every: 0.3, width: 0.18, ahead: 0, aside: 0 },
   battery: { shot: 'bolt', every: 0.42, width: 0.2, ahead: 1.4, aside: 0.2 },
   'depot-fortress': { shot: 'bolt', every: 0.24, width: 0.24, ahead: 1.5, aside: 0.8 },
   'site-den': { shot: 'bolt', every: 0.36, width: 0.18, ahead: 0, aside: 1 },
@@ -51,6 +53,15 @@ const GUNS: Partial<Record<Craft, Gun>> = {
   'warden-skimmer': { shot: 'bolt', every: 0.22, width: 0.08, ahead: 0.7, aside: 0.1 },
   'warden-longeye': { shot: 'beam', every: 1.4, width: 0.2, ahead: 1.8, aside: 0 },
   'warden-lurker': { shot: 'arc', every: 0.4, width: 0.1, ahead: 1, aside: 0.5 },
+};
+
+/** What each relic is made of, and what light it gives. */
+const RELIC_LOOK: Record<RelicPower, Look> = {
+  lantern: { hull: '#6f5b48', trim: '#ffd98a', pilot: '#ffd98a' },
+  anvil: { hull: '#4b4852', trim: '#ff9a4a', pilot: '#ff9a4a' },
+  crown: { hull: '#c2a566', trim: '#fff0c4', pilot: '#fff0c4' },
+  compass: { hull: '#5c7f86', trim: '#8fe9e0', pilot: '#8fe9e0' },
+  anchor: { hull: '#5a6473', trim: '#9ccfff', pilot: '#9ccfff' },
 };
 
 /** What each kind of shot sounds like. The bigger the gun, the lower. */
@@ -82,6 +93,8 @@ interface Actor {
   trail: { x: number; y: number; z: number; at: number; burn: number }[];
   /** Whether anything was firing on it when it was last seen. */
   shotAt: boolean;
+  /** Half its length in map units, where that is not the same for all of its kind. */
+  size: number | null;
   scale: number;
   /** Radius on the screen. */
   px: number;
@@ -103,6 +116,12 @@ interface Shot {
 /** What the scene needs to know of the system it is in. */
 /** What a great work out of action goes by in the scene. */
 export const RUIN_ID = 'ruin';
+/** The same for the shipyard of a capital, which nobody builds or can fire on, and for a relic. */
+export const YARD_ID = 'yard';
+export const RELIC_ID = 'relic';
+const PORT_ID = 'port';
+/** How far out from the middle of a world that has risen its guns are, in radii of it. */
+const RISING_REACH = 1.55;
 
 export interface Setting {
   /** Where the main world, the middle of the field, is now. */
@@ -114,6 +133,14 @@ export interface Setting {
   belt: Belt | null;
   /** Where a great work stands that is out of action, as its place in the field is empty until it mends. */
   ruin: { kind: GreatKind; parts: number; x: number; y: number } | null;
+  /** Whose capital this is, and so whose shipyard is here without having been built, and where it stands. */
+  yard: { owner: string; x: number; y: number } | null;
+  /** The same for the spaceport it is fixed to, where the capital has no city that would have one. */
+  port: { owner: string; x: number; y: number } | null;
+  /** The relic resting here, where it stands, and whether anyone wields it. */
+  relic: { power: RelicPower; wielded: boolean; x: number; y: number } | null;
+  /** Drawn radius of a world, by its number, in map units. */
+  worldRadius(body: number): number;
   /** How far something flying over a place must rise to clear the world or sun there. */
   clearance(x: number, z: number): number;
 }
@@ -153,7 +180,10 @@ export class FieldScene {
 
   /** How large something is on the screen, as a radius in pixels. */
   reach(id: string): number {
-    return this.actors.get(id)?.px ?? MIN_PX / 2;
+    const actor = this.actors.get(id);
+    // Of a world that has risen, the world itself and not the guns round it.
+    if (actor?.craft === 'rising') return (actor.px / RISING_REACH) * 1.1;
+    return actor?.px ?? MIN_PX / 2;
   }
 
   /** Which way the great work here faced when last seen, for what is left of it. */
@@ -217,6 +247,8 @@ export class FieldScene {
     if (unit.id.startsWith('w')) return { craft: `warden-${setting.wardens}`, look: darkLook(STANCE_COLOR[setting.stance]), fins: 'none' };
     if (isBreaker(unit.id)) return { craft: 'breaker', look: darkLook(TIDE_COLOR, 0.4), fins: 'none' };
     if (isPatrol(unit.id)) return { craft: 'warden-sentry', look: darkLook(PATROL_COLOR), fins: 'none' };
+    if (isRisen(unit.id)) return { craft: 'rising', look: darkLook(REBEL_COLOR, 0.25), fins: 'none' };
+    if (isRebel(unit.id)) return { craft: 'raider', look: darkLook(REBEL_COLOR, 0.3), fins: 'none' };
     if (unit.owner === null) return { craft: 'raider', look: darkLook(RAIDER_COLOR), fins: 'none' };
     const owner = store.players.get(unit.owner);
     const look = shipLook(owner?.livery, owner?.color ?? '#ffffff');
@@ -257,7 +289,7 @@ export class FieldScene {
         this.group.add(ring);
       }
       this.group.add(mesh);
-      actor = { craft, look: key, mesh, ring, color: look.pilot, unit, x: unit.x * FIELD_SCALE, y: 0, z: unit.y * FIELD_SCALE, heading: unit.heading, roll: 0, hit: 0, burn: 0, nextShot: Math.random() * 0.4, side: 1, trail: [], shotAt: false, scale: 1, px: MIN_PX / 2, missing: null, usedAt: null };
+      actor = { craft, look: key, mesh, ring, color: look.pilot, unit, x: unit.x * FIELD_SCALE, y: 0, z: unit.y * FIELD_SCALE, heading: unit.heading, roll: 0, hit: 0, burn: 0, nextShot: Math.random() * 0.4, side: 1, trail: [], shotAt: false, size: null, scale: 1, px: MIN_PX / 2, missing: null, usedAt: null };
       this.actors.set(id, actor);
     }
     return actor;
@@ -283,13 +315,29 @@ export class FieldScene {
       const fresh = !this.actors.has(unit.id);
       const { craft, look, fins } = this.craftOf(store, unit, setting);
       const actor = this.actor(unit.id, unit, craft, look, fins, unit.owner === store.you);
+      if (craft === 'rising') actor.size = setting.worldRadius(risenBody(unit.id)) * RISING_REACH;
       this.place(actor, unit, setting, camera, pxPerUnit, time, dt);
       this.trail(actor, time);
       this.scrape(actor, setting.belt, store.field!, dt);
       if (fresh) this.sortie(actor, sites);
     }
     for (const site of sites) this.placeSite(site, seen, setting, camera, pxPerUnit, time);
-    if (units && setting.ruin && !seen.has(GREAT_ID)) this.placeRuin(setting.ruin, seen, setting, camera, pxPerUnit);
+    if (units && setting.ruin && !seen.has(GREAT_ID)) {
+      const { kind, parts, x, y } = setting.ruin;
+      this.stand(RUIN_ID, `great-${kind}-${parts}`, darkLook('#5d5650'), { x, y, heading: this.greatHeading, lit: 0.08, tipped: true }, seen, setting, camera, pxPerUnit);
+    }
+    for (const [id, craft, at] of [[YARD_ID, 'depot-shipyard', setting.yard], [PORT_ID, 'depot-city', setting.port]] as const) {
+      if (!units || !at) continue;
+      const pilot = store.players.get(at.owner);
+      this.stand(id, craft, shipLook(pilot?.livery, pilot?.color ?? '#ffffff'), { x: at.x, y: at.y, heading: Math.atan2(at.y, at.x), lit: 1 }, seen, setting, camera, pxPerUnit);
+    }
+    if (setting.relic) {
+      const { power, wielded, x, y } = setting.relic;
+      const turn = this.moving ? time * (power === 'compass' ? 0.22 : power === 'anchor' ? 0.02 : 0.05) : 0;
+      this.stand(RELIC_ID, `relic-${power}`, RELIC_LOOK[power], { x, y, heading: turn, lit: (wielded ? 1.15 : 0.8) * (this.moving ? 0.9 + 0.1 * Math.sin(time * 1.3) : 1) }, seen, setting, camera, pxPerUnit);
+      const relic = this.actors.get(RELIC_ID)!;
+      effects.glow(relic.x, relic.y, relic.z, relic.scale * (power === 'lantern' ? 2 : 1.5), tint(RELIC_LOOK[power].trim), wielded ? 0.34 : 0.18);
+    }
 
     if (units) {
       for (const actor of this.actors.values()) actor.shotAt = false;
@@ -330,7 +378,7 @@ export class FieldScene {
   /** A raider come out of its den: a flash at the mouth of it, and the rush of an engine. */
   private sortie(actor: Actor, sites: readonly Site[]): void {
     const { unit } = actor;
-    if (actor.craft !== 'raider' || !sites.some((site) => site.kind === 'den' && Math.hypot(site.x - unit.x, site.y - unit.y) < 6)) return;
+    if (isRebel(unit.id) ? ![...this.actors.values()].some((world) => world.craft === 'rising' && Math.hypot(world.x - actor.x, world.z - actor.z) < world.scale * 1.6) : actor.craft !== 'raider' || !sites.some((site) => site.kind === 'den' && Math.hypot(site.x - unit.x, site.y - unit.y) < 6)) return;
     this.effects.shockwave({ x: actor.x, y: actor.y, z: actor.z }, actor.color, 3 * actor.scale, 0.45);
     this.sound('surge', actor.mesh.position, 0.8, { rate: 0.8 });
   }
@@ -341,7 +389,7 @@ export class FieldScene {
 
   private scaleFor(actor: Actor, setting: Setting, camera: THREE.PerspectiveCamera, pxPerUnit: number): void {
     const off = Math.max(0.5, this.v.set(actor.x, actor.y, actor.z).add(setting.main).distanceTo(camera.position));
-    const size = sizeOf(actor.craft);
+    const size = actor.size ?? sizeOf(actor.craft);
     const least = MIN_PX * Math.min(1.35, size);
     actor.scale = size * Math.max(1, least / ((2 * size * pxPerUnit) / off));
     actor.px = (actor.scale * pxPerUnit) / off;
@@ -398,7 +446,9 @@ export class FieldScene {
     actor.missing = null;
     actor.x = unit.x * FIELD_SCALE;
     actor.z = unit.y * FIELD_SCALE;
-    actor.y = setting.clearance(actor.x + setting.main.x, actor.z + setting.main.z);
+    // The guns of a world that has risen are round it, and everything else goes over it.
+    const world = actor.craft === 'rising';
+    actor.y = world ? 0 : setting.clearance(actor.x + setting.main.x, actor.z + setting.main.z);
     this.scaleFor(actor, setting, camera, pxPerUnit);
     // It leans into its turns.
     const turned = Math.atan2(Math.sin(unit.heading - actor.heading), Math.cos(unit.heading - actor.heading));
@@ -410,14 +460,17 @@ export class FieldScene {
     actor.hit = Math.max(0, actor.hit - dt * 7);
     mesh.position.set(actor.x, actor.y, actor.z);
     mesh.scale.setScalar(actor.scale);
-    const spin = actor.craft === 'warden-sentry' ? time * (unit.aim ? 2.6 : 0.5) : actor.craft === 'warden-hulk' ? time * 0.2 : null;
-    mesh.rotation.set(actor.roll, spin === null || !this.moving ? -unit.heading : spin, 0, 'YXZ');
+    const spin = world ? time * 0.06 : actor.craft === 'warden-sentry' ? time * (unit.aim ? 2.6 : 0.5) : actor.craft === 'warden-hulk' ? time * 0.2 : null;
+    // A shipyard faces away from the spaceport it is fixed to.
+    const heading = actor.craft === 'depot-shipyard' ? Math.atan2(unit.y, unit.x) : unit.heading;
+    mesh.rotation.set(actor.roll, spin === null || !this.moving ? -heading : spin, 0, 'YXZ');
     const { uniforms } = mesh.material;
     this.light(mesh, setting);
     uniforms.uBurn!.value = actor.burn * (this.moving ? 0.88 + 0.12 * Math.sin(time * 40 + actor.x) : 1);
     uniforms.uHit!.value = actor.hit;
     // Badly hurt, its lights fail.
     const hurt = unit.hull / unit.max < 0.35;
+    if (world) return this.burning(actor, dt);
     uniforms.uLit!.value = !hurt || !this.moving ? 1 : Math.sin(time * 23 + actor.x * 3) > 0.1 ? 0.9 : 0.25;
     if (hurt && this.moving && Math.random() < dt * 7) this.effects.burst(mesh.position, '#ff8a3d', 2, 2.2, 0.16, 0.6);
     if (ring) {
@@ -426,18 +479,42 @@ export class FieldScene {
     }
   }
 
-  /** A great work out of action: all of it still there, dark and burnt. */
-  private placeRuin({ kind, parts, x, y }: NonNullable<Setting['ruin']>, seen: Set<string>, setting: Setting, camera: THREE.PerspectiveCamera, pxPerUnit: number): void {
-    seen.add(RUIN_ID);
-    const unit: FieldUnit = { id: RUIN_ID, owner: null, x, y, hull: 1, max: 1, aim: null, heading: this.greatHeading, burn: false, mends: null, special: false, wait: 0, target: null };
-    const actor = this.actor(RUIN_ID, unit, `great-${kind}-${parts}`, darkLook('#5d5650'), 'none', false);
+  /** Fires on a world under siege: more of them the more it has taken. */
+  private burning(actor: Actor, dt: number): void {
+    const taken = 1 - actor.unit.hull / actor.unit.max;
+    actor.mesh.material.uniforms.uLit!.value = 1;
+    if (!this.moving || taken < 0.08 || Math.random() > dt * (3 + taken * 16)) return;
+    const r = (actor.scale / RISING_REACH) * 1.02;
+    const [around, up] = [Math.random() * Math.PI * 2, Math.random() * 1.1];
+    const at = { x: actor.x + Math.cos(around) * Math.cos(up) * r, y: actor.y + Math.sin(up) * r, z: actor.z + Math.sin(around) * Math.cos(up) * r };
+    this.effects.burst(at, '#ff8a3d', 3, 1.6, 0.26, 0.9);
+    this.effects.burst(at, '#6f655c', 2, 1, 0.34, 1.6);
+  }
+
+  /** Where shots at something come down: for a world, on the side of it that faces whoever fires. */
+  private strikes(target: Actor, from: { x: number; z: number }): { x: number; y: number; z: number } {
+    if (target.craft !== 'rising') return target;
+    const [dx, dz] = [from.x - target.x, from.z - target.z];
+    const r = target.scale / RISING_REACH;
+    const k = r / (Math.hypot(dx, dz) || 1);
+    return { x: target.x + dx * k * 0.86, y: target.y + r * 0.5, z: target.z + dz * k * 0.86 };
+  }
+
+  /** Something that stands here without being in the field, as nobody can fire on it: a great work out of action, dark and askew, a capital's shipyard, or a relic. */
+  private stand(id: string, craft: Craft, look: Look, { x, y, heading, lit, tipped = false }: { x: number; y: number; heading: number; lit: number; tipped?: boolean }, seen: Set<string>, setting: Setting, camera: THREE.PerspectiveCamera, pxPerUnit: number): void {
+    seen.add(id);
+    const unit: FieldUnit = { id, owner: null, x, y, hull: 1, max: 1, aim: null, heading, burn: false, mends: null, special: false, wait: 0, target: null };
+    const actor = this.actor(id, unit, craft, look, 'none', false);
+    actor.unit = unit;
+    actor.x = x * FIELD_SCALE;
+    actor.z = y * FIELD_SCALE;
     actor.y = setting.clearance(actor.x + setting.main.x, actor.z + setting.main.z);
     this.scaleFor(actor, setting, camera, pxPerUnit);
     actor.mesh.position.set(actor.x, actor.y, actor.z);
     actor.mesh.scale.setScalar(actor.scale);
-    actor.mesh.rotation.set(0.12, -unit.heading, 0.07, 'YXZ');
+    actor.mesh.rotation.set(tipped ? 0.12 : 0, -heading, tipped ? 0.07 : 0, 'YXZ');
     this.light(actor.mesh, setting);
-    actor.mesh.material.uniforms.uLit!.value = 0.08;
+    actor.mesh.material.uniforms.uLit!.value = lit;
   }
 
   private placeSite(site: Site, seen: Set<string>, setting: Setting, camera: THREE.PerspectiveCamera, pxPerUnit: number, time: number): void {
@@ -506,11 +583,17 @@ export class FieldScene {
     actor.nextShot = gun.every * (0.85 + Math.random() * 0.3) * (charged ? 0.5 : 1);
     actor.side = actor.side === 1 ? -1 : 1;
     const from = this.muzzle(actor, gun);
-    const spread = target.scale * 0.35;
-    const to = new THREE.Vector3(target.x + (Math.random() - 0.5) * spread, target.y + 0.1, target.z + (Math.random() - 0.5) * spread);
+    // Guns in a ring round a world: those nearest do the firing.
+    if (actor.craft === 'rising') {
+      const turn = Math.atan2(target.z - actor.z, target.x - actor.x) + (Math.random() - 0.5) * 0.7;
+      from.set(actor.x + Math.cos(turn) * actor.scale, actor.y + 0.2, actor.z + Math.sin(turn) * actor.scale);
+    }
+    const spread = Math.min(1.4, target.scale * 0.35);
+    const mark = this.strikes(target, actor);
+    const to = new THREE.Vector3(mark.x + (Math.random() - 0.5) * spread, mark.y + 0.1, mark.z + (Math.random() - 0.5) * spread);
     const life = gun.shot === 'bolt' ? THREE.MathUtils.clamp(from.distanceTo(to) / 26, 0.1, 0.4) : gun.shot === 'beam' ? 0.5 : 0.26;
     this.shots.push({ gun: charged ? { ...gun, width: gun.width * 1.7 } : gun, from, to, target: targetId, color: actor.color, age: 0, life });
-    this.effects.burst(from, actor.color, 1, 0, (gun.shot === 'beam' ? 1.5 : 0.75) * actor.scale * 0.8, 0.13);
+    this.effects.burst(from, actor.color, 1, 0, (gun.shot === 'beam' ? 1.5 : 0.75) * Math.min(2, actor.scale) * 0.8, 0.13);
     const own = actor.unit.owner !== null && actor.unit.owner === this.hearing?.you;
     const { gain, rate } = voice(gun);
     this.sound(gun.shot, from, gain * (own ? 1 : OTHERS_GAIN) * (charged ? 1.25 : 1), { rate: rate * (0.94 + Math.random() * 0.12) * (charged ? 1.2 : 1) });
@@ -628,14 +711,15 @@ export class FieldScene {
       case 'lance': {
         if (!target) return;
         const from = this.muzzle(actor, GUNS.lance!);
+        const mark = this.strikes(target, actor);
         const fade = Math.max(0, 1 - (time - actor.usedAt) / 0.7);
-        effects.streak(from.x, from.y, from.z, target.x, target.y, target.z, 0.5 * (0.4 + fade), color, 1, 1, 1);
-        effects.streak(from.x, from.y, from.z, target.x, target.y, target.z, 2.2 * (0.3 + fade), color, 0.45 * beat);
+        effects.streak(from.x, from.y, from.z, mark.x, mark.y, mark.z, 0.5 * (0.4 + fade), color, 1, 1, 1);
+        effects.streak(from.x, from.y, from.z, mark.x, mark.y, mark.z, 2.2 * (0.3 + fade), color, 0.45 * beat);
         effects.glow(from.x, from.y, from.z, 3 * actor.scale, color, 0.9);
-        effects.glow(target.x, target.y, target.z, 3.4 * target.scale, tint('#fff3dc'), 0.7 * beat);
+        effects.glow(mark.x, mark.y, mark.z, 3.4 * Math.min(1.6, target.scale), tint('#fff3dc'), 0.7 * beat);
         target.hit = Math.max(target.hit, 0.7);
         if (fresh) {
-          effects.burst({ x: target.x, y: target.y, z: target.z }, '#ffd9a0', 22, 8, 0.2, 0.7);
+          effects.burst({ x: mark.x, y: mark.y, z: mark.z }, '#ffd9a0', 22, 8, 0.2, 0.7);
           this.jolt = Math.max(this.jolt, 0.3);
           this.sound('pierce', at, 1);
         }
@@ -716,7 +800,24 @@ export class FieldScene {
     const now = Date.now();
     for (const [id, actor] of this.actors) {
       if (seen.has(id)) continue;
-      if (!showing || id === RUIN_ID || actor.craft.startsWith('site-') || actor.craft === 'battery' && !actor.shotAt) {
+      if (!showing || id === RUIN_ID || id === YARD_ID || id === PORT_ID || id === RELIC_ID || actor.craft.startsWith('site-') || actor.craft === 'battery' && !actor.shotAt) {
+        this.drop(id);
+        continue;
+      }
+      // A world that has had enough: its guns go, and the world is still there.
+      if (actor.craft === 'rising') {
+        if (actor.shotAt) {
+          for (let i = 0; i < 8; i++) {
+            const a = (i / 8) * Math.PI * 2;
+            const at = { x: actor.x + Math.cos(a) * actor.scale, y: actor.y, z: actor.z + Math.sin(a) * actor.scale };
+            this.later.push({ in: this.moving ? i * 0.07 : 0, run: () => {
+              this.effects.blast(at, actor.color, 0.8);
+              this.sound('blast', at, 0.6, { rate: 1 + Math.random() * 0.2 });
+            } });
+          }
+          this.effects.shockwave(actor.mesh.position, '#fff3dc', actor.scale * 2.2, 1);
+          this.jolt = Math.max(this.jolt, 0.5);
+        }
         this.drop(id);
         continue;
       }

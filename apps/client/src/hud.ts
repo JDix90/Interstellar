@@ -125,6 +125,10 @@ export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: 
     if (ship.owner === me.id || !ship.claim || ship.journey || store.holdings.get(ship.at) !== me.id) continue;
     alerts.push({ key: `siege|${ship.at}|${ship.owner}`, tone: 'danger', title: `${store.nameOfSystem(ship.at)} is under siege`, text: `${store.players.get(ship.owner)?.name ?? 'Another pilot'} takes it in ${formatCountdown(ship.claim.doneAt - now)} unless a ship of yours gets there.`, system: ship.at });
   }
+  for (const { system, risesAt } of store.unrest.values()) {
+    if (risesAt === null || store.holdings.get(system) !== me.id) continue;
+    alerts.push({ key: `unrest|${system}`, tone: 'danger', title: `${store.nameOfSystem(system)} is about to rise against you`, text: `In ${formatCountdown(Math.max(0, risesAt - now))}, unless something is finished there first.`, system, enter: true });
+  }
   // What a sensor array picks up: enemies on their way to a system it watches.
   const inbound = new Map<string, Ship[]>();
   const watched = store.watched;

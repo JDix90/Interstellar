@@ -287,10 +287,10 @@ export interface Battle {
    * 'ship': two sides settled it between them, as told in `forces`; the defender's may include batteries. 'defences': a battery destroyed it.
    * 'wardens': the wardens guarding a free system destroyed it, or settled it as told in `forces`. 'raiders': the same, by raiders in a system's outskirts.
    * 'tide': the Tide's breakers destroyed it, or came in on the defender's system and settled it as told in `forces`.
-   * 'patrol': a region's patrol destroyed it, or settled it as told in `forces`.
+   * 'patrol': a region's patrol destroyed it, or settled it as told in `forces`. 'rebels': the same, by worlds that have risen and their ships.
    * 'guns': the defender's ships destroyed it in the space round a system, and only it was lost.
    */
-  by: 'ship' | 'defences' | 'wardens' | 'guns' | 'raiders' | 'tide' | 'patrol';
+  by: 'ship' | 'defences' | 'wardens' | 'guns' | 'raiders' | 'tide' | 'patrol' | 'rebels';
   /** True if the attacker was only passing through, so ran into a blockade. */
   passing: boolean;
   /**

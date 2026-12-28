@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FIELD_STEP_MS, FORTRESS, Field, HAVEN_RADIUS, ORBIT, STATION_KINDS, WORK_YIELDS, depotId, depotPost, fleetText, generateGalaxy, hasStation, isDepot, isFortress, isStation, mostLevels, parseClientMessage, populationOf, readDepot, roomAt, systemDetail, workKindsAt, workMs, workPrice, workersUsed, yardFree, yieldsOf, type Work, type WorkKind } from '../src/index.ts';
+import { FIELD_STEP_MS, FORTRESS, Field, HAVEN_RADIUS, ORBIT, STATION_KINDS, WORK_YIELDS, depotId, depotPost, fleetText, generateGalaxy, hasStation, isDepot, isFortress, isStation, mostLevels, parseClientMessage, populationOf, readDepot, roomAt, systemDetail, workKindsAt, workMs, workPost, workPrice, workersUsed, yardFree, yieldsOf, type Work, type WorkKind } from '../src/index.ts';
 
 const galaxy = generateGalaxy(20261223, 60);
 const work = (body: number, kind: WorkKind, level: number, more: Partial<Work> = {}): Work => ({ body, kind, level, doneAt: null, hurt: false, mendsAt: null, ...more });
@@ -18,7 +18,7 @@ describe('stations', () => {
 
   it('have one level, cost credits, ore and fuel, and take no workers and make nothing', () => {
     for (const kind of STATION_KINDS) {
-      expect([isStation(kind), mostLevels(kind), WORK_YIELDS[kind], workMs(1, kind)]).toEqual([true, 1, null, 120_000]);
+      expect([isStation(kind), mostLevels(kind), WORK_YIELDS[kind], workMs(1, kind)]).toEqual([true, 1, null, kind === 'shipyard' ? 45_000 : 120_000]);
       const price = workPrice(kind, 1);
       expect([price.credits > 0, price.ore! > 0]).toEqual([true, true]);
       const works = [work(0, 'mine', 1), work(ORBIT, kind, 1)];
@@ -42,7 +42,7 @@ describe('stations', () => {
   });
 
   it('stand clear of each other and of the haven, each known by its id', () => {
-    const posts = STATION_KINDS.map((kind) => depotPost(galaxy.seed, 'alpha', { body: ORBIT, kind }));
+    const posts = STATION_KINDS.map((kind) => workPost(galaxy.seed, galaxy.systems[0]!, { body: ORBIT, kind }));
     posts.forEach((post, i) => {
       expect(Math.hypot(post.x, post.y)).toBeLessThan(HAVEN_RADIUS);
       for (const other of posts.slice(i + 1)) expect(Math.hypot(post.x - other.x, post.y - other.y)).toBeGreaterThan(8);

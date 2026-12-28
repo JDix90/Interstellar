@@ -1,4 +1,4 @@
-import { type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type Missed, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
+import { type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type Missed, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -98,6 +98,8 @@ export class GameStore {
   private readonly seededRaiders = new Map<string, Raiders>();
   /** Systems the Tide has taken, while there is still something wild about them. */
   readonly wild = new Map<string, Wild>();
+  /** Systems that are restless or have risen. */
+  readonly unrest = new Map<string, Unrest>();
   /** What peoples think of this player, where that is not what the map seeds. */
   readonly trust = new Map<string, number>();
   /** The map's seed, which says who lives where. Set once, by whoever loads the map. */
@@ -292,6 +294,21 @@ export class GameStore {
     return this.natives && this.holdings.has(system) && this.supplyOf(system) !== 'dark' && hasStation(this.worksAt(system), kind);
   }
 
+  /** Whether ships can be built at a held system by its holder and their allies: a capital always has a shipyard, and anywhere else needs one that works. */
+  shipyardAt(system: string): boolean {
+    const holder = this.holdings.get(system);
+    if (holder === undefined || this.supplyOf(system) === 'dark') return false;
+    return !this.natives || this.players.get(holder)?.capital === system || this.stationAt(system, 'shipyard');
+  }
+
+  /** Whether this player can order ships at a system: at such a yard of theirs or an ally's, at their den, or from a people who are allies. */
+  buildsShipsAt(system: string): boolean {
+    if (this.me?.pirate) return this.lairAt(system) === this.you;
+    if (this.peopleAt(system)?.stance === 'ally') return true;
+    const holder = this.holdings.get(system);
+    return holder !== undefined && this.friendly(holder, system) && this.shipyardAt(system);
+  }
+
   /** Whether this player has the use of a station of a kind at a system: their own, or an ally's. */
   hasUse(system: string, kind: StationKind): boolean {
     const holder = this.holdings.get(system);
@@ -478,6 +495,8 @@ export class GameStore {
         for (const scans of message.scans) this.scans.set(scans.system, scans);
         this.wild.clear();
         for (const wild of message.wild) this.wild.set(wild.system, wild);
+        this.unrest.clear();
+        for (const unrest of message.unrest) this.unrest.set(unrest.system, unrest);
         this.trust.clear();
         for (const { system, trust } of message.trust) this.trust.set(system, trust);
         this.field = null;
@@ -598,6 +617,7 @@ export class GameStore {
         for (const pile of message.piles ?? []) this.piles.set(pile.system, pile);
         for (const wild of message.wild ?? []) this.wild.set(wild.system, wild);
         for (const system of message.tamed ?? []) this.wild.delete(system);
+        for (const unrest of message.unrest ?? []) this.stir(unrest);
         // Last, as the news above may still name them.
         for (const id of message.left ?? []) this.players.delete(id);
         break;
@@ -865,9 +885,20 @@ export class GameStore {
     return [...Array<Combatant>(left).fill('raider'), ...(den ? ['den' as const] : [])];
   }
 
+  /** Takes note of how things stand in a system that is restless, or no longer is. */
+  private stir(unrest: Unrest): void {
+    if (unrest.level === 0 && unrest.worlds === null) this.unrest.delete(unrest.system);
+    else this.unrest.set(unrest.system, unrest);
+  }
+
+  /** The worlds of a system that have risen, or null if none have. Nobody can take it until they give in. */
+  risenAt(system: string): readonly RisenWorld[] | null {
+    return this.unrest.get(system)?.worlds ?? null;
+  }
+
   /** Whether raiders have a system: nobody holds or guards it, so they have come in for it. */
   raidersHold(system: string): boolean {
-    return !this.holdings.has(system) && this.wardensAt(system) === 0 && this.raiderForce(system).length > 0;
+    return !this.holdings.has(system) && this.wardensAt(system) === 0 && this.risenAt(system) === null && this.raiderForce(system).length > 0;
   }
 
   /** Every system raiders have. */

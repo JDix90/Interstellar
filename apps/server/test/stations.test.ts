@@ -49,7 +49,9 @@ describe('World: stations', () => {
       expect(world.raise(ada, capital, ORBIT, kind)).toEqual({ ok: true });
       run(120_400);
     }
-    expect(world.raise(ada, capital, ORBIT, 'shipyard')).toMatchObject({ ok: false, message: 'There is no room for another station there. Each level of its largest city makes room for one.' });
+    expect(world.raise(ada, capital, ORBIT, 'fortress')).toMatchObject({ ok: false, message: 'There is no room for another station there. Each level of its largest city makes room for one.' });
+    expect(world.raise(ada, capital, ORBIT, 'shipyard')).toMatchObject({ ok: false, message: 'Your capital has a shipyard already.' });
+    expect(world.raise(ada, middle, ORBIT, 'shipyard')).toMatchObject({ ok: false, message: 'A shipyard needs a city on the main world first.' });
     // A system without a city has no room at all.
     expect(world.raise(ada, middle, ORBIT, 'relay')).toMatchObject({ ok: false, code: 'no-work' });
   });
@@ -64,15 +66,15 @@ describe('World: stations', () => {
   });
 
   it('builds two ships at once at a shipyard, and goes back to one while it is out of action', () => {
-    const { world, ada, builds, clock, inside, run, worksAt } = stations(['shipyard']);
+    const { world, ada, builds, clock, inside, run, worksAt } = stations(['shipyard'], middle);
     const from = clock.now;
-    for (let i = 0; i < 4; i++) expect(world.build(ada, capital)).toEqual({ ok: true });
+    for (let i = 0; i < 4; i++) expect(world.build(ada, middle)).toEqual({ ok: true });
     const long = builds()[0]!.doneAt - from;
     expect(builds().map((b) => b.startedAt - from)).toEqual([0, 0, long, long]);
     // Out of action: both that are begun go on, and the others wait their turn, one by one.
-    inside.changeWorks(capital, { works: worksAt().map((work) => (work.kind === 'shipyard' ? { ...work, hurt: true, mendsAt: clock.now + 1e6 } : work)) }, clock.now);
+    inside.changeWorks(middle, { works: worksAt().map((work) => (work.kind === 'shipyard' ? { ...work, hurt: true, mendsAt: clock.now + 1e6 } : work)) }, clock.now);
     expect(builds().map((b) => b.startedAt - from)).toEqual([0, 0, long, long * 2]);
-    inside.changeWorks(capital, { works: worksAt().map((work) => (work.kind === 'shipyard' ? { ...work, hurt: false, mendsAt: null } : work)) }, clock.now);
+    inside.changeWorks(middle, { works: worksAt().map((work) => (work.kind === 'shipyard' ? { ...work, hurt: false, mendsAt: null } : work)) }, clock.now);
     expect(builds().map((b) => b.startedAt - from)).toEqual([0, 0, long, long]);
     // Cancelling one that is under way brings the next forward.
     expect(world.cancel(ada, builds()[0]!.id)).toEqual({ ok: true });

@@ -441,7 +441,7 @@ export class ShipLayer {
   /**
    * Draws what the game has put at one system over its close-up: who holds it
    * as a ring round the main world, the ships docked there circling that
-   * world, a claim or siege in progress, and a relic resting there. `world` is
+   * world, and a claim or siege in progress. `world` is
    * where the main world is on the canvas and how big it looks; `time` is in seconds.
    */
   drawCloseUp(store: GameStore, system: string, world: { x: number; y: number; r: number }, time: number, dpr: number): void {
@@ -525,18 +525,6 @@ export class ShipLayer {
     });
 
     [...store.builds.values()].filter((build) => build.at === system && !store.buildState(build).queued).forEach((build, i) => this.drawBuild(build, x - reach - 26 - i * 34, y + reach * 0.7, 10, store, now));
-
-    const relic = store.relicAt(system);
-    if (relic) {
-      drawRelic(ctx, relic.id, x, y - reach - 26, 12);
-      ctx.font = `600 12px ${FONT_FAMILY}`;
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
-      const name = relicKind(relic.id).name;
-      ctx.strokeText(name, x, y - reach - 48);
-      ctx.fillStyle = RELIC_COLOR;
-      ctx.fillText(name, x, y - reach - 48);
-    }
     ctx.textAlign = 'left';
   }
 

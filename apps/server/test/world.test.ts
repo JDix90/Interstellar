@@ -26,6 +26,7 @@ import {
   type WorkKind,
   type Works,
   hasSettlers,
+  ORBIT,
   systemDetail,
   type Scans,
   DEFAULT_LIVERY,
@@ -120,6 +121,12 @@ const fund = (world: World, playerId: string, credits = 1000) => {
   account.stock = { ore: 500, fuel: 500, food: 500 };
 };
 /** The time a world's clock shows. */
+/** Puts a shipyard at a system, with the city it is part of. */
+const giveYard = (world: World, map: GalaxyData, at: string) => {
+  const main = systemDetail(map.seed, map.systems.find((s) => s.id === at)!).bodies.findIndex((body) => body.main);
+  const plain = { level: 1, doneAt: null, hurt: false, mendsAt: null };
+  (world as unknown as { changeWorks(system: string, change: { works: Work[] }, t: number): void }).changeWorks(at, { works: [{ ...plain, body: main, kind: 'city' }, { ...plain, body: ORBIT, kind: 'shipyard' }] }, clock0(world));
+};
 const clock0 = (world: World) => (world as unknown as { now: () => number }).now();
 
 function setup(store: Store = new MemoryStore(), map: GalaxyData = galaxy, tides = false) {
@@ -624,6 +631,9 @@ describe('World: population and building', () => {
     inside.reprice(ada, clock.now);
     expect(me().income).toBeCloseTo(before + 0.0625 + 1.5);
     fund(world, ada);
+    // Ships are built at a shipyard, which needs a city on the main world. A capital has one already.
+    expect(world.build(ada, city)).toMatchObject({ ok: false, code: 'no-work' });
+    for (const at of [city, outpost]) giveYard(world, map, at);
     expect(world.build(ada, city)).toMatchObject({ ok: true });
     expect(world.build(ada, outpost)).toMatchObject({ ok: true });
     const took = Object.fromEntries(world.snapshot().builds.map((b) => [b.at, b.doneAt - b.startedAt]));
