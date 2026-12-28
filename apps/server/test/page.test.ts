@@ -21,10 +21,9 @@ beforeAll(async () => {
   writeFileSync(join(dist, 'index.html'), '<!doctype html><title>Atlas</title>');
   writeFileSync(join(dist, 'assets', 'index-abc.js'), script);
   writeFileSync(join(dist, 'galaxy.json'), '{"old":true}');
-  writeFileSync(join(folder, 'galaxy.json'), '{"played":true}');
   writeFileSync(join(folder, 'secret.db'), 'secret');
   const world = new World(generateGalaxy(7, 200), new MemoryStore());
-  server = await startServer({ world, port: 0, host: '127.0.0.1', allowedOrigins: [], page: loadPage(dist, join(folder, 'galaxy.json')) });
+  server = await startServer({ world, port: 0, host: '127.0.0.1', allowedOrigins: [], page: loadPage(dist, '{"played":true}') });
   base = `http://127.0.0.1:${server.port}`;
 });
 

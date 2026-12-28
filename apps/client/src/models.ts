@@ -351,6 +351,12 @@ const SITE: Record<SiteKind, (kit: Kit) => void> = {
     k.box([-0.05, 0.36, 0], [1.9, 0.08, 0.16], PILOT).ball([1.62, 0.1, 0], [0.1, 0.1, 0.1], TRIM);
     for (const z of [0.24, 0, -0.24]) k.tube([-1.68, 0, z], 0.2, 0.13, 0.1, METAL);
   },
+  // A great lamp caged in two rings, with six locks round the outer one.
+  heart: (k) => {
+    k.ball([0, 0, 0], [0.62, 0.62, 0.62], TRIM, 10).ring([0, 0, 0], 1.02, 0.07, PLATE, 18).ring([0, 0, 0], 1.62, 0.12, HULL, 24).ring([0, 0.12, 0], 1.62, 0.03, TRIM, 24);
+    spokes(6, (a) => k.box([Math.cos(a) * 1.62, 0, Math.sin(a) * 1.62], [0.42, 0.42, 0.34], PLATE, a).box([Math.cos(a) * 1.86, 0, Math.sin(a) * 1.86], [0.05, 0.2, 0.16], TRIM, a).box([Math.cos(a) * 1.28, 0, Math.sin(a) * 1.28], [0.44, 0.07, 0.07], METAL, a));
+    spokes(3, (a) => k.box([Math.cos(a) * 0.74, 0.34, Math.sin(a) * 0.74], [0.1, 0.8, 0.1], METAL, a, 0.5).box([Math.cos(a) * 0.74, -0.34, Math.sin(a) * 0.74], [0.1, 0.8, 0.1], METAL, a, -0.5));
+  },
   // Eight sides and a seam of light round the middle, held shut by four clamps.
   vault: (k) => {
     k.tube([0, -0.62, 0], 0.56, 0.62, 1, HULL, true, 8).tube([0, 0.06, 0], 0.56, 1, 0.62, HULL, true, 8).tube([0, -0.06, 0], 0.12, 0.94, 0.94, TRIM, true, 8);

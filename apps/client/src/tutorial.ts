@@ -1,6 +1,7 @@
-import { GREAT_CITY, PARTS, PART_MS, FREE_SHIPS, RAID_WARNING_MS, SPARE, DILEMMA_MS, SYSTEMS_EACH, BASE_FLEET, MOST_FLEET, GIFT_COST, MAX_DEFENCE, RELICS, RELOCATE_COST, POPULATIONS, SIGNAL_MS, STOCKPILE_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
+import { FRAGMENTS, PUBLISH_RENOWN, GREAT_CITY, PARTS, PART_MS, FREE_SHIPS, RAID_WARNING_MS, SPARE, DILEMMA_MS, SYSTEMS_EACH, BASE_FLEET, MOST_FLEET, GIFT_COST, MAX_DEFENCE, RELICS, RELOCATE_COST, POPULATIONS, SIGNAL_MS, STOCKPILE_MS, WATCH_CYCLE_MS, WATCH_WINDOW_MS, fortifyCost, shipCost } from '@galaxy/shared';
 import { formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
+import type { Ending } from '@galaxy/shared';
 
 /** What the tutorial needs to know about the player to tell whether a step is done. */
 export interface Progress {
@@ -23,7 +24,9 @@ export interface Progress {
 export interface Step {
   title: string;
   /** What to read. `pace` is how much slower than the quick game the server runs, for wording how long things take. */
-  body: (pace: number) => string;
+  body: (pace: number, after?: Ending | null) => string;
+  /** Only in a game with seasons. */
+  seasons?: boolean;
   /** What to do now, shown with a tick once done. Steps without one are only read. */
   task?: string;
   done?: (now: Progress, atStart: Progress) => boolean;
@@ -147,8 +150,14 @@ export const STEPS: Step[] = [
   },
   {
     title: 'The Tide',
-    body: () => 'Every so often a Tide comes for what pilots have built. A tremor gives it away well ahead: the map shows where it comes from and every system it will strike, which is never more than a third of what you hold. As it reaches each one its Breakers gather in the outskirts, more of them the more you hold, and after a while they come in. Move ships, build defences, call your allies, or decide what to give up. Fly out and fight them, or leave it to your ships and batteries: an alert on the left says whether they would hold. A system that holds is kept just as it was and earns you Renown, which is never lost and is what the standings rank by. One that falls turns wild: its wardens are tougher than before, and what the Tide carried off lies in its outskirts, guarded by a few Breakers, for whoever flies in and recovers it. Helping an ally hold a system earns you half its Renown.',
+    body: (_pace, after) => after === 'break' ? 'There is no Tide in this galaxy: its Heart was broken in the season before. Raiders are the bolder for it, and come for what you have built more often.' : 'Every so often a Tide comes for what pilots have built. A tremor gives it away well ahead: the map shows where it comes from and every system it will strike, which is never more than a third of what you hold. As it reaches each one its Breakers gather in the outskirts, more of them the more you hold, and after a while they come in. Move ships, build defences, call your allies, or decide what to give up. Fly out and fight them, or leave it to your ships and batteries: an alert on the left says whether they would hold. A system that holds is kept just as it was and earns you Renown, which is never lost and is what the standings rank by. One that falls turns wild: its wardens are tougher than before, and what the Tide carried off lies in its outskirts, guarded by a few Breakers, for whoever flies in and recovers it. Helping an ally hold a system earns you half its Renown.',
     spot: '#tideBtn',
+  },
+  {
+    title: 'The story',
+    seasons: true,
+    body: () => `Why does the Tide keep coming? The answer is in ${FRAGMENTS} fragments, which turn up in what you do anyway: stripping derelicts, scanning worlds, reading beacons, answering signals. They are under Story in the chronicle. With others about nobody can find them all, so give copies away, or publish one for everyone and earn ${PUBLISH_RENOWN} Renown. Once all are public the Heart of the Tide opens, and everybody has a say in what is done with it. That ends the season, and shapes the next galaxy.`,
+    spot: '#chronicleBtn',
   },
   {
     title: 'The chronicle',
@@ -213,6 +222,14 @@ export function setupTutorial(store: GameStore, selectedSystem: () => string | n
     spotted?.scrollIntoView({ block: 'nearest' });
   };
 
+  const has = (step: Step) => !step.seasons || store.season !== null;
+  /** The nearest step there is, that way. */
+  const go = (way: 1 | -1) => {
+    let to = index + way;
+    while (STEPS[to] && !has(STEPS[to]!)) to += way;
+    show(to);
+  };
+
   function show(step: number): void {
     if (advancing) clearTimeout(advancing);
     advancing = null;
@@ -229,9 +246,9 @@ export function setupTutorial(store: GameStore, selectedSystem: () => string | n
     const current = STEPS[step]!;
     card.hidden = false;
     document.body.classList.add('learning');
-    el('tutorialCount').textContent = `How to play · ${step + 1} of ${STEPS.length}`;
+    el('tutorialCount').textContent = `How to play · ${STEPS.slice(0, step + 1).filter(has).length} of ${STEPS.filter(has).length}`;
     el('tutorialTitle').textContent = current.title;
-    el('tutorialBody').textContent = current.body(store.pace);
+    el('tutorialBody').textContent = current.body(store.pace, store.season?.after ?? null);
     back.hidden = step === 0;
     next.textContent = step === STEPS.length - 1 ? 'Finish' : current.task ? 'Skip step' : 'Next';
     spot(current.spot);
@@ -254,18 +271,18 @@ export function setupTutorial(store: GameStore, selectedSystem: () => string | n
     if (done && !advancing) {
       next.textContent = 'Next';
       const from = index;
-      advancing = setTimeout(() => index === from && show(from + 1), AUTO_ADVANCE_MS);
+      advancing = setTimeout(() => index === from && go(1), AUTO_ADVANCE_MS);
     }
   }
 
-  next.addEventListener('click', () => show(index + 1));
-  back.addEventListener('click', () => show(index - 1));
+  next.addEventListener('click', () => go(1));
+  back.addEventListener('click', () => go(-1));
   el('tutorialClose').addEventListener('click', () => show(-1));
   el('helpBtn').addEventListener('click', () => show(index < 0 ? 0 : -1));
   let pace = store.pace;
   store.subscribe(() => {
     // The server's pace arrives after the card first opens; reword the step when it does.
-    if (store.pace !== pace && index >= 0) el('tutorialBody').textContent = STEPS[index]!.body((pace = store.pace));
+    if (store.pace !== pace && index >= 0) el('tutorialBody').textContent = STEPS[index]!.body((pace = store.pace), store.season?.after ?? null);
     check();
   });
   // Selecting a system and controls appearing are not store changes, so look regularly too.

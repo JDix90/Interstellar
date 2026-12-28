@@ -3,7 +3,7 @@ import { ORBIT, isLaden, BATTERY, type Build, WATCH_WINDOW_MS, journeyProgress, 
 import type { RouteHop } from './overlays.ts';
 import { formatCountdown } from './format.ts';
 import type { Box } from './camera.ts';
-import { drawFreighter, RAIDER_COLOR, RELIC_COLOR, SIGNAL_COLOR, drawSignal, drawBox, drawRelic, drawShip, drawSite, STANCE_COLOR } from './glyphs.ts';
+import { drawFreighter, RAIDER_COLOR, RELIC_COLOR, HEART_COLOR, SIGNAL_COLOR, drawSignal, drawBox, drawRelic, drawShip, drawSite, STANCE_COLOR } from './glyphs.ts';
 import { TIDE_COLOR } from './events.ts';
 import { signalName } from './signals.ts';
 import type { GameStore } from './store.ts';
@@ -285,6 +285,20 @@ export class ShipLayer {
       ctx.strokeText(name, p.x, p.y - 40);
       ctx.fillStyle = player.color;
       ctx.fillText(name, p.x, p.y - 40);
+    }
+
+    // Where the Heart lies, in a season after one that gave it a master.
+    const heartIndex = this.indexById.get(store.season?.home ?? '');
+    const lies = heartIndex === undefined ? null : this.project(this.positions[heartIndex]!, camera, width, height);
+    if (lies) {
+      drawSite(ctx, 'heart', lies.x, lies.y - 27, 9, false);
+      ctx.textAlign = 'center';
+      ctx.font = `600 11px ${FONT_FAMILY}`;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
+      ctx.strokeText('The Heart', lies.x, lies.y - 45);
+      ctx.fillStyle = HEART_COLOR;
+      ctx.fillText('The Heart', lies.x, lies.y - 45);
     }
 
     // Relics at rest: a gold sign up and to the right of their system, named.
@@ -592,16 +606,19 @@ export class ShipLayer {
       const p = at && this.project(at, camera, width, height);
       if (!p) continue;
       const left = Math.max(0, signal.until - now);
-      drawSignal(ctx, p.x, p.y, left / Math.max(1, signal.until - signal.startedAt), this.animate ? performance.now() / 1000 : 0.3, signal.id === this.signal);
+      const heart = store.readings.get(signal.id) === 'heart';
+      const color = heart ? HEART_COLOR : SIGNAL_COLOR;
+      if (heart) drawSite(ctx, 'heart', p.x, p.y, 17, false);
+      drawSignal(ctx, p.x, p.y, left / Math.max(1, signal.until - signal.startedAt), this.animate ? performance.now() / 1000 : 0.3, signal.id === this.signal, color);
       // From far off there is only room for the time.
-      const near = signal.id === this.signal || camera.position.distanceTo(at) < 130;
+      const near = signal.id === this.signal || heart || camera.position.distanceTo(at) < 130;
       const text = near ? `${signalName(store, signal)} · ${formatCountdown(left)}` : formatCountdown(left);
       ctx.font = `600 11px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
       ctx.strokeText(text, p.x, p.y + 23);
-      ctx.fillStyle = SIGNAL_COLOR;
+      ctx.fillStyle = color;
       ctx.fillText(text, p.x, p.y + 23);
       this.lights.push({ id: signal.id, ...p });
     }

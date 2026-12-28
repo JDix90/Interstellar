@@ -1,4 +1,4 @@
-import { GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type Missed, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
+import { GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type Missed, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -76,6 +76,13 @@ export class GameStore {
   /** Everyone who runs a system for somebody, waits to, or is held captive. */
   readonly governors = new Map<string, Governor>();
   readonly readings = new Map<string, SignalKind>();
+  /** The season everyone is in, or null in a game without a story. */
+  season: Season | null = null;
+  /** The fragments of the story this player knows that are not public, and one just found, until the page has taken note of it. */
+  readonly found = new Set<number>();
+  freshFind: number | null = null;
+  /** A season that is over, just asked for. */
+  past: PastSeason | null = null;
   /** Whether this player can turn pirate, how they stand if they have, and the dens of others they have found. */
   piracy: Piracy = NO_PIRACY;
   /** Raiders at systems where they are not as the map seeds them. */
@@ -412,6 +419,13 @@ export class GameStore {
     this.changed();
   }
 
+  /** Takes in how the season stands. Everyone knows what the Heart is. */
+  private enterSeason(season: Season | null): void {
+    this.season = season;
+    for (const { fragment } of season?.published ?? []) this.found.delete(fragment);
+    if (season?.heart) this.readings.set(season.heart.signal, 'heart');
+  }
+
   setNotice(notice: string | null): void {
     if (notice === null) this.news = [];
     else this.notice = notice;
@@ -463,6 +477,9 @@ export class GameStore {
         for (const governor of message.governors) this.governors.set(governor.id, governor);
         this.readings.clear();
         for (const { id, kind } of message.readings) this.readings.set(id, kind);
+        this.found.clear();
+        for (const id of message.found) this.found.add(id);
+        this.enterSeason(message.season);
         this.piracy = message.piracy;
         this.chronicle = [...message.chronicle];
         this.battleLog.length = 0;
@@ -550,6 +567,7 @@ export class GameStore {
         if (message.chronicle?.length) this.chronicle = [...this.chronicle, ...message.chronicle].slice(-CHRONICLE_SENT);
         for (const wardens of message.wardens ?? []) this.guard(wardens);
         for (const signal of message.signals ?? []) this.signals.set(signal.id, signal);
+        if (message.season) this.enterSeason(message.season);
         for (const id of message.faded ?? []) {
           this.signals.delete(id);
           this.readings.delete(id);
@@ -593,6 +611,13 @@ export class GameStore {
         break;
       case 'reading':
         this.readings.set(message.id, message.kind);
+        break;
+      case 'found':
+        this.found.add(message.fragment);
+        this.freshFind = message.fragment;
+        break;
+      case 'past':
+        this.past = message.season;
         break;
       case 'scans':
         this.scans.set(message.system, { system: message.system, bodies: message.bodies, scanning: message.scanning });

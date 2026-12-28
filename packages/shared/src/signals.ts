@@ -16,8 +16,9 @@ import { createRng, hashString } from './rng.ts';
  * lost: a ship with no crew, which can be brought back to life.
  * muster: a trap. A den with guns and a full crew.
  * remnant: something the Tide left, with breakers round it.
+ * heart: the Heart of the Tide, at the end of a season (see story.ts). It is not picked up like the others.
  */
-export type SignalKind = 'graves' | 'ark' | 'vault' | 'lost' | 'muster' | 'remnant';
+export type SignalKind = 'graves' | 'ark' | 'vault' | 'lost' | 'muster' | 'remnant' | 'heart';
 export const SIGNAL_KINDS: readonly SignalKind[] = ['graves', 'ark', 'vault', 'lost', 'muster', 'remnant'];
 
 export interface Signal {
@@ -68,6 +69,7 @@ export const SIGNAL_INFO: Record<SignalKind, { name: string; text: string }> = {
   vault: { name: 'Sealed vault', text: 'It holds a large store of ore, fuel and food. Only a Cutter beside it can open it.' },
   lost: { name: 'Lost ship', text: 'A ship without a crew. Keep a ship beside it to bring it back to life, and it is yours.' },
   muster: { name: 'Raider muster', text: 'A trap: a den with guns and a full crew. Destroy it for what they have hoarded.' },
+  heart: { name: 'The Heart of the Tide', text: 'Everything the Tide does begins here. Beat its Breakers and keep ships beside it to add weight to the ending you back.' },
   remnant: { name: 'Tide remnant', text: 'Breakers round something the Tide left. Recover it for credits and Renown.' },
 };
 
@@ -101,6 +103,8 @@ export function signalPlan(seed: number, id: string, kind: SignalKind): Outskirt
       return { sites: [site(0, 'hulk', heart)], raiders: [loop(heart, 34, turn), loop(heart, 34, turn + Math.PI)] };
     case 'muster':
       return { sites: [site(0, 'den', heart)], raiders: [loop(heart, 20, turn), loop(heart, 20, turn + 2), loop(heart, 20, turn + 4)] };
+    case 'heart':
+      return { sites: [site(0, 'heart', heart)], raiders: [] };
     case 'remnant':
       return { sites: [], raiders: [] };
   }

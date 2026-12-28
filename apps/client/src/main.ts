@@ -89,7 +89,8 @@ import {
 import { greatNote, greatPanel, letsMeThrough, myGate } from './greatworks.ts';
 import { OrbitRig } from './camera.ts';
 import { friendsNote, patrolText, reachNote, shipUpkeepText } from './dangers.ts';
-import { RAIDER_COLOR, SIGNAL_COLOR } from './glyphs.ts';
+import { HEART_COLOR, RAIDER_COLOR, SIGNAL_COLOR } from './glyphs.ts';
+import { callState, openHeart, setupStory } from './story.ts';
 import { placeOf, signalMission, signalName } from './signals.ts';
 import { lacking, orbitNote, planOf, worksNote } from './building.ts';
 import { setupWorldCard } from './world.ts';
@@ -132,6 +133,14 @@ const LAST_LOOK_MS = 2600;
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 async function loadGalaxy(): Promise<GalaxyData> {
+  try {
+    // The galaxy of the season being played, which the game server has.
+    const server = import.meta.env.VITE_SERVER_URL as string | undefined;
+    const now = await fetch(server ? server.replace(/^ws/, 'http').replace(/\/ws$/, '/map') : '/map', { signal: AbortSignal.timeout(6000) });
+    if (now.ok) return validateGalaxy(await now.json());
+  } catch {
+    // Without a server there is still the first galaxy to look round.
+  }
   const response = await fetch('/galaxy.json');
   if (!response.ok) throw new Error(`Map data request failed (${response.status})`);
   return validateGalaxy(await response.json());
@@ -211,6 +220,7 @@ function start(data: GalaxyData): void {
     onRepair: (system) => game.repair(system.id),
     onCapital: (system) => game.capital(system.id),
     onAbandon: (system) => game.abandon(system.id),
+    onCall: (system) => game.call(system.id),
     onGovernor(system) {
       const served = store.governorAt(system.id);
       if (served) court.show(served.id);
@@ -403,6 +413,7 @@ function start(data: GalaxyData): void {
       panel.setRepair(null);
       panel.setCapital(null);
       panel.setAbandon(null);
+      panel.setCall(null);
       panel.setGreat(null);
       panel.setRelic(null);
       panel.setRelicMove(null);
@@ -447,6 +458,7 @@ function start(data: GalaxyData): void {
       if (raiders.left > 0 || raiders.den) stats.push({ label: 'Raiders', value: `${raiders.left}${raiders.den ? ' + den' : ''}`, note: raided ? 'hold it' : 'in the outskirts', ...((raided || raiders.den) && !store.raidersAtPeace(selected) && { tone: 'danger' as const }) });
     }
     const tags: Tag[] = [];
+    if (store.season?.home === selected) tags.push({ text: 'the Heart lies here: whoever holds it calls the Tide', tone: 'warn' });
     if (holder?.capital === selected) tags.push({ text: holder.id === me.id ? 'your capital' : 'their capital', tone: 'good' });
     if (store.isWarlords(selected) || store.warlordsFort(selected)) tags.push({ text: `a warlord's stronghold${store.warlordsFort(selected) ? ', with a fortress' : ''}`, tone: 'danger' });
     if (people) tags.push({ text: `${people.craft}, ${people.stance === 'ally' ? 'your allies' : people.stance === 'enemy' ? 'hostile to you' : 'neutral'}`, ...(people.stance !== 'neutral' && { tone: people.stance === 'ally' ? ('good' as const) : ('danger' as const) }) });
@@ -471,6 +483,7 @@ function start(data: GalaxyData): void {
     if (friends) tags.push({ text: friends });
     if (me.raid?.system === selected) tags.push({ text: me.raid.here ? 'raiders are breaking in' : `raiders in ${formatCountdown(Math.max(0, me.raid.comesAt - store.now()))}`, tone: 'danger' });
     if (me.patrol?.system === selected) tags.push({ text: me.patrol.fighting ? 'you are fighting a patrol here' : 'a patrol holds your ships here', tone: 'danger' });
+    panel.setCall(callState(store, selected));
     panel.setAbandon(holder?.id === me.id && me.capital !== selected ? { enabled: !store.contested(selected) && me.raid?.system !== selected, why: store.contested(selected) ? 'Not while enemies are here' : 'Its people have it back, and bear you no grudge. What you built stays behind.' } : null);
     panel.setGreat(greatPanel(store, selected, friendly));
     panel.setPirate(store.natives ? pirateChoice(store, selected) : null);
@@ -760,6 +773,19 @@ function start(data: GalaxyData): void {
   for (const id of ['paintBtn', 'sysPaint']) el(id).addEventListener('click', () => paint.open(store.ships.get(closeUp ? chosenShips()[0] ?? '' : selectedShip ?? '')?.fit));
 
   setupMissed(store);
+  const story = setupStory(store, data, {
+    onPublish: (fragment) => game.publish(fragment),
+    onShare: (fragment, to) => game.share(fragment, to),
+    onBack(ending) {
+      game.back(ending);
+      // Whoever has chosen needs no more telling.
+      if (store.season?.heart) heeded.add(store.season.heart.signal);
+    },
+    onOnward: () => game.onward(),
+    onPast: (season) => game.past(season),
+    onShow: (signal) => goToSignal(signal, indexById.get(store.signals.get(signal)?.base ?? '') ?? -1),
+  });
+  el('sysChoose').addEventListener('click', () => story.open('heart'));
   const showFallen = setupFallen(store, data, { onRestart: () => game.restart(), onDen: (system) => (game.den(system), go(system)) });
   const court = setupCourt(store, {
     onAppoint: (at, name) => game.appoint(at, name),
@@ -826,6 +852,7 @@ function start(data: GalaxyData): void {
     onSignal: (id) => goToSignal(id, indexById.get(store.signals.get(id)?.base ?? '') ?? -1),
     onGovernor: (id) => court.show(id),
     onEnterSignal: enterSignal,
+    onStory: (what) => story.open(what),
     tripTo(signal, going) {
       // As the server reckons it: along the lanes to the system nearest to it, then straight out.
       if (going.some((ship) => ship.journey)) return null;
@@ -1552,11 +1579,16 @@ function start(data: GalaxyData): void {
     const mine = shipsHere().length;
     if (signal) closeUp!.place.name = signalName(store, signal);
     el('sysName').textContent = closeUp!.place.name;
-    el('sysHolder').querySelector('i')!.style.background = SIGNAL_COLOR;
+    el('sysHolder').querySelector('i')!.style.background = kind === 'heart' ? HEART_COLOR : SIGNAL_COLOR;
     el('sysHolder').querySelector('span')!.textContent = signal ? `Near ${store.nameOfSystem(signal.base)}` : 'Faded';
     updateMission(signalMission(store, signal));
     updatePeople('', null, false);
     el('sysAuto').hidden = el('sysDen').hidden = el('sysPatrol').hidden = true;
+    const heart = openHeart(store);
+    el('sysHeart').hidden = heart?.signal.id !== id;
+    el('sysChoose').classList.toggle('primary', !heart?.mine);
+    const choice = heart?.mine ? 'Think again' : 'Choose what to do with it';
+    if (el('sysChoose').textContent !== choice) el('sysChoose').textContent = choice;
     const note = kind ? SIGNAL_INFO[kind].text : 'Fly round to find out what is here. You see only what is near your ships; ripples off a ship point roughly towards what it has not found.';
     if (el('sysField').textContent !== note) el('sysField').textContent = note;
     el('sysOut').hidden = mine === 0;
@@ -1593,6 +1625,7 @@ function start(data: GalaxyData): void {
       return;
     }
     if (closeUp.signal) return updateAtSignal(closeUp.signal);
+    el('sysHeart').hidden = true;
     const system = closeUp.place;
     const guards = store.wardensAt(system.id);
     const mine = store.myShips.filter((ship) => !ship.journey && ship.at === system.id).length;

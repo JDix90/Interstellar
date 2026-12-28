@@ -11,7 +11,9 @@ export const RAIDER_COLOR = '#ff9f45';
 export const PATROL_COLOR = '#d4f06a';
 /** Wardens and their peoples, by what they are to this player. */
 export const STANCE_COLOR: Record<Stance, string> = { ally: '#7fe0a0', neutral: '#a9b8cf', enemy: '#ff5d5d' };
-export const SITE_COLOR: Record<SiteKind, string> = { derelict: '#b9c4d6', beacon: '#7fd4f0', drydock: '#8fe3a5', den: RAIDER_COLOR, wreck: '#7fd8ff', ark: '#a8f0c0', vault: '#ffd27a', hulk: '#c9d4ff' };
+/** The Heart of the Tide, and whatever else is of the story. */
+export const HEART_COLOR = '#ff9ec7';
+export const SITE_COLOR: Record<SiteKind, string> = { derelict: '#b9c4d6', beacon: '#7fd4f0', drydock: '#8fe3a5', den: RAIDER_COLOR, wreck: '#7fd8ff', ark: '#a8f0c0', vault: '#ffd27a', hulk: '#c9d4ff', heart: HEART_COLOR };
 /** Signals on the map, before anyone knows what they are and after. */
 export const SIGNAL_COLOR = '#c7a6ff';
 const OUTLINE = 'rgba(4, 6, 12, 0.9)';
@@ -262,6 +264,20 @@ export function drawSite(ctx: CanvasRenderingContext2D, kind: SiteKind, x: numbe
     case 'ark':
       path([[-1, -0.35], [0.7, -0.35], [1.1, 0], [0.7, 0.35], [-1, 0.35]]);
       break;
+    case 'heart':
+      // A lamp in a ring, with six locks.
+      ctx.beginPath();
+      ctx.arc(0, 0, u * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, u, 0, Math.PI * 2);
+      ctx.stroke();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        path([[Math.cos(a) * 0.82, Math.sin(a) * 0.82], [Math.cos(a) * 1.25, Math.sin(a) * 1.25]], false);
+      }
+      break;
     case 'vault':
       path([[0, -1], [0.87, -0.5], [0.87, 0.5], [0, 1], [-0.87, 0.5], [-0.87, -0.5]]);
       path([[-0.87, 0], [0.87, 0]], false);
@@ -307,10 +323,10 @@ export function drawBox(ctx: CanvasRenderingContext2D, { x0, y0, x1, y1 }: Box):
 }
 
 /** A signal: rings going out from a point, brighter while nobody knows what it is, with a wedge taken out as it fades. */
-export function drawSignal(ctx: CanvasRenderingContext2D, x: number, y: number, left: number, time: number, chosen: boolean): void {
+export function drawSignal(ctx: CanvasRenderingContext2D, x: number, y: number, left: number, time: number, chosen: boolean, color = SIGNAL_COLOR): void {
   ctx.save();
-  ctx.strokeStyle = SIGNAL_COLOR;
-  ctx.fillStyle = SIGNAL_COLOR;
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
   for (const n of [0, 1]) {
     const out = (time * 0.45 + n / 2) % 1;
     ctx.globalAlpha = (1 - out) * 0.7;

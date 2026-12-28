@@ -134,6 +134,8 @@ const GLIDE = 2.5;
 const LEAD = 0.4;
 /** Ships left in the outskirts by a pilot who has not looked in for this long fly back to the haven. */
 export const UNATTENDED_MS = 30_000;
+/** How far from what they keep by they wait. */
+const VIGIL_RADIUS = 18;
 
 /** Hull mended each second, once nothing has hit it for REPAIR_DELAY_MS. */
 export const REPAIR_RATE = 4;
@@ -425,6 +427,8 @@ export class Field {
   /** How far each player is from home here, as an index of REACHES, and whether that goes for breakers too. */
   reach: (player: string) => number = () => 0;
   strays = false;
+  /** What ships that nobody is watching keep by, if not the place they came in. */
+  vigil: Point | null = null;
   /** Whether a player has friends here, so that their ships mend as they should. */
   refuge: (player: string) => boolean = () => true;
   /** Where wardens stand guard, and how many there have been, to tell them apart. */
@@ -838,6 +842,11 @@ export class Field {
     this.wardens.pop();
   }
 
+  /** The players with ships this near to a place. */
+  about(at: Point, radius: number): string[] {
+    return [...new Set([...this.ships.values()].filter((ship) => distance(ship, at) <= radius).map((ship) => ship.owner!))];
+  }
+
   /** Breakers left, wherever they came from. */
   get prowling(): number {
     return this.breakers.length;
@@ -1082,7 +1091,14 @@ export class Field {
     if (command.kind === 'chase' && ship.target !== command.id) command = { kind: 'glide' };
     if (command.kind === 'helm' && t > command.until) command = { kind: 'glide' };
     if (!this.attended.has(ship.owner!)) this.attended.set(ship.owner!, t);
-    if (t - this.attended.get(ship.owner!)! > UNATTENDED_MS && !inHaven(ship) && !(command.kind === 'go' && inHaven(command))) {
+    const unattended = t - this.attended.get(ship.owner!)! > UNATTENDED_MS;
+    if (unattended && this.vigil) {
+      const { x, y } = this.vigil;
+      if (!(command.kind === 'go' && distance(command, this.vigil) < VIGIL_RADIUS + 1)) {
+        const angle = bearingTo(this.vigil, ship);
+        command = wait({ x: x + Math.cos(angle) * VIGIL_RADIUS, y: y + Math.sin(angle) * VIGIL_RADIUS });
+      }
+    } else if (unattended && !inHaven(ship) && !(command.kind === 'go' && inHaven(command))) {
       const k = ENTRY_RADIUS / Math.hypot(ship.x, ship.y);
       command = wait({ x: ship.x * k, y: ship.y * k });
     }

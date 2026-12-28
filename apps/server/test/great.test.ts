@@ -28,7 +28,7 @@ interface Greats {
   changeGreat(system: string, change: Partial<GreatWork>): GreatWork;
   greatDone(great: GreatWork, holder: string, t: number): void;
   greatFell(system: string, id: string, by: string | null, t: number): void;
-  tremor(t: number): void;
+  tremor(): void;
   free(system: string, t: number): void;
   tide: { strikes: { system: string }[]; startAt: number };
 }
@@ -303,7 +303,7 @@ describe('a lighthouse', () => {
       const game = begun(capital);
       finished(game, capital, kind);
       game.give(game.ada, far);
-      insideOf(game).tremor(game.clock.now);
+      insideOf(game).tremor();
       const struck = insideOf(game).tide.strikes.map((strike) => strike.system);
       if (kind === 'yard') continue;
       expect(struck.length).toBeGreaterThan(0);

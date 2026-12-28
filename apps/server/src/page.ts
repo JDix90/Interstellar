@@ -51,18 +51,24 @@ function pageFile(path: string, plain: Buffer): PageFile {
  * for, so no request can reach any other file. The map is the one the server
  * plays on, whatever the page was built with.
  */
-export function loadPage(folder: string, galaxyFile: string): Page {
+export function loadPage(folder: string, galaxy: string): Page {
   if (!existsSync(join(folder, 'index.html'))) throw new Error(`There is no built page in ${folder}. Run "npm run build" first.`);
   const page: Page = new Map();
   for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile()) continue;
     const file = join(entry.parentPath, entry.name);
     const path = `/${relative(folder, file).split(sep).join('/')}`;
-    page.set(path, pageFile(path, readFileSync(path === '/galaxy.json' ? galaxyFile : file)));
+    page.set(path, pageFile(path, path === '/galaxy.json' ? Buffer.from(galaxy) : readFileSync(file)));
   }
   page.set('/', page.get('/index.html')!);
   return page;
 }
+
+/** Where a page asks for the map it is to be played on. */
+export const MAP_PATH = '/map';
+
+/** The map by itself, for pages that are not served from here. */
+export const mapPage = (galaxy: string): Page => new Map([[MAP_PATH, pageFile('/galaxy.json', Buffer.from(galaxy))]]);
 
 /** Answers a request for part of the page. */
 export function servePage(page: Page, request: IncomingMessage, response: ServerResponse): void {

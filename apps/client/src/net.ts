@@ -1,4 +1,4 @@
-import { type GreatKind, type GovernorAct, type Role, PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type Formation, type Livery, type Order, type ServerMessage, type WorkKind, type PatrolAct } from '@galaxy/shared';
+import { type Ending, type GreatKind, type GovernorAct, type Role, PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type Formation, type Livery, type Order, type ServerMessage, type WorkKind, type PatrolAct } from '@galaxy/shared';
 import type { GameStore } from './store.ts';
 
 export type OrderKind = Order['kind'];
@@ -6,6 +6,7 @@ export type OrderKind = Order['kind'];
 const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 15_000;
 const RELOADED_KEY = 'atlas.reloaded';
+const MAP_KEY = 'atlas.map';
 const INVITE_KEY = 'atlas.invite';
 /** Refusals that trying again will not change, unless the player does something. */
 const BARRED = new Set<ErrorCode>(['invite-needed', 'too-many', 'removed']);
@@ -55,6 +56,17 @@ export interface GameLink {
   /** Mends the batteries of a system this player holds. */
   repair(at: string): void;
   rename(name: string): void;
+  /** Gives another pilot a copy of a fragment of the story, or lets everyone read it. */
+  share(fragment: number, to: string): void;
+  publish(fragment: number): void;
+  /** Says what should be done with the Heart. */
+  back(ending: Ending): void;
+  /** Is ready for the next galaxy. */
+  onward(): void;
+  /** Calls the Tide to a system. */
+  call(at: string): void;
+  /** Asks to read about a season that is over. */
+  past(season: number): void;
   /** Has a Cutter of this player's scan a world of the system it is at, or builds something on one, or clears it away. */
   scan(at: string, body: number): void;
   raise(at: string, body: number, kind: WorkKind): void;
@@ -126,6 +138,22 @@ function reloadOnce(): void {
   location.reload();
 }
 
+/** Loads the page afresh for the galaxy the server has moved on to, once for each. Says whether it could. */
+function reloadFor(map: number): boolean {
+  try {
+    if (sessionStorage.getItem(MAP_KEY) === String(map)) return false;
+    sessionStorage.setItem(MAP_KEY, String(map));
+  } catch {
+    return false;
+  }
+  // What was being looked at is not in the new one.
+  const url = new URL(location.href);
+  for (const name of ['system', 'view']) url.searchParams.delete(name);
+  history.replaceState(null, '', url);
+  location.reload();
+  return true;
+}
+
 /**
  * Keeps a connection to the game server open, feeding what arrives into the
  * store and reconnecting with growing pauses when the connection drops.
@@ -163,6 +191,12 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
       }
       if (message.type === 'welcome') {
         writeToken(tokenKey, message.token);
+        if (message.map !== store.seed) {
+          stopped = true;
+          ws.close();
+          if (!reloadFor(message.map)) store.bar('The game has moved on to a new galaxy. Reload the page to go there.', false);
+          return;
+        }
         retryMs = RETRY_MIN_MS;
         if (viewing) ws.send(JSON.stringify({ type: 'view', system: viewing } satisfies ClientMessage));
       }
@@ -243,6 +277,12 @@ export function connectGame(store: GameStore, url: string, tokenKey: string): Ga
     answer: (governor, choice) => send({ type: 'answer', governor, choice }),
     govern: (governor, act) => send({ type: 'govern', governor, act }),
     rename: (name) => send({ type: 'rename', name }),
+    share: (fragment, to) => send({ type: 'share', fragment, with: to }),
+    publish: (fragment) => send({ type: 'publish', fragment }),
+    back: (ending) => send({ type: 'back', ending }),
+    onward: () => send({ type: 'onward' }),
+    call: (at) => send({ type: 'call', at }),
+    past: (season) => send({ type: 'past', season }),
     paint: (livery) => send({ type: 'paint', livery }),
     view: (system) => {
       viewing = system;

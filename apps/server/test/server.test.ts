@@ -208,6 +208,24 @@ describe('game server', () => {
   });
 });
 
+describe('a server that closes', () => {
+  it('lets nothing more reach the world, whose save may be shut by then', async () => {
+    const world = new World(galaxy, new MemoryStore());
+    const closing = await startServer({ world, port: 0, host: '127.0.0.1', allowedOrigins: [], tickMs: 20 });
+    const ada = client(`ws://127.0.0.1:${closing.port}/ws`);
+    await ada.opened;
+    ada.send({ type: 'hello', version: PROTOCOL_VERSION, name: 'Ada' });
+    await ada.next('welcome');
+    let late = 0;
+    const shut = closing.close();
+    world.leave = world.join = (() => late++) as never;
+    await shut;
+    await ada.closed;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(late).toBe(0);
+  });
+});
+
 describe('a game that stands still', () => {
   it('is reported, with how much it had to play out', async () => {
     const world = new World(galaxy, new MemoryStore());

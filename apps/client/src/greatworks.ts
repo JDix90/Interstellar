@@ -92,7 +92,7 @@ export function greatPanel(store: GameStore, system: string, friendly: Friendly)
         text: `Your city is large enough. You can have one, in ${PARTS} parts of ${RESOURCES.map((resource) => `${PART_STOCK[resource]} ${resource}`).join(', ')} and ${PART_CREDITS} credits each. Everyone will see it.`,
         bar: null,
         tone: 'plain',
-        buttons: GREAT_KINDS.map((kind) => ({ label: GREAT_INFO[kind].name, act: { do: 'begin', kind }, enabled: why === '', why: why || GREAT_INFO[kind].text, sure: `Begin a ${lower(kind)}?` })),
+        buttons: GREAT_KINDS.filter((kind) => kind !== 'lighthouse' || store.season?.after !== 'break').map((kind) => ({ label: GREAT_INFO[kind].name, act: { do: 'begin', kind }, enabled: why === '', why: why || GREAT_INFO[kind].text, sure: `Begin a ${lower(kind)}?` })),
       };
     }
     return point.length > 0 ? { title: 'Your gate', text: `It stands at ${store.nameOfSystem(gate!.system)}${isFinished(gate!) ? '' : ', unfinished'}.`, bar: null, tone: 'plain', buttons: point } : null;

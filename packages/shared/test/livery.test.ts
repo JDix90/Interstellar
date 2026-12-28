@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LIVERY, TRIM_PAINTS, isLivery, liveryBar, parseClientMessage, readLivery } from '../src/index.ts';
+import { DEFAULT_LIVERY, TIDE_TRIM, TRIM_PAINTS, isLivery, liveryBar, parseClientMessage, readLivery } from '../src/index.ts';
 
 const red = { hull: 'oxide', trim: 'white', mark: 'stripe', fins: 'twin' };
 
@@ -23,7 +23,7 @@ describe('liveries', () => {
     expect(earned.length).toBeGreaterThan(0);
     for (const { id } of earned) {
       expect(liveryBar({ ...red, trim: id }, { renown: 0 })).not.toBeNull();
-      expect(liveryBar({ ...red, trim: id }, { renown: 2 })).toBeNull();
+      expect(liveryBar({ ...red, trim: id }, { renown: 2 }) === null).toBe(id === TIDE_TRIM);
     }
     expect(liveryBar(red, { renown: 0 })).toBeNull();
   });

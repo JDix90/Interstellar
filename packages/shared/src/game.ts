@@ -126,6 +126,8 @@ export interface Player {
   capital: string | null;
   /** Renown earned by holding systems against the Tide. It is never lost. */
   renown: number;
+  /** Trims they have earned in seasons that are over, if any. */
+  trims?: string[];
   /** Renown earned during the Tide now under way, or the one that will come next. */
   tideRenown: number;
   /** Ids of the players this one is allied with. Always mutual. */
@@ -418,6 +420,14 @@ export function fadeSooner(journey: Journey, signalId: string, until: number): J
   const sooner = signal.leaves - leaves;
   if (sooner <= 0) return journey;
   return { ...journey, stops: journey.stops.map((stop, j) => (j < i ? stop : { ...stop, at: stop.at - sooner, ...(j === i && { signal: { ...signal, leaves } }) })) };
+}
+
+/** Has a signal that was to fade at `was` last until later, for a ship that was to stay until then. */
+export function fadeLater(journey: Journey, signalId: string, was: number, until: number): Journey {
+  const i = journey.stops.map(({ signal }) => signal?.id).lastIndexOf(signalId);
+  const signal = journey.stops[i]?.signal;
+  if (!signal || signal.leaves !== was || until <= was) return journey;
+  return { ...journey, stops: journey.stops.map((stop, j) => (j < i ? stop : { ...stop, at: stop.at + until - was, ...(j === i && { signal: { ...signal, leaves: until } }) })) };
 }
 
 /** The hop out to a signal, for a ship called back at a given time: it sets off from where it is, and takes as long as it took to get there. */

@@ -15,12 +15,13 @@ import type { Trust } from './natives.ts';
 import { PATROL_ACTS, type PatrolAct } from './patrols.ts';
 import type { Piracy } from './pirates.ts';
 import type { Relic } from './relics.ts';
+import { isEnding, isFragment, type Ending, type PastSeason, type Season } from './story.ts';
 import type { Tide } from './tide.ts';
 import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 37;
+export const PROTOCOL_VERSION = 38;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -123,6 +124,18 @@ export type ClientMessage =
   /** Reward or dismiss a governor of mine, or ransom one held captive; free a captive of mine, or win them over. */
   | { type: 'govern'; governor: string; act: GovernorAct }
   | { type: 'rename'; name: string }
+  /** Give another pilot a copy of a fragment of the story that I know. */
+  | { type: 'share'; fragment: number; with: string }
+  /** Let everyone read a fragment that I know. */
+  | { type: 'publish'; fragment: number }
+  /** Say what I would have done with the Heart. */
+  | { type: 'back'; ending: Ending }
+  /** I am ready for the next galaxy, now that this season is over. */
+  | { type: 'onward' }
+  /** Call the Tide to a system, as whoever holds the one the Heart lies in. */
+  | { type: 'call'; at: string }
+  /** Send me what there is to read about a season that is over. */
+  | { type: 'past'; season: number }
   /** Paint all my ships, now and to come. */
   | { type: 'paint'; livery: Livery };
 
@@ -210,18 +223,22 @@ export type ErrorCode =
   | 'piracy'
   | 'bad-name'
   | 'not-earned'
+  /** That cannot be done with the story, or not now. */
+  | 'no-story'
   | 'too-fast';
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; missed: Missed[]; piracy: Piracy }
+  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; missed: Missed[]; piracy: Piracy; map: number; season: Season | null; found: number[] }
   /**
+   * `map` in a welcome is the seed of the galaxy this is played in; `season` is null in a game without a story, and `found`
+   * the fragments of it this player knows that have not been published.
    * `missed` in a welcome is what has happened to this player since they left, the oldest first; it is told once.
    * A delta is only what changed. Each player, ship or holding listed replaces the copy
    * the client holds; `gone` lists ships that no longer exist, `rifts` ones
    * that have just opened and `healed` the ids of ones that have finished spreading.
    * `builds` lists ships that have been ordered or whose times have changed, `unbuilt` the ids of ones that are finished, cancelled or lost.
-   * `freed` lists systems that no longer have a holder; `tide` replaces the Tide.
+   * `freed` lists systems that no longer have a holder; `tide` replaces the Tide, and `season` the season.
    * Each relic listed replaces the client's copy of it. `chronicle` lists new entries in the galaxy's history, oldest first.
    * `left` lists players who are no longer in the galaxy, by id.
    * What is built in each system listed, and what waits there to be carried off, replaces the client's copy of it.
@@ -232,7 +249,7 @@ export type ServerMessage =
    * `hidden` lists ships this player can no longer see: they are at a pirate's den, or nearly there.
    * Each wild system listed replaces the client's copy of it; `tamed` lists those with nothing wild left about them.
    */
-  | { type: 'delta'; now: number; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; wild?: Wild[]; tamed?: string[]; left?: string[]; works?: Works[]; greats?: GreatWork[]; dismantled?: string[]; freighters?: Freighter[]; retired?: string[]; piles?: Pile[]; signals?: Signal[]; faded?: string[]; governors?: Governor[]; resigned?: string[]; hidden?: string[] }
+  | { type: 'delta'; now: number; season?: Season; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; wild?: Wild[]; tamed?: string[]; left?: string[]; works?: Works[]; greats?: GreatWork[]; dismantled?: string[]; freighters?: Freighter[]; retired?: string[]; piles?: Pile[]; signals?: Signal[]; faded?: string[]; governors?: Governor[]; resigned?: string[]; hidden?: string[] }
   /** What this player sees of the space round the system they are watching, ten times a second while they watch. */
   | ({ type: 'field'; system: string; now: number } & FieldView)
   /** This player can no longer see into the system they are watching: they have no ships there any more, and neither hold it nor have allies there. */
@@ -245,6 +262,10 @@ export type ServerMessage =
   | ({ type: 'trust' } & Trust)
   /** Whether they can turn pirate, how they stand if they have, and the dens of others that they know of. */
   | ({ type: 'piracy' } & Piracy)
+  /** This player has found a fragment of the story, or been given it by the pilot named. */
+  | { type: 'found'; fragment: number; from: string | null }
+  /** What was asked for about a season that is over. */
+  | { type: 'past'; season: PastSeason }
   /** Something that has happened to this player alone, in words. */
   | { type: 'news'; text: string }
   | { type: 'error'; code: ErrorCode; message: string };
@@ -378,6 +399,18 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return isShortString(message.governor, 40) && GOVERNOR_ACTS.includes(message.act as GovernorAct) ? { type: 'govern', governor: message.governor, act: message.act as GovernorAct } : null;
     case 'rename':
       return isShortString(message.name, NAME_MAX_LENGTH * 4) ? { type: 'rename', name: message.name } : null;
+    case 'share':
+      return isFragment(message.fragment) && isShortString(message.with, 40) ? { type: 'share', fragment: message.fragment, with: message.with } : null;
+    case 'publish':
+      return isFragment(message.fragment) ? { type: 'publish', fragment: message.fragment } : null;
+    case 'back':
+      return isEnding(message.ending) ? { type: 'back', ending: message.ending } : null;
+    case 'onward':
+      return { type: 'onward' };
+    case 'call':
+      return isShortString(message.at, 80) ? { type: 'call', at: message.at } : null;
+    case 'past':
+      return Number.isInteger(message.season) && (message.season as number) > 0 ? { type: 'past', season: message.season as number } : null;
     case 'paint':
       return isLivery(message.livery) ? { type: 'paint', livery: readLivery(message.livery) } : null;
     default:

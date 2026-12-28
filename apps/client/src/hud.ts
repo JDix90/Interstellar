@@ -30,7 +30,8 @@ import { seenAs, standing } from './court.ts';
 import { NEWS_MS, type BattleReport, type GameStore } from './store.ts';
 import { sortie } from './pirates.ts';
 import { signalCard, signalName } from './signals.ts';
-import { breakersText, defendersText, threatsToMe, type Friendly } from './tide.ts';
+import { heartChip, openHeart, storyAlerts } from './story.ts';
+import { callerOf, breakersText, defendersText, threatsToMe, type Friendly } from './tide.ts';
 import { fitIcon, keyedList, plural } from './ui.ts';
 
 // What surrounds the galaxy map: the bar along the top with what this pilot
@@ -95,6 +96,8 @@ export interface Alert {
   enter?: boolean;
   /** Who offers an alliance. */
   from?: string;
+  /** What of the story it is about: `see` says what its button does. */
+  story?: 'heart' | 'season';
   /** The governor it is about, and what the button that opens their card says. */
   governor?: string;
   see?: string;
@@ -180,15 +183,17 @@ export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: 
       alerts.push({ key: `dilemma|${id}`, tone: 'warn', title: DILEMMAS[dilemma.kind].title, text: `At ${store.nameOfSystem(at)}. ${name} waits ${formatCountdown(Math.max(0, dilemma.until - now))} for your decision.`, governor: id, see: 'Decide' });
     }
   }
+  alerts.push(...storyAlerts(store, heeded));
+  const heart = store.season?.heart?.signal;
   // Nothing happens at a signal until somebody flies there.
   for (const signal of store.signals.values()) {
     const there = store.myShips.filter((ship) => signalAt(ship.journey, now) === signal.id);
-    if (there.length > 0 && !heeded(`there|${signal.id}`)) alerts.push({ key: `there|${signal.id}`, tone: 'info', title: `Your ${there.length === 1 ? 'ship has' : 'ships have'} reached the signal`, text: `Near ${store.nameOfSystem(signal.base)}. Fades in ${formatCountdown(Math.max(0, signal.until - now))}.`, signal: signal.id, enter: true });
+    if (there.length > 0 && !(signal.id === heart && alerts.some((alert) => alert.story === 'heart')) && !heeded(`there|${signal.id}`)) alerts.push({ key: `there|${signal.id}`, tone: 'info', title: `Your ${there.length === 1 ? 'ship has' : 'ships have'} reached the signal`, text: `Near ${store.nameOfSystem(signal.base)}. Fades in ${formatCountdown(Math.max(0, signal.until - now))}.`, signal: signal.id, enter: true });
   }
   // Signals are offers, not dangers: once looked at, the map is reminder enough.
   // The nearest stands for them all.
   const fresh = [...store.signals.values()]
-    .filter((signal) => !heeded(signal.id) && !store.myShips.some((ship) => signalAhead(ship.journey, now)?.id === signal.id))
+    .filter((signal) => signal.id !== heart && !heeded(signal.id) && !store.myShips.some((ship) => signalAhead(ship.journey, now)?.id === signal.id))
     .sort((a, b) => store.offHome(a) - store.offHome(b));
   const [signal] = fresh;
   if (signal) {
@@ -213,6 +218,8 @@ export function escortable(store: GameStore, ships: readonly Ship[], selected: s
 export function tideChip(store: GameStore, friendly: Friendly): string {
   const { tide } = store;
   if (!tide || tide.tremorAt >= Number.MAX_SAFE_INTEGER) return '';
+  const caller = callerOf(store);
+  if (tide.origin === null && caller !== null) return tide.tremorAt > store.now() ? `Tide rests · ${formatCountdown(tide.tremorAt - store.now())}` : caller === store.you ? 'Tide: yours to call' : `Tide: ${store.players.get(caller)?.name ?? 'another'}’s to call`;
   if (tide.origin === null) return `Calm · ${formatCountdown(tide.tremorAt - store.now())}`;
   const [first] = threatsToMe(store, friendly);
   if (!first) return `Tide ${tide.n}: not for you`;
@@ -298,6 +305,8 @@ export interface HudHandlers {
   onEscort(home: string): void;
   /** Opens the card of a governor. */
   onGovernor(id: string): void;
+  /** Opens the card of the Heart, or the look back at a season. */
+  onStory(what: 'heart' | 'season'): void;
   onRob(freighter: string): void;
   /** A pirate sends their raiders after a freighter. */
   onRaid(freighter: string): void;
@@ -356,6 +365,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
   });
   const pirates = keyedList(el('pirateList'), handlers.onFind);
   el('watchSet').addEventListener('click', handlers.onWatch);
+  el('tideHeart').addEventListener('click', () => handlers.onStory('heart'));
 
   const renderBar = () => {
     const me = store.link === 'online' ? store.me : null;
@@ -385,8 +395,12 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     // Those being built take up room already.
     say(el('barShips'), `${store.myFleetWorth}/${store.fleetCapOf(me.id)}`);
     say(el('barRenown'), String(me.renown));
-    const chip = tideChip(store, handlers.friendly);
     const threats = threatsToMe(store, handlers.friendly);
+    // The Heart matters more than a Tide that is coming for somebody else.
+    const heart = threats.length > 0 ? null : heartChip(store);
+    const chip = heart ?? tideChip(store, handlers.friendly);
+    el('tideHeart').hidden = openHeart(store) === null;
+    el('tideBtn').classList.toggle('heart', heart !== null);
     el('tideBtn').hidden = chip === '';
     say(el('barTide'), chip);
     el('tideBtn').classList.toggle('near', threats.length > 0);
@@ -479,7 +493,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     if (key !== alertsBuilt) {
       alertsBuilt = key;
       list.replaceChildren(
-        ...alerts.map(({ system, signal, from, enter, governor, see, fallen, toll }) => {
+        ...alerts.map(({ system, signal, from, enter, governor, see, fallen, toll, story }) => {
           const item = document.createElement('li');
           item.append(document.createElement('b'), document.createElement('span'));
           const button = (label: string, press: () => void) => {
@@ -494,6 +508,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
             button('Fight', () => handlers.onPatrol('fight'));
             button('Turn back', () => handlers.onPatrol('back'));
           }
+          if (story) button(see!, () => handlers.onStory(story));
           if (signal && enter) button('Fly there', () => handlers.onEnterSignal(signal));
           if (signal) button('Show', () => handlers.onSignal(signal));
           if (system && enter) button('Fly there', () => handlers.onEnter(system));
@@ -522,13 +537,13 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
   const act = el<HTMLButtonElement>('freightAct');
   el('freightClose').addEventListener('click', handlers.onCloseFreighter);
   /** What the card is about, in words, and what its buttons do. */
-  const cardNow = (): { title: string; text: string; action: { label: string; enabled: boolean; why: string; press(): void } | null; show: { label: string; press(): void } | null; second?: { label: string; enabled: boolean; why: string; press(): void } | null } | null => {
+  const cardNow = (): { title: string; text: string; action: { label: string; enabled: boolean; why: string; press(): void } | null; show: { label: string; press(): void } | null; second?: { label: string; enabled: boolean; why: string; quiet?: boolean; press(): void } | null } | null => {
     if (store.link !== 'online') return null;
     const ships = store.myShips.filter((ship) => handlers.chosen().has(ship.id));
     const signal = store.signals.get(handlers.signal() ?? '');
     if (signal) {
       const { title, text, enter, send } = signalCard(store, signal, ships, handlers.tripTo);
-      return { title, text, action: { ...send, press: () => handlers.onExplore(signal.id) }, show: enter ? { label: 'Fly there', press: () => handlers.onEnterSignal(signal.id) } : null };
+      return { title, text, action: { ...send, press: () => handlers.onExplore(signal.id) }, second: openHeart(store)?.signal.id === signal.id ? { label: openHeart(store)!.mine ? 'Think again' : 'Choose what to do with it', enabled: true, why: '', quiet: openHeart(store)!.mine !== null, press: () => handlers.onStory('heart') } : null, show: enter ? { label: 'Fly there', press: () => handlers.onEnterSignal(signal.id) } : null };
     }
     const freighter = store.freighters.get(handlers.freighter() ?? '');
     if (!freighter) return null;
@@ -549,6 +564,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     raidAct.hidden = el('freightRaidWhy').hidden = second === null;
     if (second) {
       say(raidAct, second.label);
+      raidAct.classList.toggle('primary', !second.quiet);
       raidAct.disabled = !second.enabled;
       say(el('freightRaidWhy'), second.why);
     }

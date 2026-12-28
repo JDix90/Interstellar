@@ -1,4 +1,5 @@
 import { paced } from './game.ts';
+import { FIERCE_BREAKERS } from './story.ts';
 import { travelHoursFrom, type RouteGraph } from './route.ts';
 
 // The Tide: something that comes, again and again, for what pilots have built.
@@ -31,8 +32,9 @@ const REGION_SHARE = 0.05;
 export const STRIKE_SHARE = 1 / 3;
 /** The most breakers that come for one system. */
 export const MAX_BREAKERS = 6;
-/** How many breakers come for a system, by how many its holder has: one fewer, but never none, if they wield the Anchor. */
-export const breakersFor = (systemsHeld: number, anchored = false): number => Math.max(1, Math.min(MAX_BREAKERS, 1 + Math.floor(systemsHeld / 3)) - Number(anchored));
+/** How many breakers come for a system, by how many its holder has: one fewer, but never none, if they wield the Anchor. `fierce` is for the season after one that left the Heart be. */
+export const breakersFor = (systemsHeld: number, anchored = false, fierce = false): number =>
+  Math.max(1, Math.ceil(Math.min(MAX_BREAKERS, 1 + Math.floor(systemsHeld / 3)) * (fierce ? FIERCE_BREAKERS : 1)) - Number(anchored));
 
 /** Renown for holding a system of each tier against the Tide. */
 export const RENOWN_BY_TIER = [0, 8, 4, 2, 1];
@@ -99,14 +101,14 @@ export function tideRegion(graph: RouteGraph, origin: string): { system: string;
  * Where a Tide comes from and what it strikes, given who holds what. It is
  * drawn to a held system picked at random, so the more a pilot holds the
  * likelier it comes for them, and starts somewhere near it. Null if nobody
- * holds anything.
+ * holds anything. If it is `called` to a system it comes from there, and strikes it first.
  */
-export function planTide(graph: RouteGraph, holdings: ReadonlyMap<string, string>, startAt: number, pace: number, random: () => number): { origin: string; strikes: Strike[] } | null {
+export function planTide(graph: RouteGraph, holdings: ReadonlyMap<string, string>, startAt: number, pace: number, random: () => number, called?: string): { origin: string; strikes: Strike[] } | null {
   const pick = <T>(items: readonly T[]): T => items[Math.min(items.length - 1, Math.floor(random() * items.length))]!;
   const held = [...holdings.keys()].filter((system) => graph.index.has(system)).sort();
   if (held.length === 0) return null;
-  const drawn = pick(held);
-  const origin = pick(tideRegion(graph, drawn)).system;
+  const drawn = called !== undefined && held.includes(called) ? called : pick(held);
+  const origin = called ?? pick(tideRegion(graph, drawn)).system;
   const region = tideRegion(graph, origin);
   // The nearest few to the origin may leave out the one that drew it here.
   if (!region.some((place) => place.system === drawn)) region.push({ system: drawn, hours: travelHoursFrom(graph, origin)![graph.index.get(drawn)!]! });

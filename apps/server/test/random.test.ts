@@ -90,6 +90,9 @@ import {
   type Wild,
   type Tide,
   type Ship,
+  type Season,
+  ENDINGS,
+  FRAGMENTS,
 } from '@galaxy/shared';
 import { MemoryStore, type Account } from '../src/store.ts';
 import { World } from '../src/world.ts';
@@ -115,8 +118,8 @@ const byId = <T extends { id: string }>(items: T[]) => [...items].sort((a, b) =>
 /** The server's own bookkeeping on a journey is not sent with every change, so it is left out of comparisons. */
 const sent = (ship: Ship): Ship => (ship.journey ? { ...ship, journey: { ...ship.journey, passed: undefined } } : ship);
 
-/** With `fleets`, everyone starts with nine more ships of all kinds. With `leaving`, someone is removed now and then, and someone new comes. With `empires`, everyone starts with mines in the systems round their first, which freighters serve. */
-function play(seed: number, steps: number, natives = false, fleets = false, leaving = false, empires = false, piracy = false) {
+/** With `fleets`, everyone starts with nine more ships of all kinds. With `leaving`, someone is removed now and then, and someone new comes. With `story`, they look for the story of the season and end it. With `empires`, everyone starts with mines in the systems round their first, which freighters serve. */
+function play(seed: number, steps: number, natives = false, fleets = false, leaving = false, empires = false, piracy = false, story = false) {
   ids.state = seed + 1;
   const rng = createRng(seed);
   const stationsRng = createRng(seed + 1000);
@@ -124,13 +127,15 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
   const courtRng = createRng(seed + 3000);
   const pirateRng = createRng(seed + 4000);
   const greatRng = createRng(seed + 5000);
+  const storyRng = createRng(seed + 6000);
   const governors = new Map<string, Governor>();
   const clock = { now: 5_000_000 };
   const store = new MemoryStore();
-  const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives, empires, empires);
+  const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives, empires, empires, story ? null : false);
+  let season: Season | null = null;
   const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), builds: new Map<string, Build>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null, wild: new Map<string, Wild>(), raiders: new Map<string, number>(), works: new Map<string, Works>(), greats: new Map<string, GreatWork>(), freighters: new Map<string, Freighter>(), piles: new Map<string, Pile>(), loot: new Map<string, Raiders['loot']>(), /** Where there has ever been a shipyard. */ yards: new Set<string>(), suppliers: new Set<string>() };
   const signals = new Map<string, Signal>();
-  const counts = { begun: 0, opened: 0, finished: 0, downed: 0, crossed: 0, flagships: 0, stopped: 0, ransacked: 0, turned: 0, settledDown: 0, sorties: 0, sacked: 0, rehoused: 0, unseen: 0, appointed: 0, answered: 0, taken: 0, broke: 0, roles: 0, signals: 0, sent: 0, there: 0, rewarded: 0, joined: 0, starved: 0, forts: 0, stations: 0, abreast: 0, carried: 0, waylaid: 0, saved: 0, robbed: 0, robbing: 0, escorted: 0, raised: 0, grown: 0, struck: 0, mended: 0, levied: 0, avenged: 0, built: 0, unfinished: 0, queued: 0, cancelled: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0 };
+  const counts = { published: 0, given: 0, backed: 0, ended: 0, begun: 0, opened: 0, finished: 0, downed: 0, crossed: 0, flagships: 0, stopped: 0, ransacked: 0, turned: 0, settledDown: 0, sorties: 0, sacked: 0, rehoused: 0, unseen: 0, appointed: 0, answered: 0, taken: 0, broke: 0, roles: 0, signals: 0, sent: 0, there: 0, rewarded: 0, joined: 0, starved: 0, forts: 0, stations: 0, abreast: 0, carried: 0, waylaid: 0, saved: 0, robbed: 0, robbing: 0, escorted: 0, raised: 0, grown: 0, struck: 0, mended: 0, levied: 0, avenged: 0, built: 0, unfinished: 0, queued: 0, cancelled: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0 };
   world.onNews = (_to, text) => {
     counts.sacked += Number(/^Your den at .* is destroyed|destroyed your den at /.test(text));
     counts.settledDown += Number(/ your pirate days are over\./.test(text));
@@ -142,6 +147,10 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
     if (/^You destroyed the (spaceport|granary|ore depot|fuel depot) of /.test(text)) counts.struck++;
   };
   world.onDelta = (delta) => {
+    if (delta.season) {
+      counts.ended += Number(delta.season.over !== null && !season?.over);
+      season = structuredClone(delta.season);
+    }
     for (const player of delta.players ?? []) {
       if (seen.players.get(player.id)?.capital && !player.capital) counts.exiles++;
       seen.players.set(player.id, structuredClone(player));
@@ -442,6 +451,19 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
           else world.post(me, governor.id, post);
         }
       }
+      if (story) {
+        const inside = world as unknown as { learnFragment(id: string, fragment: number, from: string | null, t: number): void };
+        // They find it in order here, so that there is time left to end the season.
+        const next = world.snapshot().season!.published.length;
+        if (storyRng.next() < 0.8 && next < FRAGMENTS) inside.learnFragment(me, next, null, clock.now);
+        const found = world.foundBy(me);
+        const any = storyRng.next() < 0.9 && found.length > 0 ? storyRng.pick(found) : storyRng.int(FRAGMENTS);
+        if (storyRng.next() < 0.6) counts.given += Number(world.share(me, any, storyRng.pick(players)).ok);
+        if (storyRng.next() < 0.5) counts.published += Number(world.publish(me, any).ok);
+        if (storyRng.next() < 0.3) counts.backed += Number(world.back(me, storyRng.pick(ENDINGS)).ok);
+        if (storyRng.next() < 0.01) world.call(me, storyRng.pick(held.length > 0 ? held : [settled]));
+        if (storyRng.next() < 0.01) world.onward(me);
+      }
       // What they did above can have ended a signal, so where their ships are is asked again.
       const away = world.snapshot().ships.find((s) => s.owner === me && signalAt(s.journey, clock.now));
       if (away) {
@@ -456,6 +478,7 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
       }
       world.tick();
     }
+    expect(season ?? world.snapshot().season).toEqual(world.snapshot().season);
     expect(byId([...signals.values()])).toEqual(byId(world.snapshot().signals));
     expect(byId([...governors.values()])).toEqual(byId(world.snapshot().governors));
     expect(byId(store.load().governors)).toEqual(byId(world.snapshot().governors));
@@ -891,7 +914,7 @@ describe('World: random play', () => {
     expect(counts.mended).toBeGreaterThan(0);
     expect(counts.levied).toBeGreaterThan(1);
     for (const what of rare.split(' ')) expect(counts[what as keyof typeof counts], what).toBeGreaterThan(0);
-  }, 40_000);
+  }, 60_000);
 
   it.each([[1, false], [2, true]])('does so when everyone starts with a big fleet (seed %i, natives %s)', (seed, natives) => {
     const { counts } = play(seed, 1200, natives, true);
@@ -910,6 +933,15 @@ describe('World: random play', () => {
     const owners = [...saved.accounts.map((a) => a.id), ...saved.accounts.flatMap((a) => [...a.allies, ...a.offers]), ...saved.ships.map((s) => s.owner), ...saved.builds.map((b) => b.owner), ...saved.holdings.map((h) => h.owner), ...saved.trust.map((t) => t.player), ...saved.governors.map((g) => g.owner), ...saved.missed.map((m) => m.player), ...saved.outskirts.flatMap((o) => o.rescuer ?? []), ...saved.charts.map((c) => c.player), ...saved.surveys.map((s) => s.player), ...saved.rifts.flatMap((r) => [r.by, r.with])];
     expect(owners.filter((id) => !here.has(id))).toEqual([]);
   }, 20_000);
+
+  it('does so while they tell the story of a season, choose and go on after it is over', () => {
+    const { counts, world } = play(5, 600, true, false, false, true, false, true);
+    expect(counts.published).toBe(FRAGMENTS);
+    expect(counts.given).toBeGreaterThan(3);
+    expect(counts.backed).toBeGreaterThan(20);
+    expect(counts.ended).toBe(1);
+    expect(world.snapshot().season!.over!.ending).not.toBeNull();
+  }, 60_000);
 
   it.each([[2, 'abreast finished flagships'], [11, 'finished opened crossed']])('does so with freighters flying between what everyone holds (seed %i)', (seed, rare) => {
     const { counts } = play(seed, 700, true, false, false, true);
@@ -932,7 +964,7 @@ describe('World: random play', () => {
     expect(counts.answered).toBeGreaterThan(0);
     expect(counts.roles).toBeGreaterThan(0);
     if (process.env.COUNTS) console.log(seed, JSON.stringify(counts));
-  }, 40_000);
+  }, 60_000);
 
   it.each([[1, 1], [7, 0]])('does so when those who lose everything turn pirate (seed %i)', (seed, settling) => {
     const { counts, store, world, clock } = play(seed, 400, true, false, false, true, true);

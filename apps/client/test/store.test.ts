@@ -8,7 +8,7 @@ const ada: Player = { id: 'p1', name: 'Ada', color: '#fff', livery: { ...DEFAULT
 const bob: Player = { id: 'p2', name: 'Bob', color: '#000', livery: { ...DEFAULT_LIVERY }, online: true, credits: 0, income: 0, stock: { ore: 0, fuel: 0, food: 0 }, output: { ore: 0, fuel: 0, food: 0 }, asOf: 0, capital: null, watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] };
 const adaShip: Ship = { id: 's1', owner: 'p1', at: 'alpha', journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' };
 const bobShip: Ship = { id: 's2', owner: 'p2', at: 'beta', journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' };
-const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], builds: [], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, dangers: false, works: [],
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', map: 0, season: null, found: [], you: 'p1', token: 't', now: 0, pace: 1, players: [ada, bob], ships: [adaShip, bobShip], builds: [], holdings: [{ system: 'alpha', owner: 'p1', defence: 2, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, dangers: false, works: [],
   greats: [], freighters: [],
   piles: [],
   signals: [],

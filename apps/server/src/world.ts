@@ -1,5 +1,37 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
+  BOLD_GAP,
+  ENDING_INFO,
+  FIERCE_RENOWN,
+  FRAGMENTS,
+  CHAPTERS,
+  CHAPTER_LENGTH,
+  HEART_MS,
+  HEART_REACH,
+  HEART_WAVE_MS,
+  PUBLISH_RENOWN,
+  REST_MS,
+  SEASON_MS,
+  STORY_TRIM,
+  TIDE_TRIM,
+  chapterOf,
+  fadeLater,
+  generateGalaxy,
+  heartGuard,
+  heartSite,
+  heartWave,
+  heaviest,
+  nextSeed,
+  noWeights,
+  storyOf,
+  weigh,
+  type Ending,
+  type Find,
+  type Fragment,
+  type Heart,
+  type PastSeason,
+  type Season,
+  type Standing,
   DENS_OFFERED,
   DEN_BUILD_MS,
   GRID,
@@ -358,12 +390,15 @@ import {
   VAULT_STOCK,
   warlordsFortress,
 } from '@galaxy/shared';
-import { CHRONICLE_KEPT, noTroubles, type Account, type Damage, type SavedOutskirts, type SavedSignal, type SavedMissed, type SavedPirate, type SavedRift, type Store, type TideFight } from './store.ts';
+import { Story, readFound } from './story.ts';
+import { CHRONICLE_KEPT, noTroubles, type Turn, type Account, type Damage, type SavedOutskirts, type SavedSignal, type SavedMissed, type SavedPirate, type SavedRift, type Store, type TideFight } from './store.ts';
 
 export type Outcome = { ok: true } | { ok: false; code: ErrorCode; message: string };
 
 /** What changed since the last delta. */
 export interface Delta {
+  /** The season, when anything about it has changed. */
+  season?: Season;
   governors?: Governor[];
   /** Ids of governors who serve nobody any more. */
   resigned?: string[];
@@ -473,6 +508,10 @@ export class World {
   onTrust: (playerId: string, trust: Trust) => void = () => {};
   /** Called when a player finds out what a signal is. */
   onReading: (playerId: string, reading: Reading) => void = () => {};
+  /** Called with each fragment of the story a player comes to know, and the name of whoever gave it to them. */
+  onFound: (playerId: string, fragment: number, from: string | null) => void = () => {};
+  /** Called once, when it is time for the next galaxy: see turnOver(). */
+  onTurn: () => void = () => {};
   /** Called once when a player watching a system can no longer see into it. */
   onUnseen: (playerId: string, system: string) => void = () => {};
   /** Called when what a player alone knows of pirates has changed. */
@@ -530,6 +569,11 @@ export class World {
   private readonly signals = new Map<string, SavedSignal>();
   private readonly camps = new Map<string, Field>();
   private signalDue = Infinity;
+  /** The story of this season, or null in a game without one, and what its fragments say here. */
+  private readonly story: Story | null;
+  private readonly fragments: Fragment[] = [];
+  private seasonChanged = false;
+  private turning = false;
   /** When sensor arrays next listen for them. */
   private listenDue = 0;
   /** Systems that were a warlord's to begin with. */
@@ -655,8 +699,10 @@ export class World {
    * `tides` is false for a game without the Tide, true for one where it keeps
    * the game's pace, or a pace of its own. `dangers` is whether it gets worse
    * further from home, with patrols on the way, and raiders go for what is built.
+   * `story` is whether there is one to uncover, and then an end to the season: true for the usual
+   * eight weeks at the most, a number of milliseconds for so long, and null for as long as it takes.
    */
-  constructor(galaxy: GalaxyData, store: Store, now: () => number = Date.now, random: () => number = Math.random, pace = 1, tides: boolean | number = true, relics = true, natives = false, signals = false, dangers = false) {
+  constructor(galaxy: GalaxyData, store: Store, now: () => number = Date.now, random: () => number = Math.random, pace = 1, tides: boolean | number = true, relics = true, natives = false, signals = false, dangers = false, story: boolean | number | null = false) {
     this.pace = pace > 0 ? pace : 1;
     this.tidePace = typeof tides === 'number' ? tides : this.pace;
     this.natives = natives;
@@ -703,8 +749,22 @@ export class World {
       // A save from when there were colonies may have more wardens than what they have become puts up.
       this.works.set(system, { system, works, guards: Math.min(guards, cityGuards(works)), returnsAt, ...(role && { role }) });
     }
+    // Nobody could be here while the server was down, so that does not count as being away.
+    const down = saved.aliveAt === null ? 0 : Math.max(0, now() - saved.aliveAt);
+    this.story = natives && story !== false ? new Story(saved.story, galaxy.seed, this.pace, now(), story === true ? SEASON_MS : story, saved.story?.pausedAt === undefined ? down : Math.max(0, now() - saved.story.pausedAt)) : null;
+    // A season that had begun waits while the game is run without them.
+    if (!this.story && saved.story && saved.story.pausedAt === undefined) this.store.saveStory({ ...saved.story, pausedAt: saved.aliveAt ?? now() });
+    if (this.story) {
+      delete this.story.state.pausedAt;
+      const { season, found } = this.story.state;
+      this.story.state.found = readFound(found, new Set(saved.accounts.map(({ id }) => id)));
+      this.fragments.push(...storyOf(galaxy, season.after));
+      if (season.after === 'break') tides = false;
+      if (season.after === 'harness') season.home ??= this.heartHome();
+    }
     for (const signal of saved.signals) {
-      if (signals && signal.until > now() && this.tierOf.has(signal.base)) this.signals.set(signal.id, signal);
+      // The Heart waited too: see delayHeart().
+      if ((signal.kind === 'heart' ? this.story?.season.heart?.signal === signal.id : signals && signal.until > now()) && this.tierOf.has(signal.base)) this.signals.set(signal.id, signal);
       else this.store.deleteSignal(signal.id);
     }
     if (signals) this.signalDue = now() + this.signalGap();
@@ -716,8 +776,6 @@ export class World {
       if (this.tierOf.has(system)) this.trustsOf(player).set(system, trust);
     }
     this.store.saveAlive(now());
-    // Nobody could be here while the server was down, so that does not count as being away.
-    const down = saved.aliveAt === null ? 0 : Math.max(0, now() - saved.aliveAt);
     for (const account of saved.accounts) {
       account.seenAt = Math.min(now(), account.seenAt + down);
       account.raidDue += down;
@@ -786,6 +844,7 @@ export class World {
       const order: Order = (ship.order?.kind === 'patrol' && !ship.order.between.every((id) => this.tierOf.has(id))) || (ship.order?.kind === 'escort' && !this.tierOf.has(ship.order.of)) ? { kind: 'guard' } : ship.order ?? { kind: 'guard' };
       this.ships.set(ship.id, { ...ship, claim: ship.claim ?? null, order });
     }
+    this.delayHeart(down);
     // So did patrols, which would otherwise have every round of theirs since then to fly now, and escorts, which keep to their freighters.
     for (const ship of this.keptWaiting(down, now())) this.store.saveShip(ship);
     for (const { ship: id, hull, at, shaken } of saved.damage) {
@@ -832,6 +891,8 @@ export class World {
       const savedRelics = new Map(saved.relics.map((relic) => [relic.id, relic]));
       relicSites(this.graph, (system) => this.tierOf.get(system) ?? 4, galaxy.seed).forEach((site, i) => {
         const { power } = RELICS[i]!;
+        // With no Tide there is nothing for these two to do.
+        if (this.after === 'break' && (power === 'anchor' || power === 'crown')) return;
         const kept = savedRelics.get(power);
         const relic: Relic = kept && this.tierOf.has(kept.at) ? { id: power, at: kept.at, carrier: kept.carrier !== null && this.ships.has(kept.carrier) ? kept.carrier : null } : { id: power, at: site, carrier: null };
         this.relics.set(power, relic);
@@ -879,7 +940,8 @@ export class World {
       this.tide = this.nextTide(saved.tide?.n ?? 1, t, null);
       this.store.saveTide(this.tide);
     }
-    this.relaunch(t, ...this.accounts.keys());
+    this.relaunch(t, ...[...this.accounts.keys()].filter((id) => !this.story?.state.away.includes(id)));
+    if (this.story) this.saveStory();
     // Whoever had come to help a people has gone home.
     for (const [system, left] of this.wardensLeft) if (left > (this.population.get(system)?.wardens ?? 0)) this.setWardens(system, this.population.get(system)?.wardens ?? 0);
     // Ships saved before claiming existed, or docked by an older version, start claiming now.
@@ -1010,6 +1072,10 @@ export class World {
     for (const fallen of this.fallen.values()) fallen.delete(id);
     for (const [system, { rescuer }] of this.outskirts) if (rescuer === id) this.changeOutskirts(system, { rescuer: null });
     this.missed.delete(id);
+    if (this.story) {
+      this.story.forget(id);
+      this.changeSeason();
+    }
     this.store.deleteAccount(id);
     this.touched.players.delete(id);
     this.touched.left.push(id);
@@ -1020,6 +1086,10 @@ export class World {
   private rollCall(t: number): void {
     this.rollCallDue = t + ROLL_CALL_MS;
     this.store.saveAlive(t);
+    if (this.story && this.connections.size > 0) {
+      for (const id of this.connections.keys()) this.story.state.seen[id] = t;
+      this.saveStory();
+    }
     for (const account of [...this.accounts.values()]) {
       if (this.connections.has(account.id)) {
         account.seenAt = t;
@@ -1060,6 +1130,7 @@ export class World {
         pirate: null,
         troubles: noTroubles(),
         renown: 0,
+        trims: [],
         tideRenown: 0,
         raidDue: now,
         watch: now % paced(WATCH_CYCLE_MS, this.pace),
@@ -1072,6 +1143,17 @@ export class World {
       this.record('arrival', `${account.name} entered the galaxy.`, this.fleetOf(account.id)[0]?.at ?? null, account.id);
     }
 
+    if (this.story) {
+      const { state } = this.story;
+      state.seen[account.id] = now;
+      if (state.away.includes(account.id)) {
+        // The first time they are here since this galaxy began.
+        state.away = state.away.filter((id) => id !== account.id);
+        this.relaunch(now, account.id);
+        this.record('arrival', `${account.name} entered the galaxy.`, this.fleetOf(account.id)[0]?.at ?? null, account.id);
+      }
+      this.saveStory();
+    }
     const open = (this.connections.get(account.id) ?? 0) + 1;
     this.connections.set(account.id, open);
     if (open === 1) this.touched.players.add(account.id);
@@ -1805,6 +1887,7 @@ export class World {
     if (this.pirates.size > 0) this.tendPirates();
     if (this.natives) this.tendGovernors(now);
     if (this.natives && now >= this.rolesDue) this.tendRoles(now);
+    if (this.story) this.tendStory(now);
     if (now >= this.listenDue) this.listen(now);
     if (now >= this.damageDue) this.keepDamage(now);
     if (now >= this.rollCallDue) this.rollCall(now);
@@ -1962,6 +2045,7 @@ export class World {
     const { by } = fell;
     if (by === null) return;
     const left = this.wardensAt(system);
+    this.discover(by, 'fortress', t);
     this.record('conquest', `${this.nameOf(by)} brought down the fortress at ${this.placeName(system)}.`, system, by);
     this.tell(by, `The warlord's fortress at ${this.placeName(system)} is down.${left > 0 ? ` ${left === 1 ? 'One warden is' : `${left} wardens are`} left.` : this.raidersHold(system) ? ` ${upperFirst(this.raidersText(system))} still ${this.raidersAt(system) + Number(this.denAt(system) !== null) === 1 ? 'stands' : 'stand'} in your way.` : ''} Take the system and it is yours, once it has been mended.`);
     if (left === 0 && !this.raidersHold(system)) this.openClaims(system, t, by);
@@ -2083,7 +2167,7 @@ export class World {
     const before = this.stance(playerId, system);
     this.trustsOf(playerId).set(system, trust);
     this.store.saveTrust({ player: playerId, system, trust });
-    this.after(() => this.onTrust(playerId, { system, trust }));
+    this.afterwards(() => this.onTrust(playerId, { system, trust }));
     const after = this.stance(playerId, system);
     if (before === after || (before !== 'ally' && after !== 'ally')) return;
     this.supplyStale = true;
@@ -2479,6 +2563,7 @@ export class World {
     const pirate = this.accounts.get(this.lairs.get(system) ?? '');
     if (pirate) this.lairFell(pirate, system, by, t);
     else if (by !== null) {
+      this.discover(by, 'den', t);
       this.earn(by, DEN_BOUNTY, t);
       const lost = inside === 0 ? '' : ` ${inside === 1 ? 'One raider was' : `${inside} raiders were`} still inside.`;
       if (loot) this.gatherStock(by, loot, t);
@@ -2588,11 +2673,12 @@ export class World {
       if (cutter && now < doneAt) continue;
       this.scanning.delete(player);
       if (cutter) {
+        this.discover(player, 'world', now);
         const bodies = [...(this.surveys.get(`${player}|${system}`) ?? []), body].sort((a, b) => a - b);
         this.surveys.set(`${player}|${system}`, bodies);
         this.store.saveSurvey({ player, system, bodies });
       } else this.tell(player, `The scan at ${this.placeName(system)} was broken off: there is no Cutter there any more.`);
-      this.after(() => this.onScans(player, this.scansAt(player, system)));
+      this.afterwards(() => this.onScans(player, this.scansAt(player, system)));
     }
     for (const { system, works } of [...this.works.values()]) {
       const holder = this.holdings.get(system);
@@ -2643,8 +2729,8 @@ export class World {
       const under = this.scanning.get(playerId);
       if (under?.system === at && under.body === body) return { ok: true };
       this.scanning.set(playerId, { system: at, body, doneAt: now + SCAN_MS });
-      if (under && under.system !== at) this.after(() => this.onScans(playerId, this.scansAt(playerId, under.system)));
-      this.after(() => this.onScans(playerId, this.scansAt(playerId, at)));
+      if (under && under.system !== at) this.afterwards(() => this.onScans(playerId, this.scansAt(playerId, under.system)));
+      this.afterwards(() => this.onScans(playerId, this.scansAt(playerId, at)));
       return { ok: true };
     })();
     this.finish(now);
@@ -2806,6 +2892,7 @@ export class World {
       if (this.greats.has(at)) return fail('no-great', 'There is a great work there already.');
       const other = [...this.greats.keys()].find((system) => this.holdings.get(system) === playerId);
       if (other !== undefined) return fail('no-great', `You have a great work already, at ${this.placeName(other)}. Nobody can begin a second.`);
+      if (kind === 'lighthouse' && this.after === 'break') return fail('no-great', 'There is no Tide in this galaxy for a lighthouse to turn aside.');
       if (!hasGreatCity(this.worksAt(at))) return fail('no-great', 'It takes a system with a city of level 3.');
       if (this.dark.has(at)) return fail('cut-off', 'That system is cut off from your capital and has gone dark.');
       if (this.live.has(at) || this.enemiesAt(playerId, at, now)) return fail('contested', 'Nothing can be built while there are enemies in the system.');
@@ -3546,6 +3633,7 @@ export class World {
     }
     for (const player of events.read) {
       const more = this.chart(player, system, sites.map((site) => site.id));
+      if (more) this.discover(player, 'beacon', t);
       this.tell(player, more ? `The beacon still answers. Everything in the outskirts of ${place} is on your radar.` : 'The beacon has nothing to tell you that you had not found.');
     }
     for (const { site, by, tended } of events.stripped) {
@@ -3555,6 +3643,7 @@ export class World {
       }
       const worth = sites[site]!.worth * (tended ? TENDER_SALVAGE : 1);
       this.changeOutskirts(system, { gone: site });
+      this.discover(by, 'derelict', t);
       this.earn(by, worth, t);
       this.tell(by, `Derelict stripped: ${worth} credits${tended ? ', twice as much with a tender there' : ''}.`);
     }
@@ -3574,6 +3663,7 @@ export class World {
     const wild = this.wild.get(system);
     if (!wild || wild.worth === 0) return;
     const credits = wild.worth * (tended ? TENDER_SALVAGE : 1);
+    this.discover(by, 'wreck', t);
     this.earn(by, credits, t);
     this.tell(by, `Tidewreck recovered at ${this.placeName(system)}: ${credits} credits${tended ? ', twice as much with a tender there' : ''}.`);
     this.changeWild({ ...wild, worth: 0 });
@@ -4036,7 +4126,7 @@ export class World {
   private pickUp(t: number): void {
     this.signalDue = t + this.signalGap();
     const held = [...this.holdings];
-    if (held.length === 0 || this.signals.size >= mostSignals(new Set(held.map(([, owner]) => owner)).size)) return;
+    if (held.length === 0 || [...this.signals.values()].filter((signal) => signal.kind !== 'heart').length >= mostSignals(new Set(held.map(([, owner]) => owner)).size)) return;
     // A player first, so that a large empire does not get them all.
     const owners = [...new Set(held.map(([, owner]) => owner))];
     const lucky = owners[Math.floor(this.random() * owners.length)]!;
@@ -4046,22 +4136,26 @@ export class World {
     const within = this.graph.ids.map((id, i) => ({ id, i, hours: hours[i]! })).sort((a, b) => a.hours - b.hours).slice(0, 24);
     let best: { gx: number; gy: number; base: string; room: number } | null = null;
     for (let i = 0; i < 24; i++) {
-      const { id, i: n } = within[Math.floor(this.random() * within.length)]!;
-      const angle = this.random() * Math.PI * 2;
-      const out = 0.12 + this.random() * 0.4;
-      const [gx, gy] = [this.graph.x[n]! + Math.cos(angle) * out, this.graph.y[n]! + Math.sin(angle) * out];
-      const others = this.graph.ids.reduce((least, _, j) => (j === n ? least : Math.min(least, Math.hypot(this.graph.x[j]! - gx, this.graph.y[j]! - gy))), Infinity);
-      const apart = [...this.signals.values()].reduce((least, signal) => Math.min(least, Math.hypot(signal.gx - gx, signal.gy - gy)), Infinity);
-      // It has to be nearest to the system it is reached from, and in as clear a place as can be found.
-      const room = Math.min(out, others, apart);
-      if (others < out || (best && room <= best.room)) continue;
-      best = { gx, gy, base: id, room };
+      const { id } = within[Math.floor(this.random() * within.length)]!;
+      const spot = this.spotBy(id);
+      if (spot && spot.room > (best?.room ?? 0)) best = { ...spot, base: id };
     }
     if (!best) return;
-    const last = [...this.signals.values()].at(-1)?.kind;
+    const last = [...this.signals.values()].filter((signal) => signal.kind !== 'heart').at(-1)?.kind;
     const kinds = SIGNAL_KINDS.filter((kind) => kind !== last);
     const kind = kinds[Math.floor(this.random() * kinds.length)]!;
     this.place({ gx: best.gx, gy: best.gy, base: best.base, kind }, t);
+  }
+
+  /** Somewhere in the empty space by a system, with how clear a place it is, or null if another system is nearer to it. */
+  private spotBy(system: string): { gx: number; gy: number; room: number } | null {
+    const n = this.graph.index.get(system)!;
+    const angle = this.random() * Math.PI * 2;
+    const out = 0.12 + this.random() * 0.4;
+    const [gx, gy] = [this.graph.x[n]! + Math.cos(angle) * out, this.graph.y[n]! + Math.sin(angle) * out];
+    const others = this.graph.ids.reduce((least, _, j) => (j === n ? least : Math.min(least, Math.hypot(this.graph.x[j]! - gx, this.graph.y[j]! - gy))), Infinity);
+    const apart = [...this.signals.values()].reduce((least, signal) => Math.min(least, Math.hypot(signal.gx - gx, signal.gy - gy)), Infinity);
+    return others < out ? null : { gx, gy, room: Math.min(out, others, apart) };
   }
 
   /** What settles where things lie at a signal. */
@@ -4070,9 +4164,9 @@ export class World {
   }
 
   /** Puts a signal on the map. */
-  place({ gx, gy, base, kind }: Pick<SavedSignal, 'gx' | 'gy' | 'base' | 'kind'>, t: number): SavedSignal {
+  place({ gx, gy, base, kind }: Pick<SavedSignal, 'gx' | 'gy' | 'base' | 'kind'>, t: number, lasts = SIGNAL_MS): SavedSignal {
     const signal: SavedSignal = {
-      id: newId('x'), gx, gy, base, startedAt: t, until: t + paced(SIGNAL_MS, this.pace), kind,
+      id: newId('x'), gx, gy, base, startedAt: t, until: t + paced(lasts, this.pace), kind,
       gone: [], downed: [], crew: kind === 'muster' ? MUSTER_CREW : null, out: [], breakers: kind === 'remnant' ? REMNANT.breakers : 0, wreck: kind === 'remnant', known: [], secret: Math.floor(this.random() * 2 ** 32),
     };
     this.signals.set(signal.id, signal);
@@ -4099,11 +4193,12 @@ export class World {
     if (signal.known.includes(player)) return;
     signal.known.push(player);
     this.store.saveSignal(signal);
-    this.after(() => this.onReading(player, { id: signal.id, kind: signal.kind }));
+    this.afterwards(() => this.onReading(player, { id: signal.id, kind: signal.kind }));
   }
 
   /** A signal fades. Ships that were there are on their way back. */
   private fade(signal: SavedSignal): void {
+    if (signal.kind === 'heart' && !this.story!.season.over) this.decide(signal.until);
     const camp = this.camps.get(signal.id);
     for (const id of camp?.shipIds() ?? []) this.keepHull(id, camp!.hullOf(id)!, signal.until);
     this.camps.delete(signal.id);
@@ -4184,6 +4279,11 @@ export class World {
       if (!camp) {
         // More breakers show themselves to a larger force.
         if (signal.kind === 'remnant' && signal.breakers === REMNANT.breakers) signal.breakers = remnantFor(shipsWorth(ships));
+        if (signal.kind === 'heart' && this.story!.state.waveAt === 0) {
+          signal.breakers = heartGuard(shipsWorth(ships));
+          this.story!.state.waveAt = t + paced(HEART_WAVE_MS, this.pace);
+          this.saveStory();
+        }
         camp = new Field([], 0, signalPlan(this.seedOf(signal), id, signal.kind), signal.gone, signal.downed, this.random);
         camp.man(signal.crew, signal.out);
         const heart = signalHeart(this.seedOf(signal), id);
@@ -4191,18 +4291,20 @@ export class World {
         camp.strew(signal.wreck ? heart : null);
         camp.truce = this.pirates;
         camp.strays = true;
+        if (signal.kind === 'heart') camp.vigil = heart;
         camp.reach = (player) => this.reachOf(player, signal);
         camp.refuge = (player) => this.reachOf(player, signal) === 0;
         this.camps.set(id, camp);
       }
       for (const ship of ships) {
         if (camp.has(ship.id)) continue;
+        if (signal.kind === 'heart') this.charts.set(`${ship.owner}|${id}`, [0]);
         const hull = this.hullAt(ship, t);
         this.hulls.delete(ship.id);
         // They come in on the far side of it from what they are looking for, or near enough.
         const heart = signalHeart(this.seedOf(signal), id);
         const bearing = Math.atan2(heart.y, heart.x) / (Math.PI * 2) + 1.38 + this.random() * 0.24;
-        camp.add(ship.id, ship.owner, hull, bearing, (a, b) => this.hostile(a, b, signal.base, t), ship.fit);
+        camp.add(ship.id, ship.owner, hull, bearing, (a, b) => this.atOdds(a, b, signal, t), ship.fit);
       }
     }
   }
@@ -4211,10 +4313,11 @@ export class World {
   private stepCamps(t: number): void {
     this.syncCamps(t);
     for (const [id, camp] of this.camps) {
-      if (camp.shipCount === 0) continue;
       const signal = this.signals.get(id)!;
+      if (signal.kind === 'heart') this.tendHeart(signal, camp, t);
+      if (camp.shipCount === 0) continue;
       const { base } = signal;
-      const events = camp.step(t, (a, b) => this.hostile(a, b, base, t));
+      const events = camp.step(t, (a, b) => this.atOdds(a, b, signal, t));
       const plan = signalPlan(this.seedOf(signal), id, signal.kind);
       for (const player of new Set([...events.sighted.map(({ by }) => by), ...(signal.kind === 'remnant' ? this.dwellers(camp) : [])])) {
         if (!signal.known.includes(player)) this.tell(player, `${SIGNAL_INFO[signal.kind].name}. ${SIGNAL_INFO[signal.kind].text}`);
@@ -4266,10 +4369,313 @@ export class World {
       signal.crew = camp.crew;
       signal.out = camp.sorties;
       // With nothing more to be had there, it does not last.
-      const empty = signal.kind === 'remnant' ? !signal.wreck : signal.gone.length >= plan.sites.length;
+      const empty = signal.kind === 'heart' ? false : signal.kind === 'remnant' ? !signal.wreck : signal.gone.length >= plan.sites.length;
       if (empty && signal.until > t + SIGNAL_LINGER_MS) this.cutShort(signal, t + SIGNAL_LINGER_MS);
       this.store.saveSignal(signal);
     }
+  }
+
+  // The story: see story.ts for the rules of it, here and in the shared package.
+
+  /** How the season before this one ended. */
+  private get after(): Ending | null {
+    return this.story?.season.after ?? null;
+  }
+
+  /** How much sooner raiders come than they would, as a share of the time. */
+  private get gap(): number {
+    return this.after === 'break' ? BOLD_GAP : 1;
+  }
+
+  private saveStory(): void {
+    this.store.saveStory(this.story!.state);
+  }
+
+  private changeSeason(): void {
+    this.saveStory();
+    this.seasonChanged = true;
+  }
+
+  /** The fragments a player knows that are not public. */
+  foundBy(playerId: string): number[] {
+    return this.story?.knownTo(playerId) ?? [];
+  }
+
+  /** What there is to read about a season that is over. */
+  past(season: number): PastSeason | null {
+    return this.story ? this.store.past(season) : null;
+  }
+
+  private learnFragment(player: string, id: number, from: string | null, t: number): boolean {
+    if (!this.story!.learn(player, id, t)) return false;
+    this.saveStory();
+    this.afterwards(() => this.onFound(player, id, from));
+    const { title } = this.fragments[id]!;
+    this.tell(player, from === null ? `You have found part of the story: “${title}”. It is in the chronicle.` : `${from} has given you part of the story: “${title}”. It is in the chronicle.`);
+    return true;
+  }
+
+  /** There may be a fragment of the story in what a player has just found, scanned or won. */
+  private discover(player: string, find: Find, t: number): void {
+    if (!this.story || !this.accounts.has(player)) return;
+    const id = this.story.search(player, find, t, this.random);
+    if (id !== null) this.learnFragment(player, id, null, t);
+  }
+
+  /** Gives another player a copy of a fragment. */
+  share(playerId: string, fragment: number, to: string): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      const account = this.accounts.get(playerId);
+      if (!account) return fail('not-joined', 'Join before giving anything away.');
+      if (!this.story) return fail('no-story', 'There is no story to tell in this galaxy.');
+      if (!this.accounts.has(to) || to === playerId) return fail('unknown-player', 'There is no such pilot.');
+      if (!this.story.knows(playerId, fragment)) return fail('no-story', 'You have not found that yet.');
+      if (this.story.isPublic(fragment)) return fail('no-story', 'Everyone can read that already.');
+      if (!this.learnFragment(to, fragment, account.name, now)) return fail('no-story', `${this.nameOf(to)} has that already.`);
+      return { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  /** Lets everyone read a fragment a player knows. The first to do so with each earns Renown. */
+  publish(playerId: string, fragment: number): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      const account = this.accounts.get(playerId);
+      if (!account) return fail('not-joined', 'Join before publishing anything.');
+      if (!this.story) return fail('no-story', 'There is no story to tell in this galaxy.');
+      const { season } = this.story;
+      if (season.over) return fail('no-story', 'This season is over.');
+      if (this.story.isPublic(fragment)) return fail('no-story', 'Someone has published that already.');
+      if (!this.story.knows(playerId, fragment)) return fail('no-story', 'You have not found that yet.');
+      const { title } = this.fragments[fragment]!;
+      const chapter = chapterOf(fragment);
+      season.published.push({ fragment, by: playerId, name: account.name, at: Math.round(now) });
+      account.renown += PUBLISH_RENOWN;
+      this.store.saveAccount(account);
+      this.touched.players.add(playerId);
+      this.changeSeason();
+      const whole = season.published.filter((other) => chapterOf(other.fragment) === chapter).length === CHAPTER_LENGTH;
+      this.record('story', `${account.name} published “${title}”.${whole ? ` That is all of “${CHAPTERS[chapter]}”.` : ''}`, null, playerId);
+      if (season.published.length === FRAGMENTS) this.showHeart(now);
+      return { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  /** The story is told, and the Heart of the Tide shows itself. */
+  private showHeart(t: number): void {
+    const story = this.story!;
+    const homes = [...this.accounts.values()].filter(({ id, capital }) => capital !== null && story.about(id, t)).map(({ capital }) => capital!);
+    const base = story.season.home ?? heartSite(this.graph, homes, new Set(this.holdings.keys()), this.seed);
+    let best: { gx: number; gy: number; room: number } | null = null;
+    for (let i = 0; i < 24; i++) {
+      const spot = this.spotBy(base);
+      if (spot && spot.room > (best?.room ?? 0)) best = spot;
+    }
+    const { x, y, index } = this.graph;
+    const { gx, gy } = best ?? { gx: x[index.get(base)!]! + 0.05, gy: y[index.get(base)!]! + 0.05 };
+    const signal = this.place({ gx, gy, base, kind: 'heart' }, t, HEART_MS);
+    story.openHeart(signal.id);
+    this.changeSeason();
+    this.record('story', `All six chapters are known, and the Heart of the Tide has shown itself near ${this.placeName(base)}. Break it, harness it or leave it be: every pilot has a say, and so has whoever holds it.`, base, null);
+    for (const id of this.accounts.keys()) this.keepNews(id, `The Heart of the Tide has shown itself near ${this.placeName(base)}. Say what you would have done with it before it is settled.`);
+  }
+
+  /** Has the Heart wait for as long as nobody could have been playing, and the ships that are there with it. */
+  private delayHeart(ms: number): void {
+    const heart = this.story?.season.heart;
+    const signal = heart && this.signals.get(heart.signal);
+    if (!signal || ms <= 0) return;
+    const was = signal.until;
+    signal.until += Math.round(ms);
+    this.store.saveSignal(signal);
+    this.touched.signals.add(signal.id);
+    for (const ship of this.ships.values()) {
+      if (!ship.journey) continue;
+      const journey = fadeLater(ship.journey, signal.id, was, signal.until);
+      if (journey === ship.journey) continue;
+      ship.journey = journey;
+      this.changed(ship);
+    }
+  }
+
+  /** Says what a player would have done with the Heart. They can think again until it is settled. */
+  back(playerId: string, ending: Ending): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before choosing.');
+      const { heart, over } = this.story?.season ?? { heart: null, over: null };
+      if (!heart || over) return fail('no-story', over ? 'That has been settled.' : 'The Heart has not shown itself yet.');
+      if (heart.backed[playerId] === ending) return { ok: true };
+      heart.backed[playerId] = ending;
+      this.changeSeason();
+      return { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  /** Whether two players' ships fight at a signal. At the Heart those who back the same ending do not. */
+  private atOdds(a: string, b: string, signal: SavedSignal, t: number): boolean {
+    const backed = signal.kind === 'heart' ? this.story!.season.heart!.backed : {};
+    return this.hostile(a, b, signal.base, t) && (backed[a] === undefined || backed[a] !== backed[b]);
+  }
+
+  /** Plays out a step of who has the Heart, and of what comes out of it. */
+  private tendHeart(signal: SavedSignal, camp: Field, t: number): void {
+    const story = this.story!;
+    const { state, season } = story;
+    if (!season.heart || season.over) return;
+    const heart = signalHeart(this.seedOf(signal), signal.id);
+    if (camp.shipCount > 0 && state.waveAt > 0 && t >= state.waveAt) {
+      const ships = camp.shipIds().map((id) => this.ships.get(id)).filter((ship) => ship !== undefined);
+      signal.breakers = Math.min(heartGuard(shipsWorth(ships)), camp.prowling + heartWave(shipsWorth(ships)));
+      camp.storm(signal.breakers, heart, false);
+      state.waveAt = t + paced(HEART_WAVE_MS, this.pace);
+      this.store.saveSignal(signal);
+      this.saveStory();
+    }
+    const by = camp.prowling > 0 ? [] : camp.about(heart, HEART_REACH);
+    const sides = new Set(by.map((id) => season.heart!.backed[id] ?? null));
+    if (!story.hold(sides.size === 1 ? [...sides][0]! : null, FIELD_STEP_MS)) return;
+    this.changeSeason();
+    if (story.agreed(t, this.accounts.keys())) {
+      this.decide(t);
+      this.cutShort(signal, t + SIGNAL_LINGER_MS);
+      this.store.saveSignal(signal);
+    }
+  }
+
+  /** What each ending has behind it now. */
+  private weightsOf(heart: Heart): Record<Ending, number> {
+    return weigh(heart, (id) => this.accounts.get(id)?.renown ?? null);
+  }
+
+  /** The season comes to its end: with what is done to the Heart, or with none of it if its story was never told. */
+  private decide(t: number): void {
+    const { season } = this.story!;
+    const { heart } = season;
+    const weights = heart ? this.weightsOf(heart) : noWeights();
+    const ending = heart ? heaviest(weights, heart.held) : null;
+    const standings = [...this.accounts.values()]
+      .filter(({ acted }) => acted)
+      .map(({ id, name, color, renown }): Standing => ({ id, name, color, renown, published: season.published.filter(({ by }) => by === id).length, backed: heart?.backed[id] ?? null }))
+      .sort((a, b) => b.renown - a.renown || b.published - a.published || a.name.localeCompare(b.name))
+      .slice(0, 10);
+    season.over = { ending, weights, at: Math.round(t), nextAt: Math.round(t + REST_MS), ready: [], standings };
+    for (const account of this.accounts.values()) {
+      const backed = heart?.backed[account.id];
+      const earned = [
+        ...(account.renown > 0 ? [TIDE_TRIM] : []),
+        ...(season.published.some(({ by }) => by === account.id) ? [STORY_TRIM] : []),
+        ...(backed ? [ENDING_INFO[backed].trim] : []),
+      ];
+      account.trims = [...new Set([...account.trims, ...earned])];
+      this.store.saveAccount(account);
+      this.touched.players.add(account.id);
+      this.keepNews(account.id, `Season ${season.n} is over. ${ending ? `${ENDING_INFO[ending].done}.` : 'Its story was never told to the end.'}`);
+    }
+    this.changeSeason();
+    this.record('story', `Season ${season.n} is over. ${ending ? `${ENDING_INFO[ending].done}: ${weights[ending]} for it, and ${inWords((['break', 'harness', 'leave'] as const).filter((other) => other !== ending).map((other) => `${weights[other]} to ${other === 'leave' ? 'leave it be' : `${other} it`}`))}.` : 'Its story was never told to the end.'}`, null, null);
+  }
+
+  /** A player has seen enough of a season that is over. Once everyone who is about has, the next one begins. */
+  onward(playerId: string): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      if (!this.accounts.has(playerId)) return fail('not-joined', 'Join first.');
+      const over = this.story?.season.over;
+      if (!over) return fail('no-story', 'This season is not over.');
+      if (!over.ready.includes(playerId)) over.ready.push(playerId);
+      this.changeSeason();
+      return { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  /** Whatever is due of the story: its end if time has run out, the Heart if it should be there and is not, and the next galaxy. */
+  private tendStory(now: number): void {
+    const { season } = this.story!;
+    const { over, heart, endsAt } = season;
+    if (!over) {
+      if (season.published.length === FRAGMENTS && (!heart || !this.signals.has(heart.signal))) this.showHeart(now);
+      else if (!heart && endsAt !== null && now >= endsAt) this.decide(now);
+      return;
+    }
+    const about = [...this.accounts.keys()].filter((id) => this.story!.about(id, now));
+    const ready = about.length > 0 && about.every((id) => over.ready.includes(id));
+    if (this.turning || !(ready || now >= over.nextAt)) return;
+    this.turning = true;
+    // Not from in here: whoever is told stops this world.
+    this.afterwards(() => this.onTurn());
+  }
+
+  /** Everything the next galaxy starts with: a new map, and everyone in it with what they had when they first joined, their names, paint and trims. */
+  turnOver(): Turn {
+    const now = this.now();
+    const { state } = this.story!;
+    const { season } = state;
+    const over = season.over!;
+    const galaxy = generateGalaxy(nextSeed(this.seed, season.n), this.graph.ids.length);
+    const last = this.chronicle.at(-1)?.id ?? 0;
+    const begins = over.ending ? ENDING_INFO[over.ending].done : `Season ${season.n} ended with its story untold`;
+    return {
+      galaxy,
+      past: { n: season.n, after: season.after, startedAt: season.startedAt, endedAt: over.at, ending: over.ending, weights: over.weights, standings: over.standings, chronicle: [...this.chronicle] },
+      story: {
+        season: { n: season.n + 1, after: over.ending, startedAt: now, endsAt: null, published: [], heart: null, over: null, home: null },
+        found: {}, firstAt: {}, seen: state.seen, away: [...this.accounts.keys()], waveAt: 0, heldMs: 0,
+      },
+      accounts: [...this.accounts.values()].map((account) => ({
+        ...account, credits: START_CREDITS, stock: { ...START_STOCK }, asOf: now, renown: 0, tideRenown: 0, raidDue: now, capital: null, allies: [], offers: [], ruin: null, troubles: noTroubles(), pirate: null,
+      })),
+      chronicle: { id: last + 1, at: Math.round(now), kind: 'story', text: `Season ${season.n + 1} begins, in a new galaxy. ${begins}.`, system: null, who: null },
+    };
+  }
+
+  /** The system the Heart lies in, after a season that harnessed it: one of the best guarded, and of those the nearest to the middle. */
+  private heartHome(): string {
+    const { ids, x, y } = this.graph;
+    const middle = { x: x.reduce((sum, at) => sum + at, 0) / ids.length, y: y.reduce((sum, at) => sum + at, 0) / ids.length };
+    const places = ids.map((id, i) => ({ id, wardens: this.population.get(id)!.wardens, out: Math.hypot(x[i]! - middle.x, y[i]! - middle.y) })).filter(({ id }) => !this.strongholds.has(id));
+    const most = Math.max(...places.map(({ wardens }) => wardens));
+    return places.filter(({ wardens }) => wardens === most).sort((a, b) => a.out - b.out)[0]!.id;
+  }
+
+  /** Who says when the Tide comes, if anyone does. */
+  private caller(): string | null {
+    const home = this.story?.season.home;
+    return (home && !this.dark.has(home) && this.holdings.get(home)) || null;
+  }
+
+  /** Calls the Tide to a system. It comes no sooner than it would have, and spares whoever called it and their allies unless it was called to one of theirs. */
+  call(playerId: string, at: string): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      const account = this.accounts.get(playerId);
+      if (!account) return fail('not-joined', 'Join before giving orders.');
+      if (!this.tierOf.has(at)) return fail('unknown-system', 'That system is not on the map.');
+      if (this.caller() !== playerId) return fail('no-story', 'Only whoever holds the Heart can call the Tide.');
+      if (this.tide.origin !== null) return fail('no-story', 'The Tide is out already.');
+      if (now < this.tide.tremorAt) return fail('no-story', 'The Tide has to rest before it can be called again.');
+      if (!this.holdings.has(at)) return fail('no-story', 'Nobody holds that system, so there is nothing for the Tide to come for.');
+      const lights = [...this.greats.values()].filter((great) => great.kind === 'lighthouse' && greatInAction(great) && this.holdings.has(great.system) && !this.dark.has(great.system)).map(({ system }) => system);
+      if (underLight(this.graph, lights).has(at)) return fail('no-story', 'A lighthouse turns the Tide aside from there.');
+      this.tremor(at);
+      return { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
   }
 
   private dwellers(camp: Field): string[] {
@@ -4285,13 +4691,17 @@ export class World {
       ship.journey = fadeSooner(ship.journey, signal.id, signal.until);
       this.changed(ship);
     }
-    for (const player of this.dwellers(this.camps.get(signal.id)!)) this.tell(player, 'There is nothing more to be had here. The signal is fading, and your ships will head back by themselves.');
+    const camp = this.camps.get(signal.id);
+    if (camp && signal.kind !== 'heart') for (const player of this.dwellers(camp)) this.tell(player, 'There is nothing more to be had here. The signal is fading, and your ships will head back by themselves.');
   }
 
   /** Gives a player what a signal had for them. */
   private reap(signal: SavedSignal, worth: number, by: string, tended: boolean, camp: Field, t: number): void {
     const near = this.placeName(signal.base);
+    this.discover(by, signal.kind === 'graves' ? 'derelict' : signal.kind === 'remnant' ? 'wreck' : 'signal', t);
     switch (signal.kind) {
+      case 'heart':
+        return;
       case 'graves': {
         const credits = worth * (tended ? TENDER_SALVAGE : 1);
         this.earn(by, credits, t);
@@ -4367,8 +4777,10 @@ export class World {
   }
 
   /** The whole game state, for a player who has just joined. */
-  snapshot(): { signals: Signal[]; governors: Governor[]; wild: Wild[];  players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; piles: Pile[] } {
+  snapshot(): { map: number; season: Season | null; signals: Signal[]; governors: Governor[]; wild: Wild[];  players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; piles: Pile[] } {
     return {
+      map: this.seed,
+      season: this.story && structuredClone(this.story.season),
       signals: [...this.signals.values()].map(publicSignal),
       governors: [...this.governors.values()].map((governor) => structuredClone(governor)),
       freighters: [...this.freighters.values()].map((freighter) => structuredClone(freighter)),
@@ -4633,7 +5045,9 @@ export class World {
 
   /** What the Tide does next, and when. */
   private nextOfTide(): { at: number; run: () => void } {
-    if (this.tide.origin === null) return { at: this.tide.tremorAt, run: () => this.tremor() };
+    // While somebody has the Heart, it comes when they say.
+    if (this.tide.origin === null && this.caller() !== null) return { at: Infinity, run: () => {} };
+    if (this.tide.origin === null) return { at: Math.max(this.tide.tremorAt, this.after === 'harness' ? this.clock : 0), run: () => this.tremor() };
     let next = { at: Infinity, run: () => {} };
     for (const strike of this.tide.strikes) {
       if (strike.outcome !== null) continue;
@@ -4689,6 +5103,9 @@ export class World {
   /** The machine has been asleep for so long. The Tide, freighters, patrols and escorts wait, as they do while the server is down. */
   slept(ms: number): void {
     this.delayTide(ms);
+    this.story?.putOff(ms);
+    this.delayHeart(ms);
+    if (this.story) this.changeSeason();
     for (const account of this.accounts.values()) this.putOff(account, ms);
     for (const freighter of this.freighters.values()) {
       freighter.since += ms;
@@ -4713,12 +5130,16 @@ export class World {
   }
 
   /** The tremor: where the next Tide comes from and what it will strike are decided, and made known. */
-  private tremor(): void {
+  private tremor(called?: string): void {
+    // One that had to wait for whoever had the Heart gives no less warning for it.
+    this.tide.startAt = Math.max(this.tide.startAt, this.clock + paced(WARNING_MS, this.tidePace));
+    const caller = called === undefined ? undefined : this.accounts.get(this.caller()!)!;
+    const spare = (owner: string) => caller !== undefined && this.holdings.get(called!) !== owner && (owner === caller.id || caller.allies.includes(owner));
     const lights = [...this.greats.values()].filter((great) => great.kind === 'lighthouse' && greatInAction(great) && this.holdings.has(great.system) && !this.dark.has(great.system)).map(({ system }) => system);
     const lit = underLight(this.graph, lights);
     const spared = [...this.holdings.keys()].some((system) => lit.has(system));
     const turned = spared ? ` The light of ${inWords(lights.map((system) => this.placeName(system)))} turns it aside from every system near ${lights.length === 1 ? 'it' : 'them'}.` : '';
-    const plan = planTide(this.graph, new Map([...this.holdings].filter(([system]) => !lit.has(system))), this.tide.startAt, this.tidePace, this.random);
+    const plan = planTide(this.graph, new Map([...this.holdings].filter(([system, owner]) => !lit.has(system) && !spare(owner))), this.tide.startAt, this.tidePace, this.random, called);
     if (!plan) {
       // Nobody holds anything for it to come for.
       if (spared) this.record('tide', `Tide ${this.tide.n} found nothing it could reach.${turned}`, lights[0]!, null);
@@ -4729,7 +5150,7 @@ export class World {
     this.tide.strikes = plan.strikes;
     this.changeTide();
     const places = plan.strikes.map((strike) => this.placeName(strike.system));
-    this.record('tide', `A tremor at ${this.placeName(plan.origin)}: Tide ${this.tide.n} gathers there, and will strike ${places.length > 6 ? `${places.slice(0, 5).join(', ')} and ${places.length - 5} other systems` : inWords(places)}.${turned}`, plan.origin, null);
+    this.record('tide', `${caller ? `${caller.name} has called the Tide. ` : ''}A tremor at ${this.placeName(plan.origin)}: Tide ${this.tide.n} gathers there, and will strike ${places.length > 6 ? `${places.slice(0, 5).join(', ')} and ${places.length - 5} other systems` : inWords(places)}.${turned}`, plan.origin, null);
   }
 
   /** Breakers gather in the outskirts of a system the Tide strikes, as many as its holder's reach has drawn. */
@@ -4740,7 +5161,7 @@ export class World {
     // The Anchor turns the Tide away from the system it rests at, while that is supplied, and thins it elsewhere.
     const anchored = this.wields(holder, 'anchor');
     if (anchored && this.relics.get('anchor')!.at === system) return this.endStrike(strike, 'passed', t);
-    strike.breakers = breakersFor([...this.holdings.values()].filter((owner) => owner === holder).length, anchored);
+    strike.breakers = breakersFor([...this.holdings.values()].filter((owner) => owner === holder).length, anchored, this.after === 'leave');
     this.fallen.delete(system);
     // Any that stayed behind from an earlier Tide are among them.
     const wild = this.wild.get(system);
@@ -4840,7 +5261,7 @@ export class World {
     if (this.shattered.has(system)) this.changeWorks(system, { works: this.worksAt(system).map((work) => (work.kind === 'fortress' ? { ...work, hurt: false, mendsAt: null } : work)) }, t);
     const works = this.works.get(system);
     if (works && works.guards < cityGuards(works.works)) this.changeWorks(system, { guards: cityGuards(works.works) }, t);
-    const worth = RENOWN_BY_TIER[this.tierOf.get(system) ?? 0] ?? 0;
+    const worth = (RENOWN_BY_TIER[this.tierOf.get(system) ?? 0] ?? 0) * (this.after === 'leave' ? FIERCE_RENOWN : 1);
     const reward = (account: Account, renown: number): number => {
       const gain = this.wields(account.id, 'crown') ? Math.ceil(renown * CROWN_RENOWN) : renown;
       account.renown += gain;
@@ -5593,13 +6014,13 @@ export class World {
     const { troubles, id } = account;
     const first = troubles.sackDue === 0;
     const held = [...this.holdings].filter(([, holder]) => holder === id).map(([system]) => system);
-    troubles.sackDue = t + paced(sackGap(held.length, this.connections.has(id), this.random), this.pace);
+    troubles.sackDue = t + paced(sackGap(held.length, this.connections.has(id), this.random) * this.gap, this.pace);
     this.store.saveAccount(account);
     if (first || account.pirate || held.length < RAIDED_FROM) return;
     const easy = held.flatMap((system) => {
       const target = this.dark.has(system) || this.live.has(system) || this.raidAt(system) || this.enemiesAt(id, system, t) ? null : prizeOf(this.worksAt(system));
       const dens = target === null ? [] : this.densBy(system);
-      const left = sackersFor(this.worksAt(system), this.reachOf(id, this.systems.get(system)!));
+      const left = sackersFor(this.worksAt(system), this.reachOf(id, this.systems.get(system)!)) + Number(this.after === 'break');
       return target === null || dens.length === 0 || putsOff(this.guardsAt(id, system, t), left) ? [] : [{ system, target, dens, left }];
     });
     if (easy.length === 0) return;
@@ -5889,7 +6310,7 @@ export class World {
     const relics = new Set([...this.relics.values()].map((relic) => relic.at));
     for (const systems of this.starts) {
       if (candidates.length > 0) break;
-      const free = systems.filter((system) => !this.holdings.has(system) && !occupied.has(system) && !befriended.has(system) && !relics.has(system) && !this.wild.has(system) && !this.strongholds.has(system) && !this.raidersHold(system) && !this.lairs.has(system));
+      const free = systems.filter((system) => !this.holdings.has(system) && !occupied.has(system) && !befriended.has(system) && !relics.has(system) && system !== this.story?.season.home && !this.wild.has(system) && !this.strongholds.has(system) && !this.raidersHold(system) && !this.lairs.has(system));
       candidates = this.furthestFromOthers(owner, free);
     }
     if (candidates.length === 0) candidates = [...this.tierOf.keys()].filter(safe);
@@ -6279,7 +6700,7 @@ export class World {
     if (!exposed(at) || this.random() * ahead.filter(exposed).length >= 1) return false;
     const dens = this.densBy(at);
     const from = dens[Math.floor(this.random() * dens.length)]!;
-    account.raidDue = t + paced(raidGap(dens.length, this.random), this.pace);
+    account.raidDue = t + paced(raidGap(dens.length, this.random) * this.gap, this.pace);
     this.store.saveAccount(account);
     return this.stopFreighter(freighter, from, t);
   }
@@ -6636,6 +7057,7 @@ export class World {
       watch: account.watch,
       renown: account.renown,
       tideRenown: account.tideRenown,
+      ...(account.trims.length > 0 && { trims: [...account.trims] }),
       allies: [...account.allies],
       offers: [...account.offers],
       ...(account.pirate && { pirate: { plunder: account.pirate.plunder, bounty: account.pirate.bounty } }),
@@ -6643,13 +7065,13 @@ export class World {
   }
 
   /** Has something told to one player once all that led to it is saved, and before everyone hears of the changes. */
-  private after(telling: () => void): void {
+  private afterwards(telling: () => void): void {
     this.tellings.push(telling);
   }
 
   /** Tells a player of something that has happened to them, or keeps it for when they are back. News on the same topic is kept once: the latest, and how much of it there was. */
   private tell(playerId: string, text: string, topic = text): void {
-    if (this.connections.has(playerId)) this.after(() => this.onNews(playerId, text));
+    if (this.connections.has(playerId)) this.afterwards(() => this.onNews(playerId, text));
     else this.keepNews(playerId, text, topic);
   }
 
@@ -6715,6 +7137,8 @@ export class World {
     if (freed.length) delta.freed = freed;
     if (this.tideChanged) delta.tide = structuredClone(this.tide);
     this.tideChanged = false;
+    if (this.seasonChanged) delta.season = structuredClone(this.story!.season);
+    this.seasonChanged = false;
     if (gone.length) delta.gone = gone;
     if (battles.length) delta.battles = battles;
     if (rifts.length) delta.rifts = rifts;
