@@ -34,12 +34,24 @@ describe('signals on the map', () => {
     expect(about(['there|x_2']).map((alert) => alert.signal)).toEqual(['x_3']);
   });
 
+  it('say how long ships on their way will be', () => {
+    const later = detour({ stops: [{ id: 'alpha', at: T, lane: null }] }, { ...signal('x_1') }, 20_000);
+    const store = storeOf([ship('s1', later)], [signal('x_1')]);
+    const card = signalCard(store, store.signals.get('x_1')!, store.myShips);
+    expect(card).toMatchObject({ enter: false, send: { label: 'On their way', enabled: false } });
+    expect(card.text).toContain('Your ship gets there in 0:20');
+  });
+
   it('say what they are only to those who know, and what the ships chosen can do', () => {
     const store = storeOf([ship('s1'), ship('s2', at('x_1'))], [signal('x_1')]);
     const [idle, there] = store.myShips;
-    expect(signalCard(store, store.signals.get('x_1')!, [])).toMatchObject({ title: 'Unknown signal', enter: true, send: { enabled: false } });
+    expect(signalCard(store, store.signals.get('x_1')!, [])).toMatchObject({ title: 'Unknown signal', enter: true, send: null });
     expect(signalCard(store, store.signals.get('x_1')!, [idle!, there!]).send).toMatchObject({ label: 'Send 1 Lance', enabled: true });
-    expect(signalCard(store, store.signals.get('x_1')!, [there!]).send).toMatchObject({ label: 'Your ships are there', enabled: false });
+    // With ships there and none to add, there is nothing to do but enter it, and nobody is told to send any.
+    const arrived = signalCard(store, store.signals.get('x_1')!, [there!]);
+    expect([arrived.enter, arrived.send]).toEqual([true, null]);
+    expect(arrived.text).toContain('Your ship is there');
+    expect(arrived.text).not.toContain('Send ships');
     store.apply({ type: 'reading', id: 'x_1', kind: 'vault' });
     expect(signalCard(store, store.signals.get('x_1')!, []).title).toBe('Sealed vault');
     // Ships at a signal are at no system.
