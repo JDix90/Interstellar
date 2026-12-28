@@ -10,13 +10,13 @@ export const ADMIN_PATH = '/admin/pilots';
 export const MIN_KEY_LENGTH = 16;
 const MAX_BODY_BYTES = 1024;
 
-export type AdminRequest = { action: 'rename'; id: string; name: string } | { action: 'remove'; id: string };
+export type AdminRequest = { action: 'rename'; id: string; name: string } | { action: 'remove'; id: string } | { action: 'reset'; id: string };
 
 function parse(body: string): AdminRequest | null {
   try {
     const { action, id, name } = JSON.parse(body) as Record<string, unknown>;
     if (typeof id !== 'string') return null;
-    if (action === 'remove') return { action, id };
+    if (action === 'remove' || action === 'reset') return { action, id };
     return action === 'rename' && typeof name === 'string' ? { action, id, name } : null;
   } catch {
     return null;
@@ -61,12 +61,16 @@ export class Admin {
     request.on('end', () => {
       const asked = parse(body);
       if (!asked) return answer(400, { message: 'That request could not be read.' });
+      if (asked.action === 'reset') {
+        const reset = this.world.logins.reset(asked.id);
+        return reset ? answer(200, { ok: true, ...reset }) : answer(409, { message: 'That pilot is not saved under a name, so there is nothing to reset.' });
+      }
       const outcome = this.carryOut(asked);
       answer(outcome.ok ? 200 : 409, outcome.ok ? { ok: true } : { message: outcome.message });
     });
   }
 
-  private carryOut(asked: AdminRequest): Outcome {
+  private carryOut(asked: Exclude<AdminRequest, { action: 'reset' }>): Outcome {
     if (asked.action === 'remove') return this.world.remove(asked.id);
     if (!this.world.roster().some((pilot) => pilot.id === asked.id)) return { ok: false, code: 'unknown-player', message: 'There is no such pilot.' };
     const outcome = this.world.rename(asked.id, asked.name);

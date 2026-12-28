@@ -1,4 +1,4 @@
-import { type Build, NAME_MAX_LENGTH, type Battle, type Holding, type Missed, type Player, type Rift, type Ship } from './game.ts';
+import { type Build, NAME_MAX_LENGTH, PASSWORD_MAX, type Battle, type Holding, type Missed, type Player, type Rift, type Ship } from './game.ts';
 import type { ChronicleEntry } from './chronicle.ts';
 import type { Freighter, Pile } from './freight.ts';
 import { isGreatKind, type GreatKind, type GreatWork } from './greatworks.ts';
@@ -21,16 +21,26 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 39;
+export const PROTOCOL_VERSION = 40;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
 export type ClientMessage =
   /**
-   * First message on every connection. A token resumes a saved player; without one a new player is made,
-   * for which the server may ask for an invitation.
+   * First message on every connection. A token resumes the player it is the key to, and is refused if it is
+   * nobody's; without one a new player is made, for which the server may ask for an invitation.
    */
   | { type: 'hello'; version: number; token?: string; name?: string; invite?: string }
+  /**
+   * Ask for a key to a saved player for this browser, with their password or, for a new password, their recovery code.
+   * These may come before hello. They change nothing about this connection: say hello with the key on another.
+   */
+  | { type: 'signin'; name: string; password: string }
+  | { type: 'recover'; name: string; code: string; password: string }
+  /** Save my player under a name and password, change that password, or have this browser's key forgotten. */
+  | { type: 'secure'; name: string; password: string }
+  | { type: 'password'; old: string; password: string }
+  | { type: 'signout' }
   /** Send ships of mine to a system. Those that set out from the same place go as a convoy. */
   | { type: 'move'; ships: string[]; to: string }
   /** Buy a ship at a system I hold. */
@@ -177,6 +187,14 @@ export type ErrorCode =
   | 'invite-needed'
   /** Too many new players, or wrong invitations, have come from one address. The connection is closed. */
   | 'too-many'
+  /** The token given opens no player here. The connection is closed. */
+  | 'no-pilot'
+  /** This browser's key has been taken back: it was signed out, or the password was changed elsewhere. The connection is closed. */
+  | 'signed-out'
+  /** A name and password, or recovery code, that do not go together; a name someone else signs in with; a password too easy to guess. */
+  | 'wrong-login'
+  | 'name-taken'
+  | 'bad-password'
   /** This player has been removed from the galaxy. The connection is closed. */
   | 'removed'
   | 'unknown-system'
@@ -229,7 +247,7 @@ export type ErrorCode =
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; missed: Missed[]; piracy: Piracy; map: number; season: Season | null; found: number[] }
+  | { type: 'welcome'; you: string; token: string; /** The name this player is saved under, or null if only browsers with a key can open them. */ login: string | null; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; missed: Missed[]; piracy: Piracy; map: number; season: Season | null; found: number[] }
   /**
    * `map` in a welcome is the seed of the galaxy this is played in; `season` is null in a game without a story, and `found`
    * the fragments of it this player knows that have not been published.
@@ -262,6 +280,10 @@ export type ServerMessage =
   | ({ type: 'trust' } & Trust)
   /** Whether they can turn pirate, how they stand if they have, and the dens of others that they know of. */
   | ({ type: 'piracy' } & Piracy)
+  /** The key asked for, and a recovery code if the last one has been used. */
+  | { type: 'signed'; token: string; name: string; recovery: string | null }
+  /** This player is saved under a name. The recovery code is told once, to whoever has just saved them. */
+  | { type: 'login'; name: string; recovery: string | null }
   /** This player has found a fragment of the story, or been given it by the pilot named. */
   | { type: 'found'; fragment: number; from: string | null }
   /** What was asked for about a season that is over. */
@@ -274,6 +296,8 @@ const isShipList = (value: unknown): value is string[] => Array.isArray(value) &
 
 const isShortString = (value: unknown, max: number): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= max;
+
+const isLogin = (name: unknown, password: unknown): boolean => isShortString(name, NAME_MAX_LENGTH * 4) && isShortString(password, PASSWORD_MAX);
 
 /** Reads a message from a client. Returns null for anything malformed, so nothing unchecked reaches the game. */
 export function parseClientMessage(raw: string): ClientMessage | null {
@@ -397,6 +421,16 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return isShortString(message.governor, 40) && (message.choice === 0 || message.choice === 1) ? { type: 'answer', governor: message.governor, choice: message.choice } : null;
     case 'govern':
       return isShortString(message.governor, 40) && GOVERNOR_ACTS.includes(message.act as GovernorAct) ? { type: 'govern', governor: message.governor, act: message.act as GovernorAct } : null;
+    case 'signin':
+      return isLogin(message.name, message.password) ? { type: 'signin', name: message.name as string, password: message.password as string } : null;
+    case 'recover':
+      return isLogin(message.name, message.password) && isShortString(message.code, 60) ? { type: 'recover', name: message.name as string, code: message.code, password: message.password as string } : null;
+    case 'secure':
+      return isLogin(message.name, message.password) ? { type: 'secure', name: message.name as string, password: message.password as string } : null;
+    case 'password':
+      return isShortString(message.old, PASSWORD_MAX) && isShortString(message.password, PASSWORD_MAX) ? { type: 'password', old: message.old, password: message.password } : null;
+    case 'signout':
+      return { type: 'signout' };
     case 'rename':
       return isShortString(message.name, NAME_MAX_LENGTH * 4) ? { type: 'rename', name: message.name } : null;
     case 'share':

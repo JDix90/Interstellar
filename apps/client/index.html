@@ -47,6 +47,7 @@
           <button class="icon" type="button" aria-label="Close">&times;</button>
           <h2 id="empireName"></h2>
           <p class="pop-row"><button id="renameBtn" type="button">Rename</button><button id="paintBtn" type="button">Paint your ships</button></p>
+          <p class="pop-row saved"><span id="empireSaved"></span><button id="accountBtn" type="button"></button></p>
           <form id="nameForm" hidden>
             <input id="nameInput" maxlength="20" autocomplete="off" spellcheck="false" aria-label="Your pilot name" />
             <button type="submit">Save</button>
@@ -358,12 +359,56 @@
     <section id="gate" class="gate" aria-labelledby="gateTitle" hidden>
       <h2 id="gateTitle"></h2>
       <p id="gateText"></p>
-      <form id="gateForm">
+      <form id="gateForm" class="gate-row" hidden>
         <input id="gateCode" maxlength="80" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Invitation code" aria-label="Invitation code" aria-describedby="gateWhy" />
         <button class="primary" type="submit">Join</button>
       </form>
+      <form id="signForm" class="fields" hidden>
+        <label>Sign-in name <input id="signName" name="username" required autocomplete="username" autocapitalize="off" spellcheck="false" /></label>
+        <label>Password <input id="signPassword" name="password" type="password" required autocomplete="current-password" /></label>
+        <p class="pop-row"><button class="primary" type="submit">Sign in</button><button id="signForgot" type="button">Forgot it?</button><button id="signBack" type="button">Back</button></p>
+      </form>
+      <form id="recoverForm" class="fields" hidden>
+        <label>Sign-in name <input id="recoverName" name="username" required autocomplete="username" autocapitalize="off" spellcheck="false" /></label>
+        <label>Recovery code <input id="recoverCode" required maxlength="60" autocomplete="off" autocapitalize="characters" spellcheck="false" /></label>
+        <label>New password <input id="recoverPassword" name="password" type="password" required autocomplete="new-password" /></label>
+        <p class="pop-row"><button class="primary" type="submit">Set password</button><button id="recoverBack" type="button">Back</button></p>
+      </form>
+      <p id="gateOpen" class="in-the-open" hidden>This connection is not encrypted. Use a password that you use nowhere else.</p>
       <p id="gateWhy" class="gate-why" role="alert" hidden></p>
+      <p id="gateActs" class="pop-row"><button id="gateNew" class="primary" type="button"></button><button id="gateAgain" type="button">Try again</button><button id="gateSign" type="button">Sign in</button><button id="gateEarlier" type="button">Earlier pilot</button></p>
+      <div id="gateTold" hidden>
+        <p class="recovery"><code id="gateRecovery"></code><button id="gateCopy" type="button">Copy</button></p>
+        <button id="gateOn" class="primary" type="button">I have kept it</button>
+      </div>
     </section>
+
+    <dialog id="account" class="paint court" aria-labelledby="accountTitle">
+      <div class="paint-card">
+        <button class="icon" type="button" aria-label="Close">&times;</button>
+        <h2 id="accountTitle"></h2>
+        <p id="accountText"></p>
+        <form id="saveForm" class="fields">
+          <label>Sign-in name <input id="saveName" name="username" required autocomplete="username" autocapitalize="off" spellcheck="false" /></label>
+          <label>Password, at least 8 characters <input id="savePassword" name="password" type="password" required autocomplete="new-password" /></label>
+          <button class="primary" type="submit">Save</button>
+        </form>
+        <form id="changeForm" class="fields">
+          <input id="changeName" name="username" autocomplete="username" hidden />
+          <label>Your password now <input id="oldPassword" type="password" required autocomplete="current-password" /></label>
+          <label>New password, at least 8 characters <input id="newPassword" name="password" type="password" required autocomplete="new-password" /></label>
+          <p class="pop-row"><button class="primary" type="submit">Change</button><button id="changeBack" type="button">Back</button></p>
+        </form>
+        <div id="accountTold">
+          <p class="recovery"><code id="accountRecovery"></code><button id="accountCopy" type="button">Copy</button></p>
+          <button id="accountDone" class="primary" type="button">I have kept it</button>
+        </div>
+        <p id="accountActs" class="pop-row"><button id="changeBtn" type="button">Change password</button><button id="signOut" type="button">Sign out</button></p>
+        <p id="accountOpen" class="in-the-open">This connection is not encrypted. Use a password that you use nowhere else.</p>
+        <p id="accountWhy" class="gate-why" role="alert" hidden></p>
+        <p id="accountElse" class="account-else">Saved a pilot already? <button id="otherPilot" type="button">Sign in</button></p>
+      </div>
+    </dialog>
 
     <dialog id="handbook" class="paint court handbook" aria-labelledby="bookTitle">
       <div class="paint-card">

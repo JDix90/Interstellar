@@ -136,6 +136,10 @@ describe('a server with a gate', () => {
     expect(world.roster()[0]!.name).toBe('Nicer Name');
     expect((await admin({ action: 'rename', id: 'p_none', name: 'X' })).status).toBe(409);
     expect((await admin({ action: 'explode', id })).status).toBe(400);
+    // There is nothing to reset until a pilot is saved.
+    expect((await admin({ action: 'reset', id })).status).toBe(409);
+    await world.logins.secure(id, 'Ada', 'four green hills');
+    expect(await (await admin({ action: 'reset', id })).json()).toMatchObject({ ok: true, name: 'Ada', recovery: expect.stringMatching(/-/) });
     expect((await admin({ action: 'remove', id: 'x'.repeat(5000) }).catch(() => ({ status: 0 }))).status).not.toBe(200);
 
     expect(await (await admin({ action: 'remove', id })).json()).toEqual({ ok: true });
@@ -143,8 +147,9 @@ describe('a server with a gate', () => {
     expect(ada.messages).toContainEqual(expect.objectContaining({ type: 'news', text: expect.stringContaining('renamed Nicer Name') }));
     expect(ada.messages.at(-1)).toMatchObject({ type: 'error', code: 'removed' });
     expect(world.snapshot().players).toEqual([]);
-    // Without the invitation they cannot simply come back.
-    expect((await hello('203.0.113.1', { token })).first).toMatchObject({ code: 'invite-needed' });
+    // Their key opens nothing now, and without the invitation they cannot simply start again.
+    expect((await hello('203.0.113.1', { token })).first).toMatchObject({ code: 'no-pilot' });
+    expect((await hello('203.0.113.1')).first).toMatchObject({ code: 'invite-needed' });
   });
 
   it('keeps everyone else out of that', async () => {

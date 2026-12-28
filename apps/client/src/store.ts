@@ -4,6 +4,12 @@ import { formatCountdown } from './format.ts';
 
 /** `barred` is when the server will not let this player in as things are: see GameStore.barred. */
 export type Link = 'connecting' | 'online' | 'offline' | 'barred';
+/**
+ * Why this browser is not playing: it has no pilot yet, wants another one, needs an invitation, has one the server
+ * does not know, was signed out, or its pilot was removed; the server has had too much from this address; or the
+ * galaxy is over.
+ */
+export type Shut = 'new' | 'switch' | 'invite' | 'lost' | 'signed-out' | 'removed' | 'busy' | 'moved';
 
 /** A battle as told to one of the two who fought it. */
 export interface BattleReport {
@@ -28,10 +34,11 @@ export const NEWS_MS = 14_000;
  */
 export class GameStore {
   link: Link = 'connecting';
-  /** Why the server will not let this player in, in its words; empty if it only needs an invitation. */
+  /** Why this browser is not playing, and what the server said of it, if anything. */
+  shut: Shut | null = null;
   barred = '';
-  /** Whether an invitation is what is missing. */
-  uninvited = false;
+  /** The name this pilot is saved under, or null if only this browser can open them. */
+  login: string | null = null;
   /** This player's id, once the server has said hello back. */
   you: string | null = null;
   readonly players = new Map<string, Player>();
@@ -417,9 +424,9 @@ export class GameStore {
     this.changed();
   }
 
-  bar(why: string, uninvited: boolean): void {
+  bar(shut: Shut, why = ''): void {
+    this.shut = shut;
     this.barred = why;
-    this.uninvited = uninvited;
     this.link = 'barred';
     this.changed();
   }
@@ -441,6 +448,7 @@ export class GameStore {
     switch (message.type) {
       case 'welcome':
         this.you = message.you;
+        this.login = message.login;
         this.offset = message.now - receivedAt;
         this.pace = message.pace;
         this.darkAt.clear();
@@ -634,6 +642,9 @@ export class GameStore {
         this.notice = message.text;
         // The changes that it is about come next.
         if (/^(You helped hold .+ against the Tide|Your ships fought the Tide)/.test(message.text)) this.stand = message.text;
+        break;
+      case 'login':
+        this.login = message.name;
         break;
       case 'error':
         this.notice = message.message;

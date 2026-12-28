@@ -33,7 +33,7 @@ export interface Progress {
 export const fresh = (): Progress => ({ done: [], target: null, over: false });
 
 /** Where the button of a step, or of a goal, leads. */
-export type Lead = { label: string } & ({ kind: 'enter'; system: string } | { kind: 'show'; system: string; /** Whether the player's ships are to go there, so that those docked are chosen. */ send?: boolean } | { kind: 'freighter'; id: string });
+export type Lead = { label: string } & ({ kind: 'account' } | { kind: 'enter'; system: string } | { kind: 'show'; system: string; /** Whether the player's ships are to go there, so that those docked are chosen. */ send?: boolean } | { kind: 'freighter'; id: string });
 
 /** One thing to do, as the card on the map says it. */
 export interface Pointer {
@@ -249,6 +249,9 @@ function* goals(store: GameStore, atlas: Atlas): Generator<Pointer, void> {
   const show = (system: string): Lead => ({ label: `Show ${name(system)}`, kind: 'show', system });
 
   if (fleet === 0) return yield { id: 'ship', title: 'Build a ship', text: `Without one you can take nothing. ${name(home)} can build a Cutter.`, lead: show(home), spot: { selector: '#pBuild', system: home } };
+
+  // Everything a pilot has hangs on one browser until they are saved.
+  if (store.login === null && held.length >= 2) yield { id: 'save', title: 'Save your pilot', text: 'Only this browser can open them. With a name and password you can play them on any device.', lead: { label: 'Save', kind: 'account' } };
 
   // What there is too little of comes first: everything else waits for it.
   const low = RESOURCES.filter((resource) => me.short?.includes(resource) || runsLow(store.myStock[resource], store.myMaking[resource], store.pace));

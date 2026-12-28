@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import {
   BOLD_GAP,
   ENDING_INFO,
@@ -397,6 +397,7 @@ import {
   VAULT_STOCK,
   warlordsFortress,
 } from '@galaxy/shared';
+import { Logins, hashToken } from './logins.ts';
 import { Story, readFound } from './story.ts';
 import { CHRONICLE_KEPT, noTroubles, type Turn, type Account, type Damage, type SavedOutskirts, type SavedSignal, type SavedMissed, type SavedPirate, type SavedRift, type Store, type TideFight } from './store.ts';
 
@@ -463,7 +464,6 @@ const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 const publicSignal = ({ id, gx, gy, base, startedAt, until }: Signal): Signal => ({ id, gx, gy, base, startedAt, until });
 const publicRift = ({ id, by, with: other, origin, at }: Rift): Rift => ({ id, by, with: other, origin, at });
 
-const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 const newId = (prefix: string) => `${prefix}_${randomBytes(6).toString('hex')}`;
 /** Ship ids start with the time they were made, so sorting by id lists a fleet oldest first. */
 /** How long a ship that has broken off a battle lets enemies fly past it, at pace 1. */
@@ -602,10 +602,10 @@ export class World {
   /** The worlds each player has scanned, as `player|system`, and the scan each has under way. */
   private readonly surveys = new Map<string, number[]>();
   private readonly scanning = new Map<string, { system: string; body: number; doneAt: number }>();
-  /** Players who were last sent what they see of the system they are watching, and which that is. */
-  private readonly sighted = new Map<string, string>();
-  /** The system each player is watching. */
-  private readonly viewing = new Map<string, string>();
+  /** Players who were last sent what they see of systems they are watching, and which those are. */
+  private readonly sighted = new Map<string, Set<string>>();
+  /** The system each player is watching, on each device they have open. */
+  private readonly viewing = new Map<string, Map<string, string>>();
   /** Damaged ships outside any field: their hull, and when it was last hit. */
   private readonly hulls = new Map<string, { hull: number; at: number }>();
   /** Ships that broke off a battle, and when they are fit to blockade again. */
@@ -639,7 +639,8 @@ export class World {
   /** The latest of the galaxy's history, oldest first. */
   private chronicle: ChronicleEntry[] = [];
   private readonly accounts = new Map<string, Account>();
-  private readonly idByTokenHash = new Map<string, string>();
+  /** Which browsers open which pilot, and the names and passwords pilots are saved under. */
+  readonly logins: Logins;
   private readonly ships = new Map<string, Ship>();
   /** Ships being built, by the id each will have. */
   private readonly builds = new Map<string, Build>();
@@ -791,8 +792,10 @@ export class World {
       // Saved at once, with the time below, or the next restart would take the time down for time away.
       this.store.saveAccount(account);
       this.accounts.set(account.id, account);
-      this.idByTokenHash.set(account.tokenHash, account.id);
     }
+    this.logins = new Logins(store, saved, now);
+    // Pilots from before there were keys, or from an older version of the game, have the one they first came with.
+    for (const { id, tokenHash } of saved.accounts) if (!this.logins.hasKey(id) && this.logins.nameOf(id) === null) this.logins.add(tokenHash, id);
     // An alliance counts only if both sides have it; an offer only if they are not yet allied.
     const mutual = new Map(saved.accounts.map((a) => [a.id, a.allies.filter((id) => id !== a.id && this.accounts.get(id)?.allies.includes(a.id))]));
     for (const account of this.accounts.values()) {
@@ -964,6 +967,7 @@ export class World {
 
   /** Saves everything that is only saved now and then, for when the server is about to stop. */
   rest(): void {
+    this.logins.close();
     for (const system of [...this.wear.keys()]) this.recordWear(system);
     this.keepDamage(this.now());
     for (const id of this.connections.keys()) {
@@ -1001,9 +1005,9 @@ export class World {
     if (this.savedDamage.delete(shipId)) this.store.deleteDamage(shipId);
   }
 
-  /** Whether a token belongs to a player already here. */
+  /** Whether a token opens a pilot, who may have to start again after a long time away. */
   knows(token: string | undefined): boolean {
-    return token !== undefined && this.idByTokenHash.has(hashToken(token));
+    return this.logins.playerOf(token) !== undefined;
   }
 
   /** Notes that a player has given an order, so that they are not taken for someone who only looked in. */
@@ -1015,12 +1019,12 @@ export class World {
   }
 
   /** Everyone in the galaxy, for whoever runs it. */
-  roster(): { id: string; name: string; online: boolean; createdAt: number; seenAt: number; acted: boolean; systems: number; ships: number; renown: number }[] {
+  roster(): { id: string; name: string; online: boolean; createdAt: number; seenAt: number; acted: boolean; saved: boolean; systems: number; ships: number; renown: number }[] {
     const held = new Map<string, number>();
     for (const owner of this.holdings.values()) held.set(owner, (held.get(owner) ?? 0) + 1);
     return [...this.accounts.values()].map(({ id, name, createdAt, seenAt, acted, renown }) => {
       const online = this.connections.has(id);
-      return { id, name, online, createdAt, seenAt: online ? this.now() : seenAt, acted, systems: held.get(id) ?? 0, ships: this.fleetOf(id).length, renown };
+      return { id, name, online, createdAt, seenAt: online ? this.now() : seenAt, acted, saved: this.logins.nameOf(id) !== null, systems: held.get(id) ?? 0, ships: this.fleetOf(id).length, renown };
     });
   }
 
@@ -1029,6 +1033,7 @@ export class World {
     const now = this.now();
     this.advance(now);
     if (!this.accounts.has(playerId)) return fail('unknown-player', 'There is no such pilot.');
+    this.logins.forget(playerId);
     this.expel(this.accounts.get(playerId)!, now, 'was removed from');
     this.finish(now);
     return { ok: true };
@@ -1072,7 +1077,6 @@ export class World {
     if (account.acted) this.record('departure', `${account.name} ${how} the galaxy.${systems.length > 0 ? ` ${systems.length === 1 ? 'The system' : `The ${systems.length} systems`} they held ${systems.length === 1 ? 'is' : 'are'} free.` : ''}`, account.capital ?? systems[0] ?? null, null);
     for (const map of [this.accounts, this.trust, this.networks, this.feeds, this.hubs, this.income, this.output, this.viewing, this.scanning, this.sighted, this.short, this.kept]) map.delete(id);
     for (const resource of RESOURCES) this.warned.delete(`${id}|${resource}`);
-    this.idByTokenHash.delete(account.tokenHash);
     for (const key of [...this.charts.keys()]) if (key.startsWith(`${id}|`)) this.charts.delete(key);
     for (const [system, { owner }] of this.starving) if (owner === id) this.relent(system);
     for (const key of [...this.surveys.keys()]) if (key.startsWith(`${id}|`)) this.surveys.delete(key);
@@ -1102,28 +1106,33 @@ export class World {
         account.seenAt = t;
         this.store.saveAccount(account);
       } else if (this.keepFor !== null && t - account.seenAt >= (account.acted ? this.keepFor : Math.min(this.keepFor, IDLER_MS))) {
+        // Whoever is saved under a name can still come back to it, and start again.
+        if (this.logins.nameOf(account.id) === null) this.logins.forget(account.id);
         this.expel(account, t, 'has not been seen for a long time, and has left');
       }
     }
   }
 
   /**
-   * A player connects. A known token resumes that player; anything else makes
-   * a new one. The token returned is what to present next time.
+   * A player connects. A known token resumes that player, or starts them again
+   * if they have been away too long; anything else makes a new one. The token returned is what to present next time.
    */
   join(token: string | undefined, name: string | undefined): { playerId: string; token: string } {
     const now = this.now();
     this.advance(now);
-    let account = token ? this.accounts.get(this.idByTokenHash.get(hashToken(token)) ?? '') : undefined;
-    let issued = token;
-    if (!account || !issued) {
-      issued = randomBytes(24).toString('base64url');
+    const known = this.logins.playerOf(token);
+    let account = this.accounts.get(known ?? '');
+    const issued = known === undefined ? undefined : token;
+    const key = issued ?? this.logins.newToken();
+    if (issued) this.logins.used(issued);
+    if (!account) {
+      const back = known === undefined ? null : this.logins.nameOf(known);
       account = {
-        id: newId('p'),
-        name: cleanName(name) ?? `Pilot ${1000 + Math.floor(this.random() * 9000)}`,
+        id: known ?? newId('p'),
+        name: back ?? cleanName(name) ?? `Pilot ${1000 + Math.floor(this.random() * 9000)}`,
         color: PLAYER_COLORS[this.accounts.size % PLAYER_COLORS.length]!,
         livery: { ...DEFAULT_LIVERY },
-        tokenHash: hashToken(issued),
+        tokenHash: hashToken(key),
         createdAt: now,
         seenAt: now,
         acted: false,
@@ -1143,10 +1152,11 @@ export class World {
         watch: now % paced(WATCH_CYCLE_MS, this.pace),
       };
       this.accounts.set(account.id, account);
-      this.idByTokenHash.set(account.tokenHash, account.id);
       this.store.saveAccount(account);
+      if (!issued) this.logins.add(account.tokenHash, account.id);
       this.launch(account.id, now);
       this.touched.players.add(account.id);
+      if (back) this.tell(account.id, 'You were away so long that everything you held went free. You start again, under your old name.');
       this.record('arrival', `${account.name} entered the galaxy.`, this.fleetOf(account.id)[0]?.at ?? null, account.id);
     }
 
@@ -1165,11 +1175,12 @@ export class World {
     this.connections.set(account.id, open);
     if (open === 1) this.touched.players.add(account.id);
     this.finish(now);
-    return { playerId: account.id, token: issued };
+    return { playerId: account.id, token: key };
   }
 
-  /** One of a player's connections closed. */
-  leave(playerId: string): void {
+  /** One of a player's connections closed: the one on `device`, as given to view(). */
+  leave(playerId: string, device = playerId): void {
+    this.lookAway(playerId, device);
     const open = (this.connections.get(playerId) ?? 0) - 1;
     if (!this.accounts.has(playerId) || open < 0) return;
     if (open > 0) {
@@ -1617,7 +1628,7 @@ export class World {
       const armed = this.heldOff(playerId, at, now) ? holder : undefined;
       const enemies = here.filter((ship) => this.hostile(ship.owner, playerId, at, now));
       const pilots = [...new Set(enemies.map((ship) => ship.owner))].sort((a, b) => Number(b === holder) - Number(a === holder));
-      const flying = pilots.find((id) => this.viewing.get(id) === at);
+      const flying = pilots.find((id) => this.watches(id, at));
       if (flying) return fail('contested', `${this.nameOf(flying)} is flying the ships there. Take command of yours.`);
       const foes: (() => { attacker: Force } | null)[] = pilots.map((id) => () => this.fight(left, enemies.filter((ship) => ship.owner === id), at, now, { passing: false, stand: 'b', garrison: id === armed ? 'batteries' : null }));
       if (armed && !pilots.includes(armed)) foes.unshift(() => this.fight(left, [], at, now, { passing: false, stand: 'b', garrison: 'batteries' }));
@@ -1914,13 +1925,32 @@ export class World {
     if (this.natives) this.sendFields();
   }
 
-  /** A player starts watching the space round a system, or stops (null). */
-  view(playerId: string, system: string | null): Outcome {
+  /** A player starts watching the space round a system on one of their devices, or stops (null). */
+  view(playerId: string, system: string | null, device = playerId): Outcome {
     if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before looking round.');
-    if (system === null || !this.natives) this.viewing.delete(playerId);
+    if (system === null || !this.natives) this.lookAway(playerId, device);
     else if (!this.tierOf.has(system) && !this.signals.has(system)) return fail('unknown-system', 'That system is not on the map.');
-    else this.viewing.set(playerId, system);
+    else {
+      const devices = this.viewing.get(playerId);
+      if (devices) devices.set(device, system);
+      else this.viewing.set(playerId, new Map([[device, system]]));
+    }
     return { ok: true };
+  }
+
+  private lookAway(playerId: string, device: string): void {
+    const devices = this.viewing.get(playerId);
+    if (devices?.delete(device) && devices.size === 0) this.viewing.delete(playerId);
+  }
+
+  /** Whether a player is watching a system, on any device. */
+  private watches(playerId: string, system: string): boolean {
+    return [...(this.viewing.get(playerId)?.values() ?? [])].includes(system);
+  }
+
+  /** Every player watching a system, with that system: once for each, however many devices they watch it on. */
+  private watching(): [playerId: string, system: string][] {
+    return [...this.viewing].flatMap(([id, devices]) => [...new Set(devices.values())].map((system): [string, string] => [id, system]));
   }
 
   /** Sends a player's ships at a system, or those of them listed, to a point in the space round it. */
@@ -2294,7 +2324,7 @@ export class World {
     for (const [system, ships] of docked) {
       if (this.wardensAt(system) > 0 || this.warlordsFort(system) || this.raidersHold(system) || ships.some((ship) => this.heldOff(ship.owner, system, t)) || ships.some((x) => ships.some((y) => this.hostile(x.owner, y.owner, system, t)))) wanted.add(system);
     }
-    for (const [playerId, system] of this.viewing) {
+    for (const [playerId, system] of this.watching()) {
       if (!isSignal(system) && this.present(playerId, system)) wanted.add(system);
     }
     const patrols = new Map([...this.accounts.values()].flatMap(({ troubles: { patrol } }) => (patrol ? [[patrol.system, patrol] as const] : [])));
@@ -2400,7 +2430,7 @@ export class World {
       this.fieldClock += FIELD_STEP_MS;
       const t = this.fieldClock;
       this.syncFields(t);
-      for (const [playerId, system] of this.viewing) (this.fields.get(system) ?? this.camps.get(system))?.attend(playerId, t);
+      for (const [playerId, system] of this.watching()) (this.fields.get(system) ?? this.camps.get(system))?.attend(playerId, t);
       this.stepCamps(t);
       for (const [system, field] of this.fields) {
         if (field.shipCount === 0 && !this.live.has(system) && !this.raidAt(system) && !this.sackAt(system)) continue;
@@ -4776,15 +4806,21 @@ export class World {
 
   /** Sends each player watching a system what they see of its field. */
   private sendFields(): void {
-    for (const [playerId, system] of this.sighted) {
-      if (this.viewing.get(playerId) === system && this.present(playerId, system)) continue;
-      this.sighted.delete(playerId);
-      if (this.viewing.get(playerId) === system) this.onUnseen(playerId, system);
+    for (const [playerId, systems] of this.sighted) {
+      for (const system of [...systems]) {
+        const watches = this.watches(playerId, system);
+        if (watches && this.present(playerId, system)) continue;
+        systems.delete(system);
+        if (watches) this.onUnseen(playerId, system);
+      }
+      if (systems.size === 0) this.sighted.delete(playerId);
     }
-    for (const [playerId, system] of this.viewing) {
+    for (const [playerId, system] of this.watching()) {
       const field = this.fields.get(system) ?? this.camps.get(system);
       if (!field || !this.connections.has(playerId) || !this.present(playerId, system)) continue;
-      this.sighted.set(playerId, system);
+      const sighted = this.sighted.get(playerId);
+      if (sighted) sighted.add(system);
+      else this.sighted.set(playerId, new Set([system]));
       if (isSignal(system)) {
         const view = field.view(playerId, this.charts.get(`${playerId}|${system}`) ?? []);
         // How much there is to find would give away what it is.
@@ -5209,7 +5245,7 @@ export class World {
   /** Whether a pilot who defends a system is there to fly. */
   private attended(system: string, t: number): boolean {
     const holder = this.holdings.get(system);
-    return this.natives && holder !== undefined && [...this.viewing].some(([id, watched]) => watched === system && this.present(id, system) && !this.hostile(id, holder, system, t));
+    return this.natives && holder !== undefined && this.watching().some(([id, watched]) => watched === system && this.present(id, system) && !this.hostile(id, holder, system, t));
   }
 
   /** Whether anything stands between breakers that have come in and a system: a lit battery, or a ship of its defenders that is not off in the outskirts. */

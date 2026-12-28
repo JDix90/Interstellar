@@ -6,11 +6,13 @@ import {
   PROTOCOL_VERSION,
   governorSeenBy,
   parseClientMessage,
+  type ClientMessage,
   type ErrorCode,
   type ServerMessage,
 } from '@galaxy/shared';
 import { ADMIN_PATH, type Admin } from './admin.ts';
 import { Gate } from './gate.ts';
+import { hashToken } from './logins.ts';
 import { MAP_PATH, servePage, type Page } from './page.ts';
 import type { Outcome, World } from './world.ts';
 
@@ -53,7 +55,14 @@ export interface RunningServer {
 }
 
 interface Session {
+  /** Tells this connection from any other that the same player has open. */
+  device: string;
   playerId: string | null;
+  /** The hash of the key it came in with, and the system it is showing. */
+  key: string | null;
+  viewing: string | null;
+  /** Whether a password of its is being worked through: one at a time. */
+  asking: boolean;
   alive: boolean;
   /** Messages this connection may still send right now. */
   allowance: number;
@@ -100,6 +109,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       sessions.size < MAX_CONNECTIONS && gate.allows(gate.addressOf(req)) && (!origin || options.allowedOrigins.includes(origin) || sameHost(origin, req.headers.host)),
   });
 
+  let devices = 0;
   /** Once it is closing nothing more reaches the world: its save may be shut before the last connection is. */
   let closing = false;
   const pass = (socket: WebSocket, text: string) => {
@@ -132,7 +142,23 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       if (session.playerId === playerId) pass(socket, text);
     }
   };
-  world.onField = (system, view, playerId) => tell(playerId, { type: 'field', system, now: Date.now(), ...view });
+  /** The same, for only those that are showing a system. */
+  const show = (playerId: string, system: string, message: ServerMessage) => {
+    const text = JSON.stringify(message);
+    for (const [socket, session] of sessions) {
+      if (session.playerId === playerId && session.viewing === system) pass(socket, text);
+    }
+  };
+  /** Closes every connection whose key no longer opens anything. */
+  const turnOut = () => {
+    for (const [socket, session] of sessions) {
+      if (!session.playerId || !session.key || world.logins.holds(session.key)) continue;
+      world.leave(session.playerId, session.device);
+      session.playerId = null;
+      refuse(socket, 'signed-out', 'This browser has been signed out. Sign in to carry on.', true);
+    }
+  };
+  world.onField = (system, view, playerId) => show(playerId, system, { type: 'field', system, now: Date.now(), ...view });
   world.onRemoved = (playerId) => {
     for (const [socket, session] of sessions) {
       if (session.playerId !== playerId) continue;
@@ -141,17 +167,38 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     }
   };
   world.onNews = (playerId, text) => tell(playerId, { type: 'news', text });
-  world.onUnseen = (playerId, system) => tell(playerId, { type: 'unseen', system });
+  world.onUnseen = (playerId, system) => show(playerId, system, { type: 'unseen', system });
   world.onScans = (playerId, scans) => tell(playerId, { type: 'scans', ...scans });
   world.onFound = (playerId, fragment, from) => tell(playerId, { type: 'found', fragment, from });
   world.onReading = (playerId, reading) => tell(playerId, { type: 'reading', ...reading });
   world.onPiracy = (playerId, piracy) => tell(playerId, { type: 'piracy', ...piracy });
   world.onTrust = (playerId, trust) => tell(playerId, { type: 'trust', ...trust });
 
+  /** Deals with a name and password. It takes a moment, in which anything may have happened to the connection or the player. */
+  const answer = async (socket: WebSocket, session: Session, address: string | null, message: Extract<ClientMessage, { type: 'signin' | 'recover' | 'secure' | 'password' }>): Promise<void> => {
+    const { logins } = world;
+    if (message.type === 'signin' || message.type === 'recover') {
+      const done = message.type === 'signin' ? await logins.signIn(address, message.name, message.password) : await logins.recover(address, message.name, message.code, message.password);
+      if (!done.ok) return refuse(socket, done.code, done.message);
+      send(socket, { type: 'signed', token: done.token, name: done.name, recovery: done.recovery });
+      return turnOut();
+    }
+    const { playerId, key } = session;
+    if (!playerId || !key) return refuse(socket, 'not-joined', 'Say hello first.');
+    const done = message.type === 'secure' ? await logins.secure(playerId, message.name, message.password) : await logins.change(address, playerId, key, message.old, message.password);
+    if (!done.ok) return refuse(socket, done.code, done.message);
+    // Only the one that asked is shown the code.
+    for (const [other, { playerId: whose }] of sessions) {
+      if (whose === playerId && other !== socket) send(other, { type: 'login', name: done.name, recovery: null });
+    }
+    send(socket, { type: 'login', name: done.name, recovery: done.recovery });
+    turnOut();
+  };
+
   wss.on('connection', (socket, request) => {
     const address = gate.addressOf(request);
     gate.enter(address);
-    const session: Session = { playerId: null, alive: true, allowance: RATE_BURST, refilledAt: Date.now() };
+    const session: Session = { device: `d${++devices}`, playerId: null, key: null, viewing: null, asking: false, alive: true, allowance: RATE_BURST, refilledAt: Date.now() };
     sessions.set(socket, session);
     const helloTimer = setTimeout(() => {
       if (!session.playerId) socket.close(1008, 'no hello');
@@ -165,7 +212,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       clearTimeout(helloTimer);
       gate.exit(address);
       sessions.delete(socket);
-      if (session.playerId && !closing) world.leave(session.playerId);
+      if (session.playerId && !closing) world.leave(session.playerId, session.device);
     });
 
     socket.on('message', (data, isBinary) => {
@@ -179,21 +226,34 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       const message = isBinary ? null : parseClientMessage(data.toString());
       if (!message) return refuse(socket, 'bad-message', 'That message could not be read.');
 
+      if (message.type === 'signin' || message.type === 'recover' || message.type === 'secure' || message.type === 'password') {
+        if (session.asking) return refuse(socket, 'too-fast', 'One moment.');
+        session.asking = true;
+        return void answer(socket, session, address, message)
+          .catch((error) => {
+            console.error('A sign-in went wrong.', error);
+            refuse(socket, 'too-many', 'That did not work. Try again in a moment.');
+          })
+          .finally(() => (session.asking = false));
+      }
+
       if (message.type === 'hello') {
         if (session.playerId) return refuse(socket, 'bad-message', 'Already joined.');
         if (message.version !== PROTOCOL_VERSION) {
           return refuse(socket, 'bad-version', 'This page is out of date. Reload it.', true);
         }
         if (!world.knows(message.token)) {
+          // Nobody is given a new pilot in place of theirs without being asked: this may be the wrong server, or save.
+          if (message.token) return refuse(socket, 'no-pilot', "This browser's pilot is not in this galaxy.", true);
           const refusal = gate.admit(address, message.invite);
-          // Whoever had a pilot here is told why they are being asked again.
-          if (refusal) return refuse(socket, refusal.code, refusal.message || (message.token ? 'Your pilot is no longer in this galaxy. You can start a new one with an invitation.' : ''), true);
+          if (refusal) return refuse(socket, refusal.code, refusal.message, true);
         }
         // Joining tells everyone else first; the newcomer then gets the full state.
         const joined = world.join(message.token, message.name);
         session.playerId = joined.playerId;
+        session.key = hashToken(joined.token);
         const { governors, ...state } = world.snapshot();
-        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, now: Date.now(), pace: world.pace, ...world.seenBy(state, joined.playerId), governors: governors.map((governor) => governorSeenBy(governor, joined.playerId)), readings: world.readingsOf(joined.playerId), trust: world.trustIn(joined.playerId), scans: world.scansOf(joined.playerId), missed: world.takeMissed(joined.playerId), piracy: world.piracyOf(joined.playerId), found: world.foundBy(joined.playerId) });
+        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, login: world.logins.nameOf(joined.playerId), now: Date.now(), pace: world.pace, ...world.seenBy(state, joined.playerId), governors: governors.map((governor) => governorSeenBy(governor, joined.playerId)), readings: world.readingsOf(joined.playerId), trust: world.trustIn(joined.playerId), scans: world.scansOf(joined.playerId), missed: world.takeMissed(joined.playerId), piracy: world.piracyOf(joined.playerId), found: world.foundBy(joined.playerId) });
       }
 
       if (!session.playerId) return refuse(socket, 'not-joined', 'Say hello first.');
@@ -202,6 +262,10 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         return season ? send(socket, { type: 'past', season }) : refuse(socket, 'no-story', 'There is nothing to read about that season.');
       }
       const playerId = session.playerId;
+      if (message.type === 'signout') {
+        const done = world.logins.signOut(playerId, session.key!);
+        return done.ok ? turnOut() : refuse(socket, done.code, done.message);
+      }
       const outcome = ((): Outcome => {
         switch (message.type) {
           case 'move':
@@ -237,7 +301,8 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
           case 'watch':
             return world.setWatch(playerId, message.at);
           case 'view':
-            return world.view(playerId, message.system);
+            session.viewing = message.system;
+            return world.view(playerId, message.system, session.device);
           case 'steer':
             return world.steer(playerId, message.system, message.x, message.y, message.ships, message.formation);
           case 'form':

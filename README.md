@@ -23,8 +23,8 @@ Other commands:
 | `npm run build` | Production build of the client |
 | `npm start` | The whole game, page and server, at http://localhost:8787. Run `npm run build` first |
 | `npm run restore` | Lists the backups of the game, or goes back to one |
-| `npm run pilots` | Lists the pilots of a running game, or renames or removes one |
-| `npm run play` | The game server and the page together, from one terminal. Type `c` and Enter for a checkup; Ctrl+C stops both |
+| `npm run pilots` | Lists the pilots of a running game, renames or removes one, or gives one a new recovery code |
+| `npm run play` | The game server and the page together, from one terminal. `npm run play -- --phone` lets a phone on the same Wi-Fi in too, and says which address to open. Type `c` and Enter for a checkup; Ctrl+C stops both |
 | `npm run checkup` | Looks for what makes the game freeze: whether the running server answers, how the open page is doing, and how a copy of the save plays |
 | `npm run gen -- 1234` | Regenerates `apps/client/public/galaxy.json` from a seed |
 
@@ -158,12 +158,13 @@ Select a system and choose "Send ship here" to move the selected ship; pick whic
 
 **Phones.** On a narrow screen the top bar takes two rows and shows figures without their words, and the details panel takes the dock's place while it is open, or stands at the side when the phone is held sideways. Hold a finger still on the map, then drag, to draw a box round ships. In a system with your ships, a round thumb control flies those chosen by hand, faster the further it is pushed, with the specials under the other thumb, ships along the bottom and the radar at the top right; the card at the top left shows the step to take now, and *More* the rest. The button with a planet opens the list of worlds. One finger moves the map, two pinch to zoom, twist to turn and drag up or down to tilt.
 
-To play on a phone on the same network as your computer, start the game server as usual and open the map to the network. It prints the address to open:
+To play on a phone on the same network as your computer, let the phone in when you start the game. It prints the address to open:
 
 ```bash
-npm run server
-npm run dev:phone     # in a second terminal
+npm run play -- --phone
 ```
+
+The phone starts with no pilot. To play the same one there, save your pilot on the computer and sign in on the phone. This connection is not encrypted, so use a password you use nowhere else.
 
 **The first hour.** A new pilot learns by playing. Six first steps follow each other in one card: fly out of home, beat the raider there, build a second ship, take the system next door, build on one of its worlds, and see the freighter bring its first load home. Each has a button that leads to the right place, is ticked off when it has really been done, and can be skipped. After that the same card explains each new thing once, when it first comes up, and otherwise suggests one thing to do next: what is running short, what is not being made, the next system there are ships enough for. The "?" button opens a handbook of everything, with switches for the explanations and the suggestions. The steps and the next goal are in `apps/client/src/guide.ts`, what there is to explain in `topics.ts`, and the card and the handbook in `coach.ts`. What is remembered of it is kept by the browser.
 
@@ -180,15 +181,16 @@ How it fits together:
 - **Events play out in order.** The server settles arrivals, battles and claims oldest first, so the result does not depend on how often it ticks or on a restart in between.
 - **Changes only.** A client gets the whole state once, on joining, and after that only the players and ships that changed.
 - **The client renders from a store.** `GameStore` is changed only by server messages; the map and the multiplayer card read from it.
-- **Pilots are guest accounts.** The server issues a random token, which the browser keeps in local storage and presents to resume its pilot. The server stores only a hash of it. There are no passwords or sign-in yet.
+- **Pilots can be saved.** A new pilot belongs to the browser it was started in, which keeps a random key to it. "Save your pilot", under your credits at the top, gives it a sign-in name and password that open it on any device, on several at once if you like, and a recovery code for when the password is forgotten. The code is shown once; there is no email. The server keeps only hashes: of keys and codes with SHA-256, and of passwords with scrypt. After 10 wrong tries from one address in an hour, or 30 for one name, it stops answering them.
+- **Nobody is given a new pilot in place of theirs.** A browser whose pilot the server does not know, because it runs with another save or the pilot is gone, is told so and asked what to do. Its old key is kept, and works again when the server has that pilot again. A browser keeps its key by address, so `localhost:5173`, `127.0.0.1:5173`, a phone and a private window each start with none: sign in there.
 - **State is saved** to a SQLite file, `apps/server/data/atlas.db`, on every change, so pilots, ships, holdings, defences, alliances, credits, the Tide, relics and the chronicle survive a restart. What one moment changes is saved together, so a crash cannot leave half of it. The damage ships have is saved every two seconds and when the server is stopped; where they were flying in a system is not, nor is damage to wardens. Only one server can use a file at a time. Delete the file to start afresh. Saving goes through the small `Store` interface in `apps/server/src/store.ts`; a Postgres version is one more class.
 
 - **Seasons**, with `GALAXY_SEASONS=on`. When a galaxy is over its save is kept for good as `apps/server/data/seasons/season-N.db`, and the next one, which the server generates, goes on in the same file. The page gets the galaxy being played from the server, at `/map`, and falls back to `galaxy.json` when there is none. `GALAXY_SEASON_DAYS` changes the 56 days a season can last (`off` for no limit; time the server is down does not count). A season that had begun waits while they are off.
 - **Backups** are made in `apps/server/data/backups` each time the server starts, before anything can change the save, and every hour. One is kept for each hour of the last day and each day of the last two weeks, besides the latest three. `npm run restore` lists them, and `npm run restore -- latest` (or a name from the list) goes back to one the next time the server starts; the game it replaces is kept beside it. They are on the same disk as the game, so they do not help if that is lost.
 - **Invitations.** With `INVITE_CODE` set, a new pilot needs that code (or one of several, comma-separated, each at least 6 characters). It can be typed in or be part of a link, `/?invite=CODE`. Pilots who are already in never need it, so changing the code only affects who can join from then on. Without it, anyone who can reach the server can start a pilot.
 - **Limits.** One address can have 20 connections open, make 60 a minute, start 5 pilots a day, and give 10 wrong codes an hour (`apps/server/src/gate.ts`). Addresses are kept in memory only. This machine itself is not limited. Behind a host's proxy every visitor seems to have the proxy's address, so set `ADDRESS_HEADER` to the header in which the host puts the visitor's own. Only set it if the host always overwrites or adds to that header, as otherwise visitors could make their address up.
-- **Abandoned pilots** are removed after 14 days away, or 2 if they never gave an order: their ships are gone and their systems are free. Time the server is down does not count. `KEEP_DAYS` changes the 14, and `KEEP_DAYS=off` keeps everyone.
-- **Looking after pilots.** Start the server with `ADMIN_KEY` set to a long secret of at least 16 characters, and give `npm run pilots` the same one. It lists everyone; `npm run pilots -- rename <pilot> <new name>` and `npm run pilots -- remove <pilot> --yes` do what they say. Set `GAME_URL` for a game that is not on this machine. Someone who was removed and still knows the invitation can start again, so change the code too.
+- **Abandoned pilots** are removed after 14 days away, or 2 if they never gave an order: their ships are gone and their systems are free. Time the server is down does not count. One that is saved can still be signed in to, and starts again. `KEEP_DAYS` changes the 14, and `KEEP_DAYS=off` keeps everyone.
+- **Looking after pilots.** Start the server with `ADMIN_KEY` set to a long secret of at least 16 characters, and give `npm run pilots` the same one. It lists everyone; `npm run pilots -- rename <pilot> <new name>`, `npm run pilots -- reset <pilot>` (a new recovery code, for someone who has lost their password) and `npm run pilots -- remove <pilot> --yes` do what they say. Set `GAME_URL` for a game that is not on this machine. Someone who was removed and still knows the invitation can start again, so change the code too.
 
 **One server for everything.** After `npm run build`, `npm start` delivers the page and the game from one address, which is how it is meant to be hosted. A host should run `node apps/server/src/main.ts --page` itself rather than through npm, which does not pass on the signal to stop, and set `HOST=0.0.0.0`. `/health` answers `ok` while it is up. When a new version of the server starts, pages still open reconnect, and reload themselves if they are out of date.
 
@@ -202,4 +204,4 @@ With supply lines, bots that expand outwards from what they hold pace much as be
 
 ## Not built yet
 
-Matchmaking or separate game rooms (there is one shared galaxy). Sign-in with real accounts, Postgres, and anything needed to run the server on the public internet (TLS, which a host usually provides, backups kept elsewhere, running more than one server process). The simulation's bots do not plan round the Tide, use relics, look for the story or read the chronicle. Systems' holder rings are a fixed size on screen, so zoomed right in they sit inside the system's own glow.
+Matchmaking or separate game rooms (there is one shared galaxy). Signing in with Google or by email, Postgres, and anything needed to run the server on the public internet (TLS, which a host usually provides, backups kept elsewhere, running more than one server process). The simulation's bots do not plan round the Tide, use relics, look for the story or read the chronicle. Systems' holder rings are a fixed size on screen, so zoomed right in they sit inside the system's own glow.
