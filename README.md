@@ -43,7 +43,7 @@ Other commands:
   - `story.ts` is the Story half of the chronicle, the card of the Heart, and the look back at a season that is over.
   - `store.ts` is the client's copy of the game; `net.ts` keeps it up to date from the server.
   - `ships.ts` draws holdings, ships, sieges, supply and relics on the map and in close-ups; `events.ts` draws the Tide, breaking alliances, blockades and battle flashes; `glyphs.ts` holds the map's signs for ships and relics.
-  - `tutorial.ts` is the how-to-play card.
+  - `coach.ts` is the card that guides a new pilot and suggests what to do next, and the handbook; `guide.ts` works out what it says, and `topics.ts` holds what there is to explain.
   - `main.ts` wires it together and handles deep links: `?system=<id>`.
 - `apps/server` is the game server.
   - `world.ts` is the game itself and the only code that changes it. It knows nothing about sockets. `story.ts` beside it keeps the season's story.
@@ -165,7 +165,9 @@ npm run server
 npm run dev:phone     # in a second terminal
 ```
 
-A tutorial opens on a player's first visit and from the "?" button afterwards. Its steps are in `apps/client/src/tutorial.ts`; each one with a task finishes when the player has really done it, and takes its numbers from the game's constants.
+**The first hour.** A new pilot learns by playing. Six first steps follow each other in one card: fly out of home, beat the raider there, build a second ship, take the system next door, build on one of its worlds, and see the freighter bring its first load home. Each has a button that leads to the right place, is ticked off when it has really been done, and can be skipped. After that the same card explains each new thing once, when it first comes up, and otherwise suggests one thing to do next: what is running short, what is not being made, the next system there are ships enough for. The "?" button opens a handbook of everything, with switches for the explanations and the suggestions. The steps and the next goal are in `apps/client/src/guide.ts`, what there is to explain in `topics.ts`, and the card and the handbook in `coach.ts`. What is remembered of it is kept by the browser.
+
+The opening is made to suit (`packages/shared/src/opening.ts`). A home has one raider about it and no den. Next to it, and so supplied from the moment it is taken, is a system with one warden, no den and three raiders at most. Raiders leave a pilot who has just taken a second system alone for six minutes. In a game slower than the quick one, a new pilot builds and flies at the quick pace for their first hour, or until they hold three systems, though not towards another pilot's system.
 
 **Pace.** All the times above are for the quick game. Set `GALAXY_PACE` on the server to stretch them: at pace N every duration is N times longer and income N times slower, while prices stay the same. At 600 a claim takes 80 minutes, reserves last 3.3 hours and crossing the galaxy takes hours. The map words times and rates to suit.
 

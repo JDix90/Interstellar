@@ -65,8 +65,9 @@ import {
   REACHES,
   SACK_MS,
   SACK_GAP_MS,
+  FIRST_RAIDERS,
   HOME_RAIDERS,
-  firstTargets,
+  isBeginners,
   HEAD_START_MS,
   QUICK_PACE,
   hasHeadStart,
@@ -2263,6 +2264,8 @@ export class World {
   }
 
   private setWardens(system: string, left: number): void {
+    // Raiders lost while it was still guarded are not made up for at once when its last warden falls: whoever fought both has that long to finish.
+    if (left === 0 && this.wardensAt(system) > 0 && this.denAt(system) === null && (this.outskirts.get(system)?.downed.length ?? 0) > 0) this.changeOutskirts(system, { downedAt: this.clock });
     this.wardensLeft.set(system, left);
     this.store.saveWardens(system, left);
     this.touched.wardens.add(system);
@@ -5783,7 +5786,7 @@ export class World {
     for (const [system, holder] of this.holdings) {
       if (holder === owner && !this.dark.has(system)) all.push(upkeepAt(this.worksAt(system), this.defences.get(system)?.length ?? 0, this.shortOf(owner)));
     }
-    for (const great of this.greats.values()) if (greatInAction(great) && this.holdings.get(great.system) === owner) all.push(GREAT_USES);
+    for (const great of this.greats.values()) if (greatInAction(great) && this.holdings.get(great.system) === owner && !this.dark.has(great.system)) all.push(GREAT_USES);
     const total = sumCosts(all);
     return { credits: total.credits / this.pace, ore: total.ore / this.pace, fuel: total.fuel / this.pace, food: total.food / this.pace };
   }
@@ -6331,8 +6334,8 @@ export class World {
     const befriended = new Set([...this.trust.keys()].flatMap((id) => this.alliedPeoples(id)));
     // Nor on a relic, which must be won.
     const relics = new Set([...this.relics.values()].map((relic) => relic.at));
-    // The first time round, only those with a system near them that is easy to take.
-    for (const systems of [...this.starts.map((group) => group.filter((system) => this.hasFirst(system))), ...this.starts]) {
+    // The first time round, only those with a system next to them that can be made easy to take.
+    for (const systems of [...this.starts.map((group) => group.filter((system) => !this.natives || this.firstsBy(owner, system).length > 0)), ...this.starts]) {
       if (candidates.length > 0) break;
       const free = systems.filter((system) => !this.holdings.has(system) && !occupied.has(system) && !befriended.has(system) && !relics.has(system) && system !== this.story?.season.home && !this.wild.has(system) && !this.strongholds.has(system) && !this.raidersHold(system) && !this.lairs.has(system));
       candidates = this.furthestFromOthers(owner, free);
@@ -6343,7 +6346,11 @@ export class World {
     // Whoever starts somewhere new finds it unguarded.
     if (!this.holdings.has(ship.at) && this.wardensAt(ship.at) > 0) this.scatter(ship.at, t, []);
     // Nor is there much to fear round it: one raider, and no den for more to come from.
-    if (this.natives && !this.holdings.has(ship.at)) this.pacify(ship.at);
+    if (this.natives && !this.holdings.has(ship.at)) {
+      this.pacify(ship.at, HOME_RAIDERS);
+      const [first] = this.firstsBy(owner, ship.at);
+      if (first !== undefined) this.pacify(first, FIRST_RAIDERS);
+    }
     // And with a small city to begin with.
     const main = systemDetail(this.seed, this.systems.get(ship.at)!).bodies.findIndex((body) => body.main);
     if (this.natives && !this.holdings.has(ship.at) && !this.worksAt(ship.at).some((work) => work.kind === 'city' && work.body === main)) {
@@ -6358,17 +6365,27 @@ export class World {
     this.changed(ship);
   }
 
-  /** Whether a system has another near it that a new pilot there could take first. */
-  private hasFirst(home: string): boolean {
-    if (!this.natives) return true;
-    return firstTargets(this.seed, this.systems.get(home)!, [...this.systems.values()].filter(({ id }) => !this.holdings.has(id) && !this.wild.has(id) && this.wardensAt(id) > 0)).length > 0;
+  /**
+   * The systems a new pilot with a home at one could take first: a step from
+   * it, so that they are supplied at once, free, with one warden and nobody
+   * about. Those whose people would fight anyway come first, as the others
+   * could be friends, and then those with the least to clear away.
+   */
+  private firstsBy(owner: string, home: string): string[] {
+    const relics = new Set([...this.relics.values()].map((relic) => relic.at));
+    const near = new Set(this.graph.edges[this.graph.index.get(home)!]!.map((edge) => this.graph.ids[edge.to]!));
+    const free = [...near].filter((id) => id !== home && isBeginners(this.seed, this.systems.get(id)!) && this.wardensAt(id) > 0 && !this.holdings.has(id) && !this.wild.has(id) && !relics.has(id) && id !== this.story?.season.home);
+    const open = free.filter((id) => ![...this.ships.values()].some((ship) => !ship.journey && ship.at === id) && ![...this.trust.keys()].some((other) => other !== owner && this.stance(other, id) === 'ally'));
+    const hard = (id: string) => (this.stance(owner, id) === 'enemy' ? 0 : 2) + (this.denAt(id) === null ? 0 : 1);
+    return open.sort((a, b) => hard(a) - hard(b));
   }
 
-  /** Leaves one raider in a system's outskirts, and no den. */
-  private pacify(system: string): void {
+  /** Leaves this many raiders at most in a system's outskirts, and no den. */
+  private pacify(system: string, left: number): void {
     const den = this.denAt(system);
     const all = this.planOf(system).raiders.map((_, n) => n);
-    this.changeOutskirts(system, { ...(den !== null && { gone: den }), downed: all.slice(0, Math.max(0, all.length - HOME_RAIDERS)), crew: null, out: [], loot: null });
+    const downed = new Set([...(this.outskirts.get(system)?.downed ?? []), ...all.slice(0, Math.max(0, all.length - left))]);
+    this.changeOutskirts(system, { ...(den !== null && { gone: den }), downed: [...downed], crew: null, out: [], loot: null });
   }
 
   /**

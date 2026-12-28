@@ -434,7 +434,7 @@ p.standoff-news[hidden] {
 }
 
 .standoff .icon,
-.tutorial .icon {
+.guide .icon {
   position: absolute;
   top: 8px;
   right: 8px;
@@ -445,11 +445,12 @@ p.standoff-news[hidden] {
   line-height: 1;
 }
 
-.tutorial p {
+.guide p {
   margin: 0;
 }
 
-.tutorial-count {
+.guide-count {
+  padding-right: 32px;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -457,48 +458,54 @@ p.standoff-news[hidden] {
   color: var(--route);
 }
 
-.tutorial h2 {
-  margin: 4px 32px 6px 0;
-  font-size: 18px;
+.guide h2 {
+  margin: 0;
+  font-size: 16px;
   font-weight: 650;
 }
 
-.tutorial-task {
-  margin-top: 10px !important;
-  padding: 8px 10px;
-  border-left: 3px solid var(--warm);
-  background: rgba(255, 207, 112, 0.08);
-  border-radius: 0 6px 6px 0;
+.guide[data-mode='topic'] {
+  border-color: var(--warm);
 }
 
-.tutorial-task.done {
+.guide[data-mode='topic'] .guide-count {
+  color: var(--warm);
+}
+
+.guide[data-mode='goal'] {
+  border-color: var(--border);
+}
+
+.guide[data-mode='done'] {
   border-color: #6fe39a;
-  background: rgba(111, 227, 154, 0.1);
 }
 
-.tutorial-task[hidden],
-.tutorial [hidden] {
+.guide[data-mode='done'] .guide-count {
+  color: #6fe39a;
+}
+
+.guide [hidden] {
   display: none;
 }
 
-.tutorial-actions {
+.guide-acts {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 12px;
+  margin-top: 4px;
 }
 
-.tutorial-actions button {
+.guide-acts button {
   padding: 6px 14px;
 }
 
-.tutorial-actions .primary {
+.guide-acts .primary {
   border-color: var(--route);
   color: var(--route);
 }
 
-/* The control the current step is about. */
-.tutorial-spot {
+/* The control the card is about. */
+.guide-spot {
   outline: 2px solid var(--warm);
   outline-offset: 3px;
   animation: spot 1.6s ease-in-out infinite;
@@ -587,27 +594,14 @@ p.standoff-news[hidden] {
     bottom: calc(var(--sheet, 120px) + 14px);
   }
 
-  .tutorial-task {
-    margin-top: 8px !important;
-    padding: 6px 10px;
-  }
-
-  .tutorial-actions {
-    margin-top: 8px;
-  }
-
-  .tutorial-actions button {
+  .guide-acts button {
     min-height: 40px;
   }
 
-  .tutorial .icon,
+  .guide .icon,
   .standoff .icon {
     width: 40px;
     height: 40px;
-  }
-
-  .tutorial h2 {
-    font-size: 16px;
   }
 
   .gate {
@@ -641,7 +635,7 @@ p.standoff-news[hidden] {
     transition: none;
   }
 
-  .tutorial-spot {
+  .guide-spot {
     animation: none;
   }
 }

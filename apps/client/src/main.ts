@@ -111,14 +111,14 @@ import { setupPaint } from './paint.ts';
 import { raidText, whoseFreighter } from './freight.ts';
 import { missionOf, type Mission } from './mission.ts';
 import { Radar } from './radar.ts';
-import { setupTutorial } from './tutorial.ts';
+import { setupCoach } from './coach.ts';
 import { fitIcon, setupChronicle, setupGate, setupLayers, setupPanel, setupSearch, setupSystemPanel, type Stat, type Tag } from './ui.ts';
 import { courtFull, mood, setupCourt } from './court.ts';
 import { setupMissed } from './missed.ts';
 import { pirateChoice, setupFallen } from './pirates.ts';
 import { keepPinches } from './pinch.ts';
 import { watchPage } from './watch.ts';
-import { escortable, latestNews, setupHud, setupPopovers, showNews } from './hud.ts';
+import { alertsOf, escortable, latestNews, setupHud, setupPopovers, showNews } from './hud.ts';
 
 /** Where the formation last chosen is remembered. */
 const FORMATION_KEY = 'atlas.formation';
@@ -379,7 +379,7 @@ function start(data: GalaxyData): void {
     let first: { path: string[]; lanes: (string | null)[] } | null = null;
     for (const at of new Set(going.map((ship) => ship.at))) {
       const group = going.filter((ship) => ship.at === at);
-      const journey = planJourney(graphNow(), at, system, 0, blockades, store.pace * compass * (store.hasUse(at, 'relay') ? RELAY_TIME : 1) * Math.max(...group.map((ship) => FITS[ship.fit].travel)));
+      const journey = planJourney(graphNow(), at, system, 0, blockades, ((store.holdings.get(system) ?? store.you) === store.you ? store.myPace : store.pace) * compass * (store.hasUse(at, 'relay') ? RELAY_TIME : 1) * Math.max(...group.map((ship) => FITS[ship.fit].travel)));
       if (!journey) return null;
       ms = Math.max(ms, journey.stops.at(-1)!.at);
       first ??= { path: journey.stops.map((stop) => stop.id), lanes: journey.stops.map((stop) => stop.lane) };
@@ -425,7 +425,7 @@ function start(data: GalaxyData): void {
 
     const { pays, wardens, buildMs } = populations.get(selected)!;
     const rate = formatPay(pays, store.pace);
-    panel.setPopulation(`Pays its holder ${rate}, ${store.natives ? `puts up ${wardens} ${wardens === 1 ? 'warden' : 'wardens'} while free, ` : ''}and builds a ship in ${formatSpan(buildMs * store.pace)}.`);
+    panel.setPopulation(`Pays its holder ${rate}, ${store.natives ? `puts up ${wardens} ${wardens === 1 ? 'warden' : 'wardens'} while free, ` : ''}and builds a ship in ${formatSpan(buildMs * store.myPace)}.`);
     const holder = store.players.get(store.holdings.get(selected) ?? '');
     const level = store.defences.get(selected) ?? 0;
     const raiders = store.raidersOf(selected);
@@ -567,7 +567,7 @@ function start(data: GalaxyData): void {
       const cost = flagship ? FLAGSHIP_CREDITS : shipPrice(count, builders?.craft ?? null, goods);
       if (flagship && afloat) panel.setBuild({ label: 'You have a flagship already', enabled: false });
       else if (flagship && size + FLAGSHIP_WORTH > cap) panel.setBuild({ label: `No room: a flagship counts as ${FLAGSHIP_WORTH} ships`, enabled: false });
-      else panel.setBuild(ifClear({ label: `${ordered.length > 0 ? 'Queue' : 'Build'} a ${name} · ${cost} credits${withStuff} · ${formatCountdown((flagship ? FLAGSHIP_MS : den ? DEN_BUILD_MS : populations.get(selected)!.buildMs) * store.pace)}`, enabled: possible && missing.length === 0 && credits >= cost }));
+      else panel.setBuild(ifClear({ label: `${ordered.length > 0 ? 'Queue' : 'Build'} a ${name} · ${cost} credits${withStuff} · ${formatCountdown((flagship ? FLAGSHIP_MS : den ? DEN_BUILD_MS : populations.get(selected)!.buildMs) * store.myPace)}`, enabled: possible && missing.length === 0 && credits >= cost }));
     }
     if (!refittable || ship.fit === chosenFit || flagship || ship.fit === 'flagship') panel.setRefit(null);
     else {
@@ -767,7 +767,29 @@ function start(data: GalaxyData): void {
     if (position) rig.flyTo(position, Math.min(rig.distance, 90));
   };
 
-  setupTutorial(store, () => (state.selected >= 0 ? data.systems[state.selected]!.id : null), profile ? `atlas.tutorial.${profile}` : 'atlas.tutorial');
+  const keyed = (name: string) => (profile ? `${name}.${profile}` : name);
+  const coach = setupCoach(store, { seed: data.seed, systems: data.systems, find: (id) => data.systems[indexById.get(id) ?? -1], graph: graphNow }, keyed('atlas.guide'), keyed('atlas.tutorial'), {
+    selected: () => (state.selected >= 0 ? data.systems[state.selected]!.id : null),
+    inside: () => (closeUp ? closeUp.signal ?? closeUp.place.id : null),
+    onLead(lead) {
+      popovers.close();
+      if (lead.kind === 'enter') return enterSystem(indexById.get(lead.system)!);
+      if (lead.kind === 'show') {
+        if (lead.send) {
+          choose(store.myShips.filter((ship) => !ship.journey && !ship.claim).map((ship) => ship.id));
+          showChosen();
+        }
+        return go(lead.system);
+      }
+      const freighter = store.freighters.get(lead.id);
+      const position = freighter && ships.worldPosition(freighter, store.now());
+      if (!position) return;
+      select(-1);
+      chooseFreighter(lead.id);
+      rig.flyTo(position, Math.min(rig.distance, 60));
+    },
+    pressed: () => alertsOf(store, friendly, (signal) => heeded.has(signal)).some(({ tone }) => tone === 'danger'),
+  });
 
   const paint = setupPaint(store, (livery) => game.paint(livery));
   for (const id of ['paintBtn', 'sysPaint']) el(id).addEventListener('click', () => paint.open(store.ships.get(closeUp ? chosenShips()[0] ?? '' : selectedShip ?? '')?.fit));
@@ -861,7 +883,7 @@ function start(data: GalaxyData): void {
       const out = hopHours('open', Math.hypot(routeGraph.x[base]! - signal.gx, routeGraph.y[base]! - signal.gy)) * MS_PER_TRAVEL_HOUR;
       // The first to arrive is what counts, since the others may come too late without them.
       return Math.min(...[...new Set(going.map((ship) => ship.at))].map((at) => {
-        const pace = store.pace * compass * Math.max(...going.filter((ship) => ship.at === at).map((ship) => FITS[ship.fit].travel));
+        const pace = store.myPace * compass * Math.max(...going.filter((ship) => ship.at === at).map((ship) => FITS[ship.fit].travel));
         const relay = store.hasUse(at, 'relay') ? RELAY_TIME : 1;
         if (at === signal.base) return out * pace * relay;
         return (planJourney(graphNow(), at, signal.base, 0, store.blockades, pace * relay)?.stops.at(-1)!.at ?? Infinity) + out * pace;
@@ -1692,7 +1714,7 @@ function start(data: GalaxyData): void {
       el('sysPay').textContent = patrol.toll.replace(' credits', '');
       el<HTMLButtonElement>('sysPay').disabled = !patrol.payable;
     }
-    updateMission(missionOf(store, system, friendly));
+    updateMission(coach.mission(system.id) ?? missionOf(store, system, friendly));
     const own = el('sysHolder');
     own.querySelector('i')!.style.background = holder?.color ?? (lair !== null ? store.players.get(lair)?.color : undefined) ?? (raided ? RAIDER_COLOR : 'transparent');
     own.querySelector('span')!.textContent = holder ? (holder.id === store.you ? 'Held by you' : `Held by ${holder.name}`) : lair === store.you && lair !== null ? 'Your den' : lair !== null ? `${store.players.get(lair)?.name ?? 'Another pilot'}'s den` : raided ? 'Held by raiders' : 'Nobody holds it';

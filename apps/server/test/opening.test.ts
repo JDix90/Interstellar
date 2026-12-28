@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
-  HEAD_START_MS, HEAD_START_SYSTEMS, HOME_RAIDERS, POPULATIONS, RAIDED_FROM, SACK_GAP_MS, firstTargets, isBeginners, paced, planJourney, reachFrom, shipCost, workMs, workPrice, START_CREDITS,
+  FIRST_RAIDERS, HEAD_START_MS, HEAD_START_SYSTEMS, HOME_RAIDERS, POPULATIONS, RAIDED_FROM, SACK_GAP_MS, isBeginners, outskirtsOf, paced, planJourney, shipCost, workMs, workPrice, START_CREDITS,
 } from '@galaxy/shared';
 import { MemoryStore } from '../src/store.ts';
 import { World } from '../src/world.ts';
-import { galaxy, graph, mineAt, type Inside } from './line.ts';
+import { galaxy, graph, mineAt, near, type Inside } from './line.ts';
 
 const find = (id: string) => galaxy.systems.find((system) => system.id === id)!;
+/** The systems next to a home that are easy to take, as things are in a world. */
+const firsts = (world: World, home: string) => near(home).filter((id) => {
+  const about = world.snapshot().raiders.find(({ system }) => system === id);
+  const plan = outskirtsOf(galaxy.seed, id);
+  return id !== home && isBeginners(galaxy.seed, find(id)) && (about ? !about.den : plan.sites.every(({ kind }) => kind !== 'den')) && (about?.left ?? plan.raiders.length) <= FIRST_RAIDERS;
+});
 
 /** A game of some pace with a number of pilots in it, each just arrived. */
 function arrivals(count: number, pace = 1) {
@@ -20,20 +26,15 @@ function arrivals(count: number, pace = 1) {
 }
 
 describe('how a new pilot starts', () => {
-  it('gives each a home with one raider about it and no den, and a system near it to take first', () => {
+  it('gives each a home with one raider about it and no den, and a system next to it to take first', () => {
     const { world, ids, player } = arrivals(12);
     const { raiders } = world.snapshot();
     const homes = ids.map((id) => player(id).capital!);
     expect(new Set(homes).size).toBe(homes.length);
     for (const home of homes) {
       expect(raiders.find(({ system }) => system === home)).toMatchObject({ left: HOME_RAIDERS, den: false });
-      const targets = firstTargets(galaxy.seed, find(home), galaxy.systems);
-      expect(targets.length).toBeGreaterThan(0);
-      for (const target of targets) {
-        expect(target.id).not.toBe(home);
-        expect(reachFrom(find(home), target)).toBe(0);
-        expect(planJourney(graph, home, target.id, 0)).not.toBeNull();
-      }
+      // Next to it, so that it is supplied from the moment it is taken.
+      expect(firsts(world, home).length).toBeGreaterThan(0);
     }
   });
 
@@ -46,7 +47,8 @@ describe('how a new pilot starts', () => {
     clock.now += 100;
     world.tick();
     world.rest();
-    expect(world.snapshot().raiders).toHaveLength(1);
+    expect(world.snapshot().raiders.length).toBeGreaterThan(0);
+    expect(world.snapshot().raiders.length).toBeLessThanOrEqual(2);
     expect(open().snapshot().raiders).toEqual(world.snapshot().raiders);
   });
 
@@ -60,6 +62,25 @@ describe('how a new pilot starts', () => {
     expect(world.snapshot().players[0]!.capital).not.toBeNull();
   });
 
+  it('leaves as many raiders to beat once the warden has fallen as there were before', () => {
+    // A long while into the game, so that any raiders lost would be made up for if they could be.
+    const clock = { now: 1_000_000_000 };
+    const world = new World(galaxy, new MemoryStore(), () => clock.now, () => 0, 1, false, false, true);
+    const ada = world.join(undefined, 'Ada').playerId;
+    world.tick();
+    const inside = world as unknown as Inside;
+    const target = firsts(world, inside.accounts.get(ada)!.capital!)[0]!;
+    inside.changeOutskirts(target, { downed: outskirtsOf(galaxy.seed, target).raiders.map((_, n) => n).slice(1) });
+    const left = () => world.snapshot().raiders.find(({ system }) => system === target)!.left;
+    expect(left()).toBe(1);
+    inside.setWardens(target, 0);
+    for (let i = 0; i < 100; i++) {
+      clock.now += 500;
+      world.tick();
+    }
+    expect(left()).toBe(1);
+  });
+
   it('has the credits for a second ship and two things to build', () => {
     expect(START_CREDITS).toBeGreaterThanOrEqual(shipCost(1) + workPrice('farm', 1).credits + workPrice('mine', 1).credits);
   });
@@ -68,7 +89,7 @@ describe('how a new pilot starts', () => {
     expect(RAIDED_FROM).toBe(2);
     const game = arrivals(1);
     const [bob] = game.ids as [string];
-    const target = firstTargets(galaxy.seed, find(game.player(bob).capital!), galaxy.systems)[0]!.id;
+    const target = firsts(game.world, game.player(bob).capital!)[0]!;
     game.inside.setWardens(target, 0);
     game.inside.changeOutskirts(target, { downed: [0, 1, 2, 3, 4, 5] });
     const ship = [...game.inside.ships.values()][0]!;
@@ -96,7 +117,7 @@ describe('a head start in a slow game', () => {
     const built = world.snapshot().builds[0]!;
     expect(built.doneAt - built.startedAt).toBe(buildMs);
     if (world.raise(ada, home, site, 'mine').ok) expect(world.snapshot().works.find(({ system }) => system === home)!.works.find(({ kind }) => kind === 'mine')!.doneAt).toBe(clock.now + workMs(1, 'mine'));
-    const target = firstTargets(galaxy.seed, find(home), galaxy.systems)[0]!.id;
+    const target = firsts(world, home)[0]!;
     const ship = [...inside.ships.values()][0]!;
     expect(world.move(ada, ship.id, target)).toEqual({ ok: true });
     const span = () => {

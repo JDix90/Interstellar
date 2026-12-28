@@ -1,4 +1,4 @@
-import { GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type Missed, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
+import { QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type Missed, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -162,6 +162,11 @@ export class GameStore {
     return Date.now() + this.offset;
   }
 
+  /** The pace this player builds and flies at: the game's, or quicker while they are new to it. */
+  get myPace(): number {
+    return (this.me?.headStart ?? 0) > this.now() ? QUICK_PACE : this.pace;
+  }
+
   get me(): Player | null {
     return this.you ? this.players.get(this.you) ?? null : null;
   }
@@ -194,7 +199,7 @@ export class GameStore {
   get myUpkeep(): Costs {
     if (!this.natives || !this.me || this.me.pirate) return noCosts();
     const held = [...this.holdings].filter(([system, owner]) => owner === this.you && this.supplyOf(system) !== 'dark');
-    return sumCosts([fleetUpkeep(shipsWorth(this.myShips)), ...[...this.greats.values()].filter((great) => greatInAction(great) && this.holdings.get(great.system) === this.you).map(() => GREAT_USES), ...held.map(([system]) => upkeepAt(this.worksAt(system), this.defences.get(system) ?? 0, this.me!.short))]);
+    return sumCosts([fleetUpkeep(shipsWorth(this.myShips)), ...[...this.greats.values()].filter((great) => greatInAction(great) && this.holdings.get(great.system) === this.you && this.supplyOf(great.system) !== 'dark').map(() => GREAT_USES), ...held.map(([system]) => upkeepAt(this.worksAt(system), this.defences.get(system) ?? 0, this.me!.short))]);
   }
 
   /** What waits in a system to be carried off right now. */

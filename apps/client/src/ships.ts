@@ -52,7 +52,7 @@ export class ShipLayer {
   }
 
   /** Where a ship is on the map right now (a fresh vector), or null if the map cannot place it. */
-  worldPosition(ship: Ship, now: number): THREE.Vector3 | null {
+  worldPosition(ship: Pick<Ship, 'at' | 'journey'>, now: number): THREE.Vector3 | null {
     return this.locate(ship, now) ? this.world.clone() : null;
   }
 
