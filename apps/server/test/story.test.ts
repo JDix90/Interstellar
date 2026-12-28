@@ -409,6 +409,48 @@ describe('World: the next season', () => {
     expect(season(game).over!.nextAt - season(game).over!.at).toBe(REST_MS);
   });
 
+  it('waits while the game is run without seasons, which leaves everyone what they have', () => {
+    for (const settled of [false, true]) {
+      const store = new MemoryStore();
+      const game = tale(store, 1_000_000);
+      const { world, ada, clock, run } = game;
+      tellAll(game);
+      world.back(ada, 'break');
+      const { sent } = toHeart(game, ada, 'bulwark');
+      if (settled) clock.now = world.snapshot().signals[0]!.until + 1;
+      world.tick();
+      run(1000);
+      world.rest();
+      const before = season(game);
+      expect(before.over !== null).toBe(settled);
+      const held = world.snapshot().holdings;
+      const left = before.endsAt! - clock.now;
+      const open = (seasons: boolean) => new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true, false, false, seasons ? 1_000_000 : false);
+      // Off, twice over, for far longer than a season lasts.
+      for (let i = 0; i < 2; i++) {
+        const off = open(false);
+        let turned = false;
+        off.onTurn = () => (turned = true);
+        expect(off.snapshot()).toMatchObject({ season: null, signals: [] });
+        for (let n = 0; n < 8; n++) {
+          clock.now += REST_MS;
+          off.tick();
+        }
+        expect(off.publish(ada, 0).ok).toBe(false);
+        expect(turned).toBe(false);
+        expect(off.snapshot().holdings.filter(({ owner }) => owner === ada).map(({ system }) => system)).toEqual(expect.arrayContaining([held.find(({ owner }) => owner === ada)!.system]));
+        // The ships that were at the Heart have come back.
+        for (const id of sent) expect(off.snapshot().ships.find((ship) => ship.id === id)?.journey ?? null).toBeNull();
+        off.rest();
+      }
+      const on = open(true).snapshot().season!;
+      expect(on.published).toHaveLength(FRAGMENTS);
+      expect(on.over?.ending).toBe(before.over?.ending);
+      if (settled) expect(on.over!.nextAt - clock.now).toBeGreaterThan(REST_MS - 10_000);
+      else expect(on.endsAt! - clock.now).toBeCloseTo(left, -4);
+    }
+  }, 20_000);
+
   it('comes after eight weeks if the story is never told, not counting while the server is down', () => {
     const store = new MemoryStore();
     const game = tale(store, 1_000_000);

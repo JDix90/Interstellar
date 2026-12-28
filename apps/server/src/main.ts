@@ -53,11 +53,14 @@ const need = <T>(get: () => T): T => {
 // GALAXY_NATIVES=off one where free systems are unguarded and claimed by waiting, as before.
 const tides = env.GALAXY_TIDE === 'off' ? false : env.GALAXY_TIDE === 'fast' ? true : Math.max(pace, SLOW_TIDE_PACE);
 const natives = env.GALAXY_NATIVES !== 'off';
-// A season is over after so many days if its story has not been told by then. GALAXY_SEASON_DAYS=off gives it as
-// long as it takes, and GALAXY_STORY=off runs a game with no story, which never ends.
+// While the game is being built it goes on in one galaxy for good. GALAXY_SEASONS=on gives it seasons, and the story
+// that ends them. One is over after GALAXY_SEASON_DAYS if its story has not been told by then; "off" gives it as long
+// as it takes.
+const seasons = env.GALAXY_SEASONS ?? 'off';
+if (seasons !== 'on' && seasons !== 'off') throw new Error('GALAXY_SEASONS must be "on" or "off".');
 const seasonDays = env.GALAXY_SEASON_DAYS === undefined ? SEASON_MS / DAY_MS : env.GALAXY_SEASON_DAYS === 'off' ? null : Number(env.GALAXY_SEASON_DAYS);
 if (seasonDays !== null && !(seasonDays > 0)) throw new Error('GALAXY_SEASON_DAYS must be a number above zero, or "off".');
-const story = env.GALAXY_STORY === 'off' ? false : seasonDays === null ? null : seasonDays * DAY_MS;
+const story = seasons === 'off' ? false : seasonDays === null ? null : seasonDays * DAY_MS;
 
 /** Runs one season, until it is stopped or it is time for the next. */
 async function run(): Promise<void> {
@@ -74,7 +77,7 @@ async function run(): Promise<void> {
 
   const { players, ships, season } = world.snapshot();
   console.log(page ? `The game is at http://${host}:${server.port}` : `Game server on ws://${host}:${server.port}/ws`);
-  console.log(`Pace ${pace}.${season ? ` Season ${season.n}.` : ''} Map: ${map.systems.length} systems (seed ${map.seed}). Saved: ${players.length} players, ${ships.length} ships in ${dbFile}`);
+  console.log(`Pace ${pace}.${season ? ` Season ${season.n}.` : ' Seasons are off.'} Map: ${map.systems.length} systems (seed ${map.seed}). Saved: ${players.length} players, ${ships.length} ships in ${dbFile}`);
 
   const backingUp = setInterval(() => {
     try {

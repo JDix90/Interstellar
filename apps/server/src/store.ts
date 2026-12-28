@@ -97,6 +97,8 @@ export interface SavedStory {
   /** When Breakers next come out of the Heart, or 0 before anyone has been there, and how long it has been held since that last counted. */
   waveAt: number;
   heldMs: number;
+  /** Since when the game has been run without seasons, if it is: the season waits until they are back. */
+  pausedAt?: number;
 }
 
 /** What it takes to go on in a new galaxy. */

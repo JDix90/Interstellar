@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DEFAULT_LIVERY, FINS, FITS, FIT_IDS, HULL_PAINTS, MARKS, TRIM_PAINTS, liveryBar, type Fit, type Livery, type Paint } from '@galaxy/shared';
+import { DEFAULT_LIVERY, FINS, FITS, FIT_IDS, HULL_PAINTS, MARKS, TIDE_TRIM, TRIM_PAINTS, liveryBar, type Fit, type Livery, type Paint } from '@galaxy/shared';
 import { buildCraft, shipLook, type CraftMesh } from './models.ts';
 import type { GameStore } from './store.ts';
 
@@ -96,12 +96,15 @@ export function setupPaint(store: GameStore, onSave: (livery: Livery) => void): 
     return group;
   };
 
+  /** Those that seasons give out are not shown where there are none, except to someone who has them. */
+  const trims = (): readonly Paint[] => TRIM_PAINTS.filter(({ id, earned }) => !earned || id === TIDE_TRIM || store.season !== null || store.me?.trims?.includes(id));
+
   const render = () => {
     const set = (part: keyof Livery) => (id: string) => (livery = { ...livery, [part]: id });
     el('paintFits').replaceChildren(...choices('Shown on', FIT_IDS.map((id) => ({ id, name: FITS[id].name })), fit, (id) => (fit = id as Fit)).querySelectorAll('button'));
     el('paintChoices').replaceChildren(
       choices('Hull', HULL_PAINTS as readonly Paint[], livery.hull, set('hull')),
-      choices('Trim', TRIM_PAINTS as readonly Paint[], livery.trim, set('trim')),
+      choices('Trim', trims(), livery.trim, set('trim')),
       choices('Markings', MARKS, livery.mark, set('mark')),
       choices('Fins', FINS, livery.fins, set('fins')),
     );

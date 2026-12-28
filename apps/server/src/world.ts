@@ -751,8 +751,11 @@ export class World {
     }
     // Nobody could be here while the server was down, so that does not count as being away.
     const down = saved.aliveAt === null ? 0 : Math.max(0, now() - saved.aliveAt);
-    this.story = natives && story !== false ? new Story(saved.story, galaxy.seed, this.pace, now(), story === true ? SEASON_MS : story, down) : null;
+    this.story = natives && story !== false ? new Story(saved.story, galaxy.seed, this.pace, now(), story === true ? SEASON_MS : story, saved.story?.pausedAt === undefined ? down : Math.max(0, now() - saved.story.pausedAt)) : null;
+    // A season that had begun waits while the game is run without them.
+    if (!this.story && saved.story && saved.story.pausedAt === undefined) this.store.saveStory({ ...saved.story, pausedAt: saved.aliveAt ?? now() });
     if (this.story) {
+      delete this.story.state.pausedAt;
       const { season, found } = this.story.state;
       this.story.state.found = readFound(found, new Set(saved.accounts.map(({ id }) => id)));
       this.fragments.push(...storyOf(galaxy, season.after));

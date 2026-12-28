@@ -25,6 +25,8 @@ export interface Step {
   title: string;
   /** What to read. `pace` is how much slower than the quick game the server runs, for wording how long things take. */
   body: (pace: number, after?: Ending | null) => string;
+  /** Only in a game with seasons. */
+  seasons?: boolean;
   /** What to do now, shown with a tick once done. Steps without one are only read. */
   task?: string;
   done?: (now: Progress, atStart: Progress) => boolean;
@@ -153,6 +155,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'The story',
+    seasons: true,
     body: () => `Why does the Tide keep coming? The answer is in ${FRAGMENTS} fragments, which turn up in what you do anyway: stripping derelicts, scanning worlds, reading beacons, answering signals. They are under Story in the chronicle. With others about nobody can find them all, so give copies away, or publish one for everyone and earn ${PUBLISH_RENOWN} Renown. Once all are public the Heart of the Tide opens, and everybody has a say in what is done with it. That ends the season, and shapes the next galaxy.`,
     spot: '#chronicleBtn',
   },
@@ -219,6 +222,14 @@ export function setupTutorial(store: GameStore, selectedSystem: () => string | n
     spotted?.scrollIntoView({ block: 'nearest' });
   };
 
+  const has = (step: Step) => !step.seasons || store.season !== null;
+  /** The nearest step there is, that way. */
+  const go = (way: 1 | -1) => {
+    let to = index + way;
+    while (STEPS[to] && !has(STEPS[to]!)) to += way;
+    show(to);
+  };
+
   function show(step: number): void {
     if (advancing) clearTimeout(advancing);
     advancing = null;
@@ -235,7 +246,7 @@ export function setupTutorial(store: GameStore, selectedSystem: () => string | n
     const current = STEPS[step]!;
     card.hidden = false;
     document.body.classList.add('learning');
-    el('tutorialCount').textContent = `How to play · ${step + 1} of ${STEPS.length}`;
+    el('tutorialCount').textContent = `How to play · ${STEPS.slice(0, step + 1).filter(has).length} of ${STEPS.filter(has).length}`;
     el('tutorialTitle').textContent = current.title;
     el('tutorialBody').textContent = current.body(store.pace, store.season?.after ?? null);
     back.hidden = step === 0;
@@ -260,12 +271,12 @@ export function setupTutorial(store: GameStore, selectedSystem: () => string | n
     if (done && !advancing) {
       next.textContent = 'Next';
       const from = index;
-      advancing = setTimeout(() => index === from && show(from + 1), AUTO_ADVANCE_MS);
+      advancing = setTimeout(() => index === from && go(1), AUTO_ADVANCE_MS);
     }
   }
 
-  next.addEventListener('click', () => show(index + 1));
-  back.addEventListener('click', () => show(index - 1));
+  next.addEventListener('click', () => go(1));
+  back.addEventListener('click', () => go(-1));
   el('tutorialClose').addEventListener('click', () => show(-1));
   el('helpBtn').addEventListener('click', () => show(index < 0 ? 0 : -1));
   let pace = store.pace;
