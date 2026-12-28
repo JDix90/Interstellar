@@ -12,7 +12,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SEASON_MS, SLOW_TIDE_PACE, validateGalaxy } from '@galaxy/shared';
 import { Admin } from './admin.ts';
-import { BACKUP_EVERY_MS, backUp, backupFolder, openSave } from './backups.ts';
+import { BACKUP_EVERY_MS, backUp, backupFolder, listBackups, openSave } from './backups.ts';
 import { Gate } from './gate.ts';
 import { loadPage, mapPage } from './page.ts';
 import { startServer } from './server.ts';
@@ -72,16 +72,25 @@ async function run(): Promise<void> {
   const world = new World(map, store, Date.now, Math.random, pace, tides, env.GALAXY_RELICS !== 'off', natives, natives && env.GALAXY_SIGNALS !== 'off', env.GALAXY_DANGERS !== 'off', story);
   world.keepFor = keepDays === null ? null : keepDays * DAY_MS;
   const gate = new Gate({ invites, addressHeader: env.ADDRESS_HEADER });
-  const admin = env.ADMIN_KEY ? need(() => new Admin(world, gate, env.ADMIN_KEY!)) : undefined;
+  const copied = () => {
+    const kept = listBackups(backups);
+    return { last: kept[0]?.at ?? null, count: kept.length };
+  };
+  const copy = () => backUp(backups, (file) => store.copyTo(file));
+  const admin = need(() => new Admin(world, gate, env.ADMIN_KEY || null, { invited: invites.length > 0, keepDays, backups: copied, backUp: copy }));
   const server = await startServer({ world, port, host, allowedOrigins, page, map: mapPage(text), gate, admin });
 
   const { players, ships, season } = world.snapshot();
   console.log(page ? `The game is at http://${host}:${server.port}` : `Game server on ws://${host}:${server.port}/ws`);
   console.log(`Pace ${pace}.${season ? ` Season ${season.n}.` : ' Seasons are off.'} Map: ${map.systems.length} systems (seed ${map.seed}). Saved: ${players.length} players, ${ships.length} ships in ${dbFile}`);
 
+  // Only whoever can see this window could know it.
+  const code = world.logins.offerAdmin();
+  if (code) console.log(`\n  This galaxy has no admin yet. To be it, save your pilot in the game, press Account, then "I run this game",\n  and enter this code: ${code}\n`);
+
   const backingUp = setInterval(() => {
     try {
-      backUp(backups, (file) => store.copyTo(file));
+      copy();
     } catch (error) {
       // The game goes on without; the next one may work.
       console.error('The save could not be backed up.', error);

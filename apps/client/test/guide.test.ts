@@ -38,7 +38,7 @@ function scene({ me, held = [home.id], works = {}, ...more }: Scene = {}): GameS
   store.offHome = ({ gx, gy }) => Math.hypot(home.gx - gx, home.gy - gy);
   const all: Record<string, Work[]> = { [home.id]: [work('city', main)], ...works };
   store.apply({
-    type: 'welcome', login: 'Ada', map: galaxy.seed, season: null, found: [], you: 'p1', token: 't', now: Date.now(), pace: 1, players: [pilot('p1', me)], ships: [ship('s1')], builds: [],
+    type: 'welcome', login: 'Ada', admin: 'no', map: galaxy.seed, season: null, found: [], you: 'p1', token: 't', now: Date.now(), pace: 1, players: [pilot('p1', me)], ships: [ship('s1')], builds: [],
     holdings: held.map((system) => ({ system, owner: 'p1', defence: 0, darkAt: null })), rifts: [], relics: [], chronicle: [], natives: true, dangers: true,
     works: Object.entries(all).map(([system, list]) => ({ system, works: list, guards: 0, returnsAt: null })), greats: [], freighters: [], piles: [], signals: [], governors: [], readings: [], scans: [], missed: [],
     piracy: { offer: null, mine: null, known: [] }, wardens: [], raiders: [{ system: home.id, left: HOME_RAIDERS, den: false }], wild: [], trust: [],

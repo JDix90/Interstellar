@@ -142,6 +142,7 @@ export function setupAccount(store: GameStore, link: GameLink): () => void {
   const name = el<HTMLInputElement>('saveName');
   let recovery: string | null = null;
   let changing = false;
+  let claiming = false;
   let said = '';
   name.maxLength = NAME_MAX_LENGTH;
   for (const id of ['savePassword', 'oldPassword', 'newPassword']) el<HTMLInputElement>(id).maxLength = PASSWORD_MAX;
@@ -155,15 +156,21 @@ export function setupAccount(store: GameStore, link: GameLink): () => void {
     el('empireBtn').classList.toggle('unsaved', !saved);
     if (!card.open) return;
     const telling = recovery !== null;
-    el('accountTitle').textContent = telling ? `Saved as ${store.login}` : !saved ? 'Save your pilot' : changing ? 'Change your password' : 'Your account';
+    if (store.admin !== 'open') claiming = false;
+    const idle = !changing && !claiming;
+    el('accountTitle').textContent = telling ? `Saved as ${store.login}` : !saved ? 'Save your pilot' : changing ? 'Change your password' : claiming ? 'Run this game' : 'Your account';
     el('accountText').textContent = telling ? 'Keep this recovery code somewhere safe. If you forget your password it is the only way back in, and it is shown only now.'
       : !saved ? 'Choose a name and password to sign in with. They open this pilot, with everything you have, on any computer or phone.'
       : changing ? 'Every other device will be signed out.'
+      : claiming ? 'Enter the admin code from the window the game server runs in. Whoever has it looks after this galaxy and its pilots.'
       : `${said}You sign in as ${store.login}. Use that name and your password on another device to play this same pilot there.`;
     el('accountTold').hidden = !telling;
     el('saveForm').hidden = telling || saved;
     el('changeForm').hidden = telling || !saved || !changing;
-    el('accountActs').hidden = telling || !saved || changing;
+    el('claimForm').hidden = telling || !saved || !claiming;
+    el('accountActs').hidden = telling || !saved || !idle;
+    el('claimBtn').hidden = store.admin !== 'open';
+    el('adminLink').hidden = store.admin !== 'yes';
     el('accountElse').hidden = telling || saved;
     el('accountOpen').hidden = telling || (saved && !changing) || !inTheOpen();
   }
@@ -171,6 +178,7 @@ export function setupAccount(store: GameStore, link: GameLink): () => void {
   function open(): void {
     recovery = null;
     changing = false;
+    claiming = false;
     said = '';
     why.hidden = true;
     name.value = store.me?.name ?? '';
@@ -196,6 +204,19 @@ export function setupAccount(store: GameStore, link: GameLink): () => void {
     render();
     el('oldPassword').focus();
   });
+  asks(el('claimForm'), why, () => link.claim(el<HTMLInputElement>('claimCode').value), () => {
+    claiming = false;
+    el<HTMLInputElement>('claimCode').value = '';
+    said = 'You look after this galaxy now. ';
+    render();
+  });
+  el('claimBtn').addEventListener('click', () => {
+    claiming = true;
+    said = '';
+    render();
+    el('claimCode').focus();
+  });
+  el('claimBack').addEventListener('click', open);
   el('changeBack').addEventListener('click', open);
   el('signOut').addEventListener('click', () => {
     card.close();

@@ -38,6 +38,8 @@ export interface GameLink {
   secure(name: string, password: string): Promise<Answer>;
   password(old: string, password: string): Promise<Answer>;
   signOut(): void;
+  /** Becomes this galaxy's first admin, with the code its server shows. */
+  claim(code: string): Promise<Answer>;
   move(ships: string[], to: string): void;
   build(at: string, fit: Fit): void;
   /** Cancels a ship that is being built or waiting its turn. */
@@ -379,6 +381,7 @@ export function connectGame(store: GameStore, url: string, tokenKey: string, gui
     secure: (name, password) => ask({ type: 'secure', name, password }),
     password: (old, password) => ask({ type: 'password', old, password }),
     signOut: () => send({ type: 'signout' }),
+    claim: (code) => ask({ type: 'claim', code }),
     move: (ships, to) => send({ type: 'move', ships, to }),
     build: (at, fit) => send({ type: 'build', at, fit }),
     cancel: (build) => send({ type: 'cancel', build }),

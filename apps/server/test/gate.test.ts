@@ -1,7 +1,7 @@
 import type { IncomingMessage } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { PROTOCOL_VERSION, generateGalaxy, type ServerMessage } from '@galaxy/shared';
-import { ADMIN_PATH, Admin } from '../src/admin.ts';
+import { ADMIN_PATH, PROTOCOL_VERSION, generateGalaxy, type ServerMessage } from '@galaxy/shared';
+import { Admin } from '../src/admin.ts';
 import { Gate, MAX_NEW_PILOTS, MAX_OPEN, MAX_OPENED, MAX_WRONG, householdOf } from '../src/gate.ts';
 import { startServer, type RunningServer } from '../src/server.ts';
 import { MemoryStore } from '../src/store.ts';

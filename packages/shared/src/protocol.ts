@@ -21,7 +21,7 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 40;
+export const PROTOCOL_VERSION = 41;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -41,6 +41,8 @@ export type ClientMessage =
   | { type: 'secure'; name: string; password: string }
   | { type: 'password'; old: string; password: string }
   | { type: 'signout' }
+  /** Become this galaxy's first admin, with the code the server shows where it runs. */
+  | { type: 'claim'; code: string }
   /** Send ships of mine to a system. Those that set out from the same place go as a convoy. */
   | { type: 'move'; ships: string[]; to: string }
   /** Buy a ship at a system I hold. */
@@ -179,6 +181,9 @@ export interface Reading {
   kind: SignalKind;
 }
 
+/** Whether a player looks after this galaxy; `open` is while nobody does, and the code to become its admin would work. */
+export type AdminStanding = 'yes' | 'no' | 'open';
+
 export type ErrorCode =
   | 'bad-message'
   | 'bad-version'
@@ -247,7 +252,7 @@ export type ErrorCode =
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; /** The name this player is saved under, or null if only browsers with a key can open them. */ login: string | null; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; missed: Missed[]; piracy: Piracy; map: number; season: Season | null; found: number[] }
+  | { type: 'welcome'; you: string; token: string; /** The name this player is saved under, or null if only browsers with a key can open them. */ login: string | null; admin: AdminStanding; now: number; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; missed: Missed[]; piracy: Piracy; map: number; season: Season | null; found: number[] }
   /**
    * `map` in a welcome is the seed of the galaxy this is played in; `season` is null in a game without a story, and `found`
    * the fragments of it this player knows that have not been published.
@@ -283,7 +288,7 @@ export type ServerMessage =
   /** The key asked for, and a recovery code if the last one has been used. */
   | { type: 'signed'; token: string; name: string; recovery: string | null }
   /** This player is saved under a name. The recovery code is told once, to whoever has just saved them. */
-  | { type: 'login'; name: string; recovery: string | null }
+  | { type: 'login'; name: string; recovery: string | null; admin: AdminStanding }
   /** This player has found a fragment of the story, or been given it by the pilot named. */
   | { type: 'found'; fragment: number; from: string | null }
   /** What was asked for about a season that is over. */
@@ -429,6 +434,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return isLogin(message.name, message.password) ? { type: 'secure', name: message.name as string, password: message.password as string } : null;
     case 'password':
       return isShortString(message.old, PASSWORD_MAX) && isShortString(message.password, PASSWORD_MAX) ? { type: 'password', old: message.old, password: message.password } : null;
+    case 'claim':
+      return isShortString(message.code, 60) ? { type: 'claim', code: message.code } : null;
     case 'signout':
       return { type: 'signout' };
     case 'rename':

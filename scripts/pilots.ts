@@ -5,10 +5,7 @@
 //   npm run pilots -- remove <pilot> --yes       for good, with their ships and systems
 // A pilot is named by name or id. ADMIN_KEY must be the one the server was started
 // with. For a game that is not on this machine, set GAME_URL to its address.
-import { ADMIN_PATH, type AdminRequest } from '../apps/server/src/admin.ts';
-import type { World } from '../apps/server/src/world.ts';
-
-type Pilot = ReturnType<World['roster']>[number];
+import { ADMIN_PATH, type AdminPilot as Pilot, type AdminRequest } from '@galaxy/shared';
 
 const stop = (message: string): never => {
   console.error(message);
@@ -37,7 +34,7 @@ function ago(at: number): string {
   return minutes < 48 * 60 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} days ago`;
 }
 const some = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
-const about = (pilot: Pilot) => `${pilot.name} (${pilot.id}): ${pilot.online ? 'here now' : `last here ${ago(pilot.seenAt)}`}, ${some(pilot.systems, 'system')}, ${some(pilot.ships, 'ship')}, ${pilot.renown} Renown${pilot.acted ? '' : ', never gave an order'}${pilot.saved ? '' : ', not saved'}`;
+const about = (pilot: Pilot) => `${pilot.name} (${pilot.id}): ${pilot.online ? 'here now' : `last here ${ago(pilot.seenAt)}`}, ${some(pilot.systems, 'system')}, ${some(pilot.ships, 'ship')}, ${pilot.renown} Renown${pilot.acted ? '' : ', never gave an order'}${pilot.login === null ? ', not saved' : ''}${pilot.admin ? ', admin' : ''}`;
 
 const words = process.argv.slice(2);
 const [action, who, ...rest] = words.filter((word) => word !== '--yes');

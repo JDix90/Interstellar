@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
+  ADMIN_PATH,
   MAX_CLIENT_MESSAGE_BYTES,
   PROTOCOL_VERSION,
   governorSeenBy,
@@ -10,7 +11,7 @@ import {
   type ErrorCode,
   type ServerMessage,
 } from '@galaxy/shared';
-import { ADMIN_PATH, type Admin } from './admin.ts';
+import type { Admin } from './admin.ts';
 import { Gate } from './gate.ts';
 import { hashToken } from './logins.ts';
 import { MAP_PATH, servePage, type Page } from './page.ts';
@@ -158,6 +159,12 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       refuse(socket, 'signed-out', 'This browser has been signed out. Sign in to carry on.', true);
     }
   };
+  const loginOf = (playerId: string): ServerMessage => ({ type: 'login', name: world.logins.nameOf(playerId)!, recovery: null, admin: world.logins.standing(playerId) });
+  world.logins.onAdmin = (playerId) => tell(playerId, loginOf(playerId));
+  if (admin) {
+    admin.connections = () => sessions.size;
+    admin.turnOut = turnOut;
+  }
   world.onField = (system, view, playerId) => show(playerId, system, { type: 'field', system, now: Date.now(), ...view });
   world.onRemoved = (playerId) => {
     for (const [socket, session] of sessions) {
@@ -189,9 +196,9 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     if (!done.ok) return refuse(socket, done.code, done.message);
     // Only the one that asked is shown the code.
     for (const [other, { playerId: whose }] of sessions) {
-      if (whose === playerId && other !== socket) send(other, { type: 'login', name: done.name, recovery: null });
+      if (whose === playerId && other !== socket) send(other, loginOf(playerId));
     }
-    send(socket, { type: 'login', name: done.name, recovery: done.recovery });
+    send(socket, { ...loginOf(playerId), recovery: done.recovery } as ServerMessage);
     turnOut();
   };
 
@@ -253,7 +260,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         session.playerId = joined.playerId;
         session.key = hashToken(joined.token);
         const { governors, ...state } = world.snapshot();
-        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, login: world.logins.nameOf(joined.playerId), now: Date.now(), pace: world.pace, ...world.seenBy(state, joined.playerId), governors: governors.map((governor) => governorSeenBy(governor, joined.playerId)), readings: world.readingsOf(joined.playerId), trust: world.trustIn(joined.playerId), scans: world.scansOf(joined.playerId), missed: world.takeMissed(joined.playerId), piracy: world.piracyOf(joined.playerId), found: world.foundBy(joined.playerId) });
+        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, login: world.logins.nameOf(joined.playerId), admin: world.logins.standing(joined.playerId), now: Date.now(), pace: world.pace, ...world.seenBy(state, joined.playerId), governors: governors.map((governor) => governorSeenBy(governor, joined.playerId)), readings: world.readingsOf(joined.playerId), trust: world.trustIn(joined.playerId), scans: world.scansOf(joined.playerId), missed: world.takeMissed(joined.playerId), piracy: world.piracyOf(joined.playerId), found: world.foundBy(joined.playerId) });
       }
 
       if (!session.playerId) return refuse(socket, 'not-joined', 'Say hello first.');
@@ -265,6 +272,11 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       if (message.type === 'signout') {
         const done = world.logins.signOut(playerId, session.key!);
         return done.ok ? turnOut() : refuse(socket, done.code, done.message);
+      }
+      if (message.type === 'claim') {
+        const done = world.logins.claimAdmin(address, playerId, message.code);
+        if (done.ok) world.keepDeed({ at: Date.now(), by: world.logins.nameOf(playerId)!, what: 'Became the first admin, with the code from the server.' });
+        return done.ok ? undefined : refuse(socket, done.code, done.message);
       }
       const outcome = ((): Outcome => {
         switch (message.type) {
@@ -382,6 +394,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     ticked = Date.now();
     world.tick();
     const took = Date.now() - ticked;
+    admin?.paused(took);
     if (took < STILL_MS) return;
     const { events, since } = world.caughtUp;
     (options.onStill ?? console.warn)(`The game stood still for ${(took / 1000).toFixed(1)} seconds, playing out ${events} things due over the last ${Math.round((ticked - since) / 60_000)} minutes.`);

@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
-import { PARTS, isGreatKind, validateGalaxy, type GalaxyData, type PastSeason, type Season, type GreatWork, type Patrol, type Raid, type Hideout, type Pirate, CREEDS, DILEMMA_KINDS, GOVERNOR_STRENGTHS, isRole, type Governor, SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Pile, readLivery, type Livery, type Missed, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
+import { type AdminDeed, PARTS, isGreatKind, validateGalaxy, type GalaxyData, type PastSeason, type Season, type GreatWork, type Patrol, type Raid, type Hideout, type Pirate, CREEDS, DILEMMA_KINDS, GOVERNOR_STRENGTHS, isRole, type Governor, SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Pile, readLivery, type Livery, type Missed, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Wild } from '@galaxy/shared';
 
 /** A saved player. */
 export interface Account {
@@ -42,6 +42,9 @@ export interface Account {
   pirate: SavedPirate | null;
 }
 
+/** How many of the things admins did are remembered. */
+export const DEEDS_KEPT = 100;
+
 /** A key that opens a pilot in one browser. Only its hash is kept. */
 export interface SavedKey {
   hash: string;
@@ -59,6 +62,8 @@ export interface SavedLogin {
   /** The hash of the recovery code. */
   recovery: string;
   madeAt: number;
+  /** Whether they look after this galaxy: see admin.ts. */
+  admin: boolean;
 }
 
 /** What stands in a player's way, or is after what they have. */
@@ -219,6 +224,8 @@ export interface Saved {
   accounts: Account[];
   keys: SavedKey[];
   logins: SavedLogin[];
+  /** What admins have done lately, the oldest first. */
+  deeds: AdminDeed[];
   ships: Ship[];
   builds: Build[];
   holdings: Holding[];
@@ -247,6 +254,7 @@ export interface Store {
   deleteKey(hash: string): void;
   saveLogin(login: SavedLogin): void;
   deleteLogin(player: string): void;
+  saveDeed(deed: AdminDeed): void;
   saveStory(story: SavedStory): void;
   /** The galaxy this is played in, if it is not the first one, and what was written of an earlier season. */
   galaxy(): GalaxyData | null;
@@ -298,6 +306,7 @@ export class MemoryStore implements Store {
   readonly accounts = new Map<string, Account>();
   readonly keys = new Map<string, SavedKey>();
   readonly logins = new Map<string, SavedLogin>();
+  readonly deeds: AdminDeed[] = [];
   readonly ships = new Map<string, Ship>();
   readonly builds = new Map<string, Build>();
   readonly holdings = new Map<string, Holding>();
@@ -330,6 +339,7 @@ export class MemoryStore implements Store {
       accounts: [...this.accounts.values()].map((account) => structuredClone(account)),
       keys: [...this.keys.values()].map((key) => ({ ...key })),
       logins: [...this.logins.values()].map((login) => ({ ...login })),
+      deeds: this.deeds.slice(-DEEDS_KEPT).map((deed) => ({ ...deed })),
       ships: [...this.ships.values()].map((ship) => structuredClone(ship)),
       builds: [...this.builds.values()].map((build) => ({ ...build })),
       holdings: [...this.holdings.values()].map((holding) => ({ ...holding })),
@@ -381,6 +391,10 @@ export class MemoryStore implements Store {
     this.logins.delete(player);
   }
 
+  saveDeed(deed: AdminDeed): void {
+    this.deeds.push({ ...deed });
+  }
+
   saveStory(story: SavedStory): void {
     this.story = structuredClone(story);
   }
@@ -394,8 +408,8 @@ export class MemoryStore implements Store {
   }
 
   turn({ galaxy, past, story, accounts, chronicle }: Turn): void {
-    const { aliveAt, seasons, keys, logins } = this;
-    Object.assign(this, new MemoryStore(), { aliveAt, seasons, keys, logins, map: structuredClone(galaxy) });
+    const { aliveAt, seasons, keys, logins, deeds } = this;
+    Object.assign(this, new MemoryStore(), { aliveAt, seasons, keys, logins, deeds, map: structuredClone(galaxy) });
     this.seasons.set(past.n, structuredClone(past));
     this.saveStory(story);
     for (const account of accounts) this.saveAccount(account);
@@ -722,7 +736,7 @@ function parseJourney(text: unknown): Journey | null {
 }
 
 /** What a new galaxy leaves as it is. */
-const KEPT_TABLES = new Set(['accounts', 'keys', 'logins', 'alive', 'galaxy', 'seasons', 'story']);
+const KEPT_TABLES = new Set(['accounts', 'keys', 'logins', 'deeds', 'alive', 'galaxy', 'seasons', 'story']);
 
 export class SaveInUse extends Error {}
 
@@ -838,6 +852,8 @@ export class SqliteStore implements Store {
     this.db.exec('CREATE TABLE IF NOT EXISTS seasons (n INTEGER PRIMARY KEY, state TEXT NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS keys (hash TEXT PRIMARY KEY, player TEXT NOT NULL, made_at INTEGER NOT NULL, seen_at INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS logins (player TEXT PRIMARY KEY, name TEXT NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL, recovery TEXT NOT NULL, made_at INTEGER NOT NULL);');
+    this.addColumn('logins', 'admin', 'INTEGER NOT NULL DEFAULT 0');
+    this.db.exec('CREATE TABLE IF NOT EXISTS deeds (n INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, by_whom TEXT NOT NULL, what TEXT NOT NULL);');
     this.addColumn('accounts', 'trims', "TEXT NOT NULL DEFAULT '[]'");
     this.addColumn('colonies', 'role', 'TEXT');
     this.addColumn('outskirts', 'loot', 'TEXT');
@@ -1012,8 +1028,9 @@ export class SqliteStore implements Store {
       .map((row) => ({ ship: String(row.ship), hull: row.hull === null ? null : Number(row.hull), at: Number(row.at), shaken: Number(row.shaken) }));
     const alive = this.db.prepare('SELECT at FROM alive WHERE id = 1').get();
     const keys = this.db.prepare('SELECT hash, player, made_at, seen_at FROM keys').all().map((row) => ({ hash: String(row.hash), player: String(row.player), madeAt: Number(row.made_at), seenAt: Number(row.seen_at) }));
-    const logins = this.db.prepare('SELECT player, name, salt, hash, recovery, made_at FROM logins').all().map((row) => ({ player: String(row.player), name: String(row.name), salt: String(row.salt), hash: String(row.hash), recovery: String(row.recovery), madeAt: Number(row.made_at) }));
-    return { aliveAt: alive ? Number(alive.at) : null, damage, accounts, keys, logins, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, outskirts, charts, works, freighters, piles, signals, governors, greats, surveys, missed, trust, story: parseStory(this.db.prepare('SELECT state FROM story WHERE id = 1').get()?.state) };
+    const logins = this.db.prepare('SELECT player, name, salt, hash, recovery, made_at, admin FROM logins').all().map((row) => ({ player: String(row.player), name: String(row.name), salt: String(row.salt), hash: String(row.hash), recovery: String(row.recovery), madeAt: Number(row.made_at), admin: Number(row.admin) !== 0 }));
+    const deeds = this.db.prepare('SELECT at, by_whom, what FROM deeds ORDER BY n DESC LIMIT ?').all(DEEDS_KEPT).reverse().map((row) => ({ at: Number(row.at), by: String(row.by_whom), what: String(row.what) }));
+    return { aliveAt: alive ? Number(alive.at) : null, damage, accounts, keys, logins, deeds, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, outskirts, charts, works, freighters, piles, signals, governors, greats, surveys, missed, trust, story: parseStory(this.db.prepare('SELECT state FROM story WHERE id = 1').get()?.state) };
   }
 
   saveAccount(account: Account): void {
@@ -1045,12 +1062,17 @@ export class SqliteStore implements Store {
     this.write('DELETE FROM keys WHERE hash = ?', hash);
   }
 
-  saveLogin({ player, name, salt, hash, recovery, madeAt }: SavedLogin): void {
-    this.write('INSERT OR REPLACE INTO logins (player, name, salt, hash, recovery, made_at) VALUES (?, ?, ?, ?, ?, ?)', player, name, salt, hash, recovery, Math.round(madeAt));
+  saveLogin({ player, name, salt, hash, recovery, madeAt, admin }: SavedLogin): void {
+    this.write('INSERT OR REPLACE INTO logins (player, name, salt, hash, recovery, made_at, admin) VALUES (?, ?, ?, ?, ?, ?, ?)', player, name, salt, hash, recovery, Math.round(madeAt), Number(admin));
   }
 
   deleteLogin(player: string): void {
     this.write('DELETE FROM logins WHERE player = ?', player);
+  }
+
+  saveDeed({ at, by, what }: AdminDeed): void {
+    this.write('INSERT INTO deeds (at, by_whom, what) VALUES (?, ?, ?)', Math.round(at), by, what);
+    this.write('DELETE FROM deeds WHERE n <= (SELECT max(n) FROM deeds) - ?', DEEDS_KEPT);
   }
 
   saveStory(story: SavedStory): void {

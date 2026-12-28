@@ -1,5 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import {
+  type AdminDeed,
+  type AdminPilot,
+  type AdminReport,
   BOLD_GAP,
   ENDING_INFO,
   FIERCE_RENOWN,
@@ -399,7 +402,7 @@ import {
 } from '@galaxy/shared';
 import { Logins, hashToken } from './logins.ts';
 import { Story, readFound } from './story.ts';
-import { CHRONICLE_KEPT, noTroubles, type Turn, type Account, type Damage, type SavedOutskirts, type SavedSignal, type SavedMissed, type SavedPirate, type SavedRift, type Store, type TideFight } from './store.ts';
+import { CHRONICLE_KEPT, DEEDS_KEPT, noTroubles, type Turn, type Account, type Damage, type SavedOutskirts, type SavedSignal, type SavedMissed, type SavedPirate, type SavedRift, type Store, type TideFight } from './store.ts';
 
 export type Outcome = { ok: true } | { ok: false; code: ErrorCode; message: string };
 
@@ -641,6 +644,7 @@ export class World {
   private readonly accounts = new Map<string, Account>();
   /** Which browsers open which pilot, and the names and passwords pilots are saved under. */
   readonly logins: Logins;
+  private readonly deeds: AdminDeed[];
   private readonly ships = new Map<string, Ship>();
   /** Ships being built, by the id each will have. */
   private readonly builds = new Map<string, Build>();
@@ -794,6 +798,7 @@ export class World {
       this.accounts.set(account.id, account);
     }
     this.logins = new Logins(store, saved, now);
+    this.deeds = saved.deeds;
     // Pilots from before there were keys, or from an older version of the game, have the one they first came with.
     for (const { id, tokenHash } of saved.accounts) if (!this.logins.hasKey(id) && this.logins.nameOf(id) === null) this.logins.add(tokenHash, id);
     // An alliance counts only if both sides have it; an offer only if they are not yet allied.
@@ -1019,13 +1024,32 @@ export class World {
   }
 
   /** Everyone in the galaxy, for whoever runs it. */
-  roster(): { id: string; name: string; online: boolean; createdAt: number; seenAt: number; acted: boolean; saved: boolean; systems: number; ships: number; renown: number }[] {
+  roster(): AdminPilot[] {
     const held = new Map<string, number>();
     for (const owner of this.holdings.values()) held.set(owner, (held.get(owner) ?? 0) + 1);
-    return [...this.accounts.values()].map(({ id, name, createdAt, seenAt, acted, renown }) => {
+    return [...this.accounts.values()].map((account) => {
+      const { id, name, createdAt, seenAt, acted, renown, capital } = account;
       const online = this.connections.has(id);
-      return { id, name, online, createdAt, seenAt: online ? this.now() : seenAt, acted, saved: this.logins.nameOf(id) !== null, systems: held.get(id) ?? 0, ships: this.fleetOf(id).length, renown };
+      return { id, name, online, createdAt, seenAt: online ? this.now() : seenAt, acted, login: this.logins.nameOf(id), admin: this.logins.isAdmin(id), devices: this.logins.devices(id), capital: capital && (this.systemName.get(capital) ?? null), systems: held.get(id) ?? 0, ships: this.fleetOf(id).length, credits: Math.floor(creditsAt({ credits: account.credits, income: this.income.get(id) ?? 0, asOf: account.asOf }, this.now())), renown };
     });
+  }
+
+  /** The galaxy as its admins see it. */
+  overview(): Pick<AdminReport, 'pilots' | 'galaxy' | 'deeds'> {
+    return { pilots: this.roster(), galaxy: { systems: this.tierOf.size, held: this.holdings.size, pace: this.pace, season: this.story?.season.n ?? null }, deeds: [...this.deeds].reverse() };
+  }
+
+  /** Writes down something an admin did. */
+  keepDeed(deed: AdminDeed): void {
+    this.deeds.push(deed);
+    if (this.deeds.length > DEEDS_KEPT) this.deeds.shift();
+    this.store.saveDeed(deed);
+    this.store.commit();
+  }
+
+  /** Tells every pilot something, or keeps it for when they are back. */
+  announce(text: string): void {
+    for (const id of this.accounts.keys()) this.tell(id, text);
   }
 
   /** Takes a player out of the galaxy for good, with all they have. Their systems are free again. */

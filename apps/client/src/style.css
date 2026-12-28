@@ -251,6 +251,23 @@ button:hover {
   font-size: 16px;
 }
 
+#accountActs {
+  flex-wrap: wrap;
+}
+
+#adminLink {
+  padding: 5px 10px;
+  color: var(--route);
+  font-size: 13px;
+  text-decoration: none;
+  border: 1px solid var(--route);
+  border-radius: 8px;
+}
+
+#adminLink[hidden] {
+  display: none;
+}
+
 .in-the-open,
 .account-else {
   color: var(--muted);

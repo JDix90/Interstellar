@@ -61,6 +61,8 @@ export function loadPage(folder: string, galaxy: string): Page {
     page.set(path, pageFile(path, path === '/galaxy.json' ? Buffer.from(galaxy) : readFileSync(file)));
   }
   page.set('/', page.get('/index.html')!);
+  const admin = page.get('/admin.html');
+  if (admin) page.set('/admin', admin);
   return page;
 }
 

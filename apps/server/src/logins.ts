@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto';
-import { PASSWORD_MIN, SIGN_IN_NAME_MIN, cleanName, type ErrorCode } from '@galaxy/shared';
+import { PASSWORD_MIN, SIGN_IN_NAME_MIN, cleanName, type AdminStanding, type ErrorCode } from '@galaxy/shared';
 import { Tally } from './gate.ts';
 import type { SavedKey, SavedLogin, Store } from './store.ts';
 
@@ -48,6 +48,10 @@ export class Logins {
   private waiting = 0;
   private turn: Promise<unknown> = Promise.resolve();
   private closed = false;
+  /** The hash of the code that makes the first admin, while there is none. */
+  private adminCode: string | null = null;
+  /** Told when someone becomes an admin, or stops being one. */
+  onAdmin: (player: string) => void = () => {};
 
   constructor(store: Store, saved: { keys: SavedKey[]; logins: SavedLogin[] }, now: () => number) {
     this.store = store;
@@ -122,6 +126,64 @@ export class Logins {
     return this.byPlayer.get(player)?.name ?? null;
   }
 
+  // --- Admins ---
+
+  isAdmin(player: string): boolean {
+    return this.byPlayer.get(player)?.admin ?? false;
+  }
+
+  admins(): number {
+    return [...this.byPlayer.values()].filter(({ admin }) => admin).length;
+  }
+
+  setAdmin(player: string, on: boolean): void {
+    const login = this.byPlayer.get(player);
+    if (!login || login.admin === on) return;
+    this.save({ ...login, admin: on });
+    this.onAdmin(player);
+  }
+
+  /** A player's standing: an admin, someone who could still become the first with the code, or neither. */
+  standing(player: string): AdminStanding {
+    return this.isAdmin(player) ? 'yes' : this.adminCode !== null && this.admins() === 0 ? 'open' : 'no';
+  }
+
+  /** A code that makes whoever gives it the first admin, to be shown only where the server runs. Null if there is an admin. */
+  offerAdmin(): string | null {
+    if (this.admins() > 0) return null;
+    const code = newCode();
+    this.adminCode = hashCode(code);
+    return code;
+  }
+
+  /** Makes a player the first admin, if they have the code. It works once. */
+  claimAdmin(address: string | null, player: string, code: string): { ok: true } | Failed {
+    const login = this.byPlayer.get(player);
+    if (!login) return fail('wrong-login', 'Save your pilot first.');
+    // Counted apart from passwords, so that neither shuts the other out.
+    const name = `admin ${login.name}`;
+    const full = this.tried(address, name);
+    if (full) return full;
+    if (this.standing(player) !== 'open' || !same(hashCode(code), this.adminCode!)) {
+      this.gotWrong(address, name);
+      return fail('wrong-login', 'That is not the code. It is in the window the game server runs in, and changes each time it starts.');
+    }
+    this.adminCode = null;
+    this.setAdmin(player, true);
+    return { ok: true };
+  }
+
+  /** How many browsers can open a player. */
+  devices(player: string): number {
+    return [...this.keys.values()].filter((key) => key.player === player).length;
+  }
+
+  /** Has every browser forget a saved player. */
+  signOutAll(player: string): void {
+    this.dropAll(player);
+    this.store.commit();
+  }
+
   /** Forgets a player altogether. */
   forget(player: string): void {
     this.dropAll(player);
@@ -151,7 +213,7 @@ export class Logins {
     const late = bar();
     if (late) return late;
     const recovery = newCode();
-    this.save({ player, name, salt, hash, recovery: hashCode(recovery), madeAt: this.now() });
+    this.save({ player, name, salt, hash, recovery: hashCode(recovery), madeAt: this.now(), admin: false });
     return { ok: true, name, recovery };
   }
 
