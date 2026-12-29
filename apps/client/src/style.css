@@ -103,6 +103,10 @@ button:hover {
   grid-template-columns: repeat(6, 1fr);
 }
 
+.fits > div.seven {
+  grid-template-columns: repeat(4, 1fr);
+}
+
 .fits > div button {
   display: flex;
   flex-direction: column;

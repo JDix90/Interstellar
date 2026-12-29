@@ -40,6 +40,7 @@ export const FIT_NEEDS: Record<Fit, readonly Economy[]> = {
   lance: ['Research'],
   bulwark: ['Ore mining'],
   tender: ['Salvage'],
+  rigger: [],
   flagship: [],
 };
 
@@ -50,6 +51,7 @@ export const FIT_SOURCE: Record<Fit, string> = {
   lance: 'a research system',
   bulwark: 'an ore mining system',
   tender: 'a salvage system',
+  rigger: 'any system',
   flagship: 'a great yard',
 };
 

@@ -1,4 +1,4 @@
-import { type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type Missed, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
+import { type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type Missed, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Rigger, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -72,6 +72,8 @@ export class GameStore {
   readonly scans = new Map<string, Scans>();
   /** Every freighter there is, and what waits in each system to be carried off. */
   readonly freighters = new Map<string, Freighter>();
+  /** Every Rigger there is. */
+  readonly riggers = new Map<string, Rigger>();
   readonly piles = new Map<string, Pile>();
   /** Whether free systems are guarded by wardens, and ships are flown by hand round them. */
   natives = false;
@@ -234,6 +236,22 @@ export class GameStore {
     for (const system of this.piles.keys()) if (this.holdings.get(system) === this.you) waiting = addStock(waiting, this.waitingAt(system), Infinity);
     for (const freighter of this.freighters.values()) if (freighter.owner === this.you) aboard = addStock(aboard, freighter.cargo, Infinity);
     return { waiting, aboard };
+  }
+
+  get myRiggers(): Rigger[] {
+    return [...this.riggers.values()].filter((rigger) => rigger.owner === this.you);
+  }
+
+  /** Whether something of this player's can be built for want of nothing but a Rigger: they have one with nothing to do. */
+  get freeRigger(): boolean {
+    return this.myRiggers.some((rigger) => rigger.job === null && !rigger.journey);
+  }
+
+  /** The Riggers building something in a system, and those on their way to it, the first to arrive first. */
+  crewOf(system: string, { body, kind }: Pick<Work, 'body' | 'kind'>): { here: Rigger[]; coming: Rigger[] } {
+    const crew = [...this.riggers.values()].filter(({ job }) => job?.system === system && job.body === body && job.kind === kind);
+    const due = (rigger: Rigger) => rigger.journey!.stops.at(-1)!.at;
+    return { here: crew.filter((rigger) => !rigger.journey), coming: crew.filter((rigger) => rigger.journey).sort((a, b) => due(a) - due(b)) };
   }
 
   /** The freighter that carries for a system, if one does, or takes materials from there to a great work with `any`. */
@@ -498,6 +516,8 @@ export class GameStore {
         for (const works of message.works) this.works.set(works.system, works);
         this.greats.clear();
         for (const great of message.greats) this.greats.set(great.system, great);
+        this.riggers.clear();
+        for (const rigger of message.riggers) this.riggers.set(rigger.id, rigger);
         this.freighters.clear();
         for (const freighter of message.freighters) this.freighters.set(freighter.id, freighter);
         this.piles.clear();
@@ -630,6 +650,8 @@ export class GameStore {
         for (const works of message.works ?? []) this.works.set(works.system, works);
         for (const system of message.dismantled ?? []) this.greats.delete(system);
         for (const great of message.greats ?? []) this.greats.set(great.system, great);
+        for (const id of message.scrapped ?? []) this.riggers.delete(id);
+        for (const rigger of message.riggers ?? []) this.riggers.set(rigger.id, rigger);
         for (const id of message.retired ?? []) this.freighters.delete(id);
         for (const freighter of message.freighters ?? []) this.freighters.set(freighter.id, freighter);
         for (const pile of message.piles ?? []) this.piles.set(pile.system, pile);
@@ -865,6 +887,11 @@ export class GameStore {
   }
 
   /** The ships being built for this player, in the order they were begun. */
+  /** How many ships this player has, with those being built. Riggers are not part of a fleet. */
+  get myFleetSize(): number {
+    return this.myShips.length + this.myBuilds.filter((build) => build.fit !== 'rigger').length;
+  }
+
   get myBuilds(): Build[] {
     return [...this.builds.values()].filter((build) => build.owner === this.you).sort((a, b) => a.startedAt - b.startedAt);
   }

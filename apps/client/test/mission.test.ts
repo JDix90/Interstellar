@@ -7,7 +7,7 @@ const system = { id: 'alpha', name: 'Alpha', economy: 'mining', position: { x: 0
 const pilot = (id: string, name: string): Player => ({ id, name, color: '#fff', livery: { ...DEFAULT_LIVERY }, online: true, credits: 10, income: 5, stock: { ore: 0, fuel: 0, food: 0 }, output: { ore: 0, fuel: 0, food: 0 }, asOf: 0, capital: 'home', watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] });
 const ship = (id: string, owner: string, at = 'alpha', more: Partial<Ship> = {}): Ship => ({ id, owner, at, journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter', ...more });
 const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', paused: false, login: null, admin: 'no', map: 0, season: null, found: [], you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob')], ships: [ship('s1', 'p1')], builds: [], holdings: [], rifts: [], relics: [], chronicle: [], natives: true, dangers: false, works: [],
-  greats: [], freighters: [],
+  greats: [], riggers: [], freighters: [],
   piles: [],
   signals: [],
   governors: [],

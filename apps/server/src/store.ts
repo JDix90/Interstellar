@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
-import { type AdminDeed, type GameSettings, type Hazard, TIDE_STRENGTHS, PARTS, isGreatKind, validateGalaxy, type GalaxyData, type PastSeason, type Season, type GreatWork, type Patrol, type Raid, type Hideout, type Pirate, CREEDS, DILEMMA_KINDS, GOVERNOR_STRENGTHS, isRole, type Governor, SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Pile, readLivery, type Livery, type Missed, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Unrest, type Wild } from '@galaxy/shared';
+import { type AdminDeed, type GameSettings, type Hazard, TIDE_STRENGTHS, PARTS, isGreatKind, validateGalaxy, type GalaxyData, type PastSeason, type Season, type GreatWork, type Patrol, type Raid, type Hideout, type Pirate, CREEDS, DILEMMA_KINDS, GOVERNOR_STRENGTHS, isRole, type Governor, SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Rigger, type Pile, readLivery, type Livery, type Missed, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Unrest, type Wild } from '@galaxy/shared';
 
 /** A saved player. */
 export interface Account {
@@ -230,6 +230,7 @@ export interface Saved {
   charts: Chart[];
   works: Works[];
   freighters: Freighter[];
+  riggers: Rigger[];
   piles: Pile[];
   signals: SavedSignal[];
   governors: Governor[];
@@ -306,6 +307,8 @@ export interface Store {
   saveChart(chart: Chart): void;
   saveWorks(works: Works): void;
   saveFreighter(freighter: Freighter): void;
+  saveRigger(rigger: Rigger): void;
+  deleteRigger(id: string): void;
   deleteFreighter(id: string): void;
   saveSignal(signal: SavedSignal): void;
   saveGreat(great: GreatWork): void;
@@ -347,6 +350,7 @@ export class MemoryStore implements Store {
   readonly damage = new Map<string, Damage>();
   readonly works = new Map<string, Works>();
   readonly freighters = new Map<string, Freighter>();
+  readonly riggers = new Map<string, Rigger>();
   readonly piles = new Map<string, Pile>();
   readonly signals = new Map<string, SavedSignal>();
   readonly governors = new Map<string, Governor>();
@@ -378,6 +382,7 @@ export class MemoryStore implements Store {
       outskirts: [...this.outskirts.values()].map((outskirts) => structuredClone(outskirts)),
       works: [...this.works.values()].map((works) => structuredClone(works)),
       freighters: [...this.freighters.values()].map((freighter) => structuredClone(freighter)),
+      riggers: [...this.riggers.values()].map((rigger) => structuredClone(rigger)),
       piles: [...this.piles.values()].map((pile) => structuredClone(pile)),
       signals: [...this.signals.values()].map((signal) => structuredClone(signal)),
       governors: [...this.governors.values()].map((governor) => structuredClone(governor)),
@@ -535,6 +540,14 @@ export class MemoryStore implements Store {
 
   saveChart(chart: Chart): void {
     this.charts.set(`${chart.player}|${chart.system}`, structuredClone(chart));
+  }
+
+  saveRigger(rigger: Rigger): void {
+    this.riggers.set(rigger.id, structuredClone(rigger));
+  }
+
+  deleteRigger(id: string): void {
+    this.riggers.delete(id);
   }
 
   saveFreighter(freighter: Freighter): void {
@@ -718,6 +731,17 @@ function parseGovernor(text: unknown): Governor | null {
     if (!GOVERNOR_STRENGTHS.includes(saved.strength) || !CREEDS.includes(saved.creed) || !Number.isFinite(saved.loyalty) || typeof saved.owner !== 'string') return null;
     const governor = { ...saved, startsAt: Number.isFinite(saved.startsAt) ? saved.startsAt : 0 };
     return governor.dilemma && !DILEMMA_KINDS.includes(governor.dilemma.kind) ? { ...governor, dilemma: null } : governor;
+  } catch {
+    return null;
+  }
+}
+
+function parseRigger(text: unknown): Rigger | null {
+  try {
+    const saved = JSON.parse(String(text)) as Rigger;
+    if (![saved.id, saved.owner, saved.at].every((id) => typeof id === 'string')) return null;
+    const { job } = saved;
+    return { ...saved, journey: saved.journey && parseJourney(JSON.stringify(saved.journey)), job: job && typeof job.system === 'string' && Number.isInteger(job.body) && isWorkKind(job.kind) ? job : null };
   } catch {
     return null;
   }
@@ -917,6 +941,7 @@ export class SqliteStore implements Store {
     this.addColumn('builds', 'paid', 'INTEGER NOT NULL DEFAULT 0');
     this.addColumn('builds', 'locked', 'INTEGER NOT NULL DEFAULT 0');
     this.db.exec('CREATE TABLE IF NOT EXISTS freighters (id TEXT PRIMARY KEY, state TEXT NOT NULL);');
+    this.db.exec('CREATE TABLE IF NOT EXISTS riggers (id TEXT PRIMARY KEY, state TEXT NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS piles (system TEXT PRIMARY KEY, stock TEXT NOT NULL, output TEXT NOT NULL, as_of INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS signals (id TEXT PRIMARY KEY, state TEXT NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS greats (system TEXT PRIMARY KEY, state TEXT NOT NULL);');
@@ -1084,6 +1109,7 @@ export class SqliteStore implements Store {
       .map((row) => ({ system: String(row.system), works: parseWorks(row.worlds), guards: Number(row.guards), returnsAt: row.returns_at === null ? null : Number(row.returns_at), ...(isRole(row.role) && { role: row.role }) }));
     const freighters = this.db.prepare('SELECT state FROM freighters').all().map((row) => parseFreighter(row.state)).filter((freighter) => freighter !== null);
     const greats = this.db.prepare('SELECT state FROM greats').all().map((row) => parseGreat(row.state)).filter((great) => great !== null);
+    const riggers = this.db.prepare('SELECT state FROM riggers').all().map((row) => parseRigger(row.state)).filter((rigger) => rigger !== null);
     const governors = this.db.prepare('SELECT state FROM governors').all().map((row) => parseGovernor(row.state)).filter((governor) => governor !== null);
     const unrest = this.db.prepare('SELECT state FROM unrest').all().map((row) => parseUnrest(row.state)).filter((one) => one !== null);
     const signals = this.db.prepare('SELECT state FROM signals').all().map((row) => parseSignal(row.state)).filter((signal) => signal !== null);
@@ -1108,7 +1134,7 @@ export class SqliteStore implements Store {
     const keys = this.db.prepare('SELECT hash, player, made_at, seen_at FROM keys').all().map((row) => ({ hash: String(row.hash), player: String(row.player), madeAt: Number(row.made_at), seenAt: Number(row.seen_at) }));
     const logins = this.db.prepare('SELECT player, name, salt, hash, recovery, made_at, admin FROM logins').all().map((row) => ({ player: String(row.player), name: String(row.name), salt: String(row.salt), hash: String(row.hash), recovery: String(row.recovery), madeAt: Number(row.made_at), admin: Number(row.admin) !== 0 }));
     const deeds = this.db.prepare('SELECT at, by_whom, what FROM deeds ORDER BY n DESC LIMIT ?').all(DEEDS_KEPT).reverse().map((row) => ({ at: Number(row.at), by: String(row.by_whom), what: String(row.what) }));
-    return { aliveAt: alive ? Number(alive.at) : null, damage, accounts, keys, logins, deeds, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, unrest, outskirts, charts, works, freighters, piles, signals, governors, greats, surveys, missed, trust, story: parseStory(this.db.prepare('SELECT state FROM story WHERE id = 1').get()?.state) };
+    return { aliveAt: alive ? Number(alive.at) : null, damage, accounts, keys, logins, deeds, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, unrest, outskirts, charts, works, freighters, riggers, piles, signals, governors, greats, surveys, missed, trust, story: parseStory(this.db.prepare('SELECT state FROM story WHERE id = 1').get()?.state) };
   }
 
   saveAccount(account: Account): void {
@@ -1325,6 +1351,14 @@ export class SqliteStore implements Store {
 
   deleteSignal(id: string): void {
     this.write('DELETE FROM signals WHERE id = ?', id);
+  }
+
+  saveRigger(rigger: Rigger): void {
+    this.write('INSERT OR REPLACE INTO riggers (id, state) VALUES (?, ?)', rigger.id, JSON.stringify(rigger));
+  }
+
+  deleteRigger(id: string): void {
+    this.write('DELETE FROM riggers WHERE id = ?', id);
   }
 
   saveFreighter(freighter: Freighter): void {

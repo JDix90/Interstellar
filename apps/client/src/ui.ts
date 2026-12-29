@@ -158,12 +158,13 @@ export function fitIcon(fit: Fit, color = '#dfe7f5'): HTMLCanvasElement {
 /** The numbers behind a fit, in a line. */
 function fitFigures(fit: Fit): string {
   const { hull, damage, range, handling, travel } = FITS[fit];
+  if (fit === 'rigger') return '';
   const journeys = travel === 1 ? '' : `, journeys take ${Math.round(Math.abs(travel - 1) * 100)}% ${travel < 1 ? 'less' : 'more'} time`;
   return `Hull ${hull}, guns ${damage} at range ${range}, speed ${handling.speed}${journeys}.`;
 }
 
-/** Every kind there is to build. The last of them only shows where there is a great yard. */
-const FITS_SHOWN: Fit[] = [...FIT_IDS, 'flagship'];
+/** Every kind there is to build. The last two only show where they can be built: a Rigger at a shipyard, and a flagship at a great yard. */
+const FITS_SHOWN: Fit[] = [...FIT_IDS, 'rigger', 'flagship'];
 
 /** One figure about a system: what it is, how much, and more about it. */
 export interface Stat {
@@ -194,7 +195,7 @@ export interface Panel {
    * `need` says what the chosen one lacks here, and `source` labels the button
    * that shows the nearest system with it.
    */
-  setFits(state: { chosen: Fit; flagship: boolean; keep: string; possible(fit: Fit): boolean; need: string | null; source: string | null } | null): void;
+  setFits(state: { chosen: Fit; rigger: boolean; flagship: boolean; keep: string; possible(fit: Fit): boolean; need: string | null; source: string | null } | null): void;
   /** The button that changes the selected ship's fit to the one chosen. */
   setRefit(state: { label: string; enabled: boolean } | null): void;
   /** Sets the "add defences" button, or hides it with null where this player cannot fortify. */
@@ -443,13 +444,14 @@ export function setupPanel(
       if (state === null) return;
       fitButtons.forEach((button, i) => {
         const fit = FITS_SHOWN[i]!;
-        if (fit === 'flagship') button.parentElement!.classList.toggle('six', state.flagship);
-        button.hidden = fit === 'flagship' && !state.flagship;
+        button.hidden = (fit === 'flagship' && !state.flagship) || (fit === 'rigger' && !state.rigger);
         const possible = state.possible(fit);
         button.setAttribute('aria-pressed', String(fit === state.chosen));
         button.classList.toggle('lacking', !possible);
         button.title = possible ? '' : `Needs ${FIT_SOURCE[fit]} on your supply line`;
       });
+      fitButtons[0]!.parentElement!.classList.toggle('six', fitButtons.filter((button) => !button.hidden).length > 5);
+      fitButtons[0]!.parentElement!.classList.toggle('seven', state.rigger && state.flagship);
       const text = `${FITS[state.chosen].text} ${fitFigures(state.chosen)} ${state.keep}`.trim();
       if (el('pFitText').textContent !== text) el('pFitText').textContent = text;
       const need = el('pFitNeed');

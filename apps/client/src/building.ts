@@ -1,5 +1,16 @@
 import {
   ORBIT,
+  MOST_CREW,
+  crewSpeed,
+  depotId,
+  isRising,
+  peopleBusy,
+  peopleSpeed,
+  rigPost,
+  siteShare,
+  workPost,
+  worldPost,
+  type Rigger,
   hasGreatCity,
   inWords,
   STATION_KINDS,
@@ -67,11 +78,51 @@ export interface WorkRow {
   note: string;
   tone: 'plain' | 'busy' | 'hurt';
   offer: Offer | null;
+  /** What pressing it does: orders this built, or sends another Rigger to it. */
+  deed: 'raise' | 'rig';
   /** Whether this player could clear it away. */
   mine: boolean;
 }
 
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** How long until a Rigger is where it is going, in words. */
+const arrival = (store: GameStore, { journey }: Rigger): string => formatCountdown(Math.max(0, journey!.stops.at(-1)!.at - store.now()));
+
+/** How long something being built still takes, in words, with `lead` before a time, or what it waits for. */
+export function workTime(store: GameStore, system: string, work: Work, lead = ''): string {
+  if (isRising(work)) return `${lead}${formatCountdown(Math.max(0, work.doneAt! - store.now()))}`;
+  return store.crewOf(system, work).coming.length > 0 ? 'Rigger on its way' : 'waiting for a Rigger';
+}
+
+/** Everything being built in a system, for the scene: where it goes up, how far on it is, and who is at it. A place on a world is on the side its Riggers are. */
+export interface Rising {
+  id: string;
+  body: number;
+  kind: WorkKind;
+  /** Where it is, or the middle of the world it is on, in the field. */
+  x: number;
+  y: number;
+  /** Which way Riggers are from there. */
+  angle: number;
+  share: number;
+  going: boolean;
+  /** The Riggers at work on it. */
+  crew: string[];
+}
+
+export function risingAt(store: GameStore, seed: number, system: StarSystem): Rising[] {
+  const works = store.worksAt(system.id).filter((work) => work.doneAt !== null);
+  if (works.length === 0) return [];
+  const detail = systemDetail(seed, system);
+  return works.map((work) => {
+    const { body, kind } = work;
+    const post = rigPost(seed, system, detail, work, 0);
+    // In the belt there is no world, so it goes up a little way from whoever builds it.
+    const at = body === ORBIT ? workPost(seed, system, work) : detail.bodies[body] ? worldPost(detail, body) : { x: post.x + Math.cos(post.facing) * 5, y: post.y + Math.sin(post.facing) * 5 };
+    return { id: depotId(work), body, kind, ...at, angle: Math.atan2(post.y - at.y, post.x - at.x), share: siteShare(work, store.now()), going: isRising(work), crew: store.crewOf(system.id, work).here.map(({ id }) => id) };
+  });
+}
 
 /** What a level of something gives, with every worker it needs. */
 function gives(kind: WorkKind, level: number, pace: number): string {
@@ -92,7 +143,6 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
   const full = roomTaken(works, index) >= roomAt(detail, index, works);
   // A capital has a shipyard of its own already.
   const hasYard = store.players.get(store.holdings.get(system.id) ?? '')?.capital === system.id;
-  const building = works.find((work) => work.doneAt !== null);
   const idle = workersOf(store.populationAt(system.id), works) - workersUsed(works);
   const rows: WorkRow[] = [];
   for (const kind of workKindsAt(seed, system, index)) {
@@ -100,7 +150,7 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
     if (!work && (!mine || (full && takesRoom({ kind })) || (kind === 'shipyard' && (hasYard || !hasPort(detail, works))))) continue;
     const { name, text } = WORK_INFO[kind];
     const level = work?.level ?? 0;
-    const row: WorkRow = { kind, name, level: work ? level : null, text: `${level > 0 && !isStation(kind) ? `${gives(kind, level, store.pace)}.` : text} ${usesNote(kind, level, store.pace)}`.trim(), note: '', tone: 'plain', offer: null, mine: mine && work !== undefined };
+    const row: WorkRow = { kind, name, level: work ? level : null, text: `${level > 0 && !isStation(kind) ? `${gives(kind, level, store.pace)}.` : text} ${usesNote(kind, level, store.pace)}`.trim(), note: '', tone: 'plain', offer: null, deed: 'raise', mine: mine && work !== undefined };
     rows.push(row);
     if (work?.hurt) {
       row.tone = 'hurt';
@@ -109,7 +159,17 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
     }
     if (work?.doneAt != null) {
       row.tone = 'busy';
-      row.note = `${level === 0 ? 'Being built' : `Growing to level ${level + 1}`}, done in ${formatCountdown(Math.max(0, work.doneAt - store.now()))}.`;
+      const crew = store.crewOf(system.id, work);
+      const { here, coming } = crew;
+      const by = work.site?.by === 'riggers' ? ` by ${here.length === 1 ? 'a Rigger' : `${here.length} Riggers`}` : '';
+      const doing = level === 0 ? 'Being built' : `Growing to level ${level + 1}`;
+      if (isRising(work)) row.note = `${doing}${by}, done in ${formatCountdown(Math.max(0, work.doneAt - store.now()))}.${coming.length > 0 ? ` Another is on its way, there in ${arrival(store, coming[0]!)}.` : ''}`;
+      else if (coming.length > 0) row.note = `A Rigger is on its way, there in ${arrival(store, coming[0]!)}.`;
+      else row.note = !mine ? 'Waiting for a Rigger.' : store.myRiggers.length === 0 ? 'Waiting for a Rigger, and you have none. Build one at a shipyard.' : 'Waiting for a Rigger. Yours are all busy.';
+      if (mine && work.site?.by === 'riggers' && here.length + coming.length > 0 && here.length + coming.length < MOST_CREW && store.freeRigger) {
+        row.offer = { label: 'Add a Rigger', enabled: store.link === 'online', why: '' };
+        row.deed = 'rig';
+      }
       continue;
     }
     if (!mine) continue;
@@ -120,7 +180,9 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
       continue;
     }
     const price = workPrice(kind, level + 1);
-    row.note = `${slow}${slow && ' '}${level > 0 ? `Level ${level + 1} gives ${gives(kind, level + 1, store.pace)}. ` : ''}${capital(priceText(price))}. Takes ${formatCountdown(paced(workMs(level + 1, kind), store.myPace) * (store.runs(system.id, 'builder') ? BUILDER_TIME : 1))}.`;
+    const speed = peopleSpeed(detail, works, index, kind);
+    const ridden = speed === null && store.myRiggers.length === 0 && !store.myBuilds.some((build) => build.fit === 'rigger');
+    row.note = `${slow}${slow && ' '}${level > 0 ? `Level ${level + 1} gives ${gives(kind, level + 1, store.pace)}. ` : ''}${capital(priceText(price))}. Takes ${formatCountdown((paced(workMs(level + 1, kind), store.myPace) * (store.runs(system.id, 'builder') ? BUILDER_TIME : 1)) / (speed ?? crewSpeed(1)))}${speed === null ? ' with one Rigger, less with more' : ''}.`;
     const missing = shortOf(price, store.myCredits, store.myStock);
     const settling = !work && kind === 'city' && !body!.main;
     const why = settling && !(store.scans.get(system.id)?.bodies.includes(index) ?? false) ? 'Scan this world first.'
@@ -128,7 +190,8 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
       : store.supplyOf(system.id) === 'dark' ? 'This system has gone dark. Link it to your capital first.'
       : store.enemiesAt(system.id) ? 'Nothing can be built while there are enemies here.'
       : store.tide?.strikes.some((strike) => strike.system === system.id && strike.outcome === null && store.now() >= strike.landsAt) ? 'Nothing can be built while the Tide is attacking.'
-      : building ? 'Something is being built in this system already.'
+      : speed !== null && peopleBusy(detail, works, index, kind) ? 'The people here are building something already.'
+      : ridden ? 'It takes a Rigger to build here. Build one at a shipyard.'
       : WORK_YIELDS[kind] !== null && idle < 1 ? 'There are no workers to spare here. A larger city brings more.'
       : missing.length > 0 ? `You still need ${inWords(missing)}.`
       : '';
@@ -191,7 +254,7 @@ export function planOf(store: GameStore, seed: number, system: StarSystem, role:
     return wantsBattery(store.defences.get(system.id) ?? 0) ? when('a battery', { credits: fortifyCost(store.defenceLevelsOf(store.you!), goods) }) : 'It has all the batteries it can.';
   }
   const busy = works.find((work) => work.doneAt !== null);
-  if (busy) return `Building a ${WORK_INFO[busy.kind].name.toLowerCase()}, done in ${formatCountdown(Math.max(0, busy.doneAt! - store.now()))}.`;
+  if (busy) return `Building a ${WORK_INFO[busy.kind].name.toLowerCase()}, ${workTime(store, system.id, busy, 'done in ')}.`;
   const next = nextForRole(seed, system, store.populationAt(system.id), works, role, store.scans.get(system.id)?.bodies);
   if (!next) return 'It has built all it can.';
   return when(next.level === 1 ? `a ${WORK_INFO[next.kind].name.toLowerCase()}` : `level ${next.level} of its ${WORK_INFO[next.kind].name.toLowerCase()}`, workPrice(next.kind, next.level));
@@ -212,7 +275,7 @@ export function openingSteps(store: GameStore, seed: number, system: StarSystem)
   const detail = systemDetail(seed, system);
   const own = [...store.works.values()].filter((works) => store.holdings.get(works.system) === store.you).flatMap(({ works }) => works);
   const here = store.worksAt(system.id);
-  const left = (work: Work | undefined) => (work?.doneAt != null ? formatCountdown(Math.max(0, work.doneAt - store.now())) : '');
+  const left = (work: Work | undefined) => (work?.doneAt != null ? workTime(store, system.id, work) : '');
   const step = (kind: WorkKind, text: string): Step[] => {
     // Somewhere with room for it: a world with nothing on it yet for choice.
     const spots = [...detail.bodies, null].flatMap((_, i) => (workKindsAt(seed, system, i).includes(kind) && roomTaken(here, i) < roomAt(detail, i) ? [i] : []));

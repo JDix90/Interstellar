@@ -53,8 +53,10 @@ export interface Work {
   kind: WorkKind;
   /** 1 to 3, or 0 while the first level goes up. */
   level: number;
-  /** When the next level is done, or null if none is being built. */
+  /** When the next level is done, or null if none is being built. While it waits for a Rigger that is as good as never: see riggers.ts. */
   doneAt: number | null;
+  /** While it is being built: what is left of it, in milliseconds for one pair of hands, how fast it goes and who does it. */
+  site?: { left: number; whole: number; since: number; speed: number; by: 'people' | 'riggers' };
   /** Whether it is out of action, and when it has mended. While nobody holds the system it does not mend, and this is null. */
   hurt: boolean;
   mendsAt: number | null;
@@ -124,7 +126,7 @@ export const BASE_FLEET = 6;
 export const MOST_FLEET = 20;
 
 /** What a ship costs beside credits, by its fit. Cutters cost nothing else, so that a pilot who has lost everything can start again. */
-export const FIT_STOCK: Record<Fit, Partial<Stock>> = { cutter: {}, runner: { fuel: 10 }, lance: { ore: 10, fuel: 15 }, bulwark: { ore: 30 }, tender: { ore: 15, fuel: 5 }, flagship: { ore: 400, fuel: 300, food: 100 } };
+export const FIT_STOCK: Record<Fit, Partial<Stock>> = { cutter: {}, runner: { fuel: 10 }, lance: { ore: 10, fuel: 15 }, bulwark: { ore: 30 }, tender: { ore: 15, fuel: 5 }, rigger: {}, flagship: { ore: 400, fuel: 300, food: 100 } };
 
 /** What of a ship's resources cancelling it gives back. */
 export const stockRefund = (stock: Partial<Stock>): Partial<Stock> => Object.fromEntries(Object.entries(stock).map(([resource, amount]) => [resource, Math.floor(amount * CANCEL_SHARE)]));
@@ -277,8 +279,8 @@ const STATION_RADIUS = 31;
 
 /** Whether a unit in a field is the warden of a city, by its id. */
 export const isGuard = (id: string): boolean => /^c\d+$/.test(id);
-/** Whether a unit in a field belongs to a pilot but is not a ship they command: a battery, a city's warden, a depot or a freighter. */
-export const isPost = (id: string): boolean => /^([bc]\d+$|f_)/.test(id) || isDepot(id);
+/** Whether a unit in a field belongs to a pilot but is not a ship they command: a battery, a city's warden, a depot, a freighter or a Rigger. */
+export const isPost = (id: string): boolean => /^([bc]\d+$|[fk]_)/.test(id) || isDepot(id);
 
 /** What each kind is called, and what it is for. */
 export const WORK_INFO: Record<WorkKind, { name: string; depot: string; text: string }> = {

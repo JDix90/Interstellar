@@ -123,7 +123,7 @@ export interface WorldCard {
   readonly showing: boolean;
 }
 
-export function setupWorldCard(store: GameStore, seed: number, handlers: { onScan(system: string, body: number): void; onRaise(system: string, body: number, kind: WorkKind): void; onRaze(system: string, body: number, kind: WorkKind): void; /** Asks for the shipyard's card. */ onYard(): void }): WorldCard {
+export function setupWorldCard(store: GameStore, seed: number, handlers: { onScan(system: string, body: number): void; onRaise(system: string, body: number, kind: WorkKind): void; onRig(system: string, body: number, kind: WorkKind): void; onRaze(system: string, body: number, kind: WorkKind): void; /** Asks for the shipyard's card. */ onYard(): void }): WorldCard {
   const card = el<HTMLDialogElement>('world');
   let shown: { system: StarSystem; detail: SystemDetail; index: number } | null = null;
   let built = '';
@@ -166,7 +166,7 @@ export function setupWorldCard(store: GameStore, seed: number, handlers: { onSca
           } else sure = { kind, until: Date.now() + 4000 };
           update();
         });
-        act.addEventListener('click', () => shown && handlers.onRaise(shown.system.id, shown.index, kind));
+        act.addEventListener('click', () => shown && (act.dataset.deed === 'rig' ? handlers.onRig : handlers.onRaise)(shown.system.id, shown.index, kind));
         item.append(head, pips, raze, text, note, act, why);
         return item;
       }));
@@ -185,6 +185,7 @@ export function setupWorldCard(store: GameStore, seed: number, handlers: { onSca
       raze!.classList.toggle('sure', asked);
       say(text!, row.text);
       say(note!, row.note);
+      act!.dataset.deed = row.deed;
       say(act!, offer?.label ?? '');
       act!.setAttribute('aria-label', offer ? `${offer.label} ${name.toLowerCase()}` : '');
       (act as HTMLButtonElement).disabled = !offer?.enabled;

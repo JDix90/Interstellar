@@ -7,6 +7,8 @@ import {
   risenId,
   unrestWord,
   workPost,
+  RIGGER_CREDITS,
+  rigLimit,
   FLAGSHIP_MS,
   FLAGSHIP_WORTH,
   GREAT_ID,
@@ -98,7 +100,7 @@ import { friendsNote, patrolText, reachNote, shipUpkeepText } from './dangers.ts
 import { HEART_COLOR, RAIDER_COLOR, REBEL_COLOR, RELIC_COLOR, SIGNAL_COLOR } from './glyphs.ts';
 import { callState, openHeart, setupStory } from './story.ts';
 import { placeOf, signalMission, signalName } from './signals.ts';
-import { lacking, orbitNote, planOf, worksNote } from './building.ts';
+import { lacking, orbitNote, planOf, worksNote, risingAt } from './building.ts';
 import { RELIC, YARD, setupWorldCard } from './world.ts';
 import { relicPost, wielderText } from './relics.ts';
 import { EDGE_PX, EDGE_PX_COVERED, EDGE_WAIT_MS, LOOK_KEYS, edgePush } from './roam.ts';
@@ -536,18 +538,26 @@ function start(data: GalaxyData): void {
     const den = lair === me.id;
     const yard = den || builders !== null || (holder !== undefined && friendly(holder.id, selected) && supply !== 'dark');
     // Ships being built count towards the fleet already.
-    const count = fleet.length + store.myBuilds.length;
+    const count = store.myFleetSize;
     const size = store.myFleetWorth;
     // A flagship takes a great yard of one's own, and there is only ever one.
     const slips = store.greats.get(selected);
     const slip = holder?.id === me.id && supply !== 'dark' && slips?.kind === 'yard' && greatInAction(slips);
     if (chosenFit === 'flagship' && !slip) chosenFit = 'cutter';
+    if (chosenFit === 'rigger' && (!store.natives || me.pirate)) chosenFit = 'cutter';
     const flagship = chosenFit === 'flagship';
     // Ships are built only where there is a shipyard, though they can be refitted without one.
     const builds = den || builders !== null || flagship || (yard && store.shipyardAt(selected));
     const afloat = [...fleet, ...store.myBuilds].some((other) => other.fit === 'flagship');
     const cap = store.fleetCapOf(me.id);
-    const full = size >= cap;
+    // Riggers are counted by themselves, and take no room in the fleet.
+    if (chosenFit === 'rigger' && !builds) chosenFit = 'cutter';
+    const rigger = chosenFit === 'rigger';
+    const riggers = store.myRiggers;
+    const rigged = riggers.length + store.myBuilds.filter((build) => build.fit === 'rigger').length;
+    const mostRiggers = rigLimit(store.systemsOf(me.id));
+    const offersRigger = builds && store.natives && !me.pirate;
+    const full = rigger ? rigged >= mostRiggers : size >= cap;
     const ordered = store.queueOf(me.id, selected);
     const refittable = yard && dockedHere;
     const contested = store.contested(selected);
@@ -560,15 +570,16 @@ function start(data: GalaxyData): void {
     const stuff = store.natives ? FIT_STOCK[chosenFit] : {};
     const missing = lacking(store, stuff);
     const withStuff = priceText(stuff) ? `, ${priceText(stuff)}` : '';
-    if (!yard || ((full || (!builds && !slip)) && !refittable)) panel.setFits(null);
+    if (!yard || ((full && !(offersRigger && (rigged < mostRiggers || rigger)) || (!builds && !slip)) && !refittable)) panel.setFits(null);
     else {
       const source = possible ? null : nearestSource(chosenFit, selected);
       fitSource = source?.system ?? null;
       const away = source && (source.steps === 0 ? 'on your supply line but held by an ally' : `${source.steps} ${source.steps === 1 ? 'step' : 'steps'} beyond it`);
       panel.setFits({
         chosen: chosenFit,
+        rigger: offersRigger,
         flagship: slip,
-        keep: me.pirate || !store.natives ? '' : flagship ? `Counts as ${FLAGSHIP_WORTH} ships, to keep and towards the most you can have.` : shipUpkeepText(size, store.pace),
+        keep: me.pirate || !store.natives ? '' : rigger ? `You have ${riggers.length} of the ${mostRiggers} you can have${riggers.length > 0 ? `, ${riggers.filter((one) => !one.job).length} free` : ''}.` : flagship ? `Counts as ${FLAGSHIP_WORTH} ships, to keep and towards the most you can have.` : shipUpkeepText(size, store.pace),
         possible: (fit) => den || canFit(goods, fit),
         need: possible ? (missing.length > 0 ? `You still need ${inWords(missing)} for a ${name}.` : null) : `Needs ${FIT_SOURCE[chosenFit]} on your supply line, held by you or home to allies.${source ? ` The nearest is ${store.nameOfSystem(source.system)}, ${away}.` : ''}`,
         source: source ? `Show ${store.nameOfSystem(source.system)}` : null,
@@ -580,14 +591,14 @@ function start(data: GalaxyData): void {
     }), ordered.some((build) => build.locked) ? 'You have cancelled one ship. The rest cannot be cancelled until the enemy ships leave.' : ordered.length > 1 && store.enemiesAt(selected) ? 'Enemy ships are here, so you can cancel only one of these until they leave.' : yard && !builds && holder?.id === me.id ? (hasPort(systemDetail(data.seed, data.systems[state.selected]!), works) ? 'Build one here first: enter the system and choose Orbit.' : 'It is fixed to a spaceport, so build a city on the main world first.') : null);
     if (!yard) panel.setBuild(null);
     else if (!builds) panel.setBuild(holder?.id === me.id ? { label: 'Needs a shipyard', enabled: false } : null);
-    else if (full) panel.setBuild({ label: 'Fleet is full', enabled: false });
+    else if (full) panel.setBuild({ label: rigger ? 'You have all the Riggers you can' : 'Fleet is full', enabled: false });
     else {
-      const cost = flagship ? FLAGSHIP_CREDITS : shipPrice(count, builders?.craft ?? null, goods);
+      const cost = flagship ? FLAGSHIP_CREDITS : rigger ? RIGGER_CREDITS : shipPrice(count, builders?.craft ?? null, goods);
       if (flagship && afloat) panel.setBuild({ label: 'You have a flagship already', enabled: false });
       else if (flagship && size + FLAGSHIP_WORTH > cap) panel.setBuild({ label: `No room: a flagship counts as ${FLAGSHIP_WORTH} ships`, enabled: false });
       else panel.setBuild(ifClear({ label: `${ordered.length > 0 ? 'Queue' : 'Build'} a ${name} · ${cost} credits${withStuff} · ${formatCountdown((flagship ? FLAGSHIP_MS : den ? DEN_BUILD_MS : populations.get(selected)!.buildMs) * store.myPace)}`, enabled: possible && missing.length === 0 && credits >= cost }));
     }
-    if (!refittable || ship.fit === chosenFit || flagship || ship.fit === 'flagship') panel.setRefit(null);
+    if (!refittable || ship.fit === chosenFit || flagship || rigger || ship.fit === 'flagship') panel.setRefit(null);
     else {
       const which = fleet.length > 1 ? `the ${FITS[ship.fit].name}` : 'your ship';
       const cost = store.hasUse(selected, 'drydock') ? 0 : refitPrice(builders?.craft ?? null, goods);
@@ -1901,7 +1912,7 @@ function start(data: GalaxyData): void {
 
   store.subscribe(updateField);
 
-  const worldCard = setupWorldCard(store, data.seed, { onScan: (at, body) => game.scan(at, body), onRaise: (at, body, kind) => game.raise(at, body, kind), onRaze: (at, body, kind) => game.raze(at, body, kind), onYard: visitYard });
+  const worldCard = setupWorldCard(store, data.seed, { onScan: (at, body) => game.scan(at, body), onRaise: (at, body, kind) => game.raise(at, body, kind), onRig: (at, body, kind) => game.rig(at, body, kind), onRaze: (at, body, kind) => game.raze(at, body, kind), onYard: visitYard });
 
   /** Shows what is known of a world, and what can be done about it. */
   function openWorld(body: number): void {
@@ -2260,6 +2271,7 @@ function start(data: GalaxyData): void {
         port: capital && !store.worksAt(here.id).some((work) => work.kind === 'city' && work.body === view.mainIndex && work.level > 0) ? { owner: capital.id, ...workPost(data.seed, here, { body: view.mainIndex, kind: 'city' }) } : null,
         relic: relic ? { power: relic.id, wielded: store.wielderOf(relic) !== null, ...relicPost(data.seed, here) } : null,
         worldRadius: (body: number) => view.bodyRadius(body),
+        rising: units ? risingAt(store, data.seed, here) : [],
       };
       fieldScene.update(store, here.id, units, setting, systemCamera, systemRig.distance, time, dt, innerWidth, innerHeight, dpr);
       // A blast is felt as well as seen, by those who do not mind things moving.

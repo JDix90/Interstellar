@@ -7,7 +7,7 @@ const pilot = (id: string, name: string, more: Partial<Player> = {}): Player => 
 const ship = (id: string, owner: string, at: string, more: Partial<Ship> = {}): Ship => ({ id, owner, at, journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter', ...more });
 const stops: Stop[] = [{ id: 'alpha', at: 0, lane: null }, { id: 'gamma', at: 9000, lane: null }];
 const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', paused: false, login: null, admin: 'no', map: 0, season: null, found: [], you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob', { capital: 'beta' })], ships: [ship('s1', 'p1', 'alpha')], builds: [], holdings: [{ system: 'alpha', owner: 'p1', defence: 0, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: false, dangers: false, works: [],
-  greats: [], freighters: [],
+  greats: [], riggers: [], freighters: [],
   piles: [],
   signals: [],
   governors: [],

@@ -66,7 +66,7 @@ export const settledWorlds = (main: number, works: readonly Work[]): number[] =>
 /** What a siege leaves of what stands on a world: all of it out of action, and the largest of it a level smaller, if it has one to lose. */
 export function besieged(works: readonly Work[], body: number): Work[] {
   const [largest] = works.filter((work) => work.body === body && work.level > 1).sort((a, b) => b.level - a.level);
-  return works.filter((work) => work.body !== body || work.level > 0).map((work) => (work.body !== body ? work : { ...work, level: work === largest ? work.level - 1 : work.level, doneAt: null, hurt: true, mendsAt: null }));
+  return works.filter((work) => work.body !== body || work.level > 0).map((work) => (work.body !== body ? work : { ...work, level: work === largest ? work.level - 1 : work.level, doneAt: null, site: undefined, hurt: true, mendsAt: null }));
 }
 
 /** What a world that has risen is called in a field, and which it is. */

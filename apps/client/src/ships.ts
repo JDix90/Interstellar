@@ -349,6 +349,7 @@ export class ShipLayer {
 
     this.drawSignals(camera, store, now, width, height);
     this.drawFreighters(camera, store, now, width, height);
+    this.drawRiggers(camera, store, now, width, height);
 
     /** Ships already drawn at each system, so docked ships fan out instead of stacking. */
     const docked = new Map<string, number>();
@@ -672,6 +673,20 @@ export class ShipLayer {
       }
       drawFreighter(ctx, x, y, angle, size, owner.color, own, isLaden(freighter));
       this.carriers.push({ id, x, y });
+    }
+  }
+
+  /** Riggers on their way somewhere. At a system its own card tells of them. */
+  private drawRiggers(camera: THREE.Camera, store: GameStore, now: number, width: number, height: number): void {
+    for (const rigger of store.riggers.values()) {
+      const owner = store.players.get(rigger.owner);
+      const at = rigger.journey && owner && this.locate(rigger, now) ? this.project(this.world, camera, width, height) : null;
+      if (!owner || !at) continue;
+      const { x, y } = at;
+      const next = this.project(this.ahead, camera, width, height);
+      const angle = next && Math.hypot(next.x - x, next.y - y) > 0.01 ? Math.atan2(next.y - y, next.x - x) : 0;
+      const own = rigger.owner === store.you;
+      drawShip(this.ctx, x, y, angle, own ? 7 : 5.5, owner.color, own, 'rigger');
     }
   }
 

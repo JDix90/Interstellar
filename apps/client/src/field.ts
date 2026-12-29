@@ -34,6 +34,7 @@ import {
   isBattery,
   isGuard,
   isFreighter,
+  isRigger,
   isPost,
   isBreaker,
   isPatrol,
@@ -178,7 +179,7 @@ export class FieldLayer {
     const { heart } = this;
     if (!heart) return null;
     const off = (enemy: { at: Point }) => Math.hypot(enemy.at.x - heart.x, enemy.at.y - heart.y);
-    const near = this.prey.filter((enemy) => (!isDepot(enemy.id) || isFortress(enemy.id)) && !isFreighter(enemy.id) && (off(enemy) <= NEAR_ENEMY || isFortress(enemy.id) || isRisen(enemy.id))).sort((a, b) => off(a) - off(b));
+    const near = this.prey.filter((enemy) => (!isDepot(enemy.id) || isFortress(enemy.id)) && !isFreighter(enemy.id) && !isRigger(enemy.id) && (off(enemy) <= NEAR_ENEMY || isFortress(enemy.id) || isRisen(enemy.id))).sort((a, b) => off(a) - off(b));
     return near[(near.findIndex((enemy) => enemy.id === current) + 1) % near.length]?.id ?? null;
   }
 
@@ -394,7 +395,7 @@ export class FieldLayer {
       const depot = readDepot(unit.id);
       const freighter = isFreighter(unit.id) ? store.freighters.get(unit.id) ?? null : null;
       const wonder = unit.id === GREAT_ID ? store.greats.get(system) : undefined;
-      const what = isGreat(unit.id) ? unit.id : depot ? depot.kind : freighter ? unit.id : battery ? 'battery' : guard ? 'guard' : 'ship';
+      const what = isRigger(unit.id) ? 'rigger' : isGreat(unit.id) ? unit.id : depot ? depot.kind : freighter ? unit.id : battery ? 'battery' : guard ? 'guard' : 'ship';
       const color = isBreaker(unit.id) ? TIDE_COLOR : isPatrol(unit.id) ? PATROL_COLOR : unit.id.startsWith('w') ? wardenColor : isRebel(unit.id) || isRisen(unit.id) ? REBEL_COLOR : /^[rh]\d+$/.test(unit.id) ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
       const r = solid.reach(unit.id);
       if (depot && (unit.owner === store.you || store.relation(unit.owner!) === 'ally')) this.built.push({ ...depot, x: at.x, y: at.y, r });
@@ -441,9 +442,9 @@ export class FieldLayer {
       }
       const carrier = `${unit.owner === store.you ? 'Your' : `${pilot}'s`} freighter${freighter?.raid ? ` · ${formatCountdown(freighter.until - store.now())}` : ''}`;
       const great = unit.id === RING_ID ? 'Gate ring' : wonder ? `${GREAT_INFO[wonder.kind].name}${isFinished(wonder) ? '' : ` · ${wonder.parts} of ${PARTS} parts`}` : null;
-      const name = great ?? (freighter ? carrier : depot ? `${WORK_INFO[depot.kind].depot.replace(/^./, (c) => c.toUpperCase())}` : guard ? (unit.owner === store.you ? "Your city's warden" : `${pilot}'s city warden`) : battery ? (unit.owner === store.you ? 'Your battery' : `${pilot}'s battery`) : unit.owner === store.you ? 'You' : pilot);
+      const name = great ?? (what === 'rigger' ? (unit.owner === store.you ? 'Your Rigger' : `${pilot}'s Rigger`) : freighter ? carrier : depot ? `${WORK_INFO[depot.kind].depot.replace(/^./, (c) => c.toUpperCase())}` : guard ? (unit.owner === store.you ? "Your city's warden" : `${pilot}'s city warden`) : battery ? (unit.owner === store.you ? 'Your battery' : `${pilot}'s battery`) : unit.owner === store.you ? 'You' : pilot);
       // A battery's goes below, clear of the ships that fight over it.
-      const y = at.y + (battery || guard || depot || freighter || great ? Math.max(28, r * (great ? 1.3 : 1) + 12) : -Math.max(16, r * 0.9 + 6));
+      const y = at.y + (battery || guard || depot || freighter || great || what === 'rigger' ? Math.max(28, r * (great ? 1.3 : 1) + 12) : -Math.max(16, r * 0.9 + 6));
       ctx.strokeText(name, at.x, y);
       ctx.fillStyle = color;
       ctx.fillText(name, at.x, y);

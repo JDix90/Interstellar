@@ -96,6 +96,8 @@ export interface GameLink {
   /** Has a Cutter of this player's scan a world of the system it is at, or builds something on one, or clears it away. */
   scan(at: string, body: number): void;
   raise(at: string, body: number, kind: WorkKind): void;
+  /** Sends another Rigger to something being built. */
+  rig(at: string, body: number, kind: WorkKind): void;
   raze(at: string, body: number, kind: WorkKind): void;
   /** Begins a great work, has freighters take materials to one or stop, says where a gate leads or whom it is open to, and takes one down. */
   great(at: string, kind: GreatKind): void;
@@ -408,6 +410,7 @@ export function connectGame(store: GameStore, url: string, tokenKey: string, gui
     repair: (at) => send({ type: 'repair', at }),
     scan: (at, body) => send({ type: 'scan', at, body }),
     raise: (at, body, kind) => send({ type: 'raise', at, body, kind }),
+    rig: (at, body, kind) => send({ type: 'rig', at, body, kind }),
     raze: (at, body, kind) => send({ type: 'raze', at, body, kind }),
     great: (at, kind) => send({ type: 'great', at, kind }),
     aid: (at, on) => send({ type: 'aid', at, on }),

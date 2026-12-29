@@ -42,12 +42,13 @@ describe('World: stations', () => {
     expect(world.raise(ada, capital, ORBIT, 'relay')).toEqual({ ok: true });
     expect(had - stockAt(me(), clock.now).ore).toBeCloseTo(workPrice('relay', 1).ore!, 0);
     expect(worksAt().at(-1)).toMatchObject({ body: ORBIT, kind: 'relay', level: 0 });
-    run(120_400);
+    // One Rigger takes twice as long as two.
+    run(240_400);
     expect(worksAt().at(-1)).toMatchObject({ level: 1, doneAt: null });
     expect(world.raise(ada, capital, ORBIT, 'relay')).toMatchObject({ ok: false, message: 'It is as large as it can be.' });
     for (const kind of ['sensors', 'drydock'] as const) {
       expect(world.raise(ada, capital, ORBIT, kind)).toEqual({ ok: true });
-      run(120_400);
+      run(240_400);
     }
     expect(world.raise(ada, capital, ORBIT, 'fortress')).toMatchObject({ ok: false, message: 'There is no room for another station there. Each level of its largest city makes room for one.' });
     expect(world.raise(ada, capital, ORBIT, 'shipyard')).toMatchObject({ ok: false, message: 'Your capital has a shipyard already.' });

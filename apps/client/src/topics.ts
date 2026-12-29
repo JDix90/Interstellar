@@ -1,5 +1,5 @@
 import {
-  BASE_FLEET, DILEMMA_MS, FIT_IDS, FIT_STOCK, FRAGMENTS, FREE_SHIPS, GIFT_COST, GREAT_CITY, HAVEN_RADIUS, MAX_DEFENCE, MOST_FLEET, PARTS, PART_MS, POPULATIONS, PUBLISH_RENOWN, RAID_WARNING_MS, RELICS, RELOCATE_COST,
+  BASE_FLEET, DILEMMA_MS, FIT_IDS, FIT_STOCK, FRAGMENTS, FREE_SHIPS, GIFT_COST, GREAT_CITY, HAVEN_RADIUS, MAX_DEFENCE, MOST_FLEET, PARTS, PART_MS, POPULATIONS, PUBLISH_RENOWN, MOST_CREW, MOST_RIGGERS, RIGGER_CREDITS, RAID_WARNING_MS, RELICS, RELOCATE_COST,
   SIGNAL_MS, SPARE, STOCKPILE_MS, SYSTEMS_EACH, WATCH_CYCLE_MS, WATCH_WINDOW_MS, canFit, hasGreatCity, shortOf, RESOURCES, type Ending,
 } from '@galaxy/shared';
 import { runsLow } from './dangers.ts';
@@ -132,7 +132,14 @@ export const TOPICS: readonly Topic[] = [
   },
   {
     id: 'building', group: 'Your empire', title: 'Building on worlds',
-    text: () => `Enter a system of yours and click a world. Farms make food, mines ore, and skimmers fuel. Each needs a worker, and cities bring more of them, along with credits and room for ships (${BASE_FLEET} without any, ${MOST_FLEET} at most). A system builds one thing at a time.`,
+    text: () => `Enter a system of yours and click a world. Farms make food, mines ore, and skimmers fuel. Each needs a worker, and cities bring more of them, along with credits and room for ships (${BASE_FLEET} without any, ${MOST_FLEET} at most). A Rigger does the building, or the people of a city on its own world.`,
+  },
+  {
+    id: 'riggers', group: 'Your empire', title: 'Riggers',
+    card: 'A Rigger is building this for you. It is slow alone: a second one, from your shipyard, halves the time.',
+    text: () => `Where nobody lives, it takes a Rigger to build. You never fly one: order something, and the nearest free Rigger goes there and starts. One alone is slow, and up to ${MOST_CREW} can work together. Each does one job, so with more of them you can build several things at once. Cities build on their own world without one, faster at each level. Raiders go for Riggers at work when nobody guards them. Build more at a shipyard for ${RIGGER_CREDITS} credits each: you can have 2, and one more for every 3 systems, ${MOST_RIGGERS} at most. They take no room in your fleet.`,
+    view: 'system',
+    met: ({ store }) => works(store).some((list) => list.some((work) => work.site?.by === 'riggers')),
   },
   {
     id: 'upkeep', group: 'Your empire', title: 'Running short',

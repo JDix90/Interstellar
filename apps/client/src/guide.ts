@@ -1,8 +1,7 @@
 import {
   HAVEN_RADIUS, HOME_RAIDERS, ORBIT, REACHES, RESOURCES, WORK_INFO, WORK_YIELDS, cityAt, isBeginners, roomTaken, hasGreatCity, inWords, isLaden, mostLevels, planJourney, resourcesAt, roomAt, shipCost, shortOf,
-  systemDetail, workKindsAt, workPrice, workersOf, workersUsed, type Resource, type RouteGraph, type StarSystem, type WorkKind,
-} from '@galaxy/shared';
-import { openingSteps } from './building.ts';
+  systemDetail, workKindsAt, workPrice, workersOf, workersUsed, type Resource, type RouteGraph, type StarSystem, type WorkKind, isRising, rigLimit, RIGGER_CREDITS, type Work } from '@galaxy/shared';
+import { openingSteps, workTime } from './building.ts';
 import { runsLow } from './dangers.ts';
 import { formatCountdown } from './format.ts';
 import { myGreat } from './greatworks.ts';
@@ -87,8 +86,8 @@ export function openWork(store: GameStore, atlas: Atlas, id: string, of?: Resour
 const nameOf = (kind: WorkKind): string => WORK_INFO[kind].name.toLowerCase();
 
 /** What a player has built outside their capital that makes something, wherever they hold it. */
-function outworks(store: GameStore): { system: string; doneAt: number | null; level: number }[] {
-  return heldBy(store).filter((system) => system !== store.me?.capital).flatMap((system) => store.worksAt(system).filter((work) => WORK_YIELDS[work.kind] !== null).map(({ doneAt, level }) => ({ system, doneAt, level })));
+function outworks(store: GameStore): { system: string; work: Work }[] {
+  return heldBy(store).filter((system) => system !== store.me?.capital).flatMap((system) => store.worksAt(system).filter((work) => WORK_YIELDS[work.kind] !== null).map((work) => ({ system, work })));
 }
 
 /** Whether a step has been done, as far as the store can tell. The first and the last are only seen as they happen: see watch(). */
@@ -99,7 +98,7 @@ function isDone(step: StepId, store: GameStore): boolean {
     case 'fight': return heldBy(store).length >= 2 || (home !== null && store.raidersOf(home).left < HOME_RAIDERS);
     case 'ship': return store.myShips.length >= 2;
     case 'take': return heldBy(store).length >= 2;
-    case 'work': return outworks(store).some(({ level }) => level > 0);
+    case 'work': return outworks(store).some(({ work: { level } }) => level > 0);
     case 'freight': return false;
   }
 }
@@ -133,7 +132,7 @@ export function stepNow(progress: Progress, store: GameStore, atlas: Atlas): (Po
     case 'fly': return { ...at, title: 'Fly your ship', text: `${here} is your home. Enter it, and fly your ship out past the dotted ring.${store.me!.headStart ? ' For your first hour you build and fly at a quicker pace than everyone else.' : ''}`, lead: enter(home) };
     case 'fight': return { ...at, title: 'Win your first fight', text: `A raider prowls round ${here}. Fly out and it will come for you. Your guns fire by themselves.`, lead: enter(home) };
     case 'ship': {
-      const [build] = store.myBuilds;
+      const build = store.myBuilds.find(({ fit }) => fit !== 'rigger');
       if (build) return { ...at, title: 'Build a second ship', text: `It will be ready in ${formatCountdown(Math.max(0, build.doneAt - store.now()))}. Two ships do far better than one.`, lead: null };
       return { ...at, title: 'Build a second ship', text: `Two ships do far better than one. Select ${here} and press "Build".`, lead: show(home), spot: { selector: '#pBuild', system: home } };
     }
@@ -148,8 +147,8 @@ export function stepNow(progress: Progress, store: GameStore, atlas: Atlas): (Po
       return { ...at, title: `Take ${name}`, text: `It is next to your home, with one warden and no raider den. Select it and press "Send" for ${store.myShips.length === 2 ? 'both' : 'all'} your ships.`, lead: { ...show(target), send: true } as Lead, spot: { selector: '#pSend', system: target } };
     }
     case 'work': {
-      const busy = outworks(store).find(({ doneAt }) => doneAt !== null);
-      if (busy) return { ...at, title: 'Put it to work', text: `Being built at ${store.nameOfSystem(busy.system)}, done in ${formatCountdown(Math.max(0, busy.doneAt! - store.now()))}.`, lead: null };
+      const busy = outworks(store).find(({ work }) => work.doneAt !== null);
+      if (busy) return { ...at, title: 'Put it to work', text: isRising(busy.work) ? `Being built at ${store.nameOfSystem(busy.system)}, ${workTime(store, busy.system, busy.work, 'done in ')}.` : `Your Rigger is on its way to ${store.nameOfSystem(busy.system)} to build it.`, lead: null };
       const site = heldBy(store).filter((system) => system !== home).map((system) => ({ system, work: openWork(store, atlas, system) })).find(({ work }) => work !== null);
       if (!site) return { ...at, title: 'Put it to work', text: 'Take a system with worlds to build on, and build a mine, a farm or a skimmer there.', lead: null };
       return { ...at, title: 'Put it to work', text: `Enter ${store.nameOfSystem(site.system)} and build a ${nameOf(site.work!.kind)} ${site.work!.name}.`, lead: enter(site.system) };
@@ -181,7 +180,7 @@ export function stepMission(progress: Progress, store: GameStore, atlas: Atlas, 
     };
   }
   if (system === store.me.capital && step === 'ship') {
-    return { title: 'Well flown', line: 'Now build a second ship, at your shipyard.', tone: 'good', goals: [goal('Fly out past the dotted ring', '', 'done'), goal('Beat the raider out there', '', 'done'), goal('Build a second ship', store.myBuilds.length > 0 ? 'on its way' : 'press Build ships', 'now')] };
+    return { title: 'Well flown', line: 'Now build a second ship, at your shipyard.', tone: 'good', goals: [goal('Fly out past the dotted ring', '', 'done'), goal('Beat the raider out there', '', 'done'), goal('Build a second ship', store.myFleetSize > store.myShips.length ? 'on its way' : 'press Build ships', 'now')] };
   }
   if (step === 'take' && system === progress.target && docked(store, system).length > 0 && store.peopleAt(system)?.stance === 'neutral') {
     return {
@@ -199,7 +198,7 @@ export function stepMission(progress: Progress, store: GameStore, atlas: Atlas, 
       title: 'Put it to work',
       line: busy ? 'You can go back to the map: it goes on by itself.' : 'Click the world, and press "Build".',
       tone: 'good',
-      goals: [goal('Take the system', '', 'done'), goal(`Build a ${nameOf(busy?.kind ?? work!.kind)}`, busy ? formatCountdown(Math.max(0, busy.doneAt! - store.now())) : work!.name, 'now')],
+      goals: [goal('Take the system', '', 'done'), goal(`Build a ${nameOf(busy?.kind ?? work!.kind)}`, busy ? workTime(store, system, busy) : work!.name, 'now')],
     };
   }
   return null;
@@ -244,7 +243,7 @@ function* goals(store: GameStore, atlas: Atlas): Generator<Pointer, void> {
   if (!me || !store.natives || me.pirate || me.capital === null || store.piracy.offer) return;
   const held = heldBy(store);
   const home = me.capital;
-  const fleet = store.myShips.length + store.myBuilds.length;
+  const fleet = store.myFleetSize;
   const name = (id: string) => store.nameOfSystem(id);
   const enter = (system: string): Lead => ({ label: `Enter ${name(system)}`, kind: 'enter', system });
   const show = (system: string): Lead => ({ label: `Show ${name(system)}`, kind: 'show', system });
@@ -275,6 +274,13 @@ function* goals(store: GameStore, atlas: Atlas): Generator<Pointer, void> {
   for (const resource of low) {
     const pointer = maker(resource, me.short?.includes(resource) ? `You are out of ${resource}.` : `Your ${resource} will soon run out.`, true);
     if (pointer) yield pointer;
+  }
+
+  // Whatever waits for a Rigger goes on waiting while there is none to send.
+  const waits = held.some((system) => store.worksAt(system).some((work) => work.doneAt !== null && !isRising(work) && store.crewOf(system, work).coming.length === 0));
+  const riggers = store.myRiggers.length;
+  if ((riggers === 0 || (waits && !store.freeRigger)) && riggers < rigLimit(held.length) && !store.myBuilds.some(({ fit }) => fit === 'rigger') && store.myCredits >= RIGGER_CREDITS && store.shipyardAt(home)) {
+    yield { id: `rigger|${riggers}`, title: riggers === 0 ? 'Build a Rigger' : 'Build another Rigger', text: riggers === 0 ? 'It takes one to build anything on a world where nobody lives.' : 'Something waits to be built, and yours are all busy.', lead: show(home) };
   }
 
   const opening = openingSteps(store, atlas.seed, atlas.find(home)!).find(({ done }) => !done);

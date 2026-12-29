@@ -38,6 +38,7 @@ export * from './wild.ts';
 export * from './field.ts';
 export * from './outskirts.ts';
 export * from './raiders.ts';
+export * from './riggers.ts';
 export * from './natives.ts';
 export * from './pirates.ts';
 export * from './reach.ts';

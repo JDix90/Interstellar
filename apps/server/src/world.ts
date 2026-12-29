@@ -176,6 +176,18 @@ import {
   supplyPath,
   totalOf,
   type Freighter,
+  type Rigger,
+  RIGGER_BOUNTY,
+  RIGGER_CREDITS,
+  RIGGER_TRAVEL,
+  MOST_CREW,
+  crewSpeed,
+  isRising,
+  manned,
+  peopleBusy,
+  peopleSpeed,
+  rigLimit,
+  rigPost,
   type Pile,
   MAX_GUARDS,
   MEND_MS,
@@ -462,6 +474,9 @@ export interface Delta {
   freighters?: Freighter[];
   /** Ids of freighters there are no more. */
   retired?: string[];
+  riggers?: Rigger[];
+  /** Ids of Riggers there are no more. */
+  scrapped?: string[];
   /** What waits in systems to be carried off, where that is no longer what it was going to be. */
   piles?: Pile[];
   /** Signals that have appeared or will fade sooner, and the ids of ones that have faded. */
@@ -521,6 +536,8 @@ export const IDLER_MS = 2 * 86_400_000;
 const DAMAGE_MS = 2000;
 /** How often the damage batteries are taking is saved and sent out. */
 const WEAR_MS = 1000;
+/** How often Riggers who could not get to what is waiting for them try again, in real time. */
+const RIGS_EVERY_MS = 5000;
 /** How long before a freighter that has been robbed at home comes back in, in real time. */
 const FLED_MS = 8000;
 /** How far clear of either end of a hop ships sent after a freighter aim to meet it. */
@@ -618,6 +635,11 @@ export class World {
   private readonly graphs = new Map<string, { key: string; graph: RouteGraph }>();
   /** Every freighter, by id, and what waits in systems to be carried off. */
   private readonly freighters = new Map<string, Freighter>();
+  private readonly riggers = new Map<string, Rigger>();
+  /** Set when a Rigger may have something to do, or no longer. */
+  private rigsStale = true;
+  /** When any who could not be sent are next tried again. */
+  private rigsDue = 0;
   /** Signals there are now, what is at each that someone has been to, and when the next one appears. */
   private readonly signals = new Map<string, SavedSignal>();
   private readonly camps = new Map<string, Field>();
@@ -750,7 +772,7 @@ export class World {
   /** What has changed since the last delta went out. */
   /** Systems whose fortress the Tide has destroyed in a fight still going on. */
   private readonly shattered = new Set<string>();
-  private touched = { players: new Set<string>(), ships: new Set<string>(), builds: new Set<string>(), unbuilt: [] as string[], holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[], relics: new Set<RelicPower>(), chronicle: [] as ChronicleEntry[], wardens: new Set<string>(), raiders: new Set<string>(), unrest: new Set<string>(), wild: new Set<string>(), works: new Set<string>(), greats: new Set<string>(), dismantled: [] as string[], freighters: new Set<string>(), retired: [] as string[], piles: new Set<string>(), left: [] as string[], signals: new Set<string>(), faded: [] as string[], governors: new Set<string>(), resigned: [] as string[] };
+  private touched = { players: new Set<string>(), ships: new Set<string>(), builds: new Set<string>(), unbuilt: [] as string[], holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[], relics: new Set<RelicPower>(), chronicle: [] as ChronicleEntry[], wardens: new Set<string>(), raiders: new Set<string>(), unrest: new Set<string>(), wild: new Set<string>(), works: new Set<string>(), greats: new Set<string>(), dismantled: [] as string[], freighters: new Set<string>(), retired: [] as string[], riggers: new Set<string>(), scrapped: [] as string[], piles: new Set<string>(), left: [] as string[], signals: new Set<string>(), faded: [] as string[], governors: new Set<string>(), resigned: [] as string[] };
 
   /**
    * `tides` is false for a game without the Tide, true for one where it keeps
@@ -937,6 +959,14 @@ export class World {
       const freighter: Freighter = { ...saved_, since: saved_.since + waited, until: saved_.until + waited, journey: saved_.journey && { ...saved_.journey, stops: stops.map((stop) => ({ ...stop, at: stop.at + waited })) } };
       this.freighters.set(freighter.id, freighter);
       this.store.saveFreighter(freighter);
+    }
+    for (const rigger of saved.riggers) {
+      if (natives && this.accounts.has(rigger.owner) && [rigger.at, ...(rigger.journey?.stops ?? []).map((stop) => stop.id), ...(rigger.job ? [rigger.job.system] : [])].every((id) => this.tierOf.has(id))) this.riggers.set(rigger.id, rigger);
+      else this.store.deleteRigger(rigger.id);
+    }
+    // Pilots from before there were any are given what they would have had by now.
+    if (natives && saved.riggers.length === 0) {
+      for (const { id, capital } of this.accounts.values()) if (capital !== null) for (let i = 0; i < rigLimit(this.heldBy(id)) - 1; i++) this.giveRigger(id, capital);
     }
     for (const build of saved.builds) {
       if (this.accounts.has(build.owner) && this.tierOf.has(build.at)) this.builds.set(build.id, build);
@@ -1130,6 +1160,7 @@ export class World {
       if (freighter.owner === id) this.retire(freighter);
       else if (freighter.raid?.by === id) this.sendOn(freighter, t);
     }
+    for (const rigger of this.riggersOf(id)) this.scrap(rigger);
     this.pirates.delete(id);
     if (account.pirate?.den) this.lairs.delete(account.pirate.den);
     this.piracyTold.delete(id);
@@ -1552,6 +1583,7 @@ export class World {
       if (!ship || ship.owner !== playerId) return fail('unknown-ship', 'That ship is not yours to command.');
       if (ship.fit === fit) return { ok: true };
       if (ship.fit === 'flagship') return fail('no-great', 'A flagship is never anything else.');
+      if (fit === 'rigger') return fail('no-work', 'A Rigger is built as one.');
       if (ship.journey) return fail('no-presence', 'A ship can only be refitted while it is docked.');
       if (this.roaming(ship)) return fail('no-presence', 'Bring that ship in from the outskirts to refit it.');
       const yard = this.yard(playerId, ship.at, fit, now);
@@ -1582,12 +1614,17 @@ export class World {
     const outcome = ((): Outcome => {
       const account = this.accounts.get(playerId);
       if (!account) return fail('not-joined', 'Join before building.');
+      if (fit === 'rigger' && (!this.natives || account.pirate)) return fail('piracy', 'You have nothing for a Rigger to build on.');
       const yard = this.yard(playerId, at, fit, now, true);
       if ('refused' in yard) return yard.refused;
-      const fleet = this.fleetOf(playerId).length + this.buildsOf(playerId).length;
+      const ordered = this.buildsOf(playerId);
+      const riggers = ordered.filter((build) => build.fit === 'rigger').length;
+      const mostRiggers = rigLimit(this.heldBy(playerId));
+      if (fit === 'rigger' && this.riggersOf(playerId).length + riggers >= mostRiggers) return fail('fleet-full', `You can have at most ${mostRiggers} Riggers. Hold more systems to have more.`);
+      const fleet = this.fleetOf(playerId).length + ordered.length - riggers;
       const most = this.fleetLimitOf(playerId);
       if (this.fleetWorth(playerId) + shipsWorth([{ fit }]) > most) return fail('fleet-full', `${fit === 'flagship' ? `A flagship counts as ${shipsWorth([{ fit }])} ships. ` : ''}Your fleet can have at most ${most} ships.${account.pirate || !this.natives ? '' : ' Larger cities let you have more.'}`);
-      const cost = fit === 'flagship' ? FLAGSHIP_CREDITS : shipPrice(fleet, yard.builders?.craft ?? null, yard.goods);
+      const cost = fit === 'flagship' ? FLAGSHIP_CREDITS : fit === 'rigger' ? RIGGER_CREDITS : shipPrice(fleet, yard.builders?.craft ?? null, yard.goods);
       const missing = this.spend(account, { credits: cost, ...this.stockFor(fit) }, now);
       if (missing.length > 0) return fail('too-poor', `You still need ${inWords(missing)} for a ${FITS[fit].name}.`);
       // A yard works on one ship of each pilot's at a time, or two where there is a shipyard: this one starts when those of theirs before it are done.
@@ -2501,6 +2538,7 @@ export class World {
       field.prize = sack?.target ?? null;
       const band = sack ?? raid?.raid;
       field.waylay(band ? bandOf(band) : [], sack ? workPost(this.seed, this.systems.get(system)!, readDepot(sack.target)!) : raid ? berthOf(this.seed, raid.id) : { x: 0, y: 0 });
+      field.rig(this.rigsAt(system));
       field.dock = field.denOwner ?? (this.stationAt(system, 'drydock') ? holder! : null);
       field.supply(holder ?? null, holder === undefined && !this.warlordsFort(system) ? [] : this.worksAt(system).filter((work) => inAction(work) && !(work.kind === 'fortress' && this.dark.has(system))).map((work): { id: string; hull?: number; x: number; y: number } => ({ id: depotId(work), ...workPost(this.seed, this.systems.get(system)!, work) })).concat(holder === undefined ? [] : this.greatsAt(system)));
       for (const ship of docked.get(system) ?? []) {
@@ -2572,6 +2610,7 @@ export class World {
         if (events.lostGuards.length > 0) this.guardsFell(system, events.lostGuards, t);
         if (events.lostDepots.length > 0) this.depotsFell(system, events.lostDepots, t);
         if (events.lostHaulers.length > 0) this.haulersFell(system, events.lostHaulers, t);
+        if (events.lostRiggers.length > 0) this.riggersFell(system, events.lostRiggers, t);
         if (events.lostRobbers.length > 0) this.robbersFell(system, events.lostRobbers, t);
         if (field.resisted || events.lostPatrol.length > 0) this.patrolFought(system, events.lostPatrol, t);
         this.explore(system, events, t);
@@ -2848,6 +2887,7 @@ export class World {
     if (after.guards >= most) after.returnsAt = null;
     else after.returnsAt ??= t + paced(GUARD_MS, this.pace) * (this.runs(system, 'marshal') ? MARSHAL_TIME : 1);
     this.works.set(system, after);
+    this.rigsStale = true;
     this.store.saveWorks(after);
     this.touched.works.add(system);
     // Whether there are any at all decides what enemies there can do.
@@ -2866,6 +2906,10 @@ export class World {
 
   /** Finishes scans and building, and has cities make up the wardens they have lost and damage mend while no enemy is there. */
   private tendWorks(now: number): void {
+    if (now >= this.rigsDue) {
+      this.rigsDue = now + RIGS_EVERY_MS;
+      this.rigsStale = true;
+    }
     for (const [player, scan] of this.scanning) {
       const { system, body, doneAt, ship: id } = scan;
       const ship = this.ships.get(id);
@@ -2897,7 +2941,7 @@ export class World {
       const mended = quiet ? works.filter((work) => work.mendsAt !== null && work.mendsAt <= now) : [];
       if (built.length + mended.length > 0) {
         this.changeWorks(system, {
-          works: works.map((work) => ({ ...work, ...(built.includes(work) && { level: work.level + 1, doneAt: null }), ...(mended.includes(work) && { hurt: false, mendsAt: null }) })),
+          works: works.map((work) => ({ ...work, ...(built.includes(work) && { level: work.level + 1, doneAt: null, site: undefined }), ...(mended.includes(work) && { hurt: false, mendsAt: null }) })),
         }, now);
         this.reprice(holder, now);
         if (built.length > 0) this.calm(system, WORK_CALMS * built.length);
@@ -2987,7 +3031,8 @@ export class World {
     return outcome;
   }
 
-  private raiseAt(playerId: string, at: string, body: number, kind: WorkKind, now: number): Outcome {
+  /** `patient` is false for what builds by itself, which waits for a Rigger with nothing to do before it orders anything. */
+  private raiseAt(playerId: string, at: string, body: number, kind: WorkKind, now: number, patient = true): Outcome {
     const account = this.accounts.get(playerId);
     if (!account) return fail('not-joined', 'Join before building.');
     const system = this.systems.get(at);
@@ -3004,7 +3049,10 @@ export class World {
     if (kind === 'shipyard' && !hasPort(detail, works)) return fail('no-work', 'A shipyard needs a city on the main world first.');
     if (!work && takesRoom({ kind }) && roomTaken(works, body) >= roomAt(detail, body, works)) return fail('no-work', body === ORBIT ? 'There is no room for another station there. Each level of its largest city makes room for one.' : 'There is no room left on that world.');
     if (work?.hurt) return fail('no-work', 'It is out of action. It has to mend first.');
-    if (works.some((other) => other.doneAt !== null)) return fail('busy', 'Something is being built in that system already. One at a time.');
+    if (work && work.doneAt !== null) return fail('busy', 'It is being built already.');
+    const speed = peopleSpeed(detail, works, body, kind);
+    const busy = speed === null ? undefined : peopleBusy(detail, works, body, kind);
+    if (busy) return fail('busy', `The people there are building something already: a ${WORK_INFO[busy.kind].name.toLowerCase()}.`);
     if (work && work.level >= mostLevels(kind)) return fail('no-work', 'It is as large as it can be.');
     if (!work && kind === 'city' && !detail.bodies[body]!.main) {
       if (!this.surveys.get(`${playerId}|${at}`)?.includes(body)) return fail('not-scanned', 'Have a Cutter scan that world first.');
@@ -3013,11 +3061,17 @@ export class World {
     if (WORK_YIELDS[kind] !== null && workersUsed(works) >= workersOf(this.population.get(at)!, works)) return fail('no-workers', 'There are no workers to spare there. A larger city would bring more.');
     if (this.dark.has(at)) return fail('cut-off', 'That system is cut off from your capital and has gone dark.');
     if (this.live.has(at) || this.enemiesAt(playerId, at, now)) return fail('contested', 'Nothing can be built while there are enemies in the system.');
+    if (speed === null) {
+      const riggers = this.riggersOf(playerId);
+      if (riggers.length === 0 && !this.buildsOf(playerId).some((build) => build.fit === 'rigger')) return fail('no-rigger', 'It takes a Rigger to build there, and you have none. Build one at a shipyard.');
+      if (!patient && !riggers.some((rigger) => rigger.job === null && !rigger.journey)) return fail('no-rigger', 'Your Riggers are all busy.');
+    }
     const level = (work?.level ?? 0) + 1;
     const missing = this.spend(account, workPrice(kind, level), now);
     if (missing.length > 0) return fail('too-poor', `You still need ${inWords(missing)}.`);
-    const doneAt = now + paced(workMs(level, kind), this.paceFor(playerId, now)) * (this.runs(at, 'builder') ? BUILDER_TIME : 1);
-    this.changeWorks(at, { works: work ? works.map((other) => (other === work ? { ...work, doneAt } : other)) : [...works, { body, kind, level: 0, doneAt, hurt: false, mendsAt: null }] }, now);
+    const left = paced(workMs(level, kind), this.paceFor(playerId, now)) * (this.runs(at, 'builder') ? BUILDER_TIME : 1);
+    const begun = manned({ ...(work ?? { body, kind, level: 0, doneAt: null, hurt: false, mendsAt: null }), site: { left, whole: left, since: now, speed: 0, by: speed === null ? 'riggers' : 'people' } }, speed ?? 0, now);
+    this.changeWorks(at, { works: work ? works.map((other) => (other === work ? begun : other)) : [...works, begun] }, now);
     return { ok: true };
   }
 
@@ -3432,7 +3486,7 @@ export class World {
       }
       if (works.some((work) => work.doneAt !== null)) continue;
       const next = nextForRole(this.seed, this.systems.get(at)!, this.population.get(at)!, works, role, this.surveys.get(`${account.id}|${at}`));
-      if (next && canSpare(workPrice(next.kind, next.level), credits, stock)) this.raiseAt(account.id, at, next.body, next.kind, now);
+      if (next && canSpare(workPrice(next.kind, next.level), credits, stock)) this.raiseAt(account.id, at, next.body, next.kind, now, false);
     }
   }
 
@@ -3637,7 +3691,7 @@ export class World {
         if (now >= risesAt && !this.live.has(system)) this.revolt(system, now);
         continue;
       }
-      if (!due || this.live.has(system) || this.enemiesAt(holder, system, now) || this.worksAt(system).some((work) => work.doneAt !== null)) continue;
+      if (!due || this.live.has(system) || this.enemiesAt(holder, system, now) || this.worksAt(system).some(isRising)) continue;
       const worse = Math.min(MOST_UNREST, level + UNREST_GROWS);
       const rises = risesNow(level, this.random);
       this.changeUnrest({ ...unrest, level: worse, risesAt: rises ? now + paced(RISING_MS, this.pace) : null });
@@ -4344,6 +4398,7 @@ export class World {
     const { id } = account;
     account.ruin = null;
     account.capital = null;
+    for (const rigger of this.riggersOf(account.id)) this.scrap(rigger);
     account.pirate = { from, den: null, settling: null, prey: null, readyAt: t, plunder: 0, bounty: 0, known: [] };
     this.pirates.add(id);
     for (const rift of [...this.rifts.values()]) if (rift.by === id || rift.with === id) this.closeRift(rift);
@@ -4417,6 +4472,7 @@ export class World {
   private comeBack(account: Account, at: string, t: number): void {
     const { den } = account.pirate!;
     this.endPiracy(account, t);
+    if (this.natives) this.giveRigger(account.id, at);
     this.store.saveAccount(account);
     this.touched.players.add(account.id);
     this.piracyStale = this.supplyStale = this.claimsStale = true;
@@ -5254,13 +5310,14 @@ export class World {
   }
 
   /** The whole game state, for a player who has just joined. */
-  snapshot(): { map: number; season: Season | null; signals: Signal[]; governors: Governor[]; wild: Wild[];  players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; unrest: Unrest[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; piles: Pile[] } {
+  snapshot(): { map: number; season: Season | null; signals: Signal[]; governors: Governor[]; wild: Wild[];  players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; unrest: Unrest[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; riggers: Rigger[]; piles: Pile[] } {
     return {
       map: this.seed,
       season: this.story && structuredClone(this.story.season),
       signals: [...this.signals.values()].map(publicSignal),
       governors: [...this.governors.values()].map((governor) => structuredClone(governor)),
       freighters: [...this.freighters.values()].map((freighter) => structuredClone(freighter)),
+      riggers: [...this.riggers.values()].map((rigger) => structuredClone(rigger)),
       piles: [...this.piles.values()].map((pile) => structuredClone(pile)),
       works: [...this.works.values()].map((works) => structuredClone(works)),
       greats: [...this.greats.values()].map((great) => structuredClone(great)),
@@ -5305,6 +5362,16 @@ export class World {
         if (at > now || at >= dueAt) continue;
         dueAt = at;
         run = () => this.tendFreighter(freighter, at);
+      }
+      for (const rigger of this.riggers.values()) {
+        const at = rigger.journey?.stops.at(-1)!.at ?? Infinity;
+        if (at > now || at >= dueAt) continue;
+        dueAt = at;
+        run = () => {
+          rigger.at = rigger.journey!.stops.at(-1)!.id;
+          rigger.journey = null;
+          this.changedRigger(rigger);
+        };
       }
       for (const build of this.builds.values()) {
         // One that has had to wait is finished the moment nothing stops it.
@@ -5400,6 +5467,7 @@ export class World {
     // Lighting up a system with batteries can open the way to more; each time round lights at least one.
     while (this.supplyStale) this.resupply(t);
     if (this.freightStale) this.settleFreight(t);
+    if (this.rigsStale) this.settleRiggers(t);
     while (this.supplyStale) this.resupply(t);
     this.settleUpkeep(t);
     for (const account of this.accounts.values()) {
@@ -5416,6 +5484,10 @@ export class World {
     const { id, owner, at, fit } = build;
     // One that was held up kept those behind it waiting.
     this.reflow(owner, at, this.clock, build);
+    if (fit === 'rigger') {
+      this.giveRigger(owner, at);
+      return this.tell(owner, `Your new Rigger is ready at ${this.placeName(at)}.`);
+    }
     this.changed({ id, owner, at, journey: null, claim: null, order: { kind: 'guard' }, fit });
     this.tell(owner, `Your new ${FITS[fit].name} is ready at ${this.placeName(at)}.`);
     if (fit === 'flagship') this.record('great', `${this.nameOf(owner)} launched a flagship at ${this.placeName(at)}.`, at, owner);
@@ -5840,7 +5912,7 @@ export class World {
 
   /** What is built in a system once it has been fought over: all of it out of action, and what was not finished gone. */
   private damaged(system: string, mendsAt: number | null): Work[] {
-    return this.worksAt(system).filter((work) => work.level > 0).map((work) => ({ ...work, doneAt: null, hurt: true, mendsAt }));
+    return this.worksAt(system).filter((work) => work.level > 0).map((work) => ({ ...work, doneAt: null, site: undefined, hurt: true, mendsAt }));
   }
 
   /** Leaves a system with no holder: its batteries are gone and its wardens are back. */
@@ -6159,6 +6231,7 @@ export class World {
    */
   private resupply(t: number): void {
     this.supplyStale = false;
+    this.rigsStale = true;
     this.freightStale = true;
     const blockers = this.dockedOwners();
     const held = new Map<string, string[]>();
@@ -6611,7 +6684,12 @@ export class World {
     const { left, beaten, by, cost, bounty } = this.repel(account.id, raid.system, bandOf(raid), t);
     Object.assign(raid, { left: left.length, band: left });
     if (beaten) this.raidBeaten(account, by, bounty, cost);
-    else this.sacked(account, cost, t);
+    else {
+      // With nobody to stop them they have whatever is building there too.
+      const [rigger] = this.riggersOf(account.id).filter((one) => one.at === raid.system && !one.journey && one.job);
+      this.sacked(account, cost, t);
+      if (rigger) this.riggersFell(raid.system, [{ id: rigger.id, by: null }], t);
+    }
   }
 
   private raidBeaten(account: Account, by: string, more: string, cost: ReadonlyMap<string, string>): void {
@@ -6717,7 +6795,7 @@ export class World {
     for (const owner of owners) {
       if (this.fleetOf(owner).length > 0) continue;
       if (this.pirates.has(owner) && this.carriesOn(this.accounts.get(owner)!, t)) continue;
-      const canBuild = [...this.holdings].some(([system, holder]) => holder === owner && !this.dark.has(system) && (this.shipyardAt(system) || this.accounts.get(owner)!.capital === null)) || this.buildsOf(owner).some((build) => !this.dark.has(build.at));
+      const canBuild = [...this.holdings].some(([system, holder]) => holder === owner && !this.dark.has(system) && (this.shipyardAt(system) || this.accounts.get(owner)!.capital === null)) || this.buildsOf(owner).some((build) => build.fit !== 'rigger' && !this.dark.has(build.at));
       if (!canBuild) this.launch(owner, t);
     }
   }
@@ -6893,6 +6971,7 @@ export class World {
     if (this.natives && !this.holdings.has(ship.at) && !this.worksAt(ship.at).some((work) => work.kind === 'city' && work.body === main)) {
       this.changeWorks(ship.at, { works: [...this.worksAt(ship.at), { body: main, kind: 'city', level: 1, doneAt: null, hurt: false, mendsAt: null }] }, t);
     }
+    if (this.natives && this.riggersOf(owner).length === 0) this.giveRigger(owner, ship.at);
     this.ships.set(ship.id, ship);
     const account = this.accounts.get(owner)!;
     if (account.ruin) this.setRuin(account, { ...account.ruin, start: ship.at });
@@ -7139,6 +7218,147 @@ export class World {
       } else if (!ship.journey && !ship.claim && ship.at !== freighter.home && ship.at !== (freighter.journey?.stops.at(-1)!.id ?? freighter.at) && !this.roaming(ship)) this.depart([ship], freighter.home, t);
     }
     this.freightStale = false;
+  }
+
+  // Riggers: see riggers.ts for what they do.
+
+  private riggersOf(owner: string): Rigger[] {
+    return [...this.riggers.values()].filter((rigger) => rigger.owner === owner);
+  }
+
+  private giveRigger(owner: string, at: string): void {
+    this.changedRigger({ id: newId('k'), owner, at, journey: null, job: null });
+  }
+
+  private changedRigger(rigger: Rigger): void {
+    this.riggers.set(rigger.id, rigger);
+    this.store.saveRigger(rigger);
+    this.touched.riggers.add(rigger.id);
+    this.rigsStale = true;
+  }
+
+  private scrap({ id }: Rigger): void {
+    this.riggers.delete(id);
+    this.store.deleteRigger(id);
+    this.touched.riggers.delete(id);
+    this.touched.scrapped.push(id);
+    this.rigsStale = true;
+  }
+
+  /** The Riggers at work in a system, and where each of them is. */
+  private rigsAt(system: string): { id: string; owner: string; x: number; y: number; facing: number }[] {
+    const here = [...this.riggers.values()].filter((rigger) => rigger.job?.system === system && !rigger.journey);
+    if (here.length === 0) return [];
+    const place = this.systems.get(system)!;
+    const detail = systemDetail(this.seed, place);
+    const placed = new Map<string, number>();
+    return here.map(({ id, owner, job }) => {
+      const key = depotId(job!);
+      const n = placed.get(key) ?? 0;
+      placed.set(key, n + 1);
+      return { id, owner, ...rigPost(this.seed, place, detail, job!, n) };
+    });
+  }
+
+  /** What a Rigger is to build, if that still wants building and is still its owner's. */
+  private siteOf({ owner, job }: Rigger): Work | undefined {
+    if (!job || this.holdings.get(job.system) !== owner) return undefined;
+    return this.worksAt(job.system).find((work) => work.body === job.body && work.kind === job.kind && work.site?.by === 'riggers');
+  }
+
+  /** Sends whichever of a pilot's idle Riggers can be there first to build something. */
+  private sendRigger(owner: string, job: NonNullable<Rigger['job']>, t: number): boolean {
+    let best: { rigger: Rigger; journey: Journey | null; at: number } | null = null;
+    for (const rigger of this.riggersOf(owner)) {
+      if (rigger.job || rigger.journey) continue;
+      const journey = rigger.at === job.system ? null : planJourney(this.graphOf(owner), rigger.at, job.system, t, this.blockadesAgainst(owner), this.paceFor(owner, t) * RIGGER_TRAVEL * this.relayAt(owner, rigger.at, t));
+      if (!journey && rigger.at !== job.system) continue;
+      const at = journey?.stops.at(-1)!.at ?? t;
+      if (!best || at < best.at) best = { rigger, journey, at };
+    }
+    if (!best) return false;
+    best.rigger.job = { ...job };
+    best.rigger.journey = best.journey;
+    this.changedRigger(best.rigger);
+    return true;
+  }
+
+  /** Has Riggers who are done stand by, and those with nothing to do see to whatever is waiting for one, the oldest first. Then what each builds goes at the rate of those there. */
+  private settleRiggers(t: number): void {
+    this.rigsStale = false;
+    if (!this.natives) return;
+    const manning = new Map<string, number>();
+    const coming = new Set<string>();
+    for (const rigger of this.riggers.values()) {
+      if (rigger.job && !this.siteOf(rigger)) {
+        rigger.job = null;
+        this.changedRigger(rigger);
+      }
+      const { job, journey, owner, at } = rigger;
+      if (job) {
+        coming.add(`${job.system}|${depotId(job)}`);
+        continue;
+      }
+      // One left in somebody else's system makes for home.
+      const home = this.accounts.get(owner)!.capital;
+      if (journey || home === null || at === home || this.holdings.get(at) === owner) continue;
+      rigger.journey = planJourney(this.graphOf(owner), at, home, t, undefined, this.paceFor(owner, t) * RIGGER_TRAVEL);
+      if (!rigger.journey) rigger.at = home;
+      this.changedRigger(rigger);
+    }
+    const waiting: { owner: string; job: NonNullable<Rigger['job']>; since: number }[] = [];
+    const sites: [string, Work[]][] = [];
+    for (const { system, works } of this.works.values()) {
+      const owner = this.holdings.get(system);
+      if (owner === undefined || !works.some((work) => work.site?.by === 'riggers')) continue;
+      sites.push([system, works]);
+      for (const { body, kind, site } of works) if (site?.by === 'riggers' && !coming.has(`${system}|${depotId({ body, kind })}`)) waiting.push({ owner, job: { system, body, kind }, since: site.since });
+    }
+    for (const { owner, job } of waiting.sort((a, b) => a.since - b.since)) this.sendRigger(owner, job, t);
+    for (const { job, journey } of this.riggers.values()) {
+      if (job && !journey) manning.set(`${job.system}|${depotId(job)}`, (manning.get(`${job.system}|${depotId(job)}`) ?? 0) + 1);
+    }
+    for (const [system, works] of sites) {
+      const next = works.map((work) => {
+        if (work.site?.by !== 'riggers') return work;
+        const speed = crewSpeed(manning.get(`${system}|${depotId(work)}`) ?? 0);
+        return speed === work.site.speed ? work : manned(work, speed, t);
+      });
+      if (next.some((work, i) => work !== works[i])) this.changeWorks(system, { works: next }, t);
+    }
+    // All that has been seen to now.
+    this.rigsStale = false;
+  }
+
+  /** Sends another of a player's Riggers to something they are building. */
+  rig(playerId: string, at: string, body: number, kind: WorkKind): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before building.');
+      if (this.holdings.get(at) !== playerId) return fail('not-yours', 'You can only build in a system you hold.');
+      const work = this.worksAt(at).find((other) => other.body === body && other.kind === kind);
+      if (work?.site?.by !== 'riggers') return fail('no-work', 'There is nothing there for a Rigger to build.');
+      const crew = this.riggersOf(playerId).filter(({ job }) => job?.system === at && job.body === body && job.kind === kind).length;
+      if (crew >= MOST_CREW) return fail('busy', 'There is no room for another Rigger there.');
+      return this.sendRigger(playerId, { system: at, body, kind }, now) ? { ok: true } : fail('no-rigger', 'You have no Rigger free.');
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  /** Riggers have been destroyed at their work. What they were building waits for another. */
+  private riggersFell(system: string, lost: FieldEvents['lostRiggers'], t: number): void {
+    for (const { id, by } of lost) {
+      const rigger = this.riggers.get(id);
+      if (!rigger) continue;
+      const what = rigger.job ? `, building ${this.workName(system, rigger.job)}` : '';
+      this.scrap(rigger);
+      this.tell(rigger.owner, `${this.culprit(system, [by])} destroyed a Rigger of yours at ${this.placeName(system)}${what}.`, 'raid');
+      if (by === null) continue;
+      this.earn(by, RIGGER_BOUNTY, t);
+      this.tell(by, `You destroyed a Rigger of ${this.nameOf(rigger.owner)}'s at ${this.placeName(system)}: ${RIGGER_BOUNTY} credits.`);
+    }
   }
 
   private changedFreighter(freighter: Freighter): void {
@@ -7709,13 +7929,13 @@ export class World {
   }
 
   private clearTouched(): void {
-    this.touched = { players: new Set(), ships: new Set(), builds: new Set(), unbuilt: [], holdings: new Set(), gone: [], battles: [], rifts: [], healed: [], relics: new Set(), chronicle: [], wardens: new Set(), raiders: new Set(), unrest: new Set(), wild: new Set(), works: new Set(), greats: new Set(), dismantled: [], freighters: new Set(), retired: [], piles: new Set(), left: [], signals: new Set(), faded: [], governors: new Set(), resigned: [] };
+    this.touched = { players: new Set(), ships: new Set(), builds: new Set(), unbuilt: [], holdings: new Set(), gone: [], battles: [], rifts: [], healed: [], relics: new Set(), chronicle: [], wardens: new Set(), raiders: new Set(), unrest: new Set(), wild: new Set(), works: new Set(), greats: new Set(), dismantled: [], freighters: new Set(), retired: [], riggers: new Set(), scrapped: [], piles: new Set(), left: [], signals: new Set(), faded: [], governors: new Set(), resigned: [] };
   }
 
   /** Sends out everything changed since the last call, as one delta. */
   private flush(): void {
     this.watchLairs();
-    const { players, ships, builds, unbuilt, holdings, gone, battles, rifts, healed, relics, chronicle, wardens, raiders, unrest, wild, works, greats, dismantled, freighters, retired, piles, left, signals, faded, governors, resigned } = this.touched;
+    const { players, ships, builds, unbuilt, holdings, gone, battles, rifts, healed, relics, chronicle, wardens, raiders, unrest, wild, works, greats, dismantled, freighters, retired, riggers, scrapped, piles, left, signals, faded, governors, resigned } = this.touched;
     this.clearTouched();
     for (const battle of battles) this.keepBattle(battle);
     // Nobody is told of anything that a crash could still undo.
@@ -7753,6 +7973,8 @@ export class World {
     if (dismantled.length) delta.dismantled = dismantled;
     if (freighters.size) delta.freighters = [...freighters].map((id) => structuredClone(this.freighters.get(id)!));
     if (retired.length) delta.retired = retired;
+    if (riggers.size) delta.riggers = [...riggers].map((id) => structuredClone(this.riggers.get(id)!));
+    if (scrapped.length) delta.scrapped = scrapped;
     if (signals.size) delta.signals = [...signals].map((id) => publicSignal(this.signals.get(id)!));
     if (faded.length) delta.faded = faded;
     if (governors.size) delta.governors = [...governors].map((id) => structuredClone(this.governors.get(id)!));

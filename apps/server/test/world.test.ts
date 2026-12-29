@@ -1249,6 +1249,7 @@ describe('World: wardens and flying a system by hand', () => {
       rich();
       const ship = [...inside.ships.values()].find((s) => s.owner === g.ada)!;
       ship.at = at;
+      for (const rigger of (g.world as unknown as { riggers: Map<string, { at: string; journey: null }> }).riggers.values()) Object.assign(rigger, { at, journey: null });
       inside.supplyStale = true;
       inside.reprice(g.ada, g.clock.now);
       g.run(200);
@@ -1304,20 +1305,20 @@ describe('World: wardens and flying a system by hand', () => {
       store.close();
     });
 
-    it('builds farms and mines, one thing at a time, which take workers and bring in what they make', () => {
+    it('builds farms and mines, which take workers and bring in what they make', () => {
       const store = new SqliteStore(':memory:');
       const { world, token, clock, run, ada, at, main, works, put, me, rich, account } = settler(store);
       put(built(main, 'city', 1));
       rich();
-      const [farm, mine] = [placeFor(at, 'farm'), placeFor(at, 'mine', [main])];
+      const farm = placeFor(at, 'farm');
       const before = account.credits;
       expect(world.raise(ada, at, farm, 'farm')).toEqual({ ok: true });
       expect(account.credits).toBeCloseTo(before - workPrice('farm', 1).credits, 0);
-      expect(works()!.works[1]).toEqual(built(farm, 'farm', 0, { doneAt: clock.now + workMs(1) }));
+      expect(works()!.works[1]).toEqual(built(farm, 'farm', 0, { doneAt: clock.now + workMs(1), site: { left: workMs(1), whole: workMs(1), since: clock.now, speed: 1, by: 'people' } }));
       // The city here, and the one she started with.
       const eaten = 2 * upkeepAt([built(main, 'city', 1)], 0, []).food;
       expect(me().output.food).toBeCloseTo(-eaten);
-      expect(world.raise(ada, at, mine, 'mine')).toMatchObject({ ok: false, code: 'busy' });
+      expect(world.raise(ada, at, farm, 'farm')).toMatchObject({ ok: false, code: 'busy' });
       run(workMs(1) + 200);
       expect(works()!.works[1]).toEqual(built(farm, 'farm', 1));
       // By now the system she started with has gone dark, cut off from here, and the city there takes nothing.

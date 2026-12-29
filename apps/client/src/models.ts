@@ -145,6 +145,7 @@ const FIN_SPOT: Record<Fit, readonly [x: number, y: number, z: number, size: num
   lance: [-0.7, 0.15, 0.24, 1],
   bulwark: [-0.7, 0.26, 0.5, 1.15],
   tender: [-0.6, 0.24, 0.28, 0.95],
+  rigger: [-0.8, 0.2, 0.2, 0.9],
   flagship: [-1.05, 0.34, 0.3, 1.1],
 };
 
@@ -199,6 +200,18 @@ const SHIPS: Record<Fit, (kit: Kit) => void> = {
     k.loft([[0.76, 0.08, 0.05, 0], [0.54, 0.15, 0.1, 0], [0.38, 0.12, 0.03, 0]], GLASS, 0.6, 0, 0.16);
     k.pair([-0.5, 0, 0.42], [0.5, 0.2, 0.18], PLATE);
     k.tube([-0.82, 0, 0.42], 0.12, 0.09, 0.08, ENGINE).tube([-0.82, 0, -0.42], 0.12, 0.09, 0.08, ENGINE);
+  },
+  // A cab over an open frame full of girders, with two cranes out ahead of it and lamps to work by.
+  rigger: (k) => {
+    k.loft([[0.42, 0.16, 0.12, 0.1], [0.18, 0.3, 0.24, 0.16], [-0.12, 0.3, 0.24, 0.16], [-0.24, 0.22, 0.18, 0.13]], HULL, 0.62);
+    k.loft([[0.4, 0.1, 0.06, 0], [0.2, 0.2, 0.12, 0], [0.04, 0.16, 0.04, 0]], GLASS, 0.6, 0, 0.16);
+    k.pair([-0.62, 0.12, 0.42], [0.96, 0.07, 0.07], PLATE).pair([-0.62, -0.16, 0.42], [0.96, 0.07, 0.07], PLATE);
+    for (const x of [-0.26, -0.66, -1.06]) k.box([x, -0.16, 0], [0.07, 0.07, 0.84], PLATE).pair([x, -0.02, 0.42], [0.06, 0.28, 0.06], METAL);
+    // What it builds with.
+    for (const z of [-0.2, 0, 0.2]) k.box([-0.64, -0.04, z], [0.78, 0.12, 0.13], z === 0 ? TRIM : METAL);
+    k.pair([0.72, 0, 0.44], [0.86, 0.08, 0.08], TRIM, -0.1).pair([1.12, -0.1, 0.36], [0.08, 0.22, 0.08], METAL).pair([1.2, 0.02, 0.36], [0.2, 0.1, 0.1], PILOT);
+    k.box([-0.02, 0.3, 0], [0.24, 0.05, 0.5], PILOT);
+    k.tube([-1.1, 0, 0.42], 0.14, 0.12, 0.1, ENGINE).tube([-1.1, 0, -0.42], 0.14, 0.12, 0.1, ENGINE);
   },
   // A long prow, a hull like a city block with turrets down both sides, and a tower.
   flagship: (k) => {
