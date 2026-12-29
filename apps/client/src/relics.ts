@@ -1,4 +1,4 @@
-import { GREAT_ID, HAVEN_RADIUS, ORBIT, RING_ID, STATION_KINDS, WORLD_SIZE, greatPost, relicKind, systemDetail, workKindsAt, workPost, worldPost, type Relic, type StarSystem } from '@galaxy/shared';
+import { GREAT_ID, HAVEN_RADIUS, ORBIT, PART_KINDS, RING_ID, STATION_KINDS, WORLD_SIZE, greatPost, relicKind, systemDetail, workKindsAt, workPost, worldPost, type Relic, type StarSystem } from '@galaxy/shared';
 import type { GameStore } from './store.ts';
 
 // Where a relic stands in the system it rests at, and what is said of it. It
@@ -20,7 +20,7 @@ export function relicPost(seed: number, system: StarSystem): { x: number; y: num
       { ...suns, r: 12 },
       ...detail.bodies.map((body, i) => ({ ...worldPost(detail, i), r: body.radius * WORLD_SIZE + 8 })),
       ...detail.bodies.flatMap((_, body) => workKindsAt(seed, system, body).map((kind) => ({ ...workPost(seed, system, { body, kind }), r: 0 }))),
-      ...STATION_KINDS.map((kind) => ({ ...workPost(seed, system, { body: ORBIT, kind }), r: 3 })),
+      ...[...STATION_KINDS, ...PART_KINDS].map((kind) => ({ ...workPost(seed, system, { body: ORBIT, kind }), r: 3 })),
       ...[GREAT_ID, RING_ID].map((id) => ({ ...greatPost(seed, system, id), r: 6 })),
     ];
     let best = -Infinity;

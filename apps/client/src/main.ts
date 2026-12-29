@@ -46,9 +46,11 @@ import {
   FIELD_RADIUS,
   HAVEN_RADIUS,
   FITS,
-  FIT_NEEDS,
-  FIT_SOURCE,
-  canFit,
+  FIT_PART,
+  oneOf,
+  onPort,
+  partRoom,
+  peopleBuild,
   cancelRefund,
   stockRefund,
   hopHours,
@@ -327,26 +329,8 @@ function start(data: GalaxyData): void {
     return gated.graph;
   }
 
-  /** The nearest system that would make the chosen fit possible, while it is not. */
+  /** Another system whose shipyard can build the chosen fit, while the one shown cannot. */
   let fitSource: string | null = null;
-
-  /** The system nearest to a player's supply line, or to `from` if they have none, that has what a fit needs. Steps are lanes and short jumps. */
-  function nearestSource(fit: Fit, from: string): { system: string; steps: number } | null {
-    const steps = new Map([...(store.line.systems.size > 0 ? store.line.systems : [from])].map((id) => [id, 0]));
-    const queue = [...steps.keys()];
-    for (let head = 0; head < queue.length; head++) {
-      const at = queue[head]!;
-      const economy = store.economyAt(at);
-      if (economy && FIT_NEEDS[fit].includes(economy) && !(store.line.systems.has(at) && store.worksForMe(at))) return { system: at, steps: steps.get(at)! };
-      for (const edge of routeGraph.edges[routeGraph.index.get(at)!]!) {
-        const to = routeGraph.ids[edge.to]!;
-        if (steps.has(to)) continue;
-        steps.set(to, steps.get(at)! + 1);
-        queue.push(to);
-      }
-    }
-    return null;
-  }
 
   /** The ships that orders go to, wherever they are: chosen in the dock, or with a click or a box on the map. */
   let chosen: ReadonlySet<string> = new Set();
@@ -565,24 +549,26 @@ function start(data: GalaxyData): void {
     const name = FITS[chosenFit].name;
     // A den builds anything its pirate has the stuff for.
     const goods = den ? {} : store.goodsAt(selected);
-    const possible = den || canFit(goods, chosenFit);
+    // Some kinds need something added to the shipyard. Peoples build what they live by.
+    const canBuild = (fit: Fit): boolean => den || (builders ? peopleBuild(store.economyAt(selected), fit) : store.partFor(selected, fit));
+    const possible = canBuild(chosenFit);
     // What it takes besides credits, and what of that is missing.
     const stuff = store.natives ? FIT_STOCK[chosenFit] : {};
     const missing = lacking(store, stuff);
     const withStuff = priceText(stuff) ? `, ${priceText(stuff)}` : '';
     if (!yard || ((full && !(offersRigger && (rigged < mostRiggers || rigger)) || (!builds && !slip)) && !refittable)) panel.setFits(null);
     else {
-      const source = possible ? null : nearestSource(chosenFit, selected);
-      fitSource = source?.system ?? null;
-      const away = source && (source.steps === 0 ? 'on your supply line but held by an ally' : `${source.steps} ${source.steps === 1 ? 'step' : 'steps'} beyond it`);
+      fitSource = possible ? null : [...store.holdings].find(([id, owner]) => owner === me.id && store.supplyOf(id) !== 'dark' && store.shipyardAt(id) && store.partFor(id, chosenFit))?.[0] ?? null;
+      const part = FIT_PART[chosenFit];
+      const lack = !part ? '' : builders ? `The people here cannot build a ${name}.` : `Needs ${oneOf(part)}${holder?.id !== me.id ? '.' : partRoom(systemDetail(data.seed, data.systems[indexById.get(selected)!]!), works) === 0 ? ', which takes a city of level 2 on the main world.' : ', added to the shipyard here.'}`;
       panel.setFits({
         chosen: chosenFit,
         rigger: offersRigger,
         flagship: slip,
         keep: me.pirate || !store.natives ? '' : rigger ? `You have ${riggers.length} of the ${mostRiggers} you can have${riggers.length > 0 ? `, ${riggers.filter((one) => !one.job).length} free` : ''}.` : flagship ? `Counts as ${FLAGSHIP_WORTH} ships, to keep and towards the most you can have.` : shipUpkeepText(size, store.pace),
-        possible: (fit) => den || canFit(goods, fit),
-        need: possible ? (missing.length > 0 ? `You still need ${inWords(missing)} for a ${name}.` : null) : `Needs ${FIT_SOURCE[chosenFit]} on your supply line, held by you or home to allies.${source ? ` The nearest is ${store.nameOfSystem(source.system)}, ${away}.` : ''}`,
-        source: source ? `Show ${store.nameOfSystem(source.system)}` : null,
+        possible: canBuild,
+        need: possible ? (missing.length > 0 ? `You still need ${inWords(missing)} for a ${name}.` : null) : lack,
+        source: fitSource ? `Show ${store.nameOfSystem(fitSource)}` : null,
       });
     }
     panel.setQueue(ordered.map((build) => {
@@ -593,7 +579,7 @@ function start(data: GalaxyData): void {
     else if (!builds) panel.setBuild(holder?.id === me.id ? { label: 'Needs a shipyard', enabled: false } : null);
     else if (full) panel.setBuild({ label: rigger ? 'You have all the Riggers you can' : 'Fleet is full', enabled: false });
     else {
-      const cost = flagship ? FLAGSHIP_CREDITS : rigger ? RIGGER_CREDITS : shipPrice(count, builders?.craft ?? null, goods);
+      const cost = flagship ? FLAGSHIP_CREDITS : rigger ? RIGGER_CREDITS : shipPrice(count, builders?.craft ?? null, goods, chosenFit);
       if (flagship && afloat) panel.setBuild({ label: 'You have a flagship already', enabled: false });
       else if (flagship && size + FLAGSHIP_WORTH > cap) panel.setBuild({ label: `No room: a flagship counts as ${FLAGSHIP_WORTH} ships`, enabled: false });
       else panel.setBuild(ifClear({ label: `${ordered.length > 0 ? 'Queue' : 'Build'} a ${name} · ${cost} credits${withStuff} · ${formatCountdown((flagship ? FLAGSHIP_MS : den ? DEN_BUILD_MS : populations.get(selected)!.buildMs) * store.myPace)}`, enabled: possible && missing.length === 0 && credits >= cost }));
@@ -601,7 +587,7 @@ function start(data: GalaxyData): void {
     if (!refittable || ship.fit === chosenFit || flagship || rigger || ship.fit === 'flagship') panel.setRefit(null);
     else {
       const which = fleet.length > 1 ? `the ${FITS[ship.fit].name}` : 'your ship';
-      const cost = store.hasUse(selected, 'drydock') ? 0 : refitPrice(builders?.craft ?? null, goods);
+      const cost = store.hasUse(selected, 'drydock') ? 0 : refitPrice(builders?.craft ?? null, goods, chosenFit);
       panel.setRefit(ifClear({ label: `Refit ${which} as a ${name} · ${cost} credits${withStuff}`, enabled: possible && missing.length === 0 && credits >= cost }));
     }
     panel.setRepair(null);
@@ -2051,7 +2037,7 @@ function start(data: GalaxyData): void {
       if (enemy) return goFor(enemy);
       // What stands in the space here opens the card of the world it belongs to.
       const built = field && fieldLayer.pickBuilt(e.clientX, e.clientY);
-      if (built) return openWorld(built.kind === 'shipyard' ? YARD : built.body);
+      if (built) return openWorld(onPort(built.kind) ? YARD : built.body);
       const mark = fieldLayer.pickMark(e.clientX, e.clientY);
       if (mark) return openWorld(mark === RELIC_ID ? RELIC : YARD);
       const world = closeUp.view.pick(e.clientX, e.clientY, shipsHere().length > 0);

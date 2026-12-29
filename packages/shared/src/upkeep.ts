@@ -24,6 +24,9 @@ const USES: Record<Exclude<WorkKind, 'city'>, Partial<Costs>> = {
   fortress: { credits: 8, ore: 5 },
   sensors: { credits: 6, fuel: 3 },
   drydock: { credits: 8, fuel: 3 },
+  armory: { credits: 4, fuel: 2 },
+  foundry: { credits: 4, fuel: 2 },
+  workshop: { credits: 4, fuel: 2 },
 };
 /** What a city eats in a minute, by its level: the larger, the hungrier. */
 const CITY_FOOD = [4, 10, 18];
@@ -40,7 +43,7 @@ export const usesOf = (kind: WorkKind, level: number): Partial<Costs> => {
 };
 
 /** What each kind goes short of. */
-export const NEEDS: Record<WorkKind, Resource> = { city: 'food', farm: 'ore', mine: 'fuel', skimmer: 'ore', shipyard: 'fuel', relay: 'fuel', fortress: 'ore', sensors: 'fuel', drydock: 'fuel' };
+export const NEEDS: Record<WorkKind, Resource> = { city: 'food', farm: 'ore', mine: 'fuel', skimmer: 'ore', shipyard: 'fuel', relay: 'fuel', fortress: 'ore', sensors: 'fuel', drydock: 'fuel', armory: 'fuel', foundry: 'fuel', workshop: 'fuel' };
 
 /** How fast something works while its holder is short of some resources, as a share of its usual pace. A fortress holds out whatever happens. */
 export function paceWhen(short: readonly Resource[], kind: WorkKind): number {

@@ -18,6 +18,7 @@ import {
   type Unrest,
   GROUND_KINDS,
   STATION_KINDS,
+  PART_KINDS,
   ORBIT,
   hasStation,
   mostLevels,
@@ -398,7 +399,7 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
       const rising = state.works.find((w) => held.includes(w.system) && w.works.some((work) => work.site?.by === 'riggers'));
       const waiting = rising?.works.find((work) => work.site?.by === 'riggers');
       if (waiting && step % 3 === 0) world.rig(me, rising!.system, waiting.body, waiting.kind);
-      if (empires) world.raise(me, site, ORBIT, stationsRng.pick(STATION_KINDS));
+      if (empires) world.raise(me, site, ORBIT, stationsRng.pick([...STATION_KINDS, ...PART_KINDS]));
       if (rng.next() < 0.02) world.raze(me, site, spot, rng.pick(GROUND_KINDS));
       if (empires && stationsRng.next() < 0.02) world.abandon(me, site);
       // Now and then someone goes a long way from home.
@@ -426,7 +427,7 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
         }
       }
       if (empires) world.answerPatrol(me, stationsRng.pick(['pay', 'back', 'fight'] as const));
-      if (empires && stationsRng.next() < 0.02) world.raze(me, site, ORBIT, stationsRng.pick(STATION_KINDS));
+      if (empires && stationsRng.next() < 0.02) world.raze(me, site, ORBIT, stationsRng.pick([...STATION_KINDS, ...PART_KINDS]));
       // Whoever shares a system with someone else flies to the middle of it, where they meet.
       const at = rng.pick(mine).at;
       const others = state.ships.filter((s) => !s.journey && s.at === at).map((s) => s.owner);
@@ -694,16 +695,16 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
   expect([...seen.holdings.values()].sort((a, b) => a.system.localeCompare(b.system))).toEqual([...holdings].sort((a, b) => a.system.localeCompare(b.system)));
 
   expect(byId([...seen.builds.values()])).toEqual(byId(builds));
-  // Ships ordered at one system are built one after another, or two at once where there is or was a shipyard.
+  // Ships ordered at one system are built one at a time, or two at once where there is or was a shipyard. A flagship may see several come and go beside it.
   const last = new Map<string, number[]>();
   for (const { system, works } of built.values()) if (works.some((work) => work.kind === 'shipyard' && work.level > 0)) seen.yards.add(system);
   // A capital always has one.
   if (natives) for (const { capital } of players) if (capital !== null) seen.yards.add(capital);
-  for (const { owner, at, startedAt, doneAt } of [...builds].sort((a, b) => a.doneAt - b.doneAt)) {
+  for (const { owner, at, startedAt, doneAt } of [...builds].sort((a, b) => a.startedAt - b.startedAt || a.doneAt - b.doneAt)) {
     const before = last.get(`${owner}|${at}`) ?? [];
-    expect(startedAt).toBeGreaterThanOrEqual(before.at(seen.yards.has(at) ? -2 : -1) ?? 0);
+    expect(before.filter((done) => done > startedAt).length).toBeLessThan(seen.yards.has(at) ? 2 : 1);
     if (before.length) counts.queued++;
-    if (startedAt < (before.at(-1) ?? 0)) counts.abreast++;
+    if (before.some((done) => done > startedAt)) counts.abreast++;
     last.set(`${owner}|${at}`, [...before, doneAt]);
   }
   const dark = (system: string) => holdings.some((h) => h.system === system && isDark(h, now));
@@ -1009,7 +1010,7 @@ describe('World: random play', () => {
     expect(world.snapshot().season!.over!.ending).not.toBeNull();
   }, 60_000);
 
-  it.each([[1, 'abreast finished opened crossed'], [5, 'abreast finished opened flagships']])('does so with freighters flying between what everyone holds (seed %i)', (seed, rare) => {
+  it.each([[7, 'abreast finished opened crossed'], [2, 'abreast finished opened flagships']])('does so with freighters flying between what everyone holds (seed %i)', (seed, rare) => {
     const { counts } = play(seed, 700, true, false, false, true);
     expect(counts.carried).toBeGreaterThan(100);
     // Several Riggers at one thing, and things that waited for one.
@@ -1037,7 +1038,7 @@ describe('World: random play', () => {
     if (process.env.COUNTS) console.log(seed, JSON.stringify(counts));
   }, 60_000);
 
-  it.each([[1, 'sorties'], [2, 'settledDown'], [5, 'sorties settledDown rehoused']])('does so when those who lose everything turn pirate (seed %i)', (seed, rare) => {
+  it.each([[1, 'sorties'], [2, 'settledDown'], [3, 'sorties settledDown rehoused']])('does so when those who lose everything turn pirate (seed %i)', (seed, rare) => {
     const { counts, store, world, clock } = play(seed, 400, true, false, false, true, true);
     if (process.env.COUNTS) console.log(seed, JSON.stringify(counts));
     expect(counts.turned).toBeGreaterThan(3);

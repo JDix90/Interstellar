@@ -1,4 +1,5 @@
-import { shipShare, type Economy, type Goods } from './economy.ts';
+import type { Fit } from './fits.ts';
+import { shipShare, fitShare, type Economy, type Goods } from './economy.ts';
 import { REFIT_COST } from './fits.ts';
 import { shipCost } from './game.ts';
 import { REACHES } from './reach.ts';
@@ -87,10 +88,10 @@ export const stanceAt = (trust: number): Stance => (trust < 0 ? 'enemy' : trust 
 export const stanceToPirate = (stance: Stance, home: boolean): Stance => (home || stance === 'ally' ? 'neutral' : stance);
 
 /** Price of a player's next ship, built by the people named, or in a held system (null), with the goods to be had there. */
-export const shipPrice = (fleetSize: number, builders: Craft | null, goods: Goods): number => Math.round(shipCost(fleetSize) * (builders === 'shipwrights' ? SHIPWRIGHT_SHARE : 1) * shipShare(goods));
+export const shipPrice = (fleetSize: number, builders: Craft | null, goods: Goods, fit: Fit = 'cutter'): number => Math.round(shipCost(fleetSize) * (builders === 'shipwrights' ? SHIPWRIGHT_SHARE : 1) * shipShare(goods) * fitShare(goods, fit));
 
 /** Price of changing a ship's fit, in the same places. */
-export const refitPrice = (builders: Craft | null, goods: Goods): number => Math.round(REFIT_COST * (builders === 'shipwrights' ? SHIPWRIGHT_SHARE : 1) * shipShare(goods));
+export const refitPrice = (builders: Craft | null, goods: Goods, fit: Fit = 'cutter'): number => Math.round(REFIT_COST * (builders === 'shipwrights' ? SHIPWRIGHT_SHARE : 1) * shipShare(goods) * fitShare(goods, fit));
 
 /** What a people think of a player, where that is not what the map seeds. */
 export interface Trust {

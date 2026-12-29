@@ -9,7 +9,8 @@ import {
   BODY_LABEL,
   FITS,
   FIT_IDS,
-  FIT_SOURCE,
+  FIT_PART,
+  oneOf,
   ECONOMY_GIFT,
   economyOf,
   WARDENS,
@@ -448,7 +449,7 @@ export function setupPanel(
         const possible = state.possible(fit);
         button.setAttribute('aria-pressed', String(fit === state.chosen));
         button.classList.toggle('lacking', !possible);
-        button.title = possible ? '' : `Needs ${FIT_SOURCE[fit]} on your supply line`;
+        button.title = possible ? '' : `Needs ${FIT_PART[fit] ? oneOf(FIT_PART[fit]!) : 'a shipyard'}`;
       });
       fitButtons[0]!.parentElement!.classList.toggle('six', fitButtons.filter((button) => !button.hidden).length > 5);
       fitButtons[0]!.parentElement!.classList.toggle('seven', state.rigger && state.flagship);

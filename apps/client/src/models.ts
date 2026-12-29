@@ -470,6 +470,26 @@ const DEPOT: Record<WorkKind, (kit: Kit) => void> = {
     for (const x of [-1.25, -1.45, -1.65]) k.box([x, 0.02, 0], [0.05, 0.06, 0.3], METAL, 0.5);
     k.box([-1.45, 0.09, 0], [0.6, 0.03, 0.05], TRIM).tube([-1.8, 0.02, 0], 0.14, 0.24, 0.24, PLATE, false, 8);
   },
+  // Long gun barrels in a rack, with a lit coil round each, and a boom to the side of the shipyard.
+  armory: (k) => {
+    k.box([0, -0.2, 0.1], [1.5, 0.18, 1.1], HULL).box([-0.62, 0.1, 0.1], [0.3, 0.5, 1.1], PLATE).box([-0.45, 0.22, 0.1], [0.04, 0.1, 0.9], TRIM);
+    for (const z of [-0.26, 0.1, 0.46]) k.box([0.35, 0.08, z], [1.7, 0.13, 0.13], METAL).box([0.15, 0.08, z], [0.1, 0.24, 0.24], TRIM).box([0.7, 0.08, z], [0.1, 0.2, 0.2], TRIM).box([1.24, 0.08, z], [0.12, 0.2, 0.2], PLATE);
+    k.box([-0.1, -0.2, -1.1], [0.12, 0.1, 1.5], HULL).box([-0.1, -0.13, -1.1], [0.05, 0.03, 1.3], TRIM).box([-0.1, -0.08, 0.72], [0.9, 0.05, 0.08], PILOT);
+  },
+  // A great crucible, glowing at the top, between two presses, and a boom to the other side.
+  foundry: (k) => {
+    k.box([0, -0.24, -0.1], [1.6, 0.16, 1.2], HULL).tube([0, -0.16, -0.1], 0.62, 0.36, 0.56, PLATE, true, 10).tube([0, 0.44, -0.1], 0.06, 0.46, 0.46, TRIM, true, 10).ring([0, 0.46, -0.1], 0.55, 0.06, METAL, 12);
+    for (const x of [-0.72, 0.72]) k.box([x, 0.14, -0.1], [0.24, 0.6, 1], HULL).box([x, 0.46, -0.1], [0.32, 0.08, 1.1], METAL).box([x, 0.1, -0.62], [0.12, 0.16, 0.05], TRIM);
+    for (const x of [-0.3, 0.3]) k.tube([x, 0.2, -0.74], 0.8, 0.1, 0.07, METAL, true, 6).box([x, 0.62, -0.74], [0.1, 0.05, 0.1], TRIM);
+    k.box([0.1, -0.2, 1.1], [0.12, 0.1, 1.5], HULL).box([0.1, -0.13, 1.1], [0.05, 0.03, 1.3], TRIM).box([0, -0.12, 0.44], [1.1, 0.05, 0.08], PILOT);
+  },
+  // An open ring with arms reaching inward, where a ship is put right, and a boom back to the shipyard's far end.
+  workshop: (k) => {
+    k.ring([0.15, 0, 0], 0.95, 0.13, HULL, 20).ring([0.15, 0.13, 0], 0.95, 0.04, TRIM, 20);
+    spokes(5, (a) => k.box([0.15 + Math.cos(a) * 0.66, 0.1, Math.sin(a) * 0.66], [0.46, 0.08, 0.08], METAL, a).box([0.15 + Math.cos(a) * 0.42, 0.06, Math.sin(a) * 0.42], [0.08, 0.14, 0.12], TRIM, a));
+    k.ball([0.15 - 0.95, 0.06, 0], [0.24, 0.26, 0.32], PLATE, 8).pair([0.15, 0.02, 0.98], [0.5, 0.26, 0.2], PLATE);
+    k.box([-1.25, 0, 0], [0.9, 0.1, 0.14], HULL).box([-1.25, 0.07, 0], [0.8, 0.03, 0.05], TRIM).box([-0.8, 0.3, 0], [0.12, 0.06, 0.2], PILOT);
+  },
   // Three rings in a row, wide enough to fly through.
   relay: (k) => {
     for (const [x, r] of [[-0.75, 0.66], [0, 0.8], [0.75, 0.94]] as const) {

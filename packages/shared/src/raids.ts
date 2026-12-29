@@ -1,6 +1,6 @@
 import type { RaiderKind } from './raiders.ts';
 import { REACHES } from './reach.ts';
-import { WORK_YIELDS, depotId, inAction, isStation, noStock, type GroundKind, type Stock, type Work } from './works.ts';
+import { WORK_YIELDS, depotId, inAction, isPart, isStation, noStock, type Stock, type Work } from './works.ts';
 
 // Raids: raiders do not only stop freighters. Every so often some leave a den
 // for a system near it where somebody has built, to break into the depot of
@@ -40,8 +40,8 @@ export const RAIDED_FROM = 2;
 export const sackGap = (systems: number, here: boolean, random: () => number): number =>
   Math.max(SACK_GAP_LEAST_MS, SACK_GAP_MS / (1 + Math.max(0, systems - RAIDED_FROM) / 6)) * (here ? 1 : AWAY_GAP) * (0.75 + random() * 0.5);
 
-/** What in a system raiders would go for: whatever makes or holds something. */
-export const raidable = (works: readonly Work[]): Work[] => works.filter((work) => inAction(work) && !isStation(work.kind));
+/** What in a system raiders would go for: whatever makes or holds something, and what has been added to a shipyard. */
+export const raidable = (works: readonly Work[]): Work[] => works.filter((work) => inAction(work) && (isPart(work.kind) || !isStation(work.kind)));
 
 /** How many raiders come for a system: more, the more there is, and further out. */
 export const sackersFor = (works: readonly Work[], reach: number): number =>
@@ -66,7 +66,7 @@ export const putsOff = (guards: number, raiders: number): boolean => guards >= r
 /** What raiders carry off from the depot of something, for each level it has. */
 export const SACK_STOCK = 20;
 export function haulFrom({ kind, level }: Pick<Work, 'kind' | 'level'>): Stock {
-  return { ...noStock(), [WORK_YIELDS[kind as GroundKind] ?? 'food']: SACK_STOCK * level };
+  return { ...noStock(), [WORK_YIELDS[kind] ?? (isPart(kind) ? 'fuel' : 'food')]: SACK_STOCK * level };
 }
 
 /** Of a system's works, the one raiders choose: the largest, or the first of those. */

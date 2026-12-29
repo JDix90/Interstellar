@@ -3,7 +3,7 @@ import type { Journey } from './game.ts';
 import type { StarSystem } from './schema.ts';
 import { scanBerth } from './surveys.ts';
 import type { SystemDetail } from './system.ts';
-import { ORBIT, workPost, type Work, type WorkKind } from './works.ts';
+import { onPort, ORBIT, workPost, type Work, type WorkKind } from './works.ts';
 
 // Riggers: ships that build and do nothing else. Nobody flies one by hand.
 // Whoever orders something built on a world where nobody lives has their
@@ -52,9 +52,9 @@ export const UNMANNED = 1e15;
 /** Whether something is being built at this moment, and not only waiting for a Rigger. */
 export const isRising = (work: Pick<Work, 'doneAt'>): boolean => work.doneAt !== null && work.doneAt < UNMANNED;
 
-/** Which city builds something: the one on its world, or for a shipyard, the one whose spaceport it is fixed to. */
+/** Which city builds something: the one on its world, or for what is part of a spaceport, the one below it. */
 const cityFor = ({ bodies }: SystemDetail, works: readonly Work[], body: number, kind: WorkKind): Work | undefined =>
-  works.find((work) => work.kind === 'city' && work.level > 0 && !work.hurt && (kind === 'shipyard' ? bodies[work.body]?.main : work.body === body));
+  works.find((work) => work.kind === 'city' && work.level > 0 && !work.hurt && (onPort(kind) ? bodies[work.body]?.main : work.body === body));
 
 /** How fast those who live there build something by themselves, or null if it takes Riggers. */
 export function peopleSpeed(detail: SystemDetail, works: readonly Work[], body: number, kind: WorkKind): number | null {
@@ -65,7 +65,7 @@ export function peopleSpeed(detail: SystemDetail, works: readonly Work[], body: 
 
 /** What the people of a world are building already, there or on the spaceport over it, if anything. They do one thing at a time. */
 export function peopleBusy(detail: SystemDetail, works: readonly Work[], body: number, kind: WorkKind): Work | undefined {
-  const worldOf = (work: Pick<Work, 'body' | 'kind'>) => (work.kind === 'shipyard' ? detail.bodies.findIndex(({ main }) => main) : work.body);
+  const worldOf = (work: Pick<Work, 'body' | 'kind'>) => (onPort(work.kind) ? detail.bodies.findIndex(({ main }) => main) : work.body);
   return works.find((work) => work.doneAt !== null && work.site?.by !== 'riggers' && worldOf(work) === worldOf({ body, kind }));
 }
 

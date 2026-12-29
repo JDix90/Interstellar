@@ -1,6 +1,6 @@
 import {
-  BASE_FLEET, DILEMMA_MS, FIT_IDS, FIT_STOCK, FRAGMENTS, FREE_SHIPS, GIFT_COST, GREAT_CITY, HAVEN_RADIUS, MAX_DEFENCE, MOST_FLEET, PARTS, PART_MS, POPULATIONS, PUBLISH_RENOWN, MOST_CREW, MOST_RIGGERS, RIGGER_CREDITS, RAID_WARNING_MS, RELICS, RELOCATE_COST,
-  SIGNAL_MS, SPARE, STOCKPILE_MS, SYSTEMS_EACH, WATCH_CYCLE_MS, WATCH_WINDOW_MS, canFit, hasGreatCity, shortOf, RESOURCES, type Ending,
+  BASE_FLEET, DILEMMA_MS, FRAGMENTS, FREE_SHIPS, GIFT_COST, GREAT_CITY, HAVEN_RADIUS, MAX_DEFENCE, MOST_FLEET, PARTS, PART_MS, POPULATIONS, PUBLISH_RENOWN, MOST_CREW, MOST_RIGGERS, RIGGER_CREDITS, RAID_WARNING_MS, RELICS, RELOCATE_COST,
+  SIGNAL_MS, SPARE, STOCKPILE_MS, SYSTEMS_EACH, WATCH_CYCLE_MS, WATCH_WINDOW_MS, hasGreatCity, RESOURCES, type Ending,
 } from '@galaxy/shared';
 import { runsLow } from './dangers.ts';
 import { formatSpan } from './format.ts';
@@ -114,10 +114,10 @@ export const TOPICS: readonly Topic[] = [
   },
   {
     id: 'fits', group: 'Fighting', title: 'Kinds of ship',
-    card: 'You can build more than Cutters now. A Lance hits hard from afar, a Bulwark takes the fire for the others, and a Tender mends. Choose one above the Build button.',
-    text: () => 'A Cutter does a bit of everything and takes credits alone. A Runner is quick, a Lance hits hard from afar, a Bulwark draws fire away from the others, and a Tender mends them. Those also need ore or fuel, and the right kind of system on your supply line: the panel says which. A mixed group does better than one kind alone.',
-    view: 'map', spot: '#pBuild',
-    met: ({ store }) => store.myShips.length >= 2 && FIT_IDS.some((fit) => fit !== 'cutter' && canFit(store.line.goods, fit) && shortOf(FIT_STOCK[fit], 0, store.myStock).length === 0),
+    card: 'Your shipyard can build more than it does now. Enter your capital and click the shipyard to add an armory for Lances, a foundry for Bulwarks, or a repair works for Tenders.',
+    text: () => 'A Cutter does a bit of everything and takes credits alone. A Runner is quick, a Lance hits hard from afar, a Bulwark draws fire away from the others, and a Tender mends them. Any shipyard builds the first two. For the others it needs something added: an armory for Lances, a foundry for Bulwarks, a repair works for Tenders. A city of level 2 on the main world makes room for one, and level 3 for another. The right kind of system on your supply line makes them cheaper. A mixed group does better than one kind alone.',
+    view: 'map',
+    met: ({ store }) => store.worksAt(store.me?.capital ?? '').some((work) => work.kind === 'city' && work.level >= 2),
   },
   {
     id: 'warlords', group: 'Fighting', title: 'Warlords',

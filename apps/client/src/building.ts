@@ -14,6 +14,15 @@ import {
   hasGreatCity,
   inWords,
   STATION_KINDS,
+  PART_KINDS,
+  PART_FIT,
+  PART_SOURCE,
+  isKin,
+  isPart,
+  oneOf,
+  partRoom,
+  partsTaken,
+  priceAt,
   isStation,
   mostLevels,
   RESOURCES,
@@ -141,6 +150,7 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
   const mine = store.you !== null && store.holdings.get(system.id) === store.you;
   const body = detail.bodies[index];
   const full = roomTaken(works, index) >= roomAt(detail, index, works);
+  const goods = store.goodsAt(system.id);
   // A capital has a shipyard of its own already.
   const hasYard = store.players.get(store.holdings.get(system.id) ?? '')?.capital === system.id;
   const idle = workersOf(store.populationAt(system.id), works) - workersUsed(works);
@@ -148,6 +158,8 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
   for (const kind of workKindsAt(seed, system, index)) {
     const work = here.find((other) => other.kind === kind);
     if (!work && (!mine || (full && takesRoom({ kind })) || (kind === 'shipyard' && (hasYard || !hasPort(detail, works))))) continue;
+    // What can be added to a shipyard is offered while it has room for it.
+    if (!work && isPart(kind) && (!store.shipyardAt(system.id) || partsTaken(works) >= partRoom(detail, works))) continue;
     const { name, text } = WORK_INFO[kind];
     const level = work?.level ?? 0;
     const row: WorkRow = { kind, name, level: work ? level : null, text: `${level > 0 && !isStation(kind) ? `${gives(kind, level, store.pace)}.` : text} ${usesNote(kind, level, store.pace)}`.trim(), note: '', tone: 'plain', offer: null, deed: 'raise', mine: mine && work !== undefined };
@@ -179,10 +191,11 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
       row.note = slow || (isStation(kind) ? 'Working.' : 'As large as it can be.');
       continue;
     }
-    const price = workPrice(kind, level + 1);
+    const price = priceAt(kind, level + 1, goods);
     const speed = peopleSpeed(detail, works, index, kind);
     const ridden = speed === null && store.myRiggers.length === 0 && !store.myBuilds.some((build) => build.fit === 'rigger');
-    row.note = `${slow}${slow && ' '}${level > 0 ? `Level ${level + 1} gives ${gives(kind, level + 1, store.pace)}. ` : ''}${capital(priceText(price))}. Takes ${formatCountdown((paced(workMs(level + 1, kind), store.myPace) * (store.runs(system.id, 'builder') ? BUILDER_TIME : 1)) / (speed ?? crewSpeed(1)))}${speed === null ? ' with one Rigger, less with more' : ''}.`;
+    const cheap = !isPart(kind) ? '' : isKin(goods, PART_FIT[kind]) ? ' Half price, from what your systems live by.' : ` Half price with ${PART_SOURCE[kind]} on your supply line.`;
+    row.note = `${slow}${slow && ' '}${level > 0 ? `Level ${level + 1} gives ${gives(kind, level + 1, store.pace)}. ` : ''}${capital(priceText(price))}. Takes ${formatCountdown((paced(workMs(level + 1, kind), store.myPace) * (store.runs(system.id, 'builder') ? BUILDER_TIME : 1)) / (speed ?? crewSpeed(1)))}${speed === null ? ' with one Rigger, less with more' : ''}.${cheap}`;
     const missing = shortOf(price, store.myCredits, store.myStock);
     const settling = !work && kind === 'city' && !body!.main;
     const why = settling && !(store.scans.get(system.id)?.bodies.includes(index) ?? false) ? 'Scan this world first.'
@@ -213,9 +226,19 @@ export function roomText(store: GameStore, seed: number, system: StarSystem, ind
   return `Room for ${room} here. ${used > workers ? `This system needs ${used} workers and has ${workers}, so everything goes slower.` : `${used} of ${workers} workers in this system are busy.`}`;
 }
 
+/** What a shipyard has room to have added to it, in words. Empty for whoever cannot build there. */
+export function yardText(store: GameStore, seed: number, system: StarSystem): string {
+  if (!store.natives || store.you === null || store.holdings.get(system.id) !== store.you || !store.shipyardAt(system.id)) return '';
+  const works = store.worksAt(system.id);
+  const taken = partsTaken(works);
+  const room = partRoom(systemDetail(seed, system), works);
+  if (taken < room) return `Room to add ${room - taken === 1 ? 'one' : 'two'}, each for a new kind of ship.`;
+  return room >= PART_KINDS.length - 1 ? '' : `At level ${room + 2} of the city on the main world you can add ${room === 0 ? 'an armory, a foundry or a repair works, each for a new kind of ship' : 'another'}.`;
+}
+
 /** The stations of a system in a few words, or just how many where there are more than `most`. */
 export function orbitNote(works: readonly Work[], most = Infinity): string {
-  const stations = works.filter((work) => work.body === ORBIT);
+  const stations = works.filter((work) => work.body === ORBIT && !isPart(work.kind));
   if (stations.length > most) return `${stations.length} stations`;
   return stations.map((work) => `${WORK_INFO[work.kind].name.toLowerCase()}${work.hurt ? ' down' : work.level === 0 ? '…' : ''}`).join(', ');
 }
@@ -254,10 +277,10 @@ export function planOf(store: GameStore, seed: number, system: StarSystem, role:
     return wantsBattery(store.defences.get(system.id) ?? 0) ? when('a battery', { credits: fortifyCost(store.defenceLevelsOf(store.you!), goods) }) : 'It has all the batteries it can.';
   }
   const busy = works.find((work) => work.doneAt !== null);
-  if (busy) return `Building a ${WORK_INFO[busy.kind].name.toLowerCase()}, ${workTime(store, system.id, busy, 'done in ')}.`;
+  if (busy) return `Building ${oneOf(busy.kind)}, ${workTime(store, system.id, busy, 'done in ')}.`;
   const next = nextForRole(seed, system, store.populationAt(system.id), works, role, store.scans.get(system.id)?.bodies);
   if (!next) return 'It has built all it can.';
-  return when(next.level === 1 ? `a ${WORK_INFO[next.kind].name.toLowerCase()}` : `level ${next.level} of its ${WORK_INFO[next.kind].name.toLowerCase()}`, workPrice(next.kind, next.level));
+  return when(next.level === 1 ? oneOf(next.kind) : `level ${next.level} of its ${WORK_INFO[next.kind].name.toLowerCase()}`, workPrice(next.kind, next.level));
 }
 
 /** What a player needs besides credits for something, that they do not have. */
@@ -314,6 +337,8 @@ export function spareGoals(store: GameStore, seed: number, system: StarSystem): 
   const orbit = roomAt(detail, ORBIT, works);
   const stations = roomTaken(works, ORBIT);
   if (orbit >= 2 && stations < Math.min(orbit, STATION_KINDS.length - 1)) goals.push({ text: 'Build a station in orbit', value: `room for ${orbit - stations}` });
+  const parts = store.shipyardAt(system.id) ? partRoom(detail, works) - partsTaken(works) : 0;
+  if (parts > 0) goals.push({ text: 'Add to the shipyard', value: 'for new kinds of ship' });
   if (hasGreatCity(works) && !store.greats.has(system.id) && !myGreat(store)) goals.push({ text: 'Begin a great work', value: 'from the galaxy map' });
   return goals;
 }

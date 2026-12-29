@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  type PartKind,
   isStronghold,
   type Stock,
   GUARD_MS,
@@ -1587,46 +1588,54 @@ describe('World: wardens and flying a system by hand', () => {
     return { ...game, near, hand };
   }
 
-  it('builds special fits only with the right economy on the supply line, and cutters anywhere', () => {
-    const { raise, world, news, run, ships, ada, home, near, hand } = industrial('Ore mining');
-    expect(news).toContainEqual({ to: ada, text: 'Your supply line can now build Bulwarks.' });
+  /** Has what is listed added to the shipyard of a system, finished. */
+  const equip = (world: World, at: string, ...kinds: PartKind[]) => {
+    const inside = world as unknown as { worksAt(system: string): Work[]; changeWorks(system: string, change: object, t: number): void; now(): number };
+    inside.changeWorks(at, { works: [...inside.worksAt(at), ...kinds.map((kind) => ({ body: ORBIT, kind, level: 1, doneAt: null, hurt: false, mendsAt: null }))] }, inside.now());
+  };
+
+  it('builds and refits special fits only where the shipyard has what they need, and cutters and runners at any', () => {
+    const { raise, world, run, ships, ada, home } = industrial('Ore mining');
     run(120_000);
     fund(world, ada);
+    expect(world.build(ada, home, 'lance')).toEqual({ ok: false, code: 'no-industry', message: 'A Lance needs an armory there, as part of the shipyard.' });
+    expect(world.refit(ada, ships(ada)[0]!.id, 'lance')).toMatchObject({ ok: false, code: 'no-industry' });
+    equip(world, home, 'foundry');
     raise(ada, home, 'bulwark');
-    expect(world.build(ada, home, 'lance')).toEqual({ ok: false, code: 'no-industry', message: 'A Lance needs a research system on your supply line.' });
-    expect(world.refit(ada, ships(ada).find((s) => s.fit === 'cutter')!.id, 'lance')).toMatchObject({ ok: false, code: 'no-industry' });
-    hand(near[0]!, null);
-    expect(news.at(-1)!.text).toBe('Your supply line can no longer build Bulwarks: it has lost the system they need.');
-    expect(world.build(ada, home, 'bulwark')).toMatchObject({ ok: false, code: 'no-industry' });
-    raise(ada, home);
-    // What was built keeps its fit.
-    expect(ships(ada).map((s) => s.fit).sort()).toEqual(['bulwark', 'cutter', 'cutter']);
+    expect(world.build(ada, home, 'lance')).toMatchObject({ ok: false, code: 'no-industry' });
+    raise(ada, home, 'runner');
+    expect(ships(ada).map((s) => s.fit).sort()).toEqual(['bulwark', 'cutter', 'runner']);
   });
 
-  it('loses an economy while an enemy cuts it off, but can still use it at the system itself', () => {
-    const { world, clock, run, ships, fly, ada, home, near } = industrial('Research');
+  it('makes a fit cheaper with the right economy, until that is lost', () => {
+    const { world, clock, news, run, ada, home, near, hand } = industrial('Ore mining');
+    expect(news).toContainEqual({ to: ada, text: 'Bulwarks now cost you a quarter less.' });
     run(120_000);
     fund(world, ada);
-    // An enemy docked at the capital stops supply at its source once the ship guarding it has gone.
-    const bob = world.join(undefined, 'Bob').playerId;
-    fly(bob, ships(bob)[0]!.id, home);
-    const [ship] = ships(ada);
-    fly(ada, ship!.id, near[0]!);
-    expect(world.snapshot().holdings.find((h) => h.system === near[0])!.darkAt).toBeGreaterThan(clock.now);
-    expect(world.refit(ada, ship!.id, 'lance')).toEqual({ ok: true });
+    equip(world, home, 'foundry');
+    const spent = () => {
+      const had = creditsAt(world.snapshot().players.find((p) => p.id === ada)!, clock.now);
+      expect(world.build(ada, home, 'bulwark')).toEqual({ ok: true });
+      return had - creditsAt(world.snapshot().players.find((p) => p.id === ada)!, clock.now);
+    };
+    expect(spent()).toBeCloseTo(38);
+    hand(near[0]!, null);
+    expect(news.at(-1)!.text).toBe('Bulwarks cost you full price again: your supply line has lost the system that made them cheaper.');
+    expect(spent()).toBeCloseTo(100);
   });
 
-  it('counts allied peoples as a source, and stops when they are betrayed', () => {
+  it('has allied peoples build what they live by, and stops when they are betrayed', () => {
     const source = HOME.near.find((id) => peopleOf(galaxy.seed, id, 'Salvage').trust === 7)!;
-    const { raise, world, run, ships, fly, ada, home } = guarded(new MemoryStore(), withEconomies({ [source]: 'Salvage' }));
+    const { raise, world, run, ships, fly, ada } = guarded(new MemoryStore(), withEconomies({ [source]: 'Salvage' }));
     fly(ada, ships(ada)[0]!.id, source);
     run(120_000);
     fund(world, ada);
-    expect(world.build(ada, home, 'tender')).toMatchObject({ ok: false, code: 'no-industry' });
+    expect(world.build(ada, source, 'tender')).toMatchObject({ ok: false, code: 'not-yours' });
     expect(world.gift(ada, source)).toEqual({ ok: true });
-    raise(ada, home, 'tender');
+    expect(world.build(ada, source, 'lance')).toMatchObject({ ok: false, message: 'The people there cannot build a Lance.' });
+    raise(ada, source, 'tender');
     world.attack(ada, source);
-    expect(world.build(ada, home, 'tender')).toMatchObject({ ok: false, code: 'no-industry' });
+    expect(world.build(ada, source, 'tender')).toMatchObject({ ok: false, code: 'not-yours' });
   });
 
   it('makes ships, refits and defences cheaper, earnings higher and reserves longer', () => {
@@ -1644,7 +1653,8 @@ describe('World: wardens and flying a system by hand', () => {
     };
     expect(spent(() => world.build(ada, home))).toBeCloseTo(45);
     expect(spent(() => world.fortify(ada, home))).toBeCloseTo(27);
-    expect(spent(() => world.refit(ada, ships(ada)[0]!.id, 'bulwark'))).toBeCloseTo(Math.round(REFIT_COST * 0.9));
+    equip(world, home, 'foundry');
+    expect(spent(() => world.refit(ada, ships(ada)[0]!.id, 'bulwark'))).toBeCloseTo(Math.round(REFIT_COST * 0.9 * 0.75));
     // Losing the capital cuts everything off, with the stores laid in while it was linked.
     hand(home, null);
     const cut = world.snapshot().holdings.find((h) => h.system === near[0])!.darkAt!;
@@ -2829,7 +2839,8 @@ describe('World: wardens and flying a system by hand', () => {
   });
 
   it('builds ships with the fit asked for, and refits docked ones for a fee where it could build', () => {
-    const { raise, world, store, clock, run, ships, fly, ada, home, free } = industrial('Fuel depots', 'Ore mining', 'Research');
+    const { raise, world, store, clock, run, ships, fly, ada, home, free } = industrial();
+    equip(world, home, 'foundry', 'armory');
     run(60_000);
     fund(world, ada);
     expect(ships(ada)[0]!.fit).toBe('cutter');
@@ -2865,7 +2876,8 @@ describe('World: wardens and flying a system by hand', () => {
   });
 
   it('carries damage through a refit, in view or not, and will not refit a ship in the outskirts', () => {
-    const { world, clock, frames, run, ships, ada, home } = industrial('Ore mining', 'Research');
+    const { world, clock, frames, run, ships, ada, home } = industrial();
+    equip(world, home, 'foundry', 'armory');
     run(60_000);
     fund(world, ada);
     const id = ships(ada)[0]!.id;

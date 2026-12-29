@@ -1,5 +1,5 @@
-import { BODY_LABEL, ORBIT, hasPort, mostLevels, SCAN_MS, canSettle, hasSettlers, populationOf, surveyOf, type StarSystem, type SystemDetail, type WorkKind } from '@galaxy/shared';
-import { roomText, stockText, workRows, type Offer, type WorkRow } from './building.ts';
+import { isPart, onPort, BODY_LABEL, ORBIT, hasPort, mostLevels, SCAN_MS, canSettle, hasSettlers, populationOf, surveyOf, type StarSystem, type SystemDetail, type WorkKind } from '@galaxy/shared';
+import { yardText, roomText, stockText, workRows, type Offer, type WorkRow } from './building.ts';
 import { RELIC_COLOR } from './glyphs.ts';
 import { relicFacts } from './relics.ts';
 import type { GameStore } from './store.ts';
@@ -40,7 +40,8 @@ export interface WorldFacts {
 /** Everything the card says about a world, or the asteroid belt, as things stand. */
 export function worldFacts(store: GameStore, seed: number, system: StarSystem, detail: SystemDetail, index: number): WorldFacts {
   const body = detail.bodies[index];
-  const works = index < ORBIT ? [] : workRows(store, seed, system, index);
+  // What is added to a shipyard is on the card of the shipyard.
+  const works = index < ORBIT ? [] : workRows(store, seed, system, index).filter(({ kind }) => !isPart(kind));
   const room = index < ORBIT ? '' : roomText(store, seed, system, index);
   const stock = room ? stockText(store) : '';
   const holder = store.holdings.get(system.id);
@@ -54,9 +55,9 @@ export function worldFacts(store: GameStore, seed: number, system: StarSystem, d
   }
   if (index === YARD) {
     const pilot = store.players.get(holder ?? '')?.name ?? 'Another pilot';
-    const row = workRows(store, seed, system, ORBIT).filter(({ kind }) => kind === 'shipyard');
+    const row = workRows(store, seed, system, ORBIT).filter(({ kind }) => onPort(kind));
     const verdict = capital ? (mine ? 'It is part of your capital, and is lost only if the capital is.' : `Part of ${pilot}'s capital. It falls only with the capital.`) : '';
-    return { title: 'Shipyard', kind: 'Fixed to the spaceport', rows: [], verdict, good: false, scan: null, progress: null, works: capital ? [] : row, room: '', stock: '', ...(store.buildsShipsAt(system.id) && { slip: 'here' as const }) };
+    return { title: 'Shipyard', kind: 'Fixed to the spaceport', rows: [], verdict, good: false, scan: null, progress: null, works: row, room: yardText(store, seed, system), stock: '', ...(store.buildsShipsAt(system.id) && { slip: 'here' as const }) };
   }
   if (index === ORBIT) {
     const port = hasPort(detail, store.worksAt(system.id));
@@ -115,6 +116,9 @@ export function worldFacts(store: GameStore, seed: number, system: StarSystem, d
   return facts;
 }
 
+/** Where what is on a card is built: the shipyard has a card of its own, but stands in orbit. */
+const placeOf = (index: number): number => (index === YARD ? ORBIT : index);
+
 export interface WorldCard {
   /** Which card is open, or null. */
   readonly at: number | null;
@@ -161,12 +165,12 @@ export function setupWorldCard(store: GameStore, seed: number, handlers: { onSca
         raze.addEventListener('click', () => {
           if (!shown) return;
           if (sure?.kind === kind && sure.until > Date.now()) {
-            handlers.onRaze(shown.system.id, shown.index, kind);
+            handlers.onRaze(shown.system.id, placeOf(shown.index), kind);
             sure = null;
           } else sure = { kind, until: Date.now() + 4000 };
           update();
         });
-        act.addEventListener('click', () => shown && (act.dataset.deed === 'rig' ? handlers.onRig : handlers.onRaise)(shown.system.id, shown.index, kind));
+        act.addEventListener('click', () => shown && (act.dataset.deed === 'rig' ? handlers.onRig : handlers.onRaise)(shown.system.id, placeOf(shown.index), kind));
         item.append(head, pips, raze, text, note, act, why);
         return item;
       }));

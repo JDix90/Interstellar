@@ -282,8 +282,16 @@ import {
   REPAIR_RATE,
   FITS,
   FIT_IDS,
-  FIT_SOURCE,
-  canFit,
+  FIT_PART,
+  isKin,
+  isPart,
+  onPort,
+  oneOf,
+  partRoom,
+  partsTaken,
+  peopleBuild,
+  priceAt,
+  type PartKind,
   cancelRefund,
   economyOf,
   goodsAt,
@@ -1549,6 +1557,11 @@ export class World {
     return hasPort(systemDetail(this.seed, this.systems.get(system)!), works);
   }
 
+  /** Whether the shipyard at a system has something added to it that works. */
+  private partAt(system: string, kind: PartKind): boolean {
+    return !this.natives || hasStation(this.worksAt(system), kind);
+  }
+
   /** Whether a player can have ships worked on at a system, or `building` there, and if so the allied people who would do it, if any. */
   private yard(playerId: string, at: string, fit: Fit, t: number, building = false): { builders: People | null; goods: Goods } | { refused: Outcome } {
     const { pirate } = this.accounts.get(playerId)!;
@@ -1568,7 +1581,10 @@ export class World {
     if (this.dark.has(at)) return { refused: fail('cut-off', holder === playerId ? 'That system is cut off from your capital and has gone dark.' : 'That system is cut off from its capital and has gone dark.') };
     if (building && !builders && fit !== 'flagship' && !this.shipyardAt(at)) return { refused: fail('no-work', this.hasPort(at) ? 'Ships are built at a shipyard. Build one in orbit there first.' : 'Ships are built at a shipyard, which needs a city on the main world. Build that there first.') };
     const goods = this.goodsAt(playerId, at);
-    if (!canFit(goods, fit)) return { refused: fail('no-industry', `A ${FITS[fit].name} needs ${FIT_SOURCE[fit]} on your supply line.`) };
+    const part = FIT_PART[fit];
+    if (builders ? !peopleBuild(this.economy.get(at) ?? null, fit) : part && !this.partAt(at, part)) {
+      return { refused: fail('no-industry', builders ? `The people there cannot build a ${FITS[fit].name}.` : `A ${FITS[fit].name} needs ${oneOf(part!)} there, as part of the shipyard.`) };
+    }
     return { builders, goods };
   }
 
@@ -1588,7 +1604,7 @@ export class World {
       if (this.roaming(ship)) return fail('no-presence', 'Bring that ship in from the outskirts to refit it.');
       const yard = this.yard(playerId, ship.at, fit, now);
       if ('refused' in yard) return yard.refused;
-      const cost = this.hasUse(playerId, ship.at, 'drydock', now) ? 0 : refitPrice(yard.builders?.craft ?? null, yard.goods);
+      const cost = this.hasUse(playerId, ship.at, 'drydock', now) ? 0 : refitPrice(yard.builders?.craft ?? null, yard.goods, fit);
       const missing = this.spend(account, { credits: cost, ...this.stockFor(fit) }, now);
       if (missing.length > 0) return fail('too-poor', `You still need ${inWords(missing)} for that refit.`);
       // It is as damaged after as before.
@@ -1624,7 +1640,7 @@ export class World {
       const fleet = this.fleetOf(playerId).length + ordered.length - riggers;
       const most = this.fleetLimitOf(playerId);
       if (this.fleetWorth(playerId) + shipsWorth([{ fit }]) > most) return fail('fleet-full', `${fit === 'flagship' ? `A flagship counts as ${shipsWorth([{ fit }])} ships. ` : ''}Your fleet can have at most ${most} ships.${account.pirate || !this.natives ? '' : ' Larger cities let you have more.'}`);
-      const cost = fit === 'flagship' ? FLAGSHIP_CREDITS : fit === 'rigger' ? RIGGER_CREDITS : shipPrice(fleet, yard.builders?.craft ?? null, yard.goods);
+      const cost = fit === 'flagship' ? FLAGSHIP_CREDITS : fit === 'rigger' ? RIGGER_CREDITS : shipPrice(fleet, yard.builders?.craft ?? null, yard.goods, fit);
       const missing = this.spend(account, { credits: cost, ...this.stockFor(fit) }, now);
       if (missing.length > 0) return fail('too-poor', `You still need ${inWords(missing)} for a ${FITS[fit].name}.`);
       // A yard works on one ship of each pilot's at a time, or two where there is a shipyard: this one starts when those of theirs before it are done.
@@ -3047,12 +3063,16 @@ export class World {
     const work = works.find((other) => other.body === body && other.kind === kind);
     if (kind === 'shipyard' && !work && this.accounts.get(playerId)!.capital === at) return fail('no-work', 'Your capital has a shipyard already.');
     if (kind === 'shipyard' && !hasPort(detail, works)) return fail('no-work', 'A shipyard needs a city on the main world first.');
+    if (!work && isPart(kind)) {
+      if (!this.shipyardAt(at)) return fail('no-work', 'That is added to a shipyard. Build one there first.');
+      if (partsTaken(works) >= partRoom(detail, works)) return fail('no-work', partsTaken(works) >= 2 ? 'That shipyard has all it can hold. Demolish something first.' : `Its shipyard can have ${partsTaken(works) === 0 ? 'something' : 'something else'} added once the city on the main world is level ${partsTaken(works) + 2}.`);
+    }
     if (!work && takesRoom({ kind }) && roomTaken(works, body) >= roomAt(detail, body, works)) return fail('no-work', body === ORBIT ? 'There is no room for another station there. Each level of its largest city makes room for one.' : 'There is no room left on that world.');
     if (work?.hurt) return fail('no-work', 'It is out of action. It has to mend first.');
     if (work && work.doneAt !== null) return fail('busy', 'It is being built already.');
     const speed = peopleSpeed(detail, works, body, kind);
     const busy = speed === null ? undefined : peopleBusy(detail, works, body, kind);
-    if (busy) return fail('busy', `The people there are building something already: a ${WORK_INFO[busy.kind].name.toLowerCase()}.`);
+    if (busy) return fail('busy', `The people there are building something already: ${oneOf(busy.kind)}.`);
     if (work && work.level >= mostLevels(kind)) return fail('no-work', 'It is as large as it can be.');
     if (!work && kind === 'city' && !detail.bodies[body]!.main) {
       if (!this.surveys.get(`${playerId}|${at}`)?.includes(body)) return fail('not-scanned', 'Have a Cutter scan that world first.');
@@ -3067,7 +3087,7 @@ export class World {
       if (!patient && !riggers.some((rigger) => rigger.job === null && !rigger.journey)) return fail('no-rigger', 'Your Riggers are all busy.');
     }
     const level = (work?.level ?? 0) + 1;
-    const missing = this.spend(account, workPrice(kind, level), now);
+    const missing = this.spend(account, priceAt(kind, level, this.goodsAt(playerId, at)), now);
     if (missing.length > 0) return fail('too-poor', `You still need ${inWords(missing)}.`);
     const left = paced(workMs(level, kind), this.paceFor(playerId, now)) * (this.runs(at, 'builder') ? BUILDER_TIME : 1);
     const begun = manned({ ...(work ?? { body, kind, level: 0, doneAt: null, hurt: false, mendsAt: null }), site: { left, whole: left, since: now, speed: 0, by: speed === null ? 'riggers' : 'people' } }, speed ?? 0, now);
@@ -3087,7 +3107,8 @@ export class World {
       if (!work) return fail('no-work', 'There is no such thing there.');
       if (this.live.has(at) || this.enemiesAt(playerId, at, now)) return fail('contested', 'Nothing can be demolished while enemies are there.');
       const rest = works.filter((other) => other !== work);
-      if (work.kind === 'city' && (roomTaken(rest, ORBIT) > roomAt(systemDetail(this.seed, this.systems.get(at)!), ORBIT, rest) || (!this.hasPort(at, rest) && rest.some((other) => other.kind === 'shipyard')))) return fail('no-work', 'Its stations depend on that city. Demolish them first.');
+      if (work.kind === 'city' && (roomTaken(rest, ORBIT) > roomAt(systemDetail(this.seed, this.systems.get(at)!), ORBIT, rest) || (!this.hasPort(at, rest) && rest.some((other) => onPort(other.kind))))) return fail('no-work', 'Its stations depend on that city. Demolish them first.');
+      if (work.kind === 'shipyard' && rest.some((other) => isPart(other.kind))) return fail('no-work', 'Demolish what was added to it first.');
       this.changeWorks(at, { works: rest }, now);
       if (!rest.some((other) => other.kind === 'city')) this.toCourt(this.governorAt(at), `There is no city left at ${this.placeName(at)}.`);
       this.reprice(playerId, now);
@@ -6322,13 +6343,13 @@ export class World {
     return goodsAt(this.networks.get(playerId), system, this.economy.get(system) ?? null, this.worksFor(playerId, system));
   }
 
-  /** Tells a player which fits their supply line has just made possible, or no longer does. */
+  /** Tells a player which fits their supply line has just made cheaper, or no longer does. */
   private tellOfFits(playerId: string, before: Goods, after: Goods): void {
     const names = (fits: Fit[]) => fits.map((fit) => `${FITS[fit].name}s`).join(' and ');
-    const gained = FIT_IDS.filter((fit) => !canFit(before, fit) && canFit(after, fit));
-    const lost = FIT_IDS.filter((fit) => canFit(before, fit) && !canFit(after, fit));
-    if (gained.length > 0) this.tell(playerId, `Your supply line can now build ${names(gained)}.`);
-    if (lost.length > 0) this.tell(playerId, `Your supply line can no longer build ${names(lost)}: it has lost the system they need.`);
+    const gained = FIT_IDS.filter((fit) => !isKin(before, fit) && isKin(after, fit));
+    const lost = FIT_IDS.filter((fit) => isKin(before, fit) && !isKin(after, fit));
+    if (gained.length > 0) this.tell(playerId, `${names(gained)} now cost you a quarter less.`);
+    if (lost.length > 0) this.tell(playerId, `${names(lost)} cost you full price again: your supply line has lost the system that made them cheaper.`);
   }
 
   /** Counts a player's credits up to `t`, then works out their income afresh. Call it after what they earn from has changed. */
