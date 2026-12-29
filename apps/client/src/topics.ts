@@ -1,6 +1,6 @@
 import {
-  BASE_FLEET, DILEMMA_MS, FIT_IDS, FIT_STOCK, FRAGMENTS, FREE_SHIPS, GIFT_COST, GREAT_CITY, HAVEN_RADIUS, MAX_DEFENCE, MOST_FLEET, PARTS, PART_MS, POPULATIONS, PUBLISH_RENOWN, RAID_WARNING_MS, RELICS, RELOCATE_COST,
-  SIGNAL_MS, SPARE, STOCKPILE_MS, SYSTEMS_EACH, WATCH_CYCLE_MS, WATCH_WINDOW_MS, canFit, hasGreatCity, shortOf, RESOURCES, type Ending,
+  BASE_FLEET, DILEMMA_MS, FRAGMENTS, FREE_SHIPS, FREE_SYSTEMS, GIFT_COST, GREAT_CITY, HAVEN_RADIUS, MAX_DEFENCE, MOST_FLEET, PARTS, PART_MS, POPULATIONS, PUBLISH_RENOWN, MOST_CREW, MOST_RIGGERS, RIGGER_CREDITS, RAID_WARNING_MS, RELICS, RELOCATE_COST,
+  SIGNAL_MS, SPARE, STOCKPILE_MS, SYSTEMS_EACH, WATCH_CYCLE_MS, WATCH_WINDOW_MS, hasGreatCity, RESOURCES, type Ending,
 } from '@galaxy/shared';
 import { runsLow } from './dangers.ts';
 import { formatSpan } from './format.ts';
@@ -75,7 +75,7 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'signals', group: 'Getting about', title: 'Signals',
     card: 'A violet light on the map is something in empty space, and it fades after a while. Press it to send ships there. It may be a dead fleet, settlers, or a trap.',
-    text: (pace) => `Now and then something is picked up from empty space: a violet light on the map, there for ${formatSpan(SIGNAL_MS * pace)}. Press it and send some ships, then "Enter" once they arrive, to look for it by hand. It may be a dead fleet to strip, a lost ship to bring home, settlers for one of your cities, or a trap. The first to get it has it. Your ships come back by themselves when it fades.`,
+    text: (pace) => `Now and then something is picked up from empty space: a violet light on the map, there for ${formatSpan(SIGNAL_MS * pace)}. Press it and send some ships, then "Enter" once they arrive, to look for it by hand. It may be a dead fleet to strip, a lost ship to bring home, settlers for one of your cities, or a trap. Raiders like a good find too: they may follow you in, or be lying in wait, more often far from home. Beat them all for a prize, or press "Leave". A sensor array nearby warns you. The first to get it has it.`,
     view: 'map',
     met: ({ store }) => [...store.signals.values()].some(({ id }) => id !== store.season?.heart?.signal),
   },
@@ -114,10 +114,10 @@ export const TOPICS: readonly Topic[] = [
   },
   {
     id: 'fits', group: 'Fighting', title: 'Kinds of ship',
-    card: 'You can build more than Cutters now. A Lance hits hard from afar, a Bulwark takes the fire for the others, and a Tender mends. Choose one above the Build button.',
-    text: () => 'A Cutter does a bit of everything and takes credits alone. A Runner is quick, a Lance hits hard from afar, a Bulwark draws fire away from the others, and a Tender mends them. Those also need ore or fuel, and the right kind of system on your supply line: the panel says which. A mixed group does better than one kind alone.',
-    view: 'map', spot: '#pBuild',
-    met: ({ store }) => store.myShips.length >= 2 && FIT_IDS.some((fit) => fit !== 'cutter' && canFit(store.line.goods, fit) && shortOf(FIT_STOCK[fit], 0, store.myStock).length === 0),
+    card: 'Your shipyard can build more than it does now. Enter your capital and click the shipyard to add an armory for Lances, a foundry for Bulwarks, or a repair works for Tenders.',
+    text: () => 'A Cutter does a bit of everything and takes credits alone. A Runner is quick, a Lance hits hard from afar, a Bulwark draws fire away from the others, and a Tender mends them. Any shipyard builds the first two. For the others it needs something added: an armory for Lances, a foundry for Bulwarks, a repair works for Tenders. A city of level 2 on the main world makes room for one, and level 3 for another. The right kind of system on your supply line makes them cheaper. A mixed group does better than one kind alone.',
+    view: 'map',
+    met: ({ store }) => store.worksAt(store.me?.capital ?? '').some((work) => work.kind === 'city' && work.level >= 2),
   },
   {
     id: 'warlords', group: 'Fighting', title: 'Warlords',
@@ -132,12 +132,19 @@ export const TOPICS: readonly Topic[] = [
   },
   {
     id: 'building', group: 'Your empire', title: 'Building on worlds',
-    text: () => `Enter a system of yours and click a world. Farms make food, mines ore, and skimmers fuel. Each needs a worker, and cities bring more of them, along with credits and room for ships (${BASE_FLEET} without any, ${MOST_FLEET} at most). A system builds one thing at a time.`,
+    text: () => `Enter a system of yours and click a world. Farms make food, mines ore, and skimmers fuel. Each needs a worker, and cities bring more of them, along with credits and room for ships (${BASE_FLEET} without any, ${MOST_FLEET} at most). A Rigger does the building, or the people of a city on its own world.`,
+  },
+  {
+    id: 'riggers', group: 'Your empire', title: 'Riggers',
+    card: 'A Rigger is building this for you. It is slow alone: a second one, from your shipyard, halves the time.',
+    text: () => `Where nobody lives, it takes a Rigger to build. You never fly one: order something, and the nearest free Rigger goes there and starts. One alone is slow, and up to ${MOST_CREW} can work together. Each does one job, so with more of them you can build several things at once. Cities build on their own world without one, faster at each level. Raiders go for Riggers at work when nobody guards them. Build more at a shipyard for ${RIGGER_CREDITS} credits each: you can have 2, and one more for every 3 systems, ${MOST_RIGGERS} at most. They take no room in your fleet.`,
+    view: 'system',
+    met: ({ store }) => works(store).some((list) => list.some((work) => work.site?.by === 'riggers')),
   },
   {
     id: 'upkeep', group: 'Your empire', title: 'Running short',
     card: 'Everything you have uses something up. An amber number at the top will soon run out, and a red one has. Nothing breaks, but what needs it slows down.',
-    text: () => `Mines burn fuel, farms and skimmers wear out ore, cities eat, stations take credits, and so does every ship past your first ${FREE_SHIPS}, with food besides. The bar at the top shows what is left over each minute, amber for a store that will soon run dry and red for one that has. Running out breaks nothing, but slows what needs it. More credits come from fighting and exploring than from sitting still.`,
+    text: () => `Mines burn fuel, farms and skimmers wear out ore, cities eat, stations take credits, and so does every ship past your first ${FREE_SHIPS}, with food besides. Past your first ${FREE_SYSTEMS} systems, each one more costs a little to run too, so build them up. The bar at the top shows what is left over each minute, amber for a store that will soon run dry and red for one that has. Running out breaks nothing, but slows what needs it. More credits come from fighting and exploring than from sitting still.`,
     view: 'map', spot: '#barStock',
     met: ({ store }) => (store.me?.short?.length ?? 0) > 0 || RESOURCES.some((resource) => runsLow(store.myStock[resource], store.myMaking[resource], store.pace)),
   },
@@ -158,7 +165,7 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'raids', group: 'Your empire', title: 'Raids',
     card: 'Raiders are coming for something you have built. A few ships or a battery there turn them away or fight them off. What they break mends by itself.',
-    text: (pace) => `Raiders come for farms, mines and cities now and then, where little guards them. You have ${formatSpan(RAID_WARNING_MS * pace)}' warning. Batteries or a few ships left there keep most away. What they break into is out of action until it mends, and what they take is in their den.`,
+    text: (pace) => `Raiders come for farms, mines and cities now and then, where little guards them. You have ${formatSpan(RAID_WARNING_MS * pace)}' warning. Batteries or a few ships left there keep most away. The more you hold, and the more dens are near, the more of them come and the more they fly: quick Darters, Snipers that fire from afar, Brutes in heavy plate, and a Captain with a price on their head at the front of the largest. What they break into is out of action until it mends, and what they take is in their den.`,
     view: 'map', urgent: true,
     met: ({ store }) => store.me?.raid !== undefined,
   },
@@ -172,7 +179,7 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'orders', group: 'Your empire', title: 'Standing orders',
     card: 'The game goes on while you are away. Ships told to "Relieve" fly to your sieges and robbed freighters by themselves, and "Patrol" goes back and forth between two systems.',
-    text: () => '"Guard" stays where it is sent. "Relieve" flies by itself to sieges, Tide attacks and robbed freighters, yours or an ally\'s. "Patrol" shuttles between where the ship is and the system you have selected, fighting what it meets and stopping to claim anything free. "Escort" flies with the freighter of a system of yours. The buttons are in the dock, and go to all the ships you have chosen.',
+    text: () => '"Guard" stays where it is sent. "Relieve" flies by itself to sieges, Tide attacks and robbed freighters, yours or an ally\'s. "Patrol" shuttles between where the ship is and the system you have selected, fighting what it meets and stopping to claim anything free. "Escort" flies with the freighter of a system of yours. The buttons are in the dock, and go to all the ships you have chosen. While you are away you earn a quarter as much, until your stores are half full, and use nothing up.',
     view: 'map', spot: '#dockOrders',
     met: ({ store }) => store.myShips.length >= 3,
   },
@@ -207,7 +214,7 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'allies', group: 'Other pilots', title: 'Allies, and breaking with them',
     card: 'You share this galaxy. Pilots, in the bar at the top, lists the others: press "Ally" beside one to offer an alliance. Allies do not fight, and share supply lines.',
-    text: () => 'Pilots, in the bar along the top, lists the others. Press "Ally" beside one to offer an alliance; it starts when they accept. Allies do not fight, block or take from each other, and supply runs through an ally\'s systems as if they were yours. Either side can break it, but not everywhere at once: the break starts at one system the breaker holds or has a ship at, and spreads from there at ship speed. Where it has not arrived, you are still allies.',
+    text: () => 'Pilots, in the bar along the top, lists the others. Those marked Computer are played by the game itself: some keep to themselves, and some attack others. Press "Ally" beside one to offer an alliance; it starts when they accept. Allies do not fight, block or take from each other, and supply runs through an ally\'s systems as if they were yours. Either side can break it, but not everywhere at once: the break starts at one system the breaker holds or has a ship at, and spreads from there at ship speed. Where it has not arrived, you are still allies.',
     view: 'map', spot: '#pilotsBtn',
     met: ({ store }) => [...store.players.values()].some((player) => player.id !== store.you && player.online),
   },

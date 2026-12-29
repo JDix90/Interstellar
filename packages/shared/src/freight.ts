@@ -1,3 +1,4 @@
+import type { RaiderKind } from './raiders.ts';
 import type { Journey, Stop } from './game.ts';
 import { MS_PER_TRAVEL_HOUR } from './game.ts';
 import { createRng, hashString } from './rng.ts';
@@ -42,7 +43,7 @@ export interface Freighter {
   since: number;
   until: number;
   /** The raiders who have stopped it, if any have: how many are left, and the system their den is in. For those `by` a pirate, that is where they stopped it: where they come from is not said. */
-  raid: { from: string; left: number; by?: string } | null;
+  raid: { from: string; left: number; band?: RaiderKind[]; by?: string } | null;
   /** The system of the great work it takes materials to, from its owner's stores, if that is what it is for. Its home is then where those are. */
   to?: string;
 }
@@ -116,6 +117,9 @@ export function stockWords(stock: Partial<Stock>): string {
 
 /** How many raiders come for a cargo. */
 export const raidersFor = (cargo: Stock): number => Math.min(4, 1 + Math.floor(totalOf(cargo) / 45));
+
+/** How many more of them there are for a pilot with so many systems. */
+export const boldness = (systems: number): number => Math.min(4, Math.floor(Math.max(0, systems - 2) / 4));
 
 /** How long until raiders try a player's freighters again, given how many dens are in reach of where they last did. */
 export const raidGap = (dens: number, random: () => number): number => RAID_GAP_MS * Math.min(3, Math.max(1, MANY_DENS / Math.max(1, dens))) * (0.75 + random() * 0.5);

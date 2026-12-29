@@ -17,7 +17,7 @@ export interface Handling {
   turn: number;
 }
 
-export type Fit = 'cutter' | 'runner' | 'lance' | 'bulwark' | 'tender' | 'flagship';
+export type Fit = 'cutter' | 'runner' | 'lance' | 'bulwark' | 'tender' | 'rigger' | 'flagship';
 
 export interface FitInfo {
   name: string;
@@ -92,6 +92,17 @@ export const FITS: Record<Fit, FitInfo> = {
     sensors: 45,
     travel: 1,
   },
+  rigger: {
+    name: 'Rigger',
+    text: 'Builds on worlds where nobody lives. Unarmed, flies there by itself, and takes no room in your fleet.',
+    hull: 120,
+    damage: 0,
+    range: 0,
+    standoff: 0,
+    handling: { speed: 12, engine: 6, thrusters: 4, turn: 2 },
+    sensors: 45,
+    travel: 1,
+  },
   flagship: {
     name: 'Flagship',
     text: 'Worth a small fleet, and slow. Mends the ship beside it that needs it most, and does twice the damage to whatever stands still.',
@@ -105,11 +116,11 @@ export const FITS: Record<Fit, FitInfo> = {
   },
 };
 
-/** What a ship can be built or refitted as at any yard. A flagship takes a great yard, and is never anything else: see greatworks.ts. */
-export const FIT_IDS = (Object.keys(FITS) as Fit[]).filter((fit) => fit !== 'flagship');
+/** What a ship can be built or refitted as at any yard. A flagship takes a great yard, and is never anything else: see greatworks.ts. Nor is a Rigger, which no pilot flies: see riggers.ts. */
+export const FIT_IDS = (Object.keys(FITS) as Fit[]).filter((fit) => fit !== 'flagship' && fit !== 'rigger');
 /** How many ships one counts for, towards the most a pilot can have and what their fleet costs to keep. */
 export const FLAGSHIP_WORTH = 4;
-export const shipsWorth = (fits: readonly { fit: Fit }[]): number => fits.reduce((sum, { fit }) => sum + (fit === 'flagship' ? FLAGSHIP_WORTH : 1), 0);
+export const shipsWorth = (fits: readonly { fit: Fit }[]): number => fits.reduce((sum, { fit }) => sum + (fit === 'flagship' ? FLAGSHIP_WORTH : fit === 'rigger' ? 0 : 1), 0);
 /** How much harder one hits batteries, fortresses, dens, depots and great works. */
 export const SIEGE_DAMAGE = 2;
 /** Whether a ship mends others beside it. */

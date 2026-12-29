@@ -1,11 +1,13 @@
-import { ORBIT, inAction, type StationKind, type Work } from './works.ts';
+import { ORBIT, inAction, type PartKind, type StationKind, type Work } from './works.ts';
 
 // Stations: what a large city lets its holder put in orbit. Each has one level
 // and gives one ability. They are built, damaged and mended as everything else
 // is (see works.ts), and do nothing while their system is dark. The holder's
 // allies can use a shipyard, a relay and a drydock. A shipyard is fixed to a
 // city's spaceport, so it takes no room of its own. A capital has one that
-// cannot be fired on, for as long as it is the capital.
+// cannot be fired on, for as long as it is the capital. What is added to a
+// shipyard can be, there as anywhere: without it the shipyard builds only the
+// ships that need nothing more.
 
 /** Ships each pilot can have under construction at once at a shipyard that works. */
 export const SHIPYARD_SHIPS = 2;
@@ -26,7 +28,7 @@ const FORTRESS_ID = `p${ORBIT}-fortress`;
 export const isFortress = (id: string): boolean => id === FORTRESS_ID;
 
 /** Whether a system has a station of a kind that is doing what it is for, going by what is built there. */
-export const hasStation = (works: readonly Work[], kind: StationKind): boolean => works.some((work) => work.kind === kind && inAction(work));
+export const hasStation = (works: readonly Work[], kind: StationKind | PartKind): boolean => works.some((work) => work.kind === kind && inAction(work));
 
 /** When the next ship ordered at a yard is started, given when those before it are done and how many are built at once. */
 export function yardFree(now: number, done: readonly number[], slots: number): number {

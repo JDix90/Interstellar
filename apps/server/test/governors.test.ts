@@ -75,8 +75,9 @@ describe('strengths', () => {
     const { world, ada, works, clock, main } = governed('builder');
     for (const at of [outpost, capital]) expect(world.raise(ada, at, main(at), 'city')).toEqual({ ok: true });
     const left = (at: string) => works(at).works.find((w) => w.doneAt !== null)!.doneAt! - clock.now;
-    expect(left(outpost)).toBeCloseTo(workMs(3, 'city') / 2);
-    expect(left(capital)).toBeCloseTo(workMs(3, 'city'));
+    // A city of level 2 builds half as fast again as a first.
+    expect(left(outpost)).toBeCloseTo(workMs(3, 'city') / 1.5 / 2);
+    expect(left(capital)).toBeCloseTo(workMs(3, 'city') / 1.5);
   });
 
   it('bring wardens back sooner, and mend batteries', () => {

@@ -1,6 +1,8 @@
 // What whoever looks after a galaxy sees and can do, as the dashboard
 // (apps/client/admin.html) and scripts/pilots.ts ask for it over HTTP.
 
+import type { BotKind } from './bots.ts';
+
 export const ADMIN_PATH = '/admin/pilots';
 /** The most characters in a message to everyone. */
 export const ANNOUNCE_MAX = 240;
@@ -14,6 +16,8 @@ export interface AdminPilot {
   /** How many browsers can open them. */
   devices: number;
   online: boolean;
+  /** What kind of pilot the computer plays them as, or null for a person. */
+  bot: BotKind | null;
   createdAt: number;
   seenAt: number;
   /** Whether they ever gave an order. */
@@ -25,12 +29,33 @@ export interface AdminPilot {
   renown: number;
 }
 
+/** How the game itself is set, as far as an admin can change it while it runs. */
+export interface GameSettings {
+  /** Whether everything stands still, for everyone. */
+  paused: boolean;
+  /** How often the Tide comes, if at all: about once a day and a half, or every few minutes. */
+  tide: 'off' | 'slow' | 'fast';
+  /** How many breakers come, as a share of the usual: one of TIDE_STRENGTHS. */
+  strength: number;
+  seasons: boolean;
+}
+export const TIDE_STRENGTHS = [
+  { is: 0.5, name: 'Gentle' },
+  { is: 1, name: 'Usual' },
+  { is: 1.5, name: 'Strong' },
+  { is: 2, name: 'Fierce' },
+] as const;
+/** What has to be typed to start the galaxy again. */
+export const RESTART_WORD = 'restart';
+
 export interface AdminReport {
   now: number;
   /** Who is asking: a sign-in name, or null for whoever has the server's key. */
   you: string | null;
   pilots: AdminPilot[];
   galaxy: { systems: number; held: number; pace: number; season: number | null };
+  /** Null on a server where the game cannot be changed. */
+  game: (GameSettings & { /** What the Tide is doing, and how long until it does the next thing. */ tideNow: { n: number; doing: 'none' | 'calm' | 'coming' | 'striking'; ms: number }; /** Whether seasons can be switched and the galaxy started again. */ reopens: boolean }) | null;
   server: {
     startedAt: number;
     connections: number;
@@ -62,5 +87,14 @@ export type AdminRequest =
   /** Has every browser forget them. */
   | { action: 'signout'; id: string }
   | { action: 'admin'; id: string; on: boolean }
+  /** Adds a pilot played by the computer. They are removed as anyone is. */
+  | { action: 'bot'; kind: BotKind }
   | { action: 'announce'; text: string }
-  | { action: 'backup' };
+  | { action: 'backup' }
+  | { action: 'pause'; on: boolean }
+  | { action: 'tide'; tide: GameSettings['tide']; strength: number }
+  /** Sends a Tide at once, at its quickest. */
+  | { action: 'surge' }
+  | { action: 'seasons'; on: boolean }
+  /** Everyone starts again from the beginning, on the same map. A copy of the galaxy as it was is kept. */
+  | { action: 'restart' };

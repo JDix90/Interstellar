@@ -115,3 +115,36 @@ export function lostFit(seed: number, id: string): Fit {
   const fits = FIT_IDS.filter((fit) => fit !== 'cutter');
   return fits[hashString(`lost|${id}|${seed}`) % fits.length]!;
 }
+
+/**
+ * What may come with a signal worth having. Raiders pick them up too.
+ * followed: some come in a little after whoever gets there first.
+ * trap: a great many were there all along, and show themselves once a ship is close to what it came for.
+ */
+export type Hazard = 'followed' | 'trap';
+/** How likely each is at a signal that is not a fight already, by how far from home it is (see REACHES). */
+const TRAPPED = [0.12, 0.17, 0.22, 0.3];
+const FOLLOWED = [0.3, 0.33, 0.36, 0.4];
+export const RISKY_SIGNALS: ReadonlySet<SignalKind> = new Set<SignalKind>(['graves', 'ark', 'vault', 'lost']);
+/** Nobody is after a pilot with fewer systems than this. */
+export const HAZARD_FROM = 2;
+/** What comes with a signal, given the luck it was made with, from 0 to 1. */
+export function hazardOf(kind: SignalKind, luck: number, reach: number, systems: number): Hazard | null {
+  if (!RISKY_SIGNALS.has(kind) || systems < HAZARD_FROM) return null;
+  return luck < TRAPPED[reach]! ? 'trap' : luck < TRAPPED[reach]! + FOLLOWED[reach]! ? 'followed' : null;
+}
+
+/** How many raiders so many ships find lying in wait: enough to be a match for them, or a reason to leave. */
+export const ambushFor = (ships: number): number => Math.min(20, Math.max(4, Math.round(ships * 1.4) + 1));
+/** How many follow them in. */
+export const followersFor = (ships: number, reach: number): number => Math.min(8, 4 + Math.floor(ships / 4) + reach);
+/** How soon after the first ship. Not stretched by the game's pace, like all flying by hand. */
+export const FOLLOW_MS = { soonest: 15_000, latest: 30_000 };
+/** How close to what it came for a ship has to be for a trap to close. */
+export const TRAP_RADIUS = 40;
+/** What there is to be had for destroying all of them, beyond the price on each. */
+export const HAZARD_PRIZE: Record<Hazard, number> = { followed: 60, trap: 180 };
+export const HAZARD_TEXT: Record<Hazard, string> = {
+  followed: 'Raiders nearby have heard it too, and will follow whoever goes.',
+  trap: 'A large band of raiders is lying in wait there.',
+};

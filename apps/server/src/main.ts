@@ -10,11 +10,14 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SEASON_MS, SLOW_TIDE_PACE, validateGalaxy } from '@galaxy/shared';
+import { SEASON_MS, validateGalaxy, type GameSettings } from '@galaxy/shared';
 import { Admin } from './admin.ts';
+import { GameClock } from './clock.ts';
+import { Controls, tidePaceOf } from './controls.ts';
 import { BACKUP_EVERY_MS, backUp, backupFolder, listBackups, openSave } from './backups.ts';
 import { Gate } from './gate.ts';
 import { loadPage, mapPage } from './page.ts';
+import { Bots } from './bots.ts';
 import { startServer } from './server.ts';
 import { World } from './world.ts';
 
@@ -51,7 +54,7 @@ const need = <T>(get: () => T): T => {
 // The Tide comes every day or two, however quick the rest of the game is, unless GALAXY_TIDE=fast has it keep
 // the game's own pace; GALAXY_TIDE=off runs a game without it. GALAXY_RELICS=off runs a game with no relics;
 // GALAXY_NATIVES=off one where free systems are unguarded and claimed by waiting, as before.
-const tides = env.GALAXY_TIDE === 'off' ? false : env.GALAXY_TIDE === 'fast' ? true : Math.max(pace, SLOW_TIDE_PACE);
+const tide: GameSettings['tide'] = env.GALAXY_TIDE === 'off' || env.GALAXY_TIDE === 'fast' ? env.GALAXY_TIDE : 'slow';
 const natives = env.GALAXY_NATIVES !== 'off';
 // While the game is being built it goes on in one galaxy for good. GALAXY_SEASONS=on gives it seasons, and the story
 // that ends them. One is over after GALAXY_SEASON_DAYS if its story has not been told by then; "off" gives it as long
@@ -60,7 +63,8 @@ const seasons = env.GALAXY_SEASONS ?? 'off';
 if (seasons !== 'on' && seasons !== 'off') throw new Error('GALAXY_SEASONS must be "on" or "off".');
 const seasonDays = env.GALAXY_SEASON_DAYS === undefined ? SEASON_MS / DAY_MS : env.GALAXY_SEASON_DAYS === 'off' ? null : Number(env.GALAXY_SEASON_DAYS);
 if (seasonDays !== null && !(seasonDays > 0)) throw new Error('GALAXY_SEASON_DAYS must be a number above zero, or "off".');
-const story = seasons === 'off' ? false : seasonDays === null ? null : seasonDays * DAY_MS;
+/** What the game is set to until an admin changes it from the dashboard. What they choose is in the save. */
+const usual: GameSettings = { paused: false, tide, strength: 1, seasons: seasons === 'on' };
 
 /** Runs one season, until it is stopped or it is time for the next. */
 async function run(): Promise<void> {
@@ -69,16 +73,34 @@ async function run(): Promise<void> {
   const map = need(() => store.galaxy() ?? validateGalaxy(JSON.parse(readFileSync(galaxyFile, 'utf8'))));
   const text = JSON.stringify(map);
   const page = process.argv.includes('--page') ? need(() => loadPage(here('../../client/dist'), text)) : undefined;
-  const world = new World(map, store, Date.now, Math.random, pace, tides, env.GALAXY_RELICS !== 'off', natives, natives && env.GALAXY_SIGNALS !== 'off', env.GALAXY_DANGERS !== 'off', story);
+  const set = { ...usual, ...store.settings() };
+  const story = !set.seasons ? false : seasonDays === null ? null : seasonDays * DAY_MS;
+  // The game goes on from the moment it had got to.
+  const alive = store.alive();
+  const clock = new GameClock(alive?.at);
+  const world = new World(map, store, clock.now, Math.random, pace, tidePaceOf(set.tide, pace) ?? false, env.GALAXY_RELICS !== 'off', natives, natives && env.GALAXY_SIGNALS !== 'off', env.GALAXY_DANGERS !== 'off', story);
   world.keepFor = keepDays === null ? null : keepDays * DAY_MS;
+  if (alive) world.stoodStill(Math.max(0, Date.now() - alive.wall));
+  if (set.strength !== 1) world.tuneTide(tidePaceOf(set.tide, pace), set.strength);
+  const controls = new Controls({
+    store, world, clock, usual,
+    reopen: natives ? (change) => again(change, 'The game could not be started again. Start the server to go on.') : null,
+    startOver: () => {
+      const kept = join(dirname(dbFile), 'galaxies', `galaxy-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.db`);
+      mkdirSync(dirname(kept), { recursive: true });
+      store.copyTo(kept);
+      store.turn(world.startOver());
+      return kept;
+    },
+  });
   const gate = new Gate({ invites, addressHeader: env.ADDRESS_HEADER });
   const copied = () => {
     const kept = listBackups(backups);
     return { last: kept[0]?.at ?? null, count: kept.length };
   };
   const copy = () => backUp(backups, (file) => store.copyTo(file));
-  const admin = need(() => new Admin(world, gate, env.ADMIN_KEY || null, { invited: invites.length > 0, keepDays, backups: copied, backUp: copy }));
-  const server = await startServer({ world, port, host, allowedOrigins, page, map: mapPage(text), gate, admin });
+  const admin = need(() => new Admin(world, gate, env.ADMIN_KEY || null, { invited: invites.length > 0, keepDays, backups: copied, backUp: copy, clock, controls }));
+  const server = await startServer({ world, port, host, allowedOrigins, page, map: mapPage(text), gate, admin, clock, bots: new Bots(world, map) });
 
   const { players, ships, season } = world.snapshot();
   console.log(page ? `The game is at http://${host}:${server.port}` : `Game server on ws://${host}:${server.port}/ws`);
@@ -113,10 +135,17 @@ async function run(): Promise<void> {
   stop = () => {
     if (!ending) void end().then(() => process.exit(0));
   };
-  world.onTurn = () => {
+  /** Stops playing, does something to the save, and goes on with what it has become. */
+  const again = (last: () => void, sorry: string): void => {
     if (ending) return;
+    void end(last).then(run).catch((error) => {
+      console.error(sorry, error);
+      process.exit(1);
+    });
+  };
+  world.onTurn = () => {
     const { n } = world.snapshot().season!;
-    void end(() => {
+    again(() => {
       // The old galaxy is kept for good, apart from the backups, which are cleared away in time.
       const kept = join(dirname(dbFile), 'seasons', `season-${n}.db`);
       if (!existsSync(kept)) {
@@ -125,10 +154,7 @@ async function run(): Promise<void> {
       }
       store.turn(world.turnOver());
       console.log(`Season ${n} is over, and kept in ${kept}`);
-    }).then(run).catch((error) => {
-      console.error('The next season could not be started. Start the server again to go on.', error);
-      process.exit(1);
-    });
+    }, 'The next season could not be started. Start the server again to go on.');
   };
 }
 

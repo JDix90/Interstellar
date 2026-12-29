@@ -1,4 +1,5 @@
-import { ADMIN_PATH, ANNOUNCE_MAX, type AdminPilot, type AdminReport, type AdminRequest } from '@galaxy/shared';
+import { BOT_INFO, BOT_KINDS, ADMIN_PATH, ANNOUNCE_MAX, RESTART_WORD, TIDE_STRENGTHS, type AdminPilot, type AdminReport, type AdminRequest } from '@galaxy/shared';
+import { formatCountdown } from './format.ts';
 
 // The dashboard for whoever looks after a galaxy. It knows who is asking by
 // the key to their pilot that the game keeps in this browser, so being signed
@@ -94,7 +95,6 @@ function renderPilots(): void {
         if (by !== 'name') continue;
         const tag = document.createElement('span');
         tag.className = 'tag';
-        tag.textContent = 'admin';
         const button = document.createElement('button');
         button.type = 'button';
         cell.append(button, tag);
@@ -107,7 +107,11 @@ function renderPilots(): void {
       const at = by === 'name' ? cell.querySelector('button')! : cell;
       const text = column.text(pilot);
       if (at.textContent !== text) at.textContent = text;
-      if (by === 'name') cell.querySelector<HTMLElement>('.tag')!.hidden = !pilot.admin;
+      if (by === 'name') {
+        const tag = cell.querySelector<HTMLElement>('.tag')!;
+        tag.hidden = !pilot.admin && pilot.bot === null;
+        tag.textContent = pilot.bot === null ? 'admin' : 'computer';
+      }
       if (by === 'seen') cell.classList.toggle('here', pilot.online);
     });
     const body = el('rows');
@@ -127,10 +131,10 @@ function renderCard(): void {
   }
   el('pName').textContent = pilot.name;
   const facts: [string, string][] = [
-    ['Signs in as', pilot.login ?? 'Not saved: only their browser can open them'],
+    pilot.bot ? ['Played by', `The computer. ${BOT_INFO[pilot.bot].name}: ${BOT_INFO[pilot.bot].text}`] : ['Signs in as', pilot.login ?? 'Not saved: only their browser can open them'],
     ['Last here', pilot.online ? 'Playing now' : ago(pilot.seenAt)],
     ['Started', ago(pilot.createdAt)],
-    ['Opens on', some(pilot.devices, 'browser')],
+    ...(pilot.bot ? [] : [['Opens on', some(pilot.devices, 'browser')] as [string, string]]),
     ['Capital', pilot.capital ?? 'None'],
     ['Has', `${some(pilot.systems, 'system')}, ${some(pilot.ships, 'ship')}, ${some(pilot.credits, 'credit')}, ${pilot.renown} Renown`],
   ];
@@ -148,6 +152,27 @@ function renderCard(): void {
   el('pSureLabel').textContent = `This frees their systems and destroys their ships, and cannot be undone. Type ${pilot.name} to go ahead.`;
 }
 
+type Game = NonNullable<AdminReport['game']>;
+/** The choices there are for each setting, and what asks for them. */
+const PICKS: Record<'gTide' | 'gStrength' | 'gSeasons', { name: string; chosen: (game: Game) => boolean; ask: (game: Game) => AdminRequest }[]> = {
+  gTide: ([['off', 'Off'], ['slow', 'Slow'], ['fast', 'Fast']] as const).map(([tide, name]) => ({ name, chosen: (game) => game.tide === tide, ask: ({ strength }) => ({ action: 'tide', tide, strength }) })),
+  gStrength: TIDE_STRENGTHS.map(({ is, name }) => ({ name, chosen: (game) => game.strength === is, ask: ({ tide }) => ({ action: 'tide', tide, strength: is }) })),
+  gSeasons: [false, true].map((on) => ({ name: on ? 'On' : 'Off', chosen: (game) => game.seasons === on, ask: () => ({ action: 'seasons', on }) })),
+};
+const picks = Object.keys(PICKS) as (keyof typeof PICKS)[];
+
+function renderGame(): void {
+  const { game } = report!;
+  el('game').hidden = game === null;
+  if (!game) return;
+  el('game').classList.toggle('paused', game.paused);
+  el('pause').textContent = game.paused ? 'Let it go on' : 'Pause the game';
+  for (const id of picks) PICKS[id].forEach(({ chosen }, i) => el(id).children[i]!.setAttribute('aria-pressed', String(chosen(game))));
+  const { n, doing, ms } = game.tideNow;
+  el('gTideNow').textContent = game.paused ? 'The game is paused.' : { none: 'There are no Tides.', calm: ms > 0 ? `Calm, with ${formatCountdown(ms)} to the next.` : 'Calm.', coming: `Tide ${n} strikes in ${formatCountdown(ms)}.`, striking: `Tide ${n} is striking.` }[doing];
+  el('gSeasonsBox').hidden = el('again').hidden = !game.reopens;
+}
+
 function show(id: string): void {
   open = id;
   for (const field of ['pSure', 'pNew']) el<HTMLInputElement>(field).value = '';
@@ -162,12 +187,13 @@ function render(): void {
   const { now, pilots, galaxy, server, deeds, you } = report!;
   el('shut').hidden = true;
   el('board').hidden = false;
-  const online = pilots.filter((pilot) => pilot.online);
+  const online = pilots.filter((pilot) => pilot.online && pilot.bot === null);
+  const bots = pilots.filter((pilot) => pilot.bot !== null).length;
   const say = (id: string, text: string) => (el(id).textContent = text);
   say('tOnline', String(online.length));
   say('tOnlineMore', some(server.connections, 'connection'));
-  say('tPilots', String(pilots.length));
-  say('tPilotsMore', `${pilots.filter(({ login }) => login !== null).length} saved, ${pilots.filter(({ seenAt, online }) => online || now - seenAt < 86_400_000).length} here in the last day`);
+  say('tPilots', String(pilots.length - bots));
+  say('tPilotsMore', `${bots > 0 ? `and ${bots} played by the computer. ` : ''}${pilots.filter(({ login }) => login !== null).length} saved, ${pilots.filter(({ seenAt, online, bot }) => bot === null && (online || now - seenAt < 86_400_000)).length} here in the last day`);
   say('tHeld', String(galaxy.held));
   say('tHeldMore', `of ${galaxy.systems}`);
   say('tServer', span(now - server.startedAt));
@@ -182,6 +208,7 @@ function render(): void {
     el('tCopyBox').classList.toggle('bad', now - (last ?? server.startedAt) > 2.1 * 3_600_000);
   }
   say('settings', `Pace ${galaxy.pace}. ${galaxy.season === null ? 'Seasons are off.' : `Season ${galaxy.season}.`} ${server.invited ? 'New pilots need an invitation.' : 'Anyone who can reach the game can start a pilot.'} ${server.keepDays === null ? 'Nobody is removed for being away.' : `Pilots leave after ${some(server.keepDays, 'day')} away.`}${you === null ? '' : ` You are signed in as ${you}.`}`);
+  renderGame();
   renderPilots();
   renderCard();
   el('noDeeds').hidden = deeds.length > 0;
@@ -267,6 +294,37 @@ el('backup').addEventListener('click', async () => {
   await act(el('backup'), { action: 'backup' }, (what) => (said = what), 'Backed up.');
   above(said);
 });
+const inGame = (text: string) => (el('gSaid').textContent = text);
+for (const id of picks) {
+  el(id).append(...PICKS[id].map(({ name, ask: request }) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = name;
+    button.addEventListener('click', () => report?.game && void act(button, request(report.game), inGame, id === 'gSeasons' ? 'Done. The game starts again by itself in a moment.' : 'Done.'));
+    return button;
+  }));
+}
+el('pause').addEventListener('click', () => {
+  const on = !report!.game!.paused;
+  void act(el('pause'), { action: 'pause', on }, inGame, on ? 'Everything stands still, for everyone.' : 'The game goes on.');
+});
+el('surge').addEventListener('click', () => void act(el('surge'), { action: 'surge' }, inGame, 'A Tide is on its way.'));
+el('againLabel').textContent = `Starts the galaxy from the beginning, for everyone. Pilots keep their sign-in, name and paint, and a copy of the galaxy as it is now is kept. Type ${RESTART_WORD} to go ahead.`;
+el('again').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const sure = el<HTMLInputElement>('againSure');
+  if (sure.value.trim().toLowerCase() !== RESTART_WORD) return void inGame(`Type ${RESTART_WORD} to start the galaxy again.`);
+  sure.value = '';
+  void act(submit('again'), { action: 'restart' }, inGame, 'The galaxy starts again in a moment.');
+});
+el('bots').append(...BOT_KINDS.map((kind) => {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = BOT_INFO[kind].name;
+  button.title = BOT_INFO[kind].text;
+  button.addEventListener('click', () => void act(button, { action: 'bot', kind }, (text) => (el('botSaid').textContent = text), `Added. ${BOT_INFO[kind].text} It plays while anyone else does. To remove one, press its name below.`));
+  return button;
+}));
 el('pRename').addEventListener('submit', async (event) => {
   event.preventDefault();
   const name = el<HTMLInputElement>('pNew');

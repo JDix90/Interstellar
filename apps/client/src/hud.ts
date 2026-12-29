@@ -115,6 +115,7 @@ export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: 
   if (store.link !== 'online' || !me) return [];
   const now = store.now();
   const alerts: Alert[] = [];
+  if (store.paused) alerts.push({ key: 'paused', tone: 'warn', title: 'The game is paused', text: store.admin === 'yes' ? 'Let it go on from the dashboard.' : 'Everything waits until it goes on.' });
   if (store.piracy.offer) alerts.push({ key: 'fallen', tone: 'warn', title: 'Your last system has fallen', text: 'Start again, or turn pirate.', fallen: true });
   const den = store.piracy.mine?.den;
   if (den && store.enemiesAt(den)) {
@@ -444,7 +445,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     }
 
     if (!el('pilots').hidden) {
-      const online = [...store.players.values()].filter((p) => p.online).length;
+      const online = [...store.players.values()].filter((p) => p.online && !p.bot).length;
       say(el('pilotsOnline'), online <= 1 ? 'Only you are here so far.' : `${online} pilots are here now.`);
       // Everyone who holds something, has banked Renown or is here now: most Renown first, then biggest holdings.
       const ranked = [...store.players.values()]
@@ -461,7 +462,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
             id: p.id,
             color: p.color,
             title: p.id === me.id ? `${p.name} (you)` : p.name,
-            detail: `${breaking ? 'Alliance breaking · ' : PACT_NOTE[relation]}${p.renown} Renown · ${plural(systems, 'system')} · ${plural(store.shipsOf(p.id).length, 'ship')}${relics ? ` · ${plural(relics, 'relic')}` : ''}${p.online ? '' : ' · away'}`,
+            detail: `${p.bot ? 'Computer · ' : ''}${breaking ? 'Alliance breaking · ' : PACT_NOTE[relation]}${p.renown} Renown · ${plural(systems, 'system')} · ${plural(store.shipsOf(p.id).length, 'ship')}${relics ? ` · ${plural(relics, 'relic')}` : ''}${p.online ? '' : ' · away'}`,
             dim: !p.online,
             // No new alliance can be made with someone while a break with them is still spreading.
             action: p.id === me.id || breaking || me.pirate ? null : PACT[relation],

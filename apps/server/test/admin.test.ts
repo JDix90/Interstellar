@@ -18,7 +18,7 @@ describe('the admin of a galaxy', () => {
   beforeEach(async () => {
     copies = 0;
     store = new MemoryStore();
-    world = new World(galaxy, store);
+    world = new World(galaxy, store, Date.now, Math.random, 1, false, false, true);
     const gate = new Gate({ addressHeader: 'x-visitor' });
     const admin = new Admin(world, gate, null, { invited: true, keepDays: 14, backups: () => ({ last: 5, count: copies }), backUp: () => void copies++ });
     server = await startServer({ world, port: 0, host: '127.0.0.1', allowedOrigins: [], tickMs: 20, gate, admin });
@@ -103,6 +103,19 @@ describe('the admin of a galaxy', () => {
     expect(world.roster()).toHaveLength(2);
     for (let i = 0; i < 10; i++) await ask(`guess ${i}`, undefined, '203.0.113.9');
     expect((await ask(ada.token, undefined, '203.0.113.9')).status).toBe(429);
+  });
+
+  it('can add pilots played by the computer, and remove them like anyone', async () => {
+    const ada = await first();
+    expect((await ask(ada.token, { action: 'bot', kind: 'tyrant' })).status).toBe(400);
+    expect((await ask(ada.token, { action: 'bot', kind: 'settler' })).status).toBe(200);
+    const { pilots, deeds } = (await ask(ada.token)).body;
+    const bot = pilots.find((pilot) => pilot.bot !== null)!;
+    expect(bot).toMatchObject({ bot: 'settler', login: null, admin: false });
+    expect(pilots.find(({ id }) => id === ada.id)!.bot).toBeNull();
+    expect(deeds.some(({ what }) => what === `Added a computer pilot: ${bot.name}, settler.`)).toBe(true);
+    expect((await ask(ada.token, { action: 'remove', id: bot.id })).status).toBe(200);
+    expect(world.bots()).toEqual([]);
   });
 
   it('can rename, sign out, help back in and remove, and it is all written down', async () => {

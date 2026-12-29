@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { isRebel, isRisen, risenBody, type RelicPower, FITS, GREAT_ID, PARTS, RING_ID, type GreatKind, type GreatWork, isPatrol, isFreighter, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
+import { type WorkKind, onPort, isRebel, isRisen, risenBody, type RelicPower, FITS, GREAT_ID, PARTS, RING_ID, type GreatKind, type GreatWork, isPatrol, isFreighter, isRigger, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
 import { Effects, tint } from './effects.ts';
 import { TIDE_COLOR } from './events.ts';
 import { PATROL_COLOR, RAIDER_COLOR, REBEL_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
@@ -8,6 +8,7 @@ import { GREAT_COLOR } from './greatworks.ts';
 import { buildCraft, darkLook, repaint, shipLook, type Craft, type CraftMesh, type Look } from './models.ts';
 import type { Ear, Playing } from './sound.ts';
 import { heardFrom, type SoundName } from './sounds.ts';
+import type { Rising } from './building.ts';
 import type { GameStore } from './store.ts';
 
 /** How many map units one unit of the field covers in the close-up. */
@@ -19,7 +20,7 @@ const TRAIL_S = 1.3;
 const MISSING_MS = 900;
 
 /** How large each thing is drawn: half its length, in map units. */
-const SIZE: Partial<Record<Craft, number>> = { 'site-heart': 2.6, flagship: 2.1, bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, freighter: 2, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'depot-city': 1.7, 'depot-farm': 1.6, 'depot-mine': 1.6, 'depot-skimmer': 1.6, 'depot-shipyard': 2.7, 'depot-relay': 2.4, 'depot-fortress': 2.9, 'depot-sensors': 2.3, 'depot-drydock': 2.5, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9 };
+const SIZE: Partial<Record<Craft, number>> = { 'site-heart': 2.6, flagship: 2.1, bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, 'raider-darter': 0.9, 'raider-sniper': 1.15, 'raider-brute': 1.35, 'raider-captain': 1.7, freighter: 2, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'depot-city': 1.7, 'depot-farm': 1.6, 'depot-mine': 1.6, 'depot-skimmer': 1.6, 'depot-shipyard': 2.7, 'depot-armory': 1.8, 'depot-foundry': 1.8, 'depot-workshop': 1.8, 'depot-relay': 2.4, 'depot-fortress': 2.9, 'depot-sensors': 2.3, 'depot-drydock': 2.5, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9 };
 const GREAT_SIZE: Record<string, number> = { gate: 5.2, lighthouse: 5, yard: 4.6, ring: 3.8 };
 const RELIC_SIZE = 4.6;
 const sizeOf = (craft: Craft) => (craft.startsWith('relic-') ? RELIC_SIZE : craft.startsWith('great-') ? GREAT_SIZE[craft.split('-')[1]!]! : SIZE[craft] ?? 1);
@@ -43,6 +44,10 @@ const GUNS: Partial<Record<Craft, Gun>> = {
   tender: { shot: 'bolt', every: 0.8, width: 0.08, ahead: 1.2, aside: 0.2 },
   flagship: { shot: 'bolt', every: 0.2, width: 0.2, ahead: 0.5, aside: 0.7 },
   raider: { shot: 'bolt', every: 0.28, width: 0.1, ahead: 0.9, aside: 0.2 },
+  'raider-darter': { shot: 'bolt', every: 0.18, width: 0.08, ahead: 0.9, aside: 0.4 },
+  'raider-sniper': { shot: 'beam', every: 1.3, width: 0.16, ahead: 1.6, aside: 0 },
+  'raider-brute': { shot: 'bolt', every: 0.6, width: 0.2, ahead: 1, aside: 0.5 },
+  'raider-captain': { shot: 'bolt', every: 0.2, width: 0.15, ahead: 1.1, aside: 0.9 },
   breaker: { shot: 'arc', every: 0.45, width: 0.09, ahead: 0.8, aside: 0.4 },
   rising: { shot: 'bolt', every: 0.3, width: 0.18, ahead: 0, aside: 0 },
   battery: { shot: 'bolt', every: 0.42, width: 0.2, ahead: 1.4, aside: 0.2 },
@@ -139,6 +144,8 @@ export interface Setting {
   port: { owner: string; x: number; y: number } | null;
   /** The relic resting here, where it stands, and whether anyone wields it. */
   relic: { power: RelicPower; wielded: boolean; x: number; y: number } | null;
+  /** What is being built here. */
+  rising: readonly Rising[];
   /** Drawn radius of a world, by its number, in map units. */
   worldRadius(body: number): number;
   /** How far something flying over a place must rise to clear the world or sun there. */
@@ -249,7 +256,7 @@ export class FieldScene {
     if (isPatrol(unit.id)) return { craft: 'warden-sentry', look: darkLook(PATROL_COLOR), fins: 'none' };
     if (isRisen(unit.id)) return { craft: 'rising', look: darkLook(REBEL_COLOR, 0.25), fins: 'none' };
     if (isRebel(unit.id)) return { craft: 'raider', look: darkLook(REBEL_COLOR, 0.3), fins: 'none' };
-    if (unit.owner === null) return { craft: 'raider', look: darkLook(RAIDER_COLOR), fins: 'none' };
+    if (unit.owner === null) return { craft: unit.craft && unit.craft !== 'raider' ? `raider-${unit.craft}` : 'raider', look: darkLook(RAIDER_COLOR), fins: 'none' };
     const owner = store.players.get(unit.owner);
     const look = shipLook(owner?.livery, owner?.color ?? '#ffffff');
     if (unit.id === RING_ID) return { craft: 'great-ring', look, fins: 'none' };
@@ -260,6 +267,7 @@ export class FieldScene {
     const depot = readDepot(unit.id);
     if (depot) return { craft: `depot-${depot.kind}`, look, fins: 'none' };
     if (isFreighter(unit.id)) return { craft: 'freighter', look, fins: 'none' };
+    if (isRigger(unit.id)) return { craft: 'rigger', look, fins: 'none' };
     if (isBattery(unit.id)) return { craft: 'battery', look, fins: 'none' };
     if (isGuard(unit.id)) return { craft: `warden-${setting.wardens}`, look, fins: 'none' };
     const fit: Fit = store.ships.get(unit.id)?.fit ?? 'cutter';
@@ -331,6 +339,7 @@ export class FieldScene {
       const pilot = store.players.get(at.owner);
       this.stand(id, craft, shipLook(pilot?.livery, pilot?.color ?? '#ffffff'), { x: at.x, y: at.y, heading: Math.atan2(at.y, at.x), lit: 1 }, seen, setting, camera, pxPerUnit);
     }
+    for (const site of setting.rising) this.raise(site, setting, time, dt);
     if (setting.relic) {
       const { power, wielded, x, y } = setting.relic;
       const turn = this.moving ? time * (power === 'compass' ? 0.22 : power === 'anchor' ? 0.02 : 0.05) : 0;
@@ -461,8 +470,9 @@ export class FieldScene {
     mesh.position.set(actor.x, actor.y, actor.z);
     mesh.scale.setScalar(actor.scale);
     const spin = world ? time * 0.06 : actor.craft === 'warden-sentry' ? time * (unit.aim ? 2.6 : 0.5) : actor.craft === 'warden-hulk' ? time * 0.2 : null;
-    // A shipyard faces away from the spaceport it is fixed to.
-    const heading = actor.craft === 'depot-shipyard' ? Math.atan2(unit.y, unit.x) : unit.heading;
+    // A shipyard faces away from the spaceport it is fixed to, and so does what is added to it.
+    const depot = actor.craft.startsWith('depot-') ? (actor.craft.slice(6) as WorkKind) : null;
+    const heading = depot && onPort(depot) ? Math.atan2(unit.y, unit.x) : unit.heading;
     mesh.rotation.set(actor.roll, spin === null || !this.moving ? -heading : spin, 0, 'YXZ');
     const { uniforms } = mesh.material;
     this.light(mesh, setting);
@@ -515,6 +525,44 @@ export class FieldScene {
     actor.mesh.rotation.set(tipped ? 0.12 : 0, -heading, tipped ? 0.07 : 0, 'YXZ');
     this.light(actor.mesh, setting);
     actor.mesh.material.uniforms.uLit!.value = lit;
+  }
+
+  /** Something being built: a frame that fills from the bottom up, sparks where the work is, and the light of whoever is at it. */
+  private raise({ body, x, y, angle, share, going, crew }: Rising, setting: Setting, time: number, dt: number): void {
+    const { effects } = this;
+    const world = body >= 0 && setting.worldRadius(body) > 0 ? setting.worldRadius(body) : 0;
+    // On a world it stands out from the side its Riggers are on, level with them.
+    const out = world > 0 ? world * 1.05 + 0.6 : 0;
+    const [cx, cz] = [x * FIELD_SCALE + Math.cos(angle) * out, y * FIELD_SCALE + Math.sin(angle) * out];
+    const base = world > 0 ? 0 : setting.clearance(cx + setting.main.x, cz + setting.main.z);
+    const half = 0.62;
+    const tall = 1.7;
+    const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+    const corner = (i: number, h: number) => {
+      const [a, b] = [i === 0 || i === 3 ? half : -half, i < 2 ? half : -half];
+      return [cx + cos * a - sin * b, base - tall / 2 + h * tall, cz + sin * a + cos * b] as const;
+    };
+    const steel = tint('#ffb45c');
+    const done = tint('#ffe3b0');
+    for (let i = 0; i < 4; i++) {
+      effects.streak(...corner(i, 0), ...corner(i, 1), 0.05, steel, 0.5);
+      if (share > 0.01) effects.streak(...corner(i, 0), ...corner(i, share), 0.1, done, 0.95, 0.95, 0.4);
+      for (let floor = 0; floor <= 3; floor++) effects.streak(...corner(i, floor / 3), ...corner((i + 1) % 4, floor / 3), 0.05, floor / 3 <= share ? done : steel, floor / 3 <= share ? 0.9 : 0.4);
+      // A brace across each side, up to where it has got to.
+      if (share > 0.05) effects.streak(...corner(i, 0), ...corner((i + 1) % 4, share), 0.05, done, 0.6);
+    }
+    if (!going) return;
+    const spot = new THREE.Vector3(...corner(Math.floor(time * 1.3) % 4, share));
+    const beat = this.moving ? 0.55 + 0.45 * Math.sin(time * 31) * Math.sin(time * 17) : 0.7;
+    effects.glow(spot.x, spot.y, spot.z, 0.9, tint('#cfeaff'), 0.9 * beat);
+    if (this.moving && Math.random() < dt * 9) effects.burst(spot, Math.random() < 0.5 ? '#ffd27a' : '#dff2ff', 4, 2.4, 0.1, 0.55);
+    for (const id of crew) {
+      const rigger = this.actors.get(id);
+      if (!rigger) continue;
+      const [ahead, aside] = [1.2 * rigger.scale, 0.36 * rigger.scale];
+      const [c, s] = [Math.cos(rigger.heading), Math.sin(rigger.heading)];
+      for (const side of [-aside, aside]) effects.streak(rigger.x + c * ahead - s * side, rigger.y, rigger.z + s * ahead + c * side, spot.x, spot.y, spot.z, 0.05, tint('#9fd8ff'), 0.7 * beat, 0.9 * beat, 0.6);
+    }
   }
 
   private placeSite(site: Site, seen: Set<string>, setting: Setting, camera: THREE.PerspectiveCamera, pxPerUnit: number, time: number): void {

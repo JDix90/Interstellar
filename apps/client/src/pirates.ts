@@ -102,7 +102,7 @@ export function pirateMission(store: GameStore, system: StarSystem, friendly: Fr
 
   if (lair === store.you) {
     if (enemies.length > 0) return { title: 'Defend your den', line: `${foes} ${foes.includes(' and ') ? 'have' : 'has'} come for the bounty.`, tone: 'danger', goals: fight };
-    const fleet = store.myShips.length + store.myBuilds.length;
+    const fleet = store.myFleetSize;
     return {
       title: 'Your den',
       line: `${left === 0 ? 'No raiders are' : left === 1 ? '1 raider is' : `${left} raiders are`} with you, and ships here mend by themselves.`,

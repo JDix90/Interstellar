@@ -244,11 +244,12 @@ describe('World: freighters', () => {
     const waiting = pile().ore;
     world.rest();
     const down = 500_000;
+    const waits = new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true).snapshot();
+    expect(pileAt(waits.piles.find((p) => p.system === outpost)!, clock.now).ore).toBeCloseTo(waiting, 1);
     const later = new World(galaxy, store, () => clock.now + down, () => 0, 1, false, false, true).snapshot();
     const after = later.freighters.find((f) => f.home === outpost)!;
     expect(after.cargo).toEqual(before.cargo);
     expect(after.journey!.stops).toEqual(before.journey!.stops.map((stop) => ({ ...stop, at: stop.at + down })));
-    expect(pileAt(later.piles.find((p) => p.system === outpost)!, clock.now).ore).toBeCloseTo(waiting, 1);
     store.close();
   });
 

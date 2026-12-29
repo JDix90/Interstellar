@@ -32,9 +32,9 @@ const REGION_SHARE = 0.05;
 export const STRIKE_SHARE = 1 / 3;
 /** The most breakers that come for one system. */
 export const MAX_BREAKERS = 6;
-/** How many breakers come for a system, by how many its holder has: one fewer, but never none, if they wield the Anchor. `fierce` is for the season after one that left the Heart be. */
-export const breakersFor = (systemsHeld: number, anchored = false, fierce = false): number =>
-  Math.max(1, Math.ceil(Math.min(MAX_BREAKERS, 1 + Math.floor(systemsHeld / 3)) * (fierce ? FIERCE_BREAKERS : 1)) - Number(anchored));
+/** How many breakers come for a system, by how many its holder has: one fewer, but never none, if they wield the Anchor. `fierce` is for the season after one that left the Heart be, and `strength` what an admin has set. */
+export const breakersFor = (systemsHeld: number, anchored = false, fierce = false, strength = 1): number =>
+  Math.max(1, Math.ceil(Math.min(MAX_BREAKERS, 1 + Math.floor(systemsHeld / 3)) * (fierce ? FIERCE_BREAKERS : 1) * strength) - Number(anchored));
 
 /** Renown for holding a system of each tier against the Tide. */
 export const RENOWN_BY_TIER = [0, 8, 4, 2, 1];
@@ -66,6 +66,8 @@ export interface Strike {
 
 /** The Tide now coming or under way. All of it is public. */
 export interface Tide {
+  /** How many breakers come, as a share of the usual, if an admin has changed that. */
+  strength?: number;
   /** Counts from 1. */
   n: number;
   /** Where it comes from. Null until the tremor. */

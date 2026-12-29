@@ -1,4 +1,4 @@
-import { FREE_SHIPS, NEEDS, REACHES, SHIP_USES, SHORT_MEANS, friendsOf, inWords, paced, priceText, readDepot, usesOf, usesText, WORK_INFO, type Costs, type Player, type Raid, type Resource, type RouteGraph, type WorkKind } from '@galaxy/shared';
+import { fleetText, bandOf, FREE_SHIPS, NEEDS, REACHES, SHIP_USES, SHORT_MEANS, friendsOf, inWords, paced, priceText, readDepot, runningCost, usesOf, usesText, WORK_INFO, type Costs, type Player, type Raid, type Resource, type RouteGraph, type WorkKind } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -33,8 +33,8 @@ export function sackText(store: GameStore, raid: Raid): { title: string; text: s
   const what = nameOfTarget(raid.target);
   const now = store.now();
   const place = store.nameOfSystem(raid.system);
-  if (!raid.here) return { title: `Raiders are coming for your ${what}`, text: `${raid.left} of them reach ${place} in ${formatCountdown(Math.max(0, raid.comesAt - now))}. Ships and batteries there fight them off.` };
-  return { title: `Raiders are breaking into your ${what}`, text: `${raid.left} of them at ${place}. ${raid.until - now > 1500 ? `They are done in ${formatCountdown(raid.until - now)} unless something stops them.` : 'Destroy them to save it.'}` };
+  if (!raid.here) return { title: `Raiders are coming for your ${what}`, text: `${fleetText(bandOf(raid))} ${raid.left === 1 ? 'reaches' : 'reach'} ${place} in ${formatCountdown(Math.max(0, raid.comesAt - now))}. Ships and batteries there fight them off.` };
+  return { title: `Raiders are breaking into your ${what}`, text: `${fleetText(bandOf(raid))} at ${place}. ${raid.until - now > 1500 ? `They are done in ${formatCountdown(raid.until - now)} unless something stops them.` : 'Destroy them to save it.'}` };
 }
 
 /** A patrol that has stopped this player's ships, in words, and what can be done about it. */
@@ -60,7 +60,9 @@ export function usesNote(kind: WorkKind, level: number, pace: number): string {
 export function upkeepText(store: GameStore): string {
   const { credits, ore, fuel, food } = store.myUpkeep;
   const uses = usesText(scaled({ credits: credits * 60, ore: ore * 60, fuel: fuel * 60, food: food * 60 }, 1));
-  return uses === '' ? '' : `Upkeep: ${uses} a minute, already taken off what you see above.`;
+  const systems = [...store.holdings].filter(([system, owner]) => owner === store.you && store.supplyOf(system) !== 'dark').length;
+  const running = store.me?.pirate ? 0 : runningCost(systems);
+  return uses === '' ? '' : `Upkeep: ${uses} a minute, already taken off what you see above.${running > 0 ? ` ${running} of the credits go on running ${systems} systems.` : ''}`;
 }
 
 /** What one more ship costs to keep, for those past the first few. */

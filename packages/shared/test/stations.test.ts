@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FIELD_STEP_MS, FORTRESS, Field, HAVEN_RADIUS, ORBIT, STATION_KINDS, WORK_YIELDS, depotId, depotPost, fleetText, generateGalaxy, hasStation, isDepot, isFortress, isStation, mostLevels, parseClientMessage, populationOf, readDepot, roomAt, systemDetail, workKindsAt, workMs, workPost, workPrice, workersUsed, yardFree, yieldsOf, type Work, type WorkKind } from '../src/index.ts';
+import { FIELD_STEP_MS, FORTRESS, Field, HAVEN_RADIUS, ORBIT, PART_KINDS, STATION_KINDS, isPart, partRoom, partsTaken, roomTaken, WORK_YIELDS, depotId, depotPost, fleetText, generateGalaxy, hasStation, isDepot, isFortress, isStation, mostLevels, parseClientMessage, populationOf, readDepot, roomAt, systemDetail, workKindsAt, workMs, workPost, workPrice, workersUsed, yardFree, yieldsOf, type Work, type WorkKind } from '../src/index.ts';
 
 const galaxy = generateGalaxy(20261223, 60);
 const work = (body: number, kind: WorkKind, level: number, more: Partial<Work> = {}): Work => ({ body, kind, level, doneAt: null, hurt: false, mendsAt: null, ...more });
@@ -12,7 +12,7 @@ describe('stations', () => {
     expect(room()).toBe(0);
     expect(room(work(0, 'city', 0, { doneAt: 5 }))).toBe(0);
     expect(room(work(0, 'city', 1), work(1, 'city', 3), work(2, 'mine', 3))).toBe(3);
-    expect(workKindsAt(galaxy.seed, galaxy.systems[0]!, ORBIT)).toEqual([...STATION_KINDS]);
+    expect(workKindsAt(galaxy.seed, galaxy.systems[0]!, ORBIT)).toEqual([...STATION_KINDS, ...PART_KINDS]);
     for (let i = 0; i <= detail.bodies.length; i++) for (const kind of STATION_KINDS) expect(workKindsAt(galaxy.seed, galaxy.systems[0]!, i)).not.toContain(kind);
   });
 
@@ -24,6 +24,23 @@ describe('stations', () => {
       const works = [work(0, 'mine', 1), work(ORBIT, kind, 1)];
       expect(workersUsed(works)).toBe(workersUsed(works.slice(0, 1)));
       expect(yieldsOf(few, works)).toEqual(yieldsOf(few, works.slice(0, 1)));
+    }
+  });
+
+  it('make room on a shipyard with the city below it, and take up none in orbit', () => {
+    const detail = systemDetail(galaxy.seed, galaxy.systems[0]!);
+    const main = detail.bodies.findIndex((body) => body.main);
+    expect([1, 2, 3].map((level) => partRoom(detail, [work(main, 'city', level)]))).toEqual([0, 1, 2]);
+    // Another world's city is not the one below it.
+    expect(partRoom(detail, [work(main === 0 ? 1 : 0, 'city', 3)])).toBe(0);
+    const added = PART_KINDS.map((kind) => work(ORBIT, kind, 1));
+    expect([partsTaken(added), roomTaken(added, ORBIT), added.every(({ kind }) => isPart(kind) && isStation(kind))]).toEqual([3, 0, true]);
+    // They are close to the shipyard and clear of each other, whichever way it faces.
+    const yard = workPost(galaxy.seed, galaxy.systems[0]!, { body: ORBIT, kind: 'shipyard' });
+    const posts = PART_KINDS.map((kind) => workPost(galaxy.seed, galaxy.systems[0]!, { body: ORBIT, kind }));
+    for (const [i, post] of posts.entries()) {
+      expect(Math.hypot(post.x - yard.x, post.y - yard.y)).toBeLessThan(7);
+      for (const other of [yard, ...posts.slice(i + 1)]) expect(Math.hypot(post.x - other.x, post.y - other.y)).toBeGreaterThan(4.5);
     }
   });
 

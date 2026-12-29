@@ -12,6 +12,7 @@ import {
   type FieldView,
   type Fit,
   type Freighter,
+  type Rigger,
   type Player,
   type Ship,
   type Stock,
@@ -45,6 +46,7 @@ export interface Inside {
   holdings: Map<string, string>;
   ships: Map<string, Ship>;
   freighters: Map<string, Freighter>;
+  riggers: Map<string, Rigger>;
   accounts: Map<string, { credits: number; stock: Stock; capital: string | null; raidDue: number; troubles: Troubles }>;
   supplyStale: boolean;
   setWardens(system: string, left: number): void;
@@ -99,6 +101,7 @@ export function line(store: Store = new MemoryStore(), roll: () => number = () =
   // Enough of the rest for what is there to keep going.
   Object.assign(inside.accounts.get(ada)!.stock, { fuel: 450, food: 450 });
   inside.reprice(ada, clock.now);
+  for (const rigger of inside.riggers.values()) Object.assign(rigger, { at: capital, journey: null });
   world.tick();
   world.tick();
   inside.accounts.get(ada)!.raidDue = Infinity;

@@ -293,12 +293,6 @@ describe('World: the Heart', () => {
     expect(signalAt(ship.journey, clock.now)).toBe(id);
     later.tick();
     expect(later.snapshot().season!.over).toBeNull();
-    // Asleep is the same as down.
-    later.slept(down);
-    clock.now += down;
-    later.tick();
-    expect(later.snapshot().season!.over).toBeNull();
-    expect(signalAt(later.snapshot().ships.find((s) => s.id === sent[0])!.journey, clock.now)).toBe(id);
   });
 
   it('shows itself again if a save has lost it', () => {

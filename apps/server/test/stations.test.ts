@@ -9,15 +9,16 @@ import {
   type Fit,
   type Work,
   type StationKind,
+  type PartKind,
 } from '@galaxy/shared';
 import { SqliteStore, type Store } from '../src/store.ts';
 import { World } from '../src/world.ts';
-import { galaxy, detail, capital, middle, line, told } from './line.ts';
+import { galaxy, detail, capital, middle, outpost, line, told } from './line.ts';
 
 describe('World: stations', () => {
   const plain = { level: 1, doneAt: null, hurt: false, mendsAt: null };
   /** Ada's line, with a large city at each end and the stations given over the capital. */
-  function stations(kinds: StationKind[], at = capital, store?: Store) {
+  function stations(kinds: (StationKind | PartKind)[], at = capital, store?: Store) {
     const game = line(store);
     const { inside, world, clock, ada } = game;
     const main = detail(at).bodies.findIndex((b) => b.main);
@@ -42,18 +43,56 @@ describe('World: stations', () => {
     expect(world.raise(ada, capital, ORBIT, 'relay')).toEqual({ ok: true });
     expect(had - stockAt(me(), clock.now).ore).toBeCloseTo(workPrice('relay', 1).ore!, 0);
     expect(worksAt().at(-1)).toMatchObject({ body: ORBIT, kind: 'relay', level: 0 });
-    run(120_400);
+    // One Rigger takes twice as long as two.
+    run(240_400);
     expect(worksAt().at(-1)).toMatchObject({ level: 1, doneAt: null });
     expect(world.raise(ada, capital, ORBIT, 'relay')).toMatchObject({ ok: false, message: 'It is as large as it can be.' });
     for (const kind of ['sensors', 'drydock'] as const) {
       expect(world.raise(ada, capital, ORBIT, kind)).toEqual({ ok: true });
-      run(120_400);
+      run(240_400);
     }
     expect(world.raise(ada, capital, ORBIT, 'fortress')).toMatchObject({ ok: false, message: 'There is no room for another station there. Each level of its largest city makes room for one.' });
     expect(world.raise(ada, capital, ORBIT, 'shipyard')).toMatchObject({ ok: false, message: 'Your capital has a shipyard already.' });
     expect(world.raise(ada, middle, ORBIT, 'shipyard')).toMatchObject({ ok: false, message: 'A shipyard needs a city on the main world first.' });
     // A system without a city has no room at all.
     expect(world.raise(ada, middle, ORBIT, 'relay')).toMatchObject({ ok: false, code: 'no-work' });
+  });
+
+  it('adds to a shipyard what builds more kinds of ship, one for each level of its city past the first', () => {
+    const { world, ada, inside, worksAt, run, clock } = stations([]);
+    const main = detail(capital).bodies.findIndex((b) => b.main);
+    const city = (level: number) => inside.changeWorks(capital, { works: worksAt().map((work) => (work.kind === 'city' && work.body === main ? { ...work, level } : work)) }, clock.now);
+    city(1);
+    expect(world.raise(ada, capital, ORBIT, 'armory')).toMatchObject({ ok: false, message: 'Its shipyard can have something added once the city on the main world is level 2.' });
+    city(2);
+    // The people of the city build it, half as fast again at level 2, and no Rigger goes.
+    expect(world.raise(ada, capital, ORBIT, 'armory')).toEqual({ ok: true });
+    expect(worksAt().at(-1)).toMatchObject({ kind: 'armory', site: { by: 'people' } });
+    expect(world.build(ada, capital, 'lance')).toMatchObject({ ok: false, code: 'no-industry' });
+    run(60_400);
+    expect(world.build(ada, capital, 'lance')).toEqual({ ok: true });
+    expect(world.raise(ada, capital, ORBIT, 'foundry')).toMatchObject({ ok: false, message: 'Its shipyard can have something else added once the city on the main world is level 3.' });
+    city(3);
+    expect(world.raise(ada, capital, ORBIT, 'foundry')).toEqual({ ok: true });
+    run(60_400);
+    expect(world.raise(ada, capital, ORBIT, 'workshop')).toMatchObject({ ok: false, message: 'That shipyard has all it can hold. Demolish something first.' });
+    // Neither takes the room of a station.
+    expect(world.raise(ada, capital, ORBIT, 'relay')).toEqual({ ok: true });
+    // Knocked out, it builds nothing until it has mended, and the rest of the shipyard goes on.
+    inside.changeWorks(capital, { works: worksAt().map((work) => (work.kind === 'armory' ? { ...work, hurt: true, mendsAt: clock.now + 5000 } : work)) }, clock.now);
+    expect(world.build(ada, capital, 'lance')).toMatchObject({ ok: false, code: 'no-industry' });
+    expect(world.build(ada, capital, 'bulwark')).toEqual({ ok: true });
+    run(5400);
+    expect(world.build(ada, capital, 'lance')).toEqual({ ok: true });
+  });
+
+  it('adds nothing where there is no shipyard, and keeps a shipyard that has something added', () => {
+    const { world, ada } = stations([], outpost);
+    expect(world.raise(ada, outpost, ORBIT, 'armory')).toMatchObject({ ok: false, message: 'That is added to a shipyard. Build one there first.' });
+    const other = stations(['shipyard', 'armory'], outpost);
+    expect(other.world.raze(other.ada, outpost, ORBIT, 'shipyard')).toMatchObject({ ok: false, message: 'Demolish what was added to it first.' });
+    expect(other.world.raze(other.ada, outpost, ORBIT, 'armory')).toEqual({ ok: true });
+    expect(other.world.raze(other.ada, outpost, ORBIT, 'shipyard')).toEqual({ ok: true });
   });
 
   it('keeps a city while its stations need it', () => {
@@ -84,7 +123,7 @@ describe('World: stations', () => {
   });
 
   it('sends ships off from a relay in half the time, an ally\u2019s too, and freighters as well', () => {
-    const time = (kinds: StationKind[], who: 'ada' | 'ally' | 'other') => {
+    const time = (kinds: (StationKind | PartKind)[], who: 'ada' | 'ally' | 'other') => {
       const { world, ada, guard, rival, befriend, clock } = stations(kinds);
       let [pilot, ship] = [ada, guard];
       if (who !== 'ada') {
@@ -134,7 +173,7 @@ describe('World: stations', () => {
   });
 
   it('refits for no credits at a drydock', () => {
-    const cost = (kinds: StationKind[]) => {
+    const cost = (kinds: (StationKind | PartKind)[]) => {
       const { world, ada, guard, credits, inside } = stations(kinds);
       (inside as unknown as { yard(...args: unknown[]): unknown }).yard = () => ({ builders: null, goods: [] });
       const had = credits();
@@ -161,7 +200,7 @@ describe('World: stations', () => {
   });
 
   it('shows the whole outskirts where a sensor array reaches', () => {
-    const sites = (kinds: StationKind[]) => {
+    const sites = (kinds: (StationKind | PartKind)[]) => {
       const { world, ada, run, views } = stations(kinds);
       world.view(ada, capital);
       run(400);

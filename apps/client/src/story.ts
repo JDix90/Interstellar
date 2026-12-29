@@ -199,7 +199,7 @@ export function setupStory(store: GameStore, data: GalaxyData, handlers: StoryHa
     row.append(make('small', 'Not public yet.'));
     const acts = make('div', '', 'story-acts');
     acts.append(button(`Publish it · ${PUBLISH_RENOWN} Renown`, () => handlers.onPublish(id), 'primary'));
-    const others = [...store.players.values()].filter((player) => player.id !== store.you).sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
+    const others = [...store.players.values()].filter((player) => player.id !== store.you && !player.bot).sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
     if (others.length > 0) {
       const to = make('select');
       to.setAttribute('aria-label', `Give a copy of “${title}” to`);

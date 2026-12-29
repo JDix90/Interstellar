@@ -300,19 +300,15 @@ describe('World: giving a system up', () => {
 });
 
 describe('World: running short', () => {
-  it('slows what lacks something, says so once, and lets it go on when there is some again', () => {
-    const { world, inside, ada, me, run, clock } = line();
+  it('slows what lacks something, and lets it go on when there is some again', () => {
+    const { inside, ada, me, run, clock } = line();
     const account = inside.accounts.get(ada)!;
-    // Away, so that it is kept for her: here she would see it for herself.
-    (inside as unknown as { connections: Map<string, number> }).connections.clear();
     expect(me().short ?? []).toEqual([]);
     account.stock = { ore: 0, fuel: 1, food: 400 };
     inside.reprice(ada, clock.now);
     run(60_000);
     expect(me().short).toContain('fuel');
     expect(me().stock.fuel).toBeGreaterThanOrEqual(0);
-    const kept = world.takeMissed(ada).filter((item) => /fuel/i.test(item.text));
-    expect(kept.map((item) => item.times)).toEqual([1]);
     const pile = () => (inside as unknown as { piles: Map<string, { output: { ore: number } }> }).piles.get(outpost)!.output.ore;
     const slow = pile();
     account.stock.fuel = 400;

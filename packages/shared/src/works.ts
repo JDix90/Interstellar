@@ -26,7 +26,9 @@ import { systemDetail, type BodyKind, type SystemDetail } from './system.ts';
 // Stations stand in orbit, where depots do, and are built and damaged in the
 // same way: see stations.ts for what they do. Here they are works like any
 // other, whose place is not a world but the space round them. Ships are built
-// only where there is a shipyard, which a capital always has.
+// only where there is a shipyard, which a capital always has. The larger the
+// city below it, the more it can have added to it: each addition builds a kind of
+// ship that a shipyard alone cannot.
 
 export const RESOURCES = ['ore', 'fuel', 'food'] as const;
 export type Resource = (typeof RESOURCES)[number];
@@ -37,11 +39,16 @@ export type Price = { credits: number } & Partial<Stock>;
 /** What goes on a world, and what goes in orbit. */
 export const GROUND_KINDS = ['city', 'farm', 'mine', 'skimmer'] as const;
 export const STATION_KINDS = ['shipyard', 'relay', 'fortress', 'sensors', 'drydock'] as const;
+/** What can be added to a shipyard, and is part of it: see FIT_PART for the ships each builds. */
+export const PART_KINDS = ['armory', 'foundry', 'workshop'] as const;
 export type GroundKind = (typeof GROUND_KINDS)[number];
 export type StationKind = (typeof STATION_KINDS)[number];
-export type WorkKind = GroundKind | StationKind;
-export const WORK_KINDS: readonly WorkKind[] = [...GROUND_KINDS, ...STATION_KINDS];
-export const isStation = (kind: WorkKind): kind is StationKind => STATION_KINDS.includes(kind as StationKind);
+export type PartKind = (typeof PART_KINDS)[number];
+export type WorkKind = GroundKind | StationKind | PartKind;
+export const WORK_KINDS: readonly WorkKind[] = [...GROUND_KINDS, ...STATION_KINDS, ...PART_KINDS];
+export const isPart = (kind: WorkKind): kind is PartKind => PART_KINDS.includes(kind as PartKind);
+/** Whether something stands in orbit by itself, and not on a world. What is added to a shipyard counts too. */
+export const isStation = (kind: WorkKind): kind is StationKind | PartKind => isPart(kind) || STATION_KINDS.includes(kind as StationKind);
 /** Where stations are, in place of the number of a world. */
 export const ORBIT = -1;
 export const isWorkKind = (value: unknown): value is WorkKind => WORK_KINDS.includes(value as WorkKind);
@@ -53,8 +60,10 @@ export interface Work {
   kind: WorkKind;
   /** 1 to 3, or 0 while the first level goes up. */
   level: number;
-  /** When the next level is done, or null if none is being built. */
+  /** When the next level is done, or null if none is being built. While it waits for a Rigger that is as good as never: see riggers.ts. */
   doneAt: number | null;
+  /** While it is being built: what is left of it, in milliseconds for one pair of hands, how fast it goes and who does it. */
+  site?: { left: number; whole: number; since: number; speed: number; by: 'people' | 'riggers' };
   /** Whether it is out of action, and when it has mended. While nobody holds the system it does not mend, and this is null. */
   hurt: boolean;
   mendsAt: number | null;
@@ -81,7 +90,8 @@ const BUILD_MS = [20_000, 45_000, 90_000];
 /** How long a station takes. A shipyard, which every system needs before ships can be built there, is up sooner. */
 const STATION_MS = 120_000;
 const SHIPYARD_MS = 45_000;
-export const workMs = (level: number, kind: WorkKind = 'city'): number => (kind === 'shipyard' ? SHIPYARD_MS : isStation(kind) ? STATION_MS : BUILD_MS[level - 1]!);
+const PART_MS = 90_000;
+export const workMs = (level: number, kind: WorkKind = 'city'): number => (kind === 'shipyard' ? SHIPYARD_MS : isPart(kind) ? PART_MS : isStation(kind) ? STATION_MS : BUILD_MS[level - 1]!);
 /** How many levels something has. */
 export const mostLevels = (kind: WorkKind): number => (isStation(kind) ? 1 : MAX_LEVEL);
 /** How long something out of action takes to mend. It is done only once no enemy is there. */
@@ -104,18 +114,21 @@ const PRICES: Record<WorkKind, readonly Price[]> = {
   fortress: [{ credits: 300, ore: 300, fuel: 100 }],
   sensors: [{ credits: 150, ore: 100, fuel: 100 }],
   drydock: [{ credits: 200, ore: 200 }],
+  armory: [{ credits: 250, ore: 120, fuel: 120 }],
+  foundry: [{ credits: 250, ore: 240 }],
+  workshop: [{ credits: 200, ore: 140, fuel: 60 }],
 };
 /** What a level costs. */
 export const workPrice = (kind: WorkKind, level: number): Price => PRICES[kind][level - 1]!;
 
 /** What each kind brings in, if it does. */
-export const WORK_YIELDS: Record<WorkKind, Resource | null> = { city: null, farm: 'food', mine: 'ore', skimmer: 'fuel', shipyard: null, relay: null, fortress: null, sensors: null, drydock: null };
+export const WORK_YIELDS: Record<WorkKind, Resource | null> = { city: null, farm: 'food', mine: 'ore', skimmer: 'fuel', shipyard: null, relay: null, fortress: null, sensors: null, drydock: null, armory: null, foundry: null, workshop: null };
 
 /** What a city's level gives. */
 const CITY = [
-  { pays: 0.15, workers: 2, wardens: 0 },
-  { pays: 0.35, workers: 4, wardens: 1 },
-  { pays: 0.6, workers: 6, wardens: 2 },
+  { pays: 0.1, workers: 2, wardens: 0 },
+  { pays: 0.2, workers: 4, wardens: 1 },
+  { pays: 0.3, workers: 6, wardens: 2 },
 ];
 /** The most wardens the cities of one system put up. */
 export const MAX_GUARDS = 4;
@@ -124,7 +137,12 @@ export const BASE_FLEET = 6;
 export const MOST_FLEET = 20;
 
 /** What a ship costs beside credits, by its fit. Cutters cost nothing else, so that a pilot who has lost everything can start again. */
-export const FIT_STOCK: Record<Fit, Partial<Stock>> = { cutter: {}, runner: { fuel: 10 }, lance: { ore: 10, fuel: 15 }, bulwark: { ore: 30 }, tender: { ore: 15, fuel: 5 }, flagship: { ore: 400, fuel: 300, food: 100 } };
+export const FIT_STOCK: Record<Fit, Partial<Stock>> = { cutter: {}, runner: { fuel: 10 }, lance: { ore: 10, fuel: 15 }, bulwark: { ore: 30 }, tender: { ore: 15, fuel: 5 }, rigger: {}, flagship: { ore: 400, fuel: 300, food: 100 } };
+
+/** What a shipyard needs added to it before it can build each kind of ship, if anything. */
+export const FIT_PART: Record<Fit, PartKind | null> = { cutter: null, runner: null, rigger: null, flagship: null, lance: 'armory', bulwark: 'foundry', tender: 'workshop' };
+/** The kind of ship each of them builds. */
+export const PART_FIT: Record<PartKind, Fit> = { armory: 'lance', foundry: 'bulwark', workshop: 'tender' };
 
 /** What of a ship's resources cancelling it gives back. */
 export const stockRefund = (stock: Partial<Stock>): Partial<Stock> => Object.fromEntries(Object.entries(stock).map(([resource, amount]) => [resource, Math.floor(amount * CANCEL_SHARE)]));
@@ -164,9 +182,9 @@ export function yieldsOf(population: Population, works: readonly Work[], pace: (
 }
 
 /** What is left of a player's stores at a given time, after what has come in and been used up since. */
-export function stockAt({ stock, output, asOf }: { stock: Stock; output: Stock; asOf: number }, now: number): Stock {
+export function stockAt({ stock, output, asOf }: { stock: Stock; output: Stock; asOf: number }, now: number, cap = STOCK_CAP): Stock {
   const after = noStock();
-  for (const resource of RESOURCES) after[resource] = output[resource] > 0 ? Math.max(stock[resource], Math.min(STOCK_CAP, stock[resource] + (output[resource] * Math.max(0, now - asOf)) / 1000)) : Math.max(0, stock[resource] + (output[resource] * Math.max(0, now - asOf)) / 1000);
+  for (const resource of RESOURCES) after[resource] = output[resource] > 0 ? Math.max(stock[resource], Math.min(cap, stock[resource] + (output[resource] * Math.max(0, now - asOf)) / 1000)) : Math.max(0, stock[resource] + (output[resource] * Math.max(0, now - asOf)) / 1000);
   return after;
 }
 
@@ -191,7 +209,7 @@ export const isPlace = (detail: SystemDetail, index: number): boolean => index =
 
 /** What a world, the belt or the orbit can have built on it, whoever holds the system. */
 export function workKindsAt(seed: number, system: StarSystem, index: number): WorkKind[] {
-  if (index === ORBIT) return [...STATION_KINDS];
+  if (index === ORBIT) return [...STATION_KINDS, ...PART_KINDS];
   const detail = systemDetail(seed, system);
   const body = detail.bodies[index];
   if (!body) return index === beltIndex(detail) ? ['mine'] : [];
@@ -213,8 +231,13 @@ export function roomAt(detail: SystemDetail, index: number, works: readonly Work
   return body.kind === 'gas' || body.radius < 1 ? 1 : body.radius < 1.3 ? 2 : 3;
 }
 
-/** Whether something takes up room where it stands. A shipyard does not: it is part of the spaceport over the main world, and so needs the city there. */
-export const takesRoom = ({ kind }: Pick<Work, 'kind'>): boolean => kind !== 'shipyard';
+/** Whether something is part of the spaceport over the main world: a shipyard, and what is added to one. It needs the city there, whose people build it. */
+export const onPort = (kind: WorkKind): boolean => kind === 'shipyard' || isPart(kind);
+/** Whether something takes up room where it stands. What is part of a spaceport does not. */
+export const takesRoom = ({ kind }: Pick<Work, 'kind'>): boolean => !onPort(kind);
+/** How many things a shipyard can have added to it: one from level 2 of the city on the main world, and another at level 3. */
+export const partRoom = ({ bodies }: SystemDetail, works: readonly Work[]): number => Math.max(0, ...works.filter((work) => work.kind === 'city' && bodies[work.body]?.main).map((work) => work.level - 1));
+export const partsTaken = (works: readonly Work[]): number => works.filter((work) => isPart(work.kind)).length;
 /** How much of the room on a world or in orbit is taken. */
 export const roomTaken = (works: readonly Work[], index: number): number => works.filter((work) => work.body === index && takesRoom(work)).length;
 /** Whether the main world of a system has a city, if only one out of action, whose spaceport a shipyard can be fixed to. */
@@ -247,9 +270,9 @@ export function readDepot(id: string): { body: number; kind: WorkKind } | null {
   return isWorkKind(kind) ? { body: Number(body), kind } : null;
 }
 
-/** Where the depot of something stands: the same place every time, for a given map. For a shipyard see workPost(). Most are beyond the middle of the haven, where batteries only just reach. */
+/** Where the depot of something stands: the same place every time, for a given map. For a shipyard, and what is added to it, see workPost(). Most are beyond the middle of the haven, where batteries only just reach. */
 export function depotPost(seed: number, systemId: string, { body, kind }: Pick<Work, 'body' | 'kind'>): { x: number; y: number } {
-  if (isStation(kind)) return stationPost(seed, systemId, kind);
+  if (isStation(kind)) return stationPost(seed, systemId, isPart(kind) ? 'shipyard' : kind);
   const slot = body * GROUND_KINDS.length + GROUND_KINDS.indexOf(kind);
   const turn = createRng((hashString(`depots|${systemId}`) ^ seed) >>> 0).range(0, Math.PI * 2);
   const angle = turn + slot * Math.PI * (3 - Math.sqrt(5));
@@ -259,12 +282,16 @@ export function depotPost(seed: number, systemId: string, { body, kind }: Pick<W
 
 /** How far beyond the spaceport it is fixed to a shipyard stands. */
 export const YARD_REACH = 9;
-/** Where whatever is built in a system stands in its field. A shipyard is fixed to the outer side of the spaceport over the main world. */
+/** Where what is added to a shipyard stands, from the middle of it: how much further out, and how far to the side. */
+const PART_AT: Record<PartKind, readonly [number, number]> = { armory: [0.4, 5], foundry: [0.4, -5], workshop: [6, 0] };
+/** Where whatever is built in a system stands in its field. A shipyard is fixed to the outer side of the spaceport over the main world, and what is added to it to its own sides and its far end. */
 export function workPost(seed: number, system: StarSystem, work: Pick<Work, 'body' | 'kind'>): { x: number; y: number } {
-  if (work.kind !== 'shipyard') return depotPost(seed, system.id, work);
+  if (!onPort(work.kind)) return depotPost(seed, system.id, work);
   const port = depotPost(seed, system.id, { body: Math.max(0, systemDetail(seed, system).bodies.findIndex((body) => body.main)), kind: 'city' });
-  const k = 1 + YARD_REACH / Math.hypot(port.x, port.y);
-  return { x: port.x * k, y: port.y * k };
+  const reach = Math.hypot(port.x, port.y);
+  const [x, y] = [port.x / reach, port.y / reach];
+  const [out, aside] = isPart(work.kind) ? PART_AT[work.kind] : [0, 0];
+  return { x: x * (reach + YARD_REACH + out) - y * aside, y: y * (reach + YARD_REACH + out) + x * aside };
 }
 
 /** Stations stand in a ring of their own, between the batteries and the depots. */
@@ -277,8 +304,8 @@ const STATION_RADIUS = 31;
 
 /** Whether a unit in a field is the warden of a city, by its id. */
 export const isGuard = (id: string): boolean => /^c\d+$/.test(id);
-/** Whether a unit in a field belongs to a pilot but is not a ship they command: a battery, a city's warden, a depot or a freighter. */
-export const isPost = (id: string): boolean => /^([bc]\d+$|f_)/.test(id) || isDepot(id);
+/** Whether a unit in a field belongs to a pilot but is not a ship they command: a battery, a city's warden, a depot, a freighter or a Rigger. */
+export const isPost = (id: string): boolean => /^([bc]\d+$|[fk]_)/.test(id) || isDepot(id);
 
 /** What each kind is called, and what it is for. */
 export const WORK_INFO: Record<WorkKind, { name: string; depot: string; text: string }> = {
@@ -291,4 +318,9 @@ export const WORK_INFO: Record<WorkKind, { name: string; depot: string; text: st
   fortress: { name: 'Fortress', depot: 'fortress', text: 'A great gun platform. Nobody can besiege this system while it stands.' },
   sensors: { name: 'Sensor array', depot: 'sensor array', text: 'Warns you of enemies on their way here and next door, shows the outskirts, and gives you twice as long to answer raiders.' },
   drydock: { name: 'Drydock', depot: 'drydock', text: 'Ships here mend four times as fast, and refitting costs no credits.' },
+  armory: { name: 'Armory', depot: 'armory', text: 'Builds Lances, which hit hard from afar.' },
+  foundry: { name: 'Foundry', depot: 'foundry', text: 'Builds Bulwarks, which take the fire for the others.' },
+  workshop: { name: 'Repair works', depot: 'repair works', text: 'Builds Tenders, which mend the others.' },
 };
+/** One of them, in the middle of a sentence. */
+export const oneOf = (kind: WorkKind): string => (kind === 'armory' ? 'an ' : 'a ') + WORK_INFO[kind].name.toLowerCase();

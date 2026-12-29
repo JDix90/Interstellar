@@ -10,7 +10,7 @@ const pilot = (id: string, name: string): Player => ({ id, name, color: '#fff', 
 const ship = (id: string, at: string, more: Partial<Ship> = {}): Ship => ({ id, owner: 'p1', at, journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter', ...more });
 const freighter = (more: Partial<Freighter> = {}): Freighter => ({ id: 'f_1', owner: 'p1', home: 'mine', at: 'mine', journey: null, cargo: none, back: false, since: Date.now(), until: Date.now() + 30_000, raid: null, ...more });
 const holding = (system: string, owner: string) => ({ system, owner, defence: 0, darkAt: null });
-const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', login: null, admin: 'no', map: 0, season: null, found: [], you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob')], ships: [], builds: [], holdings: [holding('home', 'p1'), holding('mine', 'p1'), holding('theirs', 'p2')], rifts: [], relics: [], chronicle: [], natives: true, dangers: false, works: [], greats: [], freighters: [], piles: [],
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', paused: false, login: null, admin: 'no', map: 0, season: null, found: [], you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob')], ships: [], builds: [], holdings: [holding('home', 'p1'), holding('mine', 'p1'), holding('theirs', 'p2')], rifts: [], relics: [], chronicle: [], natives: true, dangers: false, works: [], greats: [], riggers: [], freighters: [], piles: [],
   signals: [],
   governors: [],
   readings: [], scans: [], missed: [], piracy: { offer: null, mine: null, known: [] }, wardens: [], raiders: [], unrest: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 5e12, startAt: 6e12, strikes: [], last: null } };
@@ -50,7 +50,7 @@ describe('the card of a freighter', () => {
     expect(card(freighter({ cargo, journey: way('mine', 'home') })).text).toMatch(/^Carrying 40 ore and 12 fuel from mine to home\. There in 0:0[89]\.$/);
     expect(card(freighter({ cargo, at: 'home' })).text).toBe('Unloading 40 ore and 12 fuel at home.');
     expect(card(freighter({ back: true, at: 'home', journey: way('home', 'mine') })).text).toContain('On its way back to mine, empty.');
-    expect(card(raided).text).toMatch(/2 raiders take its 40 ore and 12 fuel in 0:3\d unless they are driven off/);
+    expect(card(raided).text).toMatch(/2 Raiders take its 40 ore and 12 fuel in 0:3\d unless they are driven off/);
     expect(card(freighter()).action).toMatchObject({ kind: 'escort', label: 'Escort it with 1 Cutter', enabled: true });
     expect(card(freighter(), []).action).toMatchObject({ kind: 'escort', enabled: false, why: 'Choose ships first.' });
     expect(card(freighter(), [ship('s1', 'home', { order: { kind: 'escort', of: 'mine' } })]).action).toMatchObject({ label: 'Escorting it', enabled: false });

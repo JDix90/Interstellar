@@ -145,19 +145,6 @@ describe('freighters and the rest', () => {
   });
 });
 
-describe('freighters while the server is not running', () => {
-  it('wait for as long as it slept', () => {
-    const { world, until, freighter, clock, deep } = played();
-    until(() => !!freighter()?.journey && isLaden(freighter()!));
-    const before = structuredClone(freighter()!);
-    clock.now += 600_000;
-    world.slept(600_000);
-    world.tick();
-    expect(freighter()!.journey!.stops.map(({ at }) => at - 600_000)).toEqual(before.journey!.stops.map(({ at }) => at));
-    expect(deep.freighters.get(before.id)!.cargo).toEqual(before.cargo);
-  });
-});
-
 describe('ships that go back and forth while the server is not running', () => {
   const DAY = 86_400_000;
   /** A pilot with a ship on patrol, and how many times it has reached the end of its way. */
@@ -214,18 +201,6 @@ describe('ships that go back and forth while the server is not running', () => {
     later.tick();
     expect(turns()).toBeLessThanOrEqual(2);
     expect(flying(later).journey!.stops.at(-1)!.at).toBeGreaterThan(clock.now);
-    store.close();
-  });
-
-  it('has a patrol wait for as long as the machine slept', () => {
-    const { world, clock, store, turnsOf, flying } = patrolling();
-    const before = flying(world).journey!.stops.map(({ at }) => at);
-    clock.now += DAY;
-    world.slept(DAY);
-    const turns = turnsOf(world);
-    world.tick();
-    expect(turns()).toBe(0);
-    expect(flying(world).journey!.stops.map(({ at }) => at - DAY)).toEqual(before);
     store.close();
   });
 

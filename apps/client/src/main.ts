@@ -7,6 +7,8 @@ import {
   risenId,
   unrestWord,
   workPost,
+  RIGGER_CREDITS,
+  rigLimit,
   FLAGSHIP_MS,
   FLAGSHIP_WORTH,
   GREAT_ID,
@@ -44,9 +46,11 @@ import {
   FIELD_RADIUS,
   HAVEN_RADIUS,
   FITS,
-  FIT_NEEDS,
-  FIT_SOURCE,
-  canFit,
+  FIT_PART,
+  oneOf,
+  onPort,
+  partRoom,
+  peopleBuild,
   cancelRefund,
   stockRefund,
   hopHours,
@@ -80,6 +84,7 @@ import {
   type StarSystem,
   type Ship,
   SIGNAL_INFO,
+  bandOf,
   DEN_BUILD_MS,
   guardedBy,
   hashString,
@@ -97,7 +102,7 @@ import { friendsNote, patrolText, reachNote, shipUpkeepText } from './dangers.ts
 import { HEART_COLOR, RAIDER_COLOR, REBEL_COLOR, RELIC_COLOR, SIGNAL_COLOR } from './glyphs.ts';
 import { callState, openHeart, setupStory } from './story.ts';
 import { placeOf, signalMission, signalName } from './signals.ts';
-import { lacking, orbitNote, planOf, worksNote } from './building.ts';
+import { lacking, orbitNote, planOf, worksNote, risingAt } from './building.ts';
 import { RELIC, YARD, setupWorldCard } from './world.ts';
 import { relicPost, wielderText } from './relics.ts';
 import { EDGE_PX, EDGE_PX_COVERED, EDGE_WAIT_MS, LOOK_KEYS, edgePush } from './roam.ts';
@@ -324,26 +329,8 @@ function start(data: GalaxyData): void {
     return gated.graph;
   }
 
-  /** The nearest system that would make the chosen fit possible, while it is not. */
+  /** Another system whose shipyard can build the chosen fit, while the one shown cannot. */
   let fitSource: string | null = null;
-
-  /** The system nearest to a player's supply line, or to `from` if they have none, that has what a fit needs. Steps are lanes and short jumps. */
-  function nearestSource(fit: Fit, from: string): { system: string; steps: number } | null {
-    const steps = new Map([...(store.line.systems.size > 0 ? store.line.systems : [from])].map((id) => [id, 0]));
-    const queue = [...steps.keys()];
-    for (let head = 0; head < queue.length; head++) {
-      const at = queue[head]!;
-      const economy = store.economyAt(at);
-      if (economy && FIT_NEEDS[fit].includes(economy) && !(store.line.systems.has(at) && store.worksForMe(at))) return { system: at, steps: steps.get(at)! };
-      for (const edge of routeGraph.edges[routeGraph.index.get(at)!]!) {
-        const to = routeGraph.ids[edge.to]!;
-        if (steps.has(to)) continue;
-        steps.set(to, steps.get(at)! + 1);
-        queue.push(to);
-      }
-    }
-    return null;
-  }
 
   /** The ships that orders go to, wherever they are: chosen in the dock, or with a click or a box on the map. */
   let chosen: ReadonlySet<string> = new Set();
@@ -535,18 +522,26 @@ function start(data: GalaxyData): void {
     const den = lair === me.id;
     const yard = den || builders !== null || (holder !== undefined && friendly(holder.id, selected) && supply !== 'dark');
     // Ships being built count towards the fleet already.
-    const count = fleet.length + store.myBuilds.length;
+    const count = store.myFleetSize;
     const size = store.myFleetWorth;
     // A flagship takes a great yard of one's own, and there is only ever one.
     const slips = store.greats.get(selected);
     const slip = holder?.id === me.id && supply !== 'dark' && slips?.kind === 'yard' && greatInAction(slips);
     if (chosenFit === 'flagship' && !slip) chosenFit = 'cutter';
+    if (chosenFit === 'rigger' && (!store.natives || me.pirate)) chosenFit = 'cutter';
     const flagship = chosenFit === 'flagship';
     // Ships are built only where there is a shipyard, though they can be refitted without one.
     const builds = den || builders !== null || flagship || (yard && store.shipyardAt(selected));
     const afloat = [...fleet, ...store.myBuilds].some((other) => other.fit === 'flagship');
     const cap = store.fleetCapOf(me.id);
-    const full = size >= cap;
+    // Riggers are counted by themselves, and take no room in the fleet.
+    if (chosenFit === 'rigger' && !builds) chosenFit = 'cutter';
+    const rigger = chosenFit === 'rigger';
+    const riggers = store.myRiggers;
+    const rigged = riggers.length + store.myBuilds.filter((build) => build.fit === 'rigger').length;
+    const mostRiggers = rigLimit(store.systemsOf(me.id));
+    const offersRigger = builds && store.natives && !me.pirate;
+    const full = rigger ? rigged >= mostRiggers : size >= cap;
     const ordered = store.queueOf(me.id, selected);
     const refittable = yard && dockedHere;
     const contested = store.contested(selected);
@@ -554,23 +549,26 @@ function start(data: GalaxyData): void {
     const name = FITS[chosenFit].name;
     // A den builds anything its pirate has the stuff for.
     const goods = den ? {} : store.goodsAt(selected);
-    const possible = den || canFit(goods, chosenFit);
+    // Some kinds need something added to the shipyard. Peoples build what they live by.
+    const canBuild = (fit: Fit): boolean => den || (builders ? peopleBuild(store.economyAt(selected), fit) : store.partFor(selected, fit));
+    const possible = canBuild(chosenFit);
     // What it takes besides credits, and what of that is missing.
     const stuff = store.natives ? FIT_STOCK[chosenFit] : {};
     const missing = lacking(store, stuff);
     const withStuff = priceText(stuff) ? `, ${priceText(stuff)}` : '';
-    if (!yard || ((full || (!builds && !slip)) && !refittable)) panel.setFits(null);
+    if (!yard || ((full && !(offersRigger && (rigged < mostRiggers || rigger)) || (!builds && !slip)) && !refittable)) panel.setFits(null);
     else {
-      const source = possible ? null : nearestSource(chosenFit, selected);
-      fitSource = source?.system ?? null;
-      const away = source && (source.steps === 0 ? 'on your supply line but held by an ally' : `${source.steps} ${source.steps === 1 ? 'step' : 'steps'} beyond it`);
+      fitSource = possible ? null : [...store.holdings].find(([id, owner]) => owner === me.id && store.supplyOf(id) !== 'dark' && store.shipyardAt(id) && store.partFor(id, chosenFit))?.[0] ?? null;
+      const part = FIT_PART[chosenFit];
+      const lack = !part ? '' : builders ? `The people here cannot build a ${name}.` : `Needs ${oneOf(part)}${holder?.id !== me.id ? '.' : partRoom(systemDetail(data.seed, data.systems[indexById.get(selected)!]!), works) === 0 ? ', which takes a city of level 2 on the main world.' : ', added to the shipyard here.'}`;
       panel.setFits({
         chosen: chosenFit,
+        rigger: offersRigger,
         flagship: slip,
-        keep: me.pirate || !store.natives ? '' : flagship ? `Counts as ${FLAGSHIP_WORTH} ships, to keep and towards the most you can have.` : shipUpkeepText(size, store.pace),
-        possible: (fit) => den || canFit(goods, fit),
-        need: possible ? (missing.length > 0 ? `You still need ${inWords(missing)} for a ${name}.` : null) : `Needs ${FIT_SOURCE[chosenFit]} on your supply line, held by you or home to allies.${source ? ` The nearest is ${store.nameOfSystem(source.system)}, ${away}.` : ''}`,
-        source: source ? `Show ${store.nameOfSystem(source.system)}` : null,
+        keep: me.pirate || !store.natives ? '' : rigger ? `You have ${riggers.length} of the ${mostRiggers} you can have${riggers.length > 0 ? `, ${riggers.filter((one) => !one.job).length} free` : ''}.` : flagship ? `Counts as ${FLAGSHIP_WORTH} ships, to keep and towards the most you can have.` : shipUpkeepText(size, store.pace),
+        possible: canBuild,
+        need: possible ? (missing.length > 0 ? `You still need ${inWords(missing)} for a ${name}.` : null) : lack,
+        source: fitSource ? `Show ${store.nameOfSystem(fitSource)}` : null,
       });
     }
     panel.setQueue(ordered.map((build) => {
@@ -579,17 +577,17 @@ function start(data: GalaxyData): void {
     }), ordered.some((build) => build.locked) ? 'You have cancelled one ship. The rest cannot be cancelled until the enemy ships leave.' : ordered.length > 1 && store.enemiesAt(selected) ? 'Enemy ships are here, so you can cancel only one of these until they leave.' : yard && !builds && holder?.id === me.id ? (hasPort(systemDetail(data.seed, data.systems[state.selected]!), works) ? 'Build one here first: enter the system and choose Orbit.' : 'It is fixed to a spaceport, so build a city on the main world first.') : null);
     if (!yard) panel.setBuild(null);
     else if (!builds) panel.setBuild(holder?.id === me.id ? { label: 'Needs a shipyard', enabled: false } : null);
-    else if (full) panel.setBuild({ label: 'Fleet is full', enabled: false });
+    else if (full) panel.setBuild({ label: rigger ? 'You have all the Riggers you can' : 'Fleet is full', enabled: false });
     else {
-      const cost = flagship ? FLAGSHIP_CREDITS : shipPrice(count, builders?.craft ?? null, goods);
+      const cost = flagship ? FLAGSHIP_CREDITS : rigger ? RIGGER_CREDITS : shipPrice(count, builders?.craft ?? null, goods, chosenFit);
       if (flagship && afloat) panel.setBuild({ label: 'You have a flagship already', enabled: false });
       else if (flagship && size + FLAGSHIP_WORTH > cap) panel.setBuild({ label: `No room: a flagship counts as ${FLAGSHIP_WORTH} ships`, enabled: false });
       else panel.setBuild(ifClear({ label: `${ordered.length > 0 ? 'Queue' : 'Build'} a ${name} · ${cost} credits${withStuff} · ${formatCountdown((flagship ? FLAGSHIP_MS : den ? DEN_BUILD_MS : populations.get(selected)!.buildMs) * store.myPace)}`, enabled: possible && missing.length === 0 && credits >= cost }));
     }
-    if (!refittable || ship.fit === chosenFit || flagship || ship.fit === 'flagship') panel.setRefit(null);
+    if (!refittable || ship.fit === chosenFit || flagship || rigger || ship.fit === 'flagship') panel.setRefit(null);
     else {
       const which = fleet.length > 1 ? `the ${FITS[ship.fit].name}` : 'your ship';
-      const cost = store.hasUse(selected, 'drydock') ? 0 : refitPrice(builders?.craft ?? null, goods);
+      const cost = store.hasUse(selected, 'drydock') ? 0 : refitPrice(builders?.craft ?? null, goods, chosenFit);
       panel.setRefit(ifClear({ label: `Refit ${which} as a ${name} · ${cost} credits${withStuff}`, enabled: possible && missing.length === 0 && credits >= cost }));
     }
     panel.setRepair(null);
@@ -1040,7 +1038,7 @@ function start(data: GalaxyData): void {
     if (!store.raidersAtPeace(system) && (store.raidersHold(system) || lair !== null)) parts.push(`${lair !== null ? `${store.players.get(lair)?.name ?? 'another pilot'}'s ` : ''}${fleetText(store.raiderForce(system))}`);
     const sack = store.me?.raid;
     if (sack?.here && sack.system === system) {
-      parts.push(fleetText(Array<Combatant>(sack.left).fill('raider')));
+      parts.push(fleetText(bandOf(sack)));
       ids.push(`raid${sack.comesAt}`);
     }
     return parts.length === 0 ? null : { text: inWords(parts), ids, batteries, guards, fort: fort || warlords };
@@ -1145,6 +1143,10 @@ function start(data: GalaxyData): void {
   el('sysPay').addEventListener('click', () => game.patrol('pay'));
   el('sysPatrolFight').addEventListener('click', () => game.patrol('fight'));
   el('sysTurnBack').addEventListener('click', () => game.patrol('back'));
+  el('sysLeave').addEventListener('click', () => {
+    const signal = closeUp && store.signals.get(closeUp.place.id);
+    if (signal) game.move(shipsHere(), signal.base);
+  });
   el('sysAutoFight').addEventListener('click', () => closeUp && game.autofight(closeUp.place.id));
 
   /** Opens a signal, where this player's ships are flown as they are in a system. */
@@ -1729,8 +1731,8 @@ function start(data: GalaxyData): void {
     if (el('sysChoose').textContent !== choice) el('sysChoose').textContent = choice;
     const note = kind ? SIGNAL_INFO[kind].text : 'Fly round to find out what is here. You see only what is near your ships; ripples off a ship point roughly towards what it has not found.';
     if (el('sysField').textContent !== note) el('sysField').textContent = note;
-    el('sysOut').hidden = mine === 0;
-    el('sysOut').textContent = 'When the signal fades your ships go back to the nearest system by themselves. To leave sooner, send them somewhere from the galaxy map.';
+    el('sysOut').hidden = el('sysLeaveBox').hidden = mine === 0;
+    el('sysOut').textContent = 'When the signal fades your ships go back to the nearest system by themselves. "Leave" sends them there now.';
     document.body.classList.toggle('commanding', mine > 0);
     el('mission').hidden = false;
     updateNews();
@@ -1759,7 +1761,7 @@ function start(data: GalaxyData): void {
     if (!closeUp || store.link !== 'online' || !store.natives || !store.me) {
       for (const id of ['mission', 'sysFlight', 'sysNews', 'sysHint', 'radar']) el(id).hidden = true;
       document.body.classList.remove('commanding');
-      el('sysAuto').hidden = true;
+      el('sysAuto').hidden = el('sysLeaveBox').hidden = true;
       return;
     }
     if (closeUp.signal) return updateAtSignal(closeUp.signal);
@@ -1786,6 +1788,7 @@ function start(data: GalaxyData): void {
     const pirate = store.natives ? pirateChoice(store, system.id) : null;
     const act = pirate?.act?.kind === 'den' ? pirate.act : null;
     el('sysDen').hidden = !act?.enabled;
+    el('sysLeaveBox').hidden = true;
     el('sysAuto').hidden = foe === null && !(act && mine > 0 && store.raidersOf(system.id).left > 0) && !(raid && mine > 0);
     el('sysYard').hidden = foe !== null || !store.buildsShipsAt(system.id);
     el('sysAutoFight').title = `Without you, ${autoText(mine)}`;
@@ -1836,7 +1839,7 @@ function start(data: GalaxyData): void {
     updateMission(coach.mission(system.id) ?? missionOf(store, system, friendly));
     const own = el('sysHolder');
     own.querySelector('i')!.style.background = holder?.color ?? (lair !== null ? store.players.get(lair)?.color : undefined) ?? (raided ? RAIDER_COLOR : risen ? REBEL_COLOR : 'transparent');
-    own.querySelector('span')!.textContent = holder ? (holder.id === store.you ? 'Held by you' : `Held by ${holder.name}`) : lair === store.you && lair !== null ? 'Your den' : lair !== null ? `${store.players.get(lair)?.name ?? 'Another pilot'}'s den` : raided ? 'Held by raiders' : risen ? 'In revolt' : 'Nobody holds it';
+    own.querySelector('span')!.textContent = holder ? (holder.id === store.you ? 'Held by you' : `Held by ${holder.name}${holder.bot ? ' · Computer' : ''}`) : lair === store.you && lair !== null ? 'Your den' : lair !== null ? `${store.players.get(lair)?.name ?? 'Another pilot'}'s den` : raided ? 'Held by raiders' : risen ? 'In revolt' : 'Nobody holds it';
     updatePeople(system.name, people, mine > 0);
     // On a phone the list of worlds gives way to the ships while there are any to fly.
     document.body.classList.toggle('commanding', mine > 0);
@@ -1895,7 +1898,7 @@ function start(data: GalaxyData): void {
 
   store.subscribe(updateField);
 
-  const worldCard = setupWorldCard(store, data.seed, { onScan: (at, body) => game.scan(at, body), onRaise: (at, body, kind) => game.raise(at, body, kind), onRaze: (at, body, kind) => game.raze(at, body, kind), onYard: visitYard });
+  const worldCard = setupWorldCard(store, data.seed, { onScan: (at, body) => game.scan(at, body), onRaise: (at, body, kind) => game.raise(at, body, kind), onRig: (at, body, kind) => game.rig(at, body, kind), onRaze: (at, body, kind) => game.raze(at, body, kind), onYard: visitYard });
 
   /** Shows what is known of a world, and what can be done about it. */
   function openWorld(body: number): void {
@@ -2034,7 +2037,7 @@ function start(data: GalaxyData): void {
       if (enemy) return goFor(enemy);
       // What stands in the space here opens the card of the world it belongs to.
       const built = field && fieldLayer.pickBuilt(e.clientX, e.clientY);
-      if (built) return openWorld(built.kind === 'shipyard' ? YARD : built.body);
+      if (built) return openWorld(onPort(built.kind) ? YARD : built.body);
       const mark = fieldLayer.pickMark(e.clientX, e.clientY);
       if (mark) return openWorld(mark === RELIC_ID ? RELIC : YARD);
       const world = closeUp.view.pick(e.clientX, e.clientY, shipsHere().length > 0);
@@ -2254,6 +2257,7 @@ function start(data: GalaxyData): void {
         port: capital && !store.worksAt(here.id).some((work) => work.kind === 'city' && work.body === view.mainIndex && work.level > 0) ? { owner: capital.id, ...workPost(data.seed, here, { body: view.mainIndex, kind: 'city' }) } : null,
         relic: relic ? { power: relic.id, wielded: store.wielderOf(relic) !== null, ...relicPost(data.seed, here) } : null,
         worldRadius: (body: number) => view.bodyRadius(body),
+        rising: units ? risingAt(store, data.seed, here) : [],
       };
       fieldScene.update(store, here.id, units, setting, systemCamera, systemRig.distance, time, dt, innerWidth, innerHeight, dpr);
       // A blast is felt as well as seen, by those who do not mind things moving.

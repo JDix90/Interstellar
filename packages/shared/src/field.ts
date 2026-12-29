@@ -7,12 +7,14 @@ import { FITS, SCREENS, SIEGE_DAMAGE, TENDER_RANGE, TENDER_RATE, TENDER_UNDER_FI
 import { formUp, SPACING, type Formation } from './formations.ts';
 import { ALLY_REPAIR_RATE, type Stance } from './natives.ts';
 import { PATROL, patrolPosts } from './patrols.ts';
+import { AMBUSH_RAIDERS, RAIDERS, RAIDER_HANDLING, kindOfRaider, type RaiderKind } from './raiders.ts';
 import { REACHES } from './reach.ts';
 import { createRng, hashString } from './rng.ts';
 import { ARK_MS, LOST_MS, VAULT_MS } from './signals.ts';
 import { DRYDOCK_MEND, FORTRESS, isFortress } from './stations.ts';
 import { SACK_MS } from './raids.ts';
 import { DEPOT_HULL } from './works.ts';
+import { RIGGER_HULL } from './riggers.ts';
 import { RISEN_GUNS, risenId } from './unrest.ts';
 import { BRACE, OVERCHARGE, PIERCE_DAMAGE, RESTORE_HULL, SPECIALS, SURGE } from './specials.ts';
 import { SHELL_MS, SHELL_RADIUS, WARDENS, type Shelling, type WardenInfo, type WardenKind } from './wardens.ts';
@@ -115,7 +117,6 @@ export const FIELD_STEP_MS = 100;
 export const SHIP_HULL = FITS.cutter.hull;
 export const SHIP_HANDLING: Handling = FITS.cutter.handling;
 
-export const RAIDER_HANDLING: Handling = { speed: 11, engine: 6, thrusters: 4, turn: 2.2 };
 /** A raider goes for a ship in the outskirts this close to it, and gives up on one further than RAIDER_CHASE. */
 export const RAIDER_SIGHT = 40;
 export const RAIDER_CHASE = 58;
@@ -126,6 +127,9 @@ export const RAIDER_CHASE = 58;
  */
 export const RAIDER_ORBIT = 22;
 const RAIDER_TURN = 0.3;
+
+/** How far off raiders lying in wait at a signal are when they show themselves. */
+const AMBUSH_RADIUS = 58;
 
 /** A ship flown by hand carries on this long without hearing from its pilot, then lets go of the controls. */
 export const HELM_MS = 1500;
@@ -173,6 +177,8 @@ export function wardenPosts(seed: number, systemId: string, count: number): Poin
 export interface FieldUnit {
   /** A ship's id, or `w` and a number for a warden, `r` and a number for a raider, `b` and a number for a battery, `c` and a number for a city's warden, `p` and what it belongs to for a depot (see works.ts), `t` and a number for a breaker, `f_` and more for a freighter, `h` and a number for a raider who has come for one, or for a depot, `g` and a number for a ship of a patrol, `q` and a number for a world that has risen, `u` and a number for a ship from one. */
   id: string;
+  /** What a raider flies, if not the plain ship. */
+  craft?: RaiderKind;
   /** The player whose ship, battery, city's warden or depot it is; null for a warden, raider or breaker. */
   owner: string | null;
   x: number;
@@ -225,8 +231,10 @@ export interface FieldEvents {
   lostDepots: { id: string; by: string | null }[];
   /** Freighters that have given up their cargo, by id, and to whose ships. */
   lostHaulers: { id: string; by: string | null }[];
-  /** Whose ships destroyed each of the raiders lost who had come for one. */
-  lostRobbers: (string | null)[];
+  /** Riggers destroyed at their work, by id, and whose ships did it. */
+  lostRiggers: { id: string; by: string | null }[];
+  /** Raiders lost who had come for one, what each flew, and whose ships destroyed it. */
+  lostRobbers: { craft: RaiderKind; by: string | null }[];
   /** Whose ships destroyed each of the ships of a patrol lost. */
   lostPatrol: (string | null)[];
   /** Raiders destroyed, by number, and whose ships did it. */
@@ -286,7 +294,12 @@ interface Warden extends Body {
   prey: string | null;
 }
 
+interface Robber extends Warden {
+  craft: RaiderKind;
+}
+
 interface Raider extends Body {
+  craft: RaiderKind;
   n: number;
   beat: Point[];
   /** Which point of its beat it is making for. */
@@ -423,13 +436,15 @@ export class Field {
   private readonly militia: Warden[] = [];
   /** The depots of what the holder has built here. They do not fire, and are fired on only by those told to. */
   private readonly depots: Body[] = [];
+  /** Riggers building here, who fire on nobody. */
+  private readonly riggers: Body[] = [];
   /** The fortress here, if there is one. It fires as batteries do. */
   private readonly forts: Body[] = [];
   /** Who has a drydock here, whose friends mend faster in the haven. */
   dock: string | null = null;
   /** The freighters lying here, and the raiders who have come for one of them, if any have. */
   private readonly haulers: Body[] = [];
-  private readonly robbers: Warden[] = [];
+  private readonly robbers: Robber[] = [];
   /** Raiders who have come here for freighters or depots, to tell them apart. */
   private robbed = 0;
   /** The depot raiders have come for, if it is not a freighter they are after. */
@@ -546,12 +561,27 @@ export class Field {
   }
 
   /** Has raiders from elsewhere join those here, in one pack from the edge of the outskirts. */
-  summon(count: number): void {
+  summon(count: number, first = DRAWN_RAIDERS): void {
     const from = this.random() * Math.PI * 2;
     for (let n = 0; n < count; n++) {
-      const id = Math.max(DRAWN_RAIDERS - 1, ...this.raiders.map((raider) => raider.n)) + 1;
+      const id = Math.max(first - 1, ...this.raiders.map((raider) => raider.n)) + 1;
       this.raiders.push(this.stranger(id, from + n * 0.06));
     }
+  }
+
+  /** Has raiders who were lying in wait close in from all round a place. */
+  spring(count: number, first: number, at: Point): void {
+    const turn = this.random() * Math.PI * 2;
+    for (let i = 0; i < count; i++) {
+      const angle = turn + (i * Math.PI * 2) / count;
+      const from = { x: at.x + Math.cos(angle) * AMBUSH_RADIUS, y: at.y + Math.sin(angle) * AMBUSH_RADIUS };
+      this.raiders.push({ ...this.raider(first + i, [from, at], 0), heading: angle + Math.PI });
+    }
+  }
+
+  /** How many are left of raiders numbered from `first` on. */
+  countFrom(first: number): number {
+    return this.raiders.filter(({ n }) => n >= first).length;
   }
 
   private stranger(n: number, angle: number): Raider {
@@ -651,7 +681,8 @@ export class Field {
   }
 
   private raider(n: number, beat: Point[], leg: number): Raider {
-    return { ...this.body(`r${n}`, beat[leg]!, RAIDER.hull), n, beat, leg: (leg + 1) % beat.length, prey: null };
+    const craft = kindOfRaider(n);
+    return { ...this.body(`r${n}`, beat[leg]!, RAIDERS[craft].hull), craft, n, beat, leg: (leg + 1) % beat.length, prey: null };
   }
 
   /** Sends raiders to replace those lost: from the den, if it stands, or else, if they hold the system, from where their beats begin. */
@@ -688,8 +719,8 @@ export class Field {
   }
 
   /** The raiders there are, wherever they are, with the hull each has. */
-  get rovers(): { id: string; hull: number }[] {
-    return this.raiders.map(({ id, hull }) => ({ id, hull }));
+  get rovers(): { id: string; hull: number; fit: RaiderKind }[] {
+    return this.raiders.map(({ id, hull, craft }) => ({ id, hull, fit: craft }));
   }
 
   get denStands(): boolean {
@@ -804,21 +835,33 @@ export class Field {
     }
   }
 
-  /** Has this many raiders here for the freighter at `at`. Those here already stay; the rest come in from beyond the haven on its side. */
-  waylay(count: number, at: Point): void {
-    this.robbers.length = Math.min(this.robbers.length, count);
-    while (this.robbers.length < count) {
+  /** Has the Riggers listed at work here. Those already here keep the hull they have. */
+  rig(riggers: readonly ({ id: string; owner: string; facing: number } & Point)[]): void {
+    const kept = this.riggers.filter((rigger) => riggers.some(({ id }) => id === rigger.id));
+    this.riggers.splice(0, Infinity, ...kept);
+    for (const { id, owner, facing, x, y } of riggers) {
+      let rigger = kept.find((other) => other.id === id);
+      if (!rigger) this.riggers.push((rigger = { ...this.body(id, { x, y }, RIGGER_HULL), owner }));
+      Object.assign(rigger, { x, y, heading: facing });
+    }
+  }
+
+  /** Has a band of raiders here for the freighter at `at`. Those here already stay; the rest come in from beyond the haven on its side. */
+  waylay(band: readonly RaiderKind[], at: Point): void {
+    this.robbers.length = Math.min(this.robbers.length, band.length);
+    while (this.robbers.length < band.length) {
+      const craft = band[this.robbers.length]!;
       const n = this.robbed++;
       const angle = Math.atan2(at.y, at.x) + (n % 5) * 0.25 - 0.5;
       const from = { x: Math.cos(angle) * (HAVEN_RADIUS - 2), y: Math.sin(angle) * (HAVEN_RADIUS - 2) };
       const post = { x: at.x + Math.cos(n * 2.4) * 9, y: at.y + Math.sin(n * 2.4) * 9 };
-      this.robbers.push({ ...this.body(`h${n}`, from, RAIDER.hull), post, prey: null, heading: angle + Math.PI });
+      this.robbers.push({ ...this.body(`h${n}`, from, RAIDERS[craft].hull), craft, post, prey: null, heading: angle + Math.PI });
     }
   }
 
   /** The raiders here for a freighter, with the hull each has. */
-  get waylaying(): { id: string; hull: number }[] {
-    return this.robbers.map(({ id, hull }) => ({ id, hull }));
+  get waylaying(): { id: string; hull: number; craft: RaiderKind }[] {
+    return this.robbers.map(({ id, hull, craft }) => ({ id, hull, craft }));
   }
 
   /** The cities' wardens here with the hull each has. */
@@ -1120,7 +1163,7 @@ export class Field {
 
   private bodyOf(id: string): Body | undefined {
     if (this.denStands && this.den!.id === id) return this.den!;
-    return this.ships.get(id) ?? [...this.wardens, ...this.batteries, ...this.militia, ...this.depots, ...this.forts, ...this.haulers, ...this.robbers, ...this.patrol, ...this.raiders, ...this.risen, ...this.rebels, ...this.breakers].find((body) => body.id === id);
+    return this.ships.get(id) ?? [...this.wardens, ...this.batteries, ...this.militia, ...this.depots, ...this.forts, ...this.haulers, ...this.riggers, ...this.robbers, ...this.patrol, ...this.raiders, ...this.risen, ...this.rebels, ...this.breakers].find((body) => body.id === id);
   }
 
   /** Whether a player can see something: see view(). */
@@ -1232,7 +1275,7 @@ export class Field {
     const enemies = new Map<string, Body[]>();
     for (const { owner } of ships) {
       const truce = atPeace.has(owner!);
-      if (!enemies.has(owner!)) enemies.set(owner!, [...(this.foes.has(owner!) ? this.wardens.filter((warden) => this.spots(owner!, warden)) : []), ...(truce ? [] : [...this.raiders, ...this.robbers, ...this.rebels]), ...(this.defied && owner === this.wanted ? this.patrol : []), ...this.breakers, ...[...this.batteries, ...this.forts, ...this.militia, ...this.depots, ...this.haulers].filter((post) => hostile(owner!, post.owner!)), ...ships.filter((other) => hostile(owner!, other.owner!)), ...(this.denStands && !truce ? [this.den!] : []), ...(truce ? [] : this.risen)]);
+      if (!enemies.has(owner!)) enemies.set(owner!, [...(this.foes.has(owner!) ? this.wardens.filter((warden) => this.spots(owner!, warden)) : []), ...(truce ? [] : [...this.raiders, ...this.robbers, ...this.rebels]), ...(this.defied && owner === this.wanted ? this.patrol : []), ...this.breakers, ...[...this.batteries, ...this.forts, ...this.militia, ...this.depots, ...this.haulers, ...this.riggers].filter((post) => hostile(owner!, post.owner!)), ...ships.filter((other) => hostile(owner!, other.owner!)), ...(this.denStands && !truce ? [this.den!] : []), ...(truce ? [] : this.risen)]);
     }
 
     for (const ship of ships) {
@@ -1265,8 +1308,10 @@ export class Field {
     for (const raider of this.raiders) {
       const home = this.opened && !this.homes(raider) ? this.orbit(raider, t) : raider.beat[raider.leg]!;
       if (distance(raider, raider.beat[raider.leg]!) < 6) raider.leg = (raider.leg + 1) % raider.beat.length;
-      const within = alone ? Infinity : raider.prey !== null ? RAIDER_CHASE : RAIDER_SIGHT;
-      this.hunt(raider, this.targetOf(raider, fair.filter((ship) => (this.opened || !inHaven(ship)) && distance(ship, raider) <= within), RAIDER.range, true), home, RAIDER.range, RAIDER_HANDLING, dt);
+      const { range, handling } = RAIDERS[raider.craft];
+      // Those who came for the ships here go straight for them.
+      const within = alone || raider.n >= AMBUSH_RAIDERS ? Infinity : raider.prey !== null ? RAIDER_CHASE : RAIDER_SIGHT;
+      this.hunt(raider, this.targetOf(raider, fair.filter((ship) => (this.opened || raider.n >= AMBUSH_RAIDERS || !inHaven(ship)) && distance(ship, raider) <= within), range, true), home, range, handling, dt);
     }
 
     // Ships from worlds that have risen go for whoever comes near one of those, or near them.
@@ -1277,11 +1322,12 @@ export class Field {
 
     // Raiders who have come for a freighter keep round it, and go for whatever comes near that could stop them.
     for (const robber of this.robbers) {
+      const { range, handling } = RAIDERS[robber.craft];
       const within = robber.prey !== null ? RAIDER_CHASE : RAIDER_SIGHT;
       const prey: Body[] = [...fair.filter(inHaven), ...this.batteries, ...this.forts, ...this.militia].filter((enemy) => distance(enemy, robber.post) <= within);
-      // With nobody in their way, those who have come for a depot break into it.
+      // With nobody in their way, they go for any Rigger at work here, and those who have come for a depot break into it.
       const prize = this.prize === null ? undefined : this.depots.find((depot) => depot.id === this.prize);
-      this.hunt(robber, this.targetOf(robber, prey, RAIDER.range) ?? prize ?? null, robber.post, RAIDER.range, RAIDER_HANDLING, dt);
+      this.hunt(robber, this.targetOf(robber, prey, range) ?? nearestTo(robber, this.riggers) ?? prize ?? null, robber.post, range, handling, dt);
     }
 
     // A patrol waits, until it is defied.
@@ -1304,7 +1350,7 @@ export class Field {
     const hits: { on: Body; damage: number; to: Loss['to']; by: string | null }[] = [];
     for (const ship of ships) {
       // Depots and freighters are left alone, unless its pilot has named one.
-      const inRange = enemies.get(ship.owner!)!.filter((enemy) => distance(ship, enemy) <= FITS[ship.fit].range && (enemy.id === ship.target || !(this.depots.includes(enemy) || this.haulers.includes(enemy))));
+      const inRange = enemies.get(ship.owner!)!.filter((enemy) => distance(ship, enemy) <= FITS[ship.fit].range && (enemy.id === ship.target || !(this.depots.includes(enemy) || this.haulers.includes(enemy) || this.riggers.includes(enemy))));
       // A den, or a world that has risen, is left until there is nothing else in range, unless its pilot has named it.
       const armed = inRange.filter((enemy) => enemy !== this.den && !this.risen.includes(enemy as Risen));
       // A ship keeps firing at what it was firing at while that stays in range, unless a bulwark draws its fire.
@@ -1323,14 +1369,16 @@ export class Field {
       const under = ship.fit === 'flagship' && this.isUsing(ship, t) ? new Set([...armed, ...(target ? [target] : [])]) : target ? [target] : [];
       for (const on of under) hits.push({ on, damage: damage * (ship.fit === 'flagship' && this.standsStill(on) ? SIEGE_DAMAGE : 1) * dt, to: 'guns', by: ship.owner });
     }
-    for (const [hunters, range, damage, to, shells] of [[this.wardens, this.warden.range, this.warden.damage, 'wardens', this.warden.shells], [this.militia, this.warden.range, this.warden.damage, 'defences', this.warden.shells], [this.raiders, RAIDER.range, RAIDER.damage, 'raiders', null], [this.robbers, RAIDER.range, RAIDER.damage, 'raiders', null], [this.rebels, RAIDER.range, RAIDER.damage, 'rebels', null], [this.patrol, PATROL.range, PATROL.damage, 'patrol', null], [this.breakers, BREAKER.range, BREAKER.damage, 'tide', BREAKER.shells]] as const) {
+    for (const [hunters, reach, power, to, shells] of [[this.wardens, this.warden.range, this.warden.damage, 'wardens', this.warden.shells], [this.militia, this.warden.range, this.warden.damage, 'defences', this.warden.shells], [this.raiders, RAIDER.range, RAIDER.damage, 'raiders', null], [this.robbers, RAIDER.range, RAIDER.damage, 'raiders', null], [this.rebels, RAIDER.range, RAIDER.damage, 'rebels', null], [this.patrol, PATROL.range, PATROL.damage, 'patrol', null], [this.breakers, BREAKER.range, BREAKER.damage, 'tide', BREAKER.shells]] as const) {
+      const theirs = { range: reach, damage: power };
       for (const hunter of hunters) {
-        const prey: Body | undefined = hunter.prey !== null ? this.ships.get(hunter.prey) ?? [...this.batteries, ...this.forts, ...this.militia, ...this.robbers, ...this.breakers, ...this.depots].find((body) => body.id === hunter.prey) : undefined;
+        const { range, damage } = 'craft' in hunter ? RAIDERS[(hunter as Body & Partial<Robber>).craft!] : theirs;
+        const prey: Body | undefined = hunter.prey !== null ? this.ships.get(hunter.prey) ?? [...this.batteries, ...this.forts, ...this.militia, ...this.robbers, ...this.breakers, ...this.depots, ...this.riggers].find((body) => body.id === hunter.prey) : undefined;
         const firing = prey !== undefined && distance(prey, hunter) <= range;
         hunter.aim = firing ? prey.id : null;
         if (!firing) continue;
         // Breaking into a depot takes them all together as long as it would with nobody watching.
-        const most = this.prize !== null && prey.id === this.prize && this.robbers.includes(hunter as Warden) ? DEPOT_HULL / (SACK_MS / 1000) / this.robbers.length : Infinity;
+        const most = this.prize !== null && prey.id === this.prize && this.robbers.includes(hunter as Robber) ? DEPOT_HULL / (SACK_MS / 1000) / this.robbers.length : Infinity;
         hits.push({ on: prey, damage: Math.min(damage * (1 - (shells?.share ?? 0)), most) * dt, to, by: hunter.owner });
         if (shells) this.shell(hunter, prey, shells, damage, to === 'tide' ? 'tide' : 'wardens', t);
       }
@@ -1373,7 +1421,7 @@ export class Field {
       on.hitAt = t;
       if (!hitBy.get(on.id)?.by) hitBy.set(on.id, { to, by });
     }
-    for (const body of [...ships, ...this.wardens, ...this.militia, ...this.forts, ...this.depots, ...this.haulers, ...this.robbers, ...this.patrol, ...this.raiders, ...this.rebels, ...this.risen, ...this.breakers, ...(this.denStands ? [this.den!] : [])]) {
+    for (const body of [...ships, ...this.wardens, ...this.militia, ...this.forts, ...this.depots, ...this.haulers, ...this.riggers, ...this.robbers, ...this.patrol, ...this.raiders, ...this.rebels, ...this.risen, ...this.breakers, ...(this.denStands ? [this.den!] : [])]) {
       const docked = this.dock !== null && 'fit' in body && inHaven(body) && !hostile(body.owner!, this.dock);
       const rate = Math.max(docked ? REPAIR_RATE * DRYDOCK_MEND : REPAIR_RATE, this.wardens.length > 0 && allies.includes(body.owner ?? '') && inHaven(body) ? ALLY_REPAIR_RATE : 0);
       const [most, speed] = !('fit' in body) || this.refuge(body.owner!) ? [body.max, rate] : [body.max * MAKE_DO_HULL, rate * MAKE_DO_RATE];
@@ -1401,7 +1449,8 @@ export class Field {
     const lostGuards = cull(this.militia).map((guard) => hitBy.get(guard.id)?.by ?? null);
     const lostDepots = [...cull(this.depots), ...cull(this.forts)].map(({ id }) => ({ id, by: hitBy.get(id)?.by ?? null }));
     const lostHaulers = cull(this.haulers).map(({ id }) => ({ id, by: hitBy.get(id)?.by ?? null }));
-    const lostRobbers = cull(this.robbers).map((robber) => hitBy.get(robber.id)?.by ?? null);
+    const lostRiggers = cull(this.riggers).map(({ id }) => ({ id, by: hitBy.get(id)?.by ?? null }));
+    const lostRobbers = cull(this.robbers).map(({ id, craft }) => ({ craft, by: hitBy.get(id)?.by ?? null }));
     const lostPatrol = cull(this.patrol).map((guard) => hitBy.get(guard.id)?.by ?? null);
     const wardenKillers = [...new Set(fallen.map((warden) => hitBy.get(warden.id)?.by).filter((by) => by != null))];
     const lostRaiders = cull(this.raiders).map((raider) => ({ n: raider.n, by: hitBy.get(raider.id)?.by ?? null }));
@@ -1446,7 +1495,7 @@ export class Field {
     }
     const { crossed } = this;
     this.crossed = false;
-    return { lostShips, lostWardens: fallen.length, wardenKillers, struck, lostBatteries, lostGuards, lostDepots, lostHaulers, lostRobbers, lostPatrol, lostRaiders, lostBreakers, lostDen, quelled, lostRebels, rose, stirred, sortied, crossed, ...this.useSites(t, dt) };
+    return { lostShips, lostWardens: fallen.length, wardenKillers, struck, lostBatteries, lostGuards, lostDepots, lostHaulers, lostRiggers, lostRobbers, lostPatrol, lostRaiders, lostBreakers, lostDen, quelled, lostRebels, rose, stirred, sortied, crossed, ...this.useSites(t, dt) };
   }
 
   /** Whether something is fixed in its place, which a flagship hits harder. */
@@ -1540,7 +1589,7 @@ export class Field {
     const round = (n: number) => Math.round(n * 10) / 10;
     const mine = this.shipsOf(owner);
     const seen = (at: Point) => all || inHaven(at) || mine.some((ship) => distance(ship, at) <= FITS[ship.fit].sensors);
-    const units = [...this.wardens.filter((warden) => ally || this.spots(owner, warden)), ...this.batteries, ...this.forts, ...this.militia, ...this.depots, ...this.haulers, ...this.robbers, ...this.patrol, ...this.raiders, ...this.rebels, ...this.ships.values()]
+    const units = [...this.wardens.filter((warden) => ally || this.spots(owner, warden)), ...this.batteries, ...this.forts, ...this.militia, ...this.depots, ...this.haulers, ...this.riggers, ...this.robbers, ...this.patrol, ...this.raiders, ...this.rebels, ...this.ships.values()]
       .filter((unit) => unit.owner === owner || seen(unit))
       .concat(this.breakers, this.risen)
       .map((body) => ({ ...this.shown(body, body.owner === owner), heading: Math.round(Math.atan2(Math.sin(body.heading), Math.cos(body.heading)) * 100) / 100 }));
@@ -1572,13 +1621,14 @@ export class Field {
 
   /** Everything in the field that flies or fires, wherever it is. */
   frame(): FieldUnit[] {
-    return [...this.wardens, ...this.batteries, ...this.forts, ...this.militia, ...this.depots, ...this.haulers, ...this.robbers, ...this.patrol, ...this.raiders, ...this.rebels, ...this.risen, ...this.breakers, ...this.ships.values()].map((body) => this.shown(body, true));
+    return [...this.wardens, ...this.batteries, ...this.forts, ...this.militia, ...this.depots, ...this.haulers, ...this.riggers, ...this.robbers, ...this.patrol, ...this.raiders, ...this.rebels, ...this.risen, ...this.breakers, ...this.ships.values()].map((body) => this.shown(body, true));
   }
 
   /** What clients are told of something. How its special is coming along and what it was told to go for are for its `own` pilot to know. */
   private shown(body: Body, own: boolean): FieldUnit {
     const { id, owner, x, y, hull, max, aim, heading, burn, mends, target, usedAt } = body;
     const ship = 'fit' in body ? (body as ShipBody) : null;
+    const { craft } = body as Partial<Robber>;
     return {
       id,
       owner,
@@ -1590,6 +1640,7 @@ export class Field {
       heading,
       burn,
       mends,
+      ...(craft !== undefined && craft !== 'raider' && { craft }),
       special: ship !== null && this.isUsing(ship, this.now),
       wait: ship && own ? Math.ceil(Math.max(0, usedAt + SPECIALS[ship.fit].waitMs - this.now) / 100) / 10 : 0,
       target: own ? target : null,

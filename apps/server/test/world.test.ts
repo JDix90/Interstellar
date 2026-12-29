@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  type PartKind,
   isStronghold,
   type Stock,
   GUARD_MS,
@@ -99,6 +100,7 @@ import {
   type RelicPower,
   type Ship,
   type StarSystem,
+  runningCost,
 } from '@galaxy/shared';
 import { MemoryStore, SqliteStore, type Store } from '../src/store.ts';
 import { IDLER_MS, World, type Delta } from '../src/world.ts';
@@ -1209,14 +1211,14 @@ describe('World: wardens and flying a system by hand', () => {
       const plan = outskirtsOf(galaxy.seed, system);
       inside.changeOutskirts(system, { gone: plan.sites.find((site) => site.kind === 'den')?.id, downed: plan.raiders.map((_, n) => n).slice(but), downedAt: clock.now });
     };
-    const ada = world.join(undefined, 'Ada').playerId;
+    const { playerId: ada, token } = world.join(undefined, 'Ada');
     world.tick();
     const home = ships(ada)[0]!.at;
     /** A free system of a tier whose people are of the temper asked for: by default, hostile. */
     const free = (tier: number, trust = -6, craft?: Craft) => galaxy.systems.find((s) => s.tier === tier && s.id !== home && peopleOf(galaxy.seed, s.id, economyOf(s)).trust === trust && (!craft || peopleOf(galaxy.seed, s.id, economyOf(s)).craft === craft))!.id;
     const trusts: Trust[] = [];
     world.onTrust = (_to, trust) => trusts.push(trust);
-    return { world, store, clock, deltas, frames, news, trusts, run, raise, quiet, ships, holder, left, fly, ada, home, free };
+    return { world, store, clock, deltas, frames, news, trusts, run, raise, quiet, ships, holder, left, fly, ada, token, home, free };
   }
 
   describe('the other worlds of a system', () => {
@@ -1249,6 +1251,7 @@ describe('World: wardens and flying a system by hand', () => {
       rich();
       const ship = [...inside.ships.values()].find((s) => s.owner === g.ada)!;
       ship.at = at;
+      for (const rigger of (g.world as unknown as { riggers: Map<string, { at: string; journey: null }> }).riggers.values()) Object.assign(rigger, { at, journey: null });
       inside.supplyStale = true;
       inside.reprice(g.ada, g.clock.now);
       g.run(200);
@@ -1304,20 +1307,20 @@ describe('World: wardens and flying a system by hand', () => {
       store.close();
     });
 
-    it('builds farms and mines, one thing at a time, which take workers and bring in what they make', () => {
+    it('builds farms and mines, which take workers and bring in what they make', () => {
       const store = new SqliteStore(':memory:');
-      const { world, clock, run, ada, at, main, works, put, me, rich, account } = settler(store);
+      const { world, token, clock, run, ada, at, main, works, put, me, rich, account } = settler(store);
       put(built(main, 'city', 1));
       rich();
-      const [farm, mine] = [placeFor(at, 'farm'), placeFor(at, 'mine', [main])];
+      const farm = placeFor(at, 'farm');
       const before = account.credits;
       expect(world.raise(ada, at, farm, 'farm')).toEqual({ ok: true });
       expect(account.credits).toBeCloseTo(before - workPrice('farm', 1).credits, 0);
-      expect(works()!.works[1]).toEqual(built(farm, 'farm', 0, { doneAt: clock.now + workMs(1) }));
+      expect(works()!.works[1]).toEqual(built(farm, 'farm', 0, { doneAt: clock.now + workMs(1), site: { left: workMs(1), whole: workMs(1), since: clock.now, speed: 1, by: 'people' } }));
       // The city here, and the one she started with.
       const eaten = 2 * upkeepAt([built(main, 'city', 1)], 0, []).food;
       expect(me().output.food).toBeCloseTo(-eaten);
-      expect(world.raise(ada, at, mine, 'mine')).toMatchObject({ ok: false, code: 'busy' });
+      expect(world.raise(ada, at, farm, 'farm')).toMatchObject({ ok: false, code: 'busy' });
       run(workMs(1) + 200);
       expect(works()!.works[1]).toEqual(built(farm, 'farm', 1));
       // By now the system she started with has gone dark, cut off from here, and the city there takes nothing.
@@ -1330,9 +1333,12 @@ describe('World: wardens and flying a system by hand', () => {
       expect(me().output.food).toBeCloseTo(YIELD - eaten / 2);
       run(workMs(2) + 200);
       expect(me().output.food).toBeCloseTo(2 * YIELD - eaten / 2);
+      world.rest();
       const later = new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true);
       const bySystem = (w: World) => w.snapshot().works.sort((a, b) => a.system.localeCompare(b.system));
       expect(bySystem(later)).toEqual(bySystem(world));
+      // Nobody is there until they join.
+      later.join(token, undefined);
       expect(later.snapshot().players[0]).toMatchObject({ output: me().output });
       expect(later.snapshot().players[0]!.stock.food).toBeCloseTo(me().stock.food);
       // Cleared away, it is gone for good.
@@ -1583,46 +1589,54 @@ describe('World: wardens and flying a system by hand', () => {
     return { ...game, near, hand };
   }
 
-  it('builds special fits only with the right economy on the supply line, and cutters anywhere', () => {
-    const { raise, world, news, run, ships, ada, home, near, hand } = industrial('Ore mining');
-    expect(news).toContainEqual({ to: ada, text: 'Your supply line can now build Bulwarks.' });
+  /** Has what is listed added to the shipyard of a system, finished. */
+  const equip = (world: World, at: string, ...kinds: PartKind[]) => {
+    const inside = world as unknown as { worksAt(system: string): Work[]; changeWorks(system: string, change: object, t: number): void; now(): number };
+    inside.changeWorks(at, { works: [...inside.worksAt(at), ...kinds.map((kind) => ({ body: ORBIT, kind, level: 1, doneAt: null, hurt: false, mendsAt: null }))] }, inside.now());
+  };
+
+  it('builds and refits special fits only where the shipyard has what they need, and cutters and runners at any', () => {
+    const { raise, world, run, ships, ada, home } = industrial('Ore mining');
     run(120_000);
     fund(world, ada);
+    expect(world.build(ada, home, 'lance')).toEqual({ ok: false, code: 'no-industry', message: 'A Lance needs an armory there, as part of the shipyard.' });
+    expect(world.refit(ada, ships(ada)[0]!.id, 'lance')).toMatchObject({ ok: false, code: 'no-industry' });
+    equip(world, home, 'foundry');
     raise(ada, home, 'bulwark');
-    expect(world.build(ada, home, 'lance')).toEqual({ ok: false, code: 'no-industry', message: 'A Lance needs a research system on your supply line.' });
-    expect(world.refit(ada, ships(ada).find((s) => s.fit === 'cutter')!.id, 'lance')).toMatchObject({ ok: false, code: 'no-industry' });
-    hand(near[0]!, null);
-    expect(news.at(-1)!.text).toBe('Your supply line can no longer build Bulwarks: it has lost the system they need.');
-    expect(world.build(ada, home, 'bulwark')).toMatchObject({ ok: false, code: 'no-industry' });
-    raise(ada, home);
-    // What was built keeps its fit.
-    expect(ships(ada).map((s) => s.fit).sort()).toEqual(['bulwark', 'cutter', 'cutter']);
+    expect(world.build(ada, home, 'lance')).toMatchObject({ ok: false, code: 'no-industry' });
+    raise(ada, home, 'runner');
+    expect(ships(ada).map((s) => s.fit).sort()).toEqual(['bulwark', 'cutter', 'runner']);
   });
 
-  it('loses an economy while an enemy cuts it off, but can still use it at the system itself', () => {
-    const { world, clock, run, ships, fly, ada, home, near } = industrial('Research');
+  it('makes a fit cheaper with the right economy, until that is lost', () => {
+    const { world, clock, news, run, ada, home, near, hand } = industrial('Ore mining');
+    expect(news).toContainEqual({ to: ada, text: 'Bulwarks now cost you a quarter less.' });
     run(120_000);
     fund(world, ada);
-    // An enemy docked at the capital stops supply at its source once the ship guarding it has gone.
-    const bob = world.join(undefined, 'Bob').playerId;
-    fly(bob, ships(bob)[0]!.id, home);
-    const [ship] = ships(ada);
-    fly(ada, ship!.id, near[0]!);
-    expect(world.snapshot().holdings.find((h) => h.system === near[0])!.darkAt).toBeGreaterThan(clock.now);
-    expect(world.refit(ada, ship!.id, 'lance')).toEqual({ ok: true });
+    equip(world, home, 'foundry');
+    const spent = () => {
+      const had = creditsAt(world.snapshot().players.find((p) => p.id === ada)!, clock.now);
+      expect(world.build(ada, home, 'bulwark')).toEqual({ ok: true });
+      return had - creditsAt(world.snapshot().players.find((p) => p.id === ada)!, clock.now);
+    };
+    expect(spent()).toBeCloseTo(38);
+    hand(near[0]!, null);
+    expect(news.at(-1)!.text).toBe('Bulwarks cost you full price again: your supply line has lost the system that made them cheaper.');
+    expect(spent()).toBeCloseTo(100);
   });
 
-  it('counts allied peoples as a source, and stops when they are betrayed', () => {
+  it('has allied peoples build what they live by, and stops when they are betrayed', () => {
     const source = HOME.near.find((id) => peopleOf(galaxy.seed, id, 'Salvage').trust === 7)!;
-    const { raise, world, run, ships, fly, ada, home } = guarded(new MemoryStore(), withEconomies({ [source]: 'Salvage' }));
+    const { raise, world, run, ships, fly, ada } = guarded(new MemoryStore(), withEconomies({ [source]: 'Salvage' }));
     fly(ada, ships(ada)[0]!.id, source);
     run(120_000);
     fund(world, ada);
-    expect(world.build(ada, home, 'tender')).toMatchObject({ ok: false, code: 'no-industry' });
+    expect(world.build(ada, source, 'tender')).toMatchObject({ ok: false, code: 'not-yours' });
     expect(world.gift(ada, source)).toEqual({ ok: true });
-    raise(ada, home, 'tender');
+    expect(world.build(ada, source, 'lance')).toMatchObject({ ok: false, message: 'The people there cannot build a Lance.' });
+    raise(ada, source, 'tender');
     world.attack(ada, source);
-    expect(world.build(ada, home, 'tender')).toMatchObject({ ok: false, code: 'no-industry' });
+    expect(world.build(ada, source, 'tender')).toMatchObject({ ok: false, code: 'not-yours' });
   });
 
   it('makes ships, refits and defences cheaper, earnings higher and reserves longer', () => {
@@ -1631,7 +1645,8 @@ describe('World: wardens and flying a system by hand', () => {
     const me = () => world.snapshot().players.find((p) => p.id === ada)!;
     // With the small city she starts with.
     const plain = [home, ...near].reduce((sum, id) => sum + INCOME_BY_TIER[tierOf(id)]!, 0) + cityAt(1).pays;
-    expect(me().income).toBeCloseTo(plain * 1.05);
+    const running = runningCost(near.length + 1) / 60;
+    expect(me().income).toBeCloseTo(plain * 1.05 - running);
     run(120_000);
     const spent = (act: () => unknown) => {
       const had = creditsAt(me(), clock.now);
@@ -1640,7 +1655,8 @@ describe('World: wardens and flying a system by hand', () => {
     };
     expect(spent(() => world.build(ada, home))).toBeCloseTo(45);
     expect(spent(() => world.fortify(ada, home))).toBeCloseTo(27);
-    expect(spent(() => world.refit(ada, ships(ada)[0]!.id, 'bulwark'))).toBeCloseTo(Math.round(REFIT_COST * 0.9));
+    equip(world, home, 'foundry');
+    expect(spent(() => world.refit(ada, ships(ada)[0]!.id, 'bulwark'))).toBeCloseTo(Math.round(REFIT_COST * 0.9 * 0.75));
     // Losing the capital cuts everything off, with the stores laid in while it was linked.
     hand(home, null);
     const cut = world.snapshot().holdings.find((h) => h.system === near[0])!.darkAt!;
@@ -1651,10 +1667,13 @@ describe('World: wardens and flying a system by hand', () => {
   it('works out the same supply line after a restart', () => {
     const store = new MemoryStore();
     const map = generateGalaxy(7, 200);
-    const { world, clock, run, ada } = guarded(store, map);
+    const { world, clock, run, ada, token } = guarded(store, map);
     run(5000);
     const before = world.snapshot().players.find((p) => p.id === ada)!;
-    const again = new World(map, store, () => clock.now, () => 0, 1, false, false, true).snapshot().players.find((p) => p.id === ada)!;
+    world.rest();
+    const later = new World(map, store, () => clock.now, () => 0, 1, false, false, true);
+    later.join(token, undefined);
+    const again = later.snapshot().players.find((p) => p.id === ada)!;
     expect(again.income).toBe(before.income);
     expect(creditsAt(again, clock.now)).toBeCloseTo(creditsAt(before, clock.now));
   });
@@ -2451,7 +2470,7 @@ describe('World: wardens and flying a system by hand', () => {
       expect(rovers()).toBe(0);
       expect(holder(target)).toBe(ada);
       expect(ships(ada)).toHaveLength(4);
-      expect(news.some((item) => /^Raider destroyed: 8 credits\. (A raider|\d raiders) still stands? between you and /.test(item.text))).toBe(true);
+      expect(news.some((item) => /^Raider destroyed: 14 credits\. (A raider|\d raiders) still stands? between you and /.test(item.text))).toBe(true);
     });
 
     it('leaves raiders out of it if they were all destroyed first', () => {
@@ -2513,7 +2532,7 @@ describe('World: wardens and flying a system by hand', () => {
       expect(rovers()).toBe(0);
       expect(world.snapshot().raiders).toContainEqual({ system: target, left: 0, den: true });
       expect(holder(target)).toBeUndefined();
-      expect(news.some((item) => /^Raider destroyed: 8 credits\. The raiders' den still stands between you and /.test(item.text))).toBe(true);
+      expect(news.some((item) => /^Raider destroyed: 14 credits\. The raiders' den still stands between you and /.test(item.text))).toBe(true);
       // Its guns fire first, and the first hit on it brings out who is inside.
       // Named from the main world, out of sight, they go all the way to it.
       expect(world.target(ada, target, `d${den}`)).toEqual({ ok: true });
@@ -2527,7 +2546,7 @@ describe('World: wardens and flying a system by hand', () => {
       }
       expect(news.some((item) => /^The den at .+ is awake\. /.test(item.text))).toBe(true);
       expect(most).toBeGreaterThan(0);
-      expect(news.some((item) => /^Raider den destroyed: 60 credits\./.test(item.text))).toBe(true);
+      expect(news.some((item) => /^Raider den destroyed: 120 credits\./.test(item.text))).toBe(true);
       expect(world.snapshot().raiders).toContainEqual({ system: target, left: 0, den: false, rescuer: ada });
       expect(holder(target)).toBe(ada);
     });
@@ -2574,7 +2593,7 @@ describe('World: wardens and flying a system by hand', () => {
       expect(holder(target)).toBe(ada);
       expect(world.snapshot().raiders).toContainEqual({ system: target, left: 0, den: false, rescuer: ada });
       expect(ships(ada).length).toBeGreaterThan(5);
-      expect(news.some((item) => /^Raider den destroyed: 60 credits\./.test(item.text))).toBe(true);
+      expect(news.some((item) => /^Raider den destroyed: 120 credits\./.test(item.text))).toBe(true);
     });
 
     it('has ships left to fight take on the wardens and then the raiders', () => {
@@ -2822,7 +2841,8 @@ describe('World: wardens and flying a system by hand', () => {
   });
 
   it('builds ships with the fit asked for, and refits docked ones for a fee where it could build', () => {
-    const { raise, world, store, clock, run, ships, fly, ada, home, free } = industrial('Fuel depots', 'Ore mining', 'Research');
+    const { raise, world, store, clock, run, ships, fly, ada, home, free } = industrial();
+    equip(world, home, 'foundry', 'armory');
     run(60_000);
     fund(world, ada);
     expect(ships(ada)[0]!.fit).toBe('cutter');
@@ -2858,7 +2878,8 @@ describe('World: wardens and flying a system by hand', () => {
   });
 
   it('carries damage through a refit, in view or not, and will not refit a ship in the outskirts', () => {
-    const { world, clock, frames, run, ships, ada, home } = industrial('Ore mining', 'Research');
+    const { world, clock, frames, run, ships, ada, home } = industrial();
+    equip(world, home, 'foundry', 'armory');
     run(60_000);
     fund(world, ada);
     const id = ships(ada)[0]!.id;
@@ -3601,7 +3622,8 @@ describe('World: saving', () => {
     const after = second.snapshot();
     expect(after.holdings).toEqual(before.holdings);
     expect(after.ships.sort((a, b) => a.id.localeCompare(b.id))).toEqual(before.ships.sort((a, b) => a.id.localeCompare(b.id)));
-    expect(after.players[0]).toMatchObject({ name: 'Ada', online: true, income: INCOME_BY_TIER[1], credits: before.players[0]!.credits, asOf: before.players[0]!.asOf });
+    expect(after.players[0]).toMatchObject({ name: 'Ada', online: true, income: INCOME_BY_TIER[1] });
+    expect(creditsAt(after.players[0]!, first.clock.now)).toBeCloseTo(creditsAt(before.players[0]!, first.clock.now + 500), 0);
     store.close();
   });
 

@@ -116,7 +116,7 @@ describe('a head start in a slow game', () => {
     expect(world.build(ada, home)).toEqual({ ok: true });
     const built = world.snapshot().builds[0]!;
     expect(built.doneAt - built.startedAt).toBe(buildMs);
-    if (world.raise(ada, home, site, 'mine').ok) expect(world.snapshot().works.find(({ system }) => system === home)!.works.find(({ kind }) => kind === 'mine')!.doneAt).toBe(clock.now + workMs(1, 'mine'));
+    if (world.raise(ada, home, site, 'mine').ok) expect(world.snapshot().works.find(({ system }) => system === home)!.works.find(({ kind }) => kind === 'mine')!.doneAt).toBe(clock.now + workMs(1, 'mine') * 2);
     const target = firsts(world, home)[0]!;
     const ship = [...inside.ships.values()][0]!;
     expect(world.move(ada, ship.id, target)).toEqual({ ok: true });

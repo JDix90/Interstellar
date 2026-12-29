@@ -116,7 +116,7 @@ describe('a freighter in a field', () => {
 
   it('goes when it is no longer listed, and robbers stay round it until they are beaten', () => {
     const raided = field();
-    raided.waylay(2, berth);
+    raided.waylay(['raider', 'raider'], berth);
     expect(raided.waylaying.length).toBe(2);
     for (const { id } of raided.waylaying) expect(isRobber(id)).toBe(true);
     // They leave the freighter's hull alone: they want what is in it.

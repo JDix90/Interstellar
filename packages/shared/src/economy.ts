@@ -1,5 +1,6 @@
 import { FIT_IDS, type Fit } from './fits.ts';
 import type { StarSystem } from './schema.ts';
+import { FIT_PART, PART_FIT, isPart, workPrice, type PartKind, type Price, type WorkKind } from './works.ts';
 
 // What systems are good for. Each has an economy, listed among its facts, and
 // each economy does one thing for whoever has it on their supply line: for
@@ -33,27 +34,36 @@ export function goodsOf(economies: Iterable<Economy | null>): Goods {
   return goods;
 }
 
-/** The economies that make each fit possible: any one of them will do. Cutters can be built anywhere. */
-export const FIT_NEEDS: Record<Fit, readonly Economy[]> = {
+/** The economies that make each fit cheaper, and what a shipyard needs before it can build it: any one of them will do. */
+export const FIT_KIN: Record<Fit, readonly Economy[]> = {
   cutter: [],
   runner: ['Gas refining', 'Fuel depots'],
   lance: ['Research'],
   bulwark: ['Ore mining'],
   tender: ['Salvage'],
+  rigger: [],
   flagship: [],
 };
 
-/** What to call a system with one of the economies a fit needs. */
-export const FIT_SOURCE: Record<Fit, string> = {
-  cutter: 'any system',
-  runner: 'a gas refining or fuel depot system',
-  lance: 'a research system',
-  bulwark: 'an ore mining system',
-  tender: 'a salvage system',
-  flagship: 'a great yard',
-};
+/** What to call a system with one of the economies that make something added to a shipyard cheaper. */
+export const PART_SOURCE: Record<PartKind, string> = { armory: 'a research system', foundry: 'an ore mining system', workshop: 'a salvage system' };
 
-export const canFit = (goods: Goods, fit: Fit): boolean => FIT_NEEDS[fit].length === 0 || FIT_NEEDS[fit].some((economy) => (goods[economy] ?? 0) > 0);
+export const isKin = (goods: Goods, fit: Fit): boolean => FIT_KIN[fit].some((economy) => (goods[economy] ?? 0) > 0);
+/** What that takes off the price of a ship or a refit, and what is left of the price of what builds it. */
+export const KIN_SHIP = 0.25;
+export const KIN_PART = 0.5;
+/** The share of its price that a fit costs. */
+export const fitShare = (goods: Goods, fit: Fit): number => (isKin(goods, fit) ? 1 - KIN_SHIP : 1);
+
+/** What a level of something costs where there are such goods to be had. */
+export function priceAt(kind: WorkKind, level: number, goods: Goods): Price {
+  const price = workPrice(kind, level);
+  if (!isPart(kind) || !isKin(goods, PART_FIT[kind])) return price;
+  return Object.fromEntries(Object.entries(price).map(([what, amount]) => [what, Math.round(amount * KIN_PART)])) as Price;
+}
+
+/** What the peoples of a system can build for their allies: what any shipyard can, and what they live by. They need no shipyard. */
+export const peopleBuild = (own: Economy | null, fit: Fit): boolean => FIT_PART[fit] === null || isKin(goodsOf([own]), fit);
 
 /** What each shipyard takes off the price of ships and refits, and each manufacturer off defences, and how many of each count. */
 export const DISCOUNT = 0.1;
@@ -81,15 +91,15 @@ const percent = (share: number): string => `${Math.round(Math.abs(share) * 100)}
 /** What each economy does for a supply line it is on, in a sentence. */
 export const ECONOMY_GIFT: Record<Economy, string> = {
   Shipyards: `Ships and refits cost ${percent(DISCOUNT)} less, for up to ${DISCOUNT_MOST} shipyards.`,
-  'Ore mining': 'Bulwarks can be built.',
+  'Ore mining': 'Foundries cost half, and Bulwarks a quarter less.',
   Agriculture: `Systems cut off last ${percent(FARM_BONUS)} longer on their reserves, for up to ${FARM_MOST} farming systems.`,
   'Trade hub': `Everything you earn rises by ${percent(TRADE_BONUS)}, for up to ${TRADE_MOST} trade hubs and banks.`,
-  'Gas refining': 'Runners can be built.',
-  Research: 'Lances can be built.',
+  'Gas refining': 'Runners cost a quarter less.',
+  Research: 'Armories cost half, and Lances a quarter less.',
   Banking: `Everything you earn rises by ${percent(TRADE_BONUS)}, for up to ${TRADE_MOST} trade hubs and banks.`,
-  Salvage: 'Tenders can be built.',
+  Salvage: 'Repair works cost half, and Tenders a quarter less.',
   Manufacturing: `Defences cost ${percent(DISCOUNT)} less, for up to ${DISCOUNT_MOST} manufacturers.`,
-  'Fuel depots': 'Runners can be built.',
+  'Fuel depots': 'Runners cost a quarter less.',
 };
 
 /** A player's supply line: the systems on it, and what its economies add up to. */
@@ -112,7 +122,7 @@ export function goodsAt(line: SupplyLine | undefined, system: string, own: Econo
 
 /** What a supply line gives, as short phrases. Empty if it gives nothing. */
 export function goodsText(goods: Goods, nameOf: (fit: Fit) => string): string[] {
-  const text = FIT_IDS.filter((fit) => fit !== 'cutter' && canFit(goods, fit)).map((fit) => `${nameOf(fit)}s`);
+  const text = FIT_IDS.filter((fit) => isKin(goods, fit)).map((fit) => `${nameOf(fit)}s ${percent(KIN_SHIP)} cheaper`);
   if (shipShare(goods) < 1) text.push(`ships ${percent(1 - shipShare(goods))} cheaper`);
   if (defenceShare(goods) < 1) text.push(`defences ${percent(1 - defenceShare(goods))} cheaper`);
   if (tradeShare(goods) > 1) text.push(`earnings up ${percent(tradeShare(goods) - 1)}`);

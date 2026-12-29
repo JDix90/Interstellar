@@ -32,7 +32,7 @@ export function threatTo(store: GameStore, system: string, friendly: Friendly): 
   const holder = store.holdings.get(system);
   if (!strike || holder === undefined) return null;
   const now = store.now();
-  const breakers = strike.breakers ?? breakersFor(store.systemsOf(holder), store.relicsOf(holder).some((relic) => relic.id === 'anchor'), store.season?.after === 'leave');
+  const breakers = strike.breakers ?? breakersFor(store.systemsOf(holder), store.relicsOf(holder).some((relic) => relic.id === 'anchor'), store.season?.after === 'leave', store.tide?.strength);
   // An enemy's system is defended by whoever is a friend of theirs, which only they can be sure of.
   const defends = (ship: Ship) => (friendly(holder, system) ? friendly(ship.owner, system) : ship.owner === holder);
   const ships = [...store.ships.values()].filter((ship) => !ship.journey && ship.at === system && defends(ship));

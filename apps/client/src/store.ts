@@ -1,4 +1,4 @@
-import { type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type Missed, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, addStock, isLaden, pileAt, type Freighter, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
+import { type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type Missed, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, FIT_PART, type Fit, addStock, isLaden, pileAt, type Freighter, type Rigger, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, CHRONICLE_SENT, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, empireUpkeep, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -25,6 +25,8 @@ const REPORTS_KEPT = 5;
 
 /** How much news is remembered, and how long it stays up by itself. */
 const NEWS_KEPT = 6;
+/** Messages are never this late, in milliseconds. */
+const STOOD_STILL_MS = 4000;
 export const NEWS_MS = 14_000;
 
 /**
@@ -70,6 +72,8 @@ export class GameStore {
   readonly scans = new Map<string, Scans>();
   /** Every freighter there is, and what waits in each system to be carried off. */
   readonly freighters = new Map<string, Freighter>();
+  /** Every Rigger there is. */
+  readonly riggers = new Map<string, Rigger>();
   readonly piles = new Map<string, Pile>();
   /** Whether free systems are guarded by wardens, and ships are flown by hand round them. */
   natives = false;
@@ -84,6 +88,8 @@ export class GameStore {
   /** Everyone who runs a system for somebody, waits to, or is held captive. */
   readonly governors = new Map<string, Governor>();
   readonly readings = new Map<string, SignalKind>();
+  /** What this player's sensors warn of at signals they know. */
+  readonly hazards = new Map<string, Hazard>();
   /** The season everyone is in, or null in a game without a story. */
   season: Season | null = null;
   /** The fragments of the story this player knows that are not public, and one just found, until the page has taken note of it. */
@@ -149,6 +155,8 @@ export class GameStore {
 
   /** Server clock minus this device's clock, in milliseconds. */
   private offset = 0;
+  /** What the server's clock stands at while an admin has paused the game, or null while it runs. */
+  private stoppedAt: number | null = null;
   private readonly listeners = new Set<() => void>();
   private readonly systemName: (id: string) => string;
 
@@ -169,7 +177,11 @@ export class GameStore {
 
   /** The server's clock, which all journey, claim and credit times are measured on. */
   now(): number {
-    return Date.now() + this.offset;
+    return this.stoppedAt ?? Date.now() + this.offset;
+  }
+
+  get paused(): boolean {
+    return this.stoppedAt !== null;
   }
 
   /** The pace this player builds and flies at: the game's, or quicker while they are new to it. */
@@ -209,7 +221,7 @@ export class GameStore {
   get myUpkeep(): Costs {
     if (!this.natives || !this.me || this.me.pirate) return noCosts();
     const held = [...this.holdings].filter(([system, owner]) => owner === this.you && this.supplyOf(system) !== 'dark');
-    return sumCosts([fleetUpkeep(shipsWorth(this.myShips)), ...[...this.greats.values()].filter((great) => greatInAction(great) && this.holdings.get(great.system) === this.you && this.supplyOf(great.system) !== 'dark').map(() => GREAT_USES), ...held.map(([system]) => upkeepAt(this.worksAt(system), this.defences.get(system) ?? 0, this.me!.short))]);
+    return sumCosts([empireUpkeep(held.length), fleetUpkeep(shipsWorth(this.myShips)), ...[...this.greats.values()].filter((great) => greatInAction(great) && this.holdings.get(great.system) === this.you && this.supplyOf(great.system) !== 'dark').map(() => GREAT_USES), ...held.map(([system]) => upkeepAt(this.worksAt(system), this.defences.get(system) ?? 0, this.me!.short))]);
   }
 
   /** What waits in a system to be carried off right now. */
@@ -224,6 +236,22 @@ export class GameStore {
     for (const system of this.piles.keys()) if (this.holdings.get(system) === this.you) waiting = addStock(waiting, this.waitingAt(system), Infinity);
     for (const freighter of this.freighters.values()) if (freighter.owner === this.you) aboard = addStock(aboard, freighter.cargo, Infinity);
     return { waiting, aboard };
+  }
+
+  get myRiggers(): Rigger[] {
+    return [...this.riggers.values()].filter((rigger) => rigger.owner === this.you);
+  }
+
+  /** Whether something of this player's can be built for want of nothing but a Rigger: they have one with nothing to do. */
+  get freeRigger(): boolean {
+    return this.myRiggers.some((rigger) => rigger.job === null && !rigger.journey);
+  }
+
+  /** The Riggers building something in a system, and those on their way to it, the first to arrive first. */
+  crewOf(system: string, { body, kind }: Pick<Work, 'body' | 'kind'>): { here: Rigger[]; coming: Rigger[] } {
+    const crew = [...this.riggers.values()].filter(({ job }) => job?.system === system && job.body === body && job.kind === kind);
+    const due = (rigger: Rigger) => rigger.journey!.stops.at(-1)!.at;
+    return { here: crew.filter((rigger) => !rigger.journey), coming: crew.filter((rigger) => rigger.journey).sort((a, b) => due(a) - due(b)) };
   }
 
   /** The freighter that carries for a system, if one does, or takes materials from there to a great work with `any`. */
@@ -292,6 +320,12 @@ export class GameStore {
   /** Whether a system has a station of a kind that works, for whoever holds it. */
   stationAt(system: string, kind: StationKind): boolean {
     return this.natives && this.holdings.has(system) && this.supplyOf(system) !== 'dark' && hasStation(this.worksAt(system), kind);
+  }
+
+  /** Whether a held system has what its shipyard needs to build a fit. */
+  partFor(system: string, fit: Fit): boolean {
+    const part = FIT_PART[fit];
+    return part === null || !this.natives || hasStation(this.worksAt(system), part);
   }
 
   /** Whether ships can be built at a held system by its holder and their allies: a capital always has a shipyard, and anywhere else needs one that works. */
@@ -469,6 +503,7 @@ export class GameStore {
         this.login = message.login;
         this.admin = message.admin;
         this.offset = message.now - receivedAt;
+        this.stoppedAt = message.paused ? message.now : null;
         this.pace = message.pace;
         this.darkAt.clear();
         this.players.clear();
@@ -487,6 +522,8 @@ export class GameStore {
         for (const works of message.works) this.works.set(works.system, works);
         this.greats.clear();
         for (const great of message.greats) this.greats.set(great.system, great);
+        this.riggers.clear();
+        for (const rigger of message.riggers) this.riggers.set(rigger.id, rigger);
         this.freighters.clear();
         for (const freighter of message.freighters) this.freighters.set(freighter.id, freighter);
         this.piles.clear();
@@ -510,7 +547,11 @@ export class GameStore {
         this.governors.clear();
         for (const governor of message.governors) this.governors.set(governor.id, governor);
         this.readings.clear();
-        for (const { id, kind } of message.readings) this.readings.set(id, kind);
+        this.hazards.clear();
+        for (const { id, kind, hazard } of message.readings) {
+          this.readings.set(id, kind);
+          if (hazard) this.hazards.set(id, hazard);
+        }
         this.found.clear();
         for (const id of message.found) this.found.add(id);
         this.enterSeason(message.season);
@@ -531,7 +572,9 @@ export class GameStore {
         break;
       case 'delta':
         // Every message is a little late, so the largest gap seen is the closest to the truth.
-        this.offset = Math.max(this.offset, message.now - receivedAt);
+        // One far behind means that the server's clock has stood still, as it does while its computer is asleep.
+        const gap = message.now - receivedAt;
+        this.offset = gap < this.offset - STOOD_STILL_MS ? gap : Math.max(this.offset, gap);
         const renownBefore = this.me?.renown ?? 0;
         for (const player of message.players ?? []) {
           this.reportDiplomacy(this.players.get(player.id), player, message);
@@ -605,6 +648,7 @@ export class GameStore {
         for (const id of message.faded ?? []) {
           this.signals.delete(id);
           this.readings.delete(id);
+          this.hazards.delete(id);
         }
         for (const governor of message.governors ?? []) this.governors.set(governor.id, governor);
         for (const id of message.resigned ?? []) this.governors.delete(id);
@@ -612,6 +656,8 @@ export class GameStore {
         for (const works of message.works ?? []) this.works.set(works.system, works);
         for (const system of message.dismantled ?? []) this.greats.delete(system);
         for (const great of message.greats ?? []) this.greats.set(great.system, great);
+        for (const id of message.scrapped ?? []) this.riggers.delete(id);
+        for (const rigger of message.riggers ?? []) this.riggers.set(rigger.id, rigger);
         for (const id of message.retired ?? []) this.freighters.delete(id);
         for (const freighter of message.freighters ?? []) this.freighters.set(freighter.id, freighter);
         for (const pile of message.piles ?? []) this.piles.set(pile.system, pile);
@@ -646,6 +692,7 @@ export class GameStore {
         break;
       case 'reading':
         this.readings.set(message.id, message.kind);
+        if (message.hazard) this.hazards.set(message.id, message.hazard);
         break;
       case 'found':
         this.found.add(message.fragment);
@@ -653,6 +700,10 @@ export class GameStore {
         break;
       case 'past':
         this.past = message.season;
+        break;
+      case 'pause':
+        this.stoppedAt = message.paused ? message.now : null;
+        this.offset = message.now - receivedAt;
         break;
       case 'scans':
         this.scans.set(message.system, { system: message.system, bodies: message.bodies, scanning: message.scanning });
@@ -842,6 +893,11 @@ export class GameStore {
   }
 
   /** The ships being built for this player, in the order they were begun. */
+  /** How many ships this player has, with those being built. Riggers are not part of a fleet. */
+  get myFleetSize(): number {
+    return this.myShips.length + this.myBuilds.filter((build) => build.fit !== 'rigger').length;
+  }
+
   get myBuilds(): Build[] {
     return [...this.builds.values()].filter((build) => build.owner === this.you).sort((a, b) => a.startedAt - b.startedAt);
   }

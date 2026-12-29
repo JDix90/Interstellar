@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DEFAULT_LIVERY, HULL_PAINTS, MARKS, TRIM_PAINTS, type Fit, type GreatKind, type Livery, type RelicPower, type SiteKind, type WorkKind, type WardenKind } from '@galaxy/shared';
+import { DEFAULT_LIVERY, HULL_PAINTS, MARKS, TRIM_PAINTS, type Fit, type RaiderKind, type GreatKind, type Livery, type RelicPower, type SiteKind, type WorkKind, type WardenKind } from '@galaxy/shared';
 
 // Everything that flies or stands in a system, built from simple solids:
 // matte hulls with lit trim, in the manner of Pyxis. Shapes are made in code
@@ -145,6 +145,7 @@ const FIN_SPOT: Record<Fit, readonly [x: number, y: number, z: number, size: num
   lance: [-0.7, 0.15, 0.24, 1],
   bulwark: [-0.7, 0.26, 0.5, 1.15],
   tender: [-0.6, 0.24, 0.28, 0.95],
+  rigger: [-0.8, 0.2, 0.2, 0.9],
   flagship: [-1.05, 0.34, 0.3, 1.1],
 };
 
@@ -199,6 +200,18 @@ const SHIPS: Record<Fit, (kit: Kit) => void> = {
     k.loft([[0.76, 0.08, 0.05, 0], [0.54, 0.15, 0.1, 0], [0.38, 0.12, 0.03, 0]], GLASS, 0.6, 0, 0.16);
     k.pair([-0.5, 0, 0.42], [0.5, 0.2, 0.18], PLATE);
     k.tube([-0.82, 0, 0.42], 0.12, 0.09, 0.08, ENGINE).tube([-0.82, 0, -0.42], 0.12, 0.09, 0.08, ENGINE);
+  },
+  // A cab over an open frame full of girders, with two cranes out ahead of it and lamps to work by.
+  rigger: (k) => {
+    k.loft([[0.42, 0.16, 0.12, 0.1], [0.18, 0.3, 0.24, 0.16], [-0.12, 0.3, 0.24, 0.16], [-0.24, 0.22, 0.18, 0.13]], HULL, 0.62);
+    k.loft([[0.4, 0.1, 0.06, 0], [0.2, 0.2, 0.12, 0], [0.04, 0.16, 0.04, 0]], GLASS, 0.6, 0, 0.16);
+    k.pair([-0.62, 0.12, 0.42], [0.96, 0.07, 0.07], PLATE).pair([-0.62, -0.16, 0.42], [0.96, 0.07, 0.07], PLATE);
+    for (const x of [-0.26, -0.66, -1.06]) k.box([x, -0.16, 0], [0.07, 0.07, 0.84], PLATE).pair([x, -0.02, 0.42], [0.06, 0.28, 0.06], METAL);
+    // What it builds with.
+    for (const z of [-0.2, 0, 0.2]) k.box([-0.64, -0.04, z], [0.78, 0.12, 0.13], z === 0 ? TRIM : METAL);
+    k.pair([0.72, 0, 0.44], [0.86, 0.08, 0.08], TRIM, -0.1).pair([1.12, -0.1, 0.36], [0.08, 0.22, 0.08], METAL).pair([1.2, 0.02, 0.36], [0.2, 0.1, 0.1], PILOT);
+    k.box([-0.02, 0.3, 0], [0.24, 0.05, 0.5], PILOT);
+    k.tube([-1.1, 0, 0.42], 0.14, 0.12, 0.1, ENGINE).tube([-1.1, 0, -0.42], 0.14, 0.12, 0.1, ENGINE);
   },
   // A long prow, a hull like a city block with turrets down both sides, and a tower.
   flagship: (k) => {
@@ -288,6 +301,34 @@ const OTHERS = {
     k.wings([[0.05, 0.2], [0.24, 0.98], [0.02, 1.02], [-0.82, 0.5], [-0.5, 0.15]], 0, 0.07, HULL, 0.12);
     k.wings([[0.16, 0.8], [0.46, 1.06], [0.02, 1.04]], 0, 0.09, TRIM, 0.12);
     k.ball([0.42, 0.1, 0], [0.16, 0.07, 0.09], TRIM).box([-0.2, 0.18, 0.06], [0.5, 0.1, 0.12], METAL).box([-0.74, 0, 0], [0.12, 0.12, 0.26], ENGINE);
+  },
+  // Hardly more than an engine with two long hooks.
+  'raider-darter': (k: Kit) => {
+    k.loft([[1.15, 0.03, 0.03, 0.03], [0.1, 0.16, 0.12, 0.08], [-0.8, 0.12, 0.09, 0.07]], HULL);
+    k.wings([[-0.1, 0.12], [0.62, 0.5], [0.5, 0.58], [-0.6, 0.42], [-0.7, 0.1]], 0, 0.06, HULL, 0.1).wings([[0.4, 0.42], [1.0, 0.56], [0.44, 0.58]], 0, 0.08, TRIM, 0.1);
+    k.ball([0.36, 0.08, 0], [0.14, 0.05, 0.07], TRIM).pair([-0.82, 0, 0.12], [0.18, 0.13, 0.12], ENGINE);
+  },
+  // One very long gun, and somebody behind it.
+  'raider-sniper': (k: Kit) => {
+    k.tube([0.62, 0.02, 0], 1.7, 0.09, 0.06, METAL).box([1.46, 0.02, 0], [0.14, 0.18, 0.18], TRIM);
+    k.loft([[0.3, 0.14, 0.12, 0.12], [-0.2, 0.26, 0.18, 0.14], [-0.9, 0.14, 0.1, 0.08]], HULL);
+    k.wings([[0.1, 0.2], [-0.1, 0.86], [-0.36, 0.9], [-0.62, 0.18]], 0, 0.07, HULL, 0.3).wings([[-0.08, 0.76], [-0.06, 0.92], [-0.38, 0.92], [-0.3, 0.76]], 0.02, 0.09, TRIM, 0.3);
+    k.box([-0.92, 0, 0], [0.12, 0.14, 0.2], ENGINE);
+  },
+  // A ram: plates bolted on plates.
+  'raider-brute': (k: Kit) => {
+    k.loft([[0.7, 0.42, 0.24, 0.2], [0.2, 0.52, 0.3, 0.24], [-0.8, 0.4, 0.24, 0.2]], HULL);
+    k.box([0.86, 0, 0], [0.24, 0.42, 1.2], PLATE).pair([0.98, 0, 0.44], [0.2, 0.26, 0.2], TRIM);
+    k.pair([-0.1, 0.02, 0.68], [1.1, 0.36, 0.26], PLATE).pair([0.05, 0.22, 0.68], [0.6, 0.06, 0.16], TRIM);
+    k.box([-0.1, 0.32, 0], [0.7, 0.14, 0.4], METAL).pair([-0.86, 0, 0.26], [0.16, 0.24, 0.26], ENGINE);
+  },
+  // The raiders' dart grown large, with a crest and two pairs of hooks.
+  'raider-captain': (k: Kit) => {
+    k.loft([[1.3, 0.05, 0.05, 0.05], [0.3, 0.28, 0.22, 0.14], [-0.9, 0.24, 0.16, 0.12]], HULL);
+    k.wings([[0.2, 0.2], [0.5, 1.0], [0.2, 1.08], [-0.5, 0.6], [-0.4, 0.15]], 0, 0.08, HULL, 0.14).wings([[0.38, 0.84], [0.86, 1.1], [0.2, 1.1]], 0, 0.1, TRIM, 0.14);
+    k.wings([[-0.4, 0.16], [-0.6, 0.8], [-1.05, 0.96], [-0.9, 0.14]], 0.02, 0.08, PLATE, 0.3).wings([[-0.6, 0.72], [-1.0, 1.0], [-1.1, 0.92]], 0.02, 0.1, TRIM, 0.3);
+    k.loft([[0.3, 0.02, 0.02, 0.02], [-0.3, 0.05, 0.2, 0.05], [-0.95, 0.03, 0.34, 0.05]], TRIM, 0.5, 0, 0.2);
+    k.ball([0.6, 0.14, 0], [0.2, 0.08, 0.1], GLASS).pair([-0.95, 0, 0.13], [0.16, 0.18, 0.18], ENGINE);
   },
   // One of the Tide's: a cresting wave of splinters.
   breaker: (k: Kit) => {
@@ -428,6 +469,26 @@ const DEPOT: Record<WorkKind, (kit: Kit) => void> = {
     k.pair([-1.45, 0.02, 0.13], [0.72, 0.09, 0.07], HULL);
     for (const x of [-1.25, -1.45, -1.65]) k.box([x, 0.02, 0], [0.05, 0.06, 0.3], METAL, 0.5);
     k.box([-1.45, 0.09, 0], [0.6, 0.03, 0.05], TRIM).tube([-1.8, 0.02, 0], 0.14, 0.24, 0.24, PLATE, false, 8);
+  },
+  // Long gun barrels in a rack, with a lit coil round each, and a boom to the side of the shipyard.
+  armory: (k) => {
+    k.box([0, -0.2, 0.1], [1.5, 0.18, 1.1], HULL).box([-0.62, 0.1, 0.1], [0.3, 0.5, 1.1], PLATE).box([-0.45, 0.22, 0.1], [0.04, 0.1, 0.9], TRIM);
+    for (const z of [-0.26, 0.1, 0.46]) k.box([0.35, 0.08, z], [1.7, 0.13, 0.13], METAL).box([0.15, 0.08, z], [0.1, 0.24, 0.24], TRIM).box([0.7, 0.08, z], [0.1, 0.2, 0.2], TRIM).box([1.24, 0.08, z], [0.12, 0.2, 0.2], PLATE);
+    k.box([-0.1, -0.2, -1.1], [0.12, 0.1, 1.5], HULL).box([-0.1, -0.13, -1.1], [0.05, 0.03, 1.3], TRIM).box([-0.1, -0.08, 0.72], [0.9, 0.05, 0.08], PILOT);
+  },
+  // A great crucible, glowing at the top, between two presses, and a boom to the other side.
+  foundry: (k) => {
+    k.box([0, -0.24, -0.1], [1.6, 0.16, 1.2], HULL).tube([0, -0.16, -0.1], 0.62, 0.36, 0.56, PLATE, true, 10).tube([0, 0.44, -0.1], 0.06, 0.46, 0.46, TRIM, true, 10).ring([0, 0.46, -0.1], 0.55, 0.06, METAL, 12);
+    for (const x of [-0.72, 0.72]) k.box([x, 0.14, -0.1], [0.24, 0.6, 1], HULL).box([x, 0.46, -0.1], [0.32, 0.08, 1.1], METAL).box([x, 0.1, -0.62], [0.12, 0.16, 0.05], TRIM);
+    for (const x of [-0.3, 0.3]) k.tube([x, 0.2, -0.74], 0.8, 0.1, 0.07, METAL, true, 6).box([x, 0.62, -0.74], [0.1, 0.05, 0.1], TRIM);
+    k.box([0.1, -0.2, 1.1], [0.12, 0.1, 1.5], HULL).box([0.1, -0.13, 1.1], [0.05, 0.03, 1.3], TRIM).box([0, -0.12, 0.44], [1.1, 0.05, 0.08], PILOT);
+  },
+  // An open ring with arms reaching inward, where a ship is put right, and a boom back to the shipyard's far end.
+  workshop: (k) => {
+    k.ring([0.15, 0, 0], 0.95, 0.13, HULL, 20).ring([0.15, 0.13, 0], 0.95, 0.04, TRIM, 20);
+    spokes(5, (a) => k.box([0.15 + Math.cos(a) * 0.66, 0.1, Math.sin(a) * 0.66], [0.46, 0.08, 0.08], METAL, a).box([0.15 + Math.cos(a) * 0.42, 0.06, Math.sin(a) * 0.42], [0.08, 0.14, 0.12], TRIM, a));
+    k.ball([0.15 - 0.95, 0.06, 0], [0.24, 0.26, 0.32], PLATE, 8).pair([0.15, 0.02, 0.98], [0.5, 0.26, 0.2], PLATE);
+    k.box([-1.25, 0, 0], [0.9, 0.1, 0.14], HULL).box([-1.25, 0.07, 0], [0.8, 0.03, 0.05], TRIM).box([-0.8, 0.3, 0], [0.12, 0.06, 0.2], PILOT);
   },
   // Three rings in a row, wide enough to fly through.
   relay: (k) => {
@@ -612,7 +673,7 @@ const RELIC: Record<RelicPower, (kit: Kit) => void> = {
 
 // --- Geometry and paint --------------------------------------------------------
 
-export type Craft = Fit | 'freighter' | 'raider' | 'breaker' | 'battery' | 'rising' | `relic-${RelicPower}` | `warden-${WardenKind}` | `site-${SiteKind}` | `depot-${WorkKind}` | `great-${GreatKind}-${number}` | 'great-ring';
+export type Craft = Fit | 'freighter' | 'raider' | `raider-${Exclude<RaiderKind, 'raider'>}` | 'breaker' | 'battery' | 'rising' | `relic-${RelicPower}` | `warden-${WardenKind}` | `site-${SiteKind}` | `depot-${WorkKind}` | `great-${GreatKind}-${number}` | 'great-ring';
 
 const made = new Map<string, THREE.BufferGeometry>();
 

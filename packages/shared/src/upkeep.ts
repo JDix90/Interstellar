@@ -2,7 +2,7 @@ import { RESOURCES, inAction, isStation, noStock, type Resource, type Stock, typ
 
 // Upkeep: what it takes to keep things going. Whatever is built uses
 // something up all the time, each kind at its own pace, and ships have crews
-// to pay and feed. It all comes out of its holder's stores, wherever it is.
+// to pay and feed. Past the first few, each system takes some running too. It all comes out of its holder's stores, wherever it is.
 //
 // When a store runs dry, what needs it works at half its pace until there is
 // some again: nothing is lost, and nothing stops altogether, so there is
@@ -24,6 +24,9 @@ const USES: Record<Exclude<WorkKind, 'city'>, Partial<Costs>> = {
   fortress: { credits: 8, ore: 5 },
   sensors: { credits: 6, fuel: 3 },
   drydock: { credits: 8, fuel: 3 },
+  armory: { credits: 4, fuel: 2 },
+  foundry: { credits: 4, fuel: 2 },
+  workshop: { credits: 4, fuel: 2 },
 };
 /** What a city eats in a minute, by its level: the larger, the hungrier. */
 const CITY_FOOD = [4, 10, 18];
@@ -40,7 +43,7 @@ export const usesOf = (kind: WorkKind, level: number): Partial<Costs> => {
 };
 
 /** What each kind goes short of. */
-export const NEEDS: Record<WorkKind, Resource> = { city: 'food', farm: 'ore', mine: 'fuel', skimmer: 'ore', shipyard: 'fuel', relay: 'fuel', fortress: 'ore', sensors: 'fuel', drydock: 'fuel' };
+export const NEEDS: Record<WorkKind, Resource> = { city: 'food', farm: 'ore', mine: 'fuel', skimmer: 'ore', shipyard: 'fuel', relay: 'fuel', fortress: 'ore', sensors: 'fuel', drydock: 'fuel', armory: 'fuel', foundry: 'fuel', workshop: 'fuel' };
 
 /** How fast something works while its holder is short of some resources, as a share of its usual pace. A fortress holds out whatever happens. */
 export function paceWhen(short: readonly Resource[], kind: WorkKind): number {
@@ -70,6 +73,18 @@ export function upkeepAt(works: readonly Work[], batteries: number, short: reado
   add(total, BATTERY_USES, batteries);
   return perSecond(total);
 }
+
+/** Systems anyone can run for nothing. Each one more costs a credit a minute more than the last, up to the most any does. */
+export const FREE_SYSTEMS = 4;
+export const MOST_TO_RUN = 8;
+/** What it costs to run so many systems, in credits a minute. */
+export function runningCost(systems: number): number {
+  const more = Math.max(0, systems - FREE_SYSTEMS);
+  const rising = Math.min(more, MOST_TO_RUN);
+  return (rising * (rising + 1)) / 2 + (more - rising) * MOST_TO_RUN;
+}
+/** The same, as part of what somebody uses up each second. */
+export const empireUpkeep = (systems: number): Costs => perSecond({ ...noCosts(), credits: runningCost(systems) });
 
 /** What a fleet uses up each second. */
 export function fleetUpkeep(ships: number): Costs {

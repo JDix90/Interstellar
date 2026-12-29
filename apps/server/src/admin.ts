@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { ANNOUNCE_MAX, type AdminReport, type AdminRequest } from '@galaxy/shared';
+import { ANNOUNCE_MAX, BOT_INFO, isBotKind, TIDE_STRENGTHS, type AdminReport, type AdminRequest, type Tide } from '@galaxy/shared';
+import { GameClock } from './clock.ts';
+import type { Controls } from './controls.ts';
 import { MAX_WRONG, Tally, sameSecret, type Gate } from './gate.ts';
 import type { Outcome, World } from './world.ts';
 
@@ -16,8 +18,11 @@ const MINUTES = 10;
 
 function parse(body: string): AdminRequest | null {
   try {
-    const { action, id, name, on, text } = JSON.parse(body) as Record<string, unknown>;
-    if (action === 'backup') return { action };
+    const { action, id, name, on, text, tide, strength, kind } = JSON.parse(body) as Record<string, unknown>;
+    if (action === 'backup' || action === 'surge' || action === 'restart') return { action };
+    if (action === 'pause' || action === 'seasons') return typeof on === 'boolean' ? { action, on } : null;
+    if (action === 'tide') return (tide === 'off' || tide === 'slow' || tide === 'fast') && typeof strength === 'number' ? { action, tide, strength } : null;
+    if (action === 'bot') return isBotKind(kind) ? { action, kind } : null;
     if (action === 'announce') return typeof text === 'string' && text.trim() !== '' && text.length <= ANNOUNCE_MAX ? { action, text } : null;
     if (typeof id !== 'string') return null;
     if (action === 'remove' || action === 'reset' || action === 'signout') return { action, id };
@@ -34,6 +39,16 @@ export interface Host {
   keepDays: number | null;
   backups: () => { last: number | null; count: number };
   backUp: () => void;
+  /** The clock the game goes by, and what an admin can change about the game. */
+  clock?: GameClock;
+  controls?: Controls;
+}
+
+/** What the Tide is doing, for someone who may want to change it. */
+function tideNow({ n, origin, tremorAt, startAt }: Tide, now: number): NonNullable<AdminReport['game']>['tideNow'] {
+  if (tremorAt >= Number.MAX_SAFE_INTEGER) return { n, doing: 'none', ms: 0 };
+  if (origin === null) return { n, doing: 'calm', ms: Math.max(0, tremorAt - now) };
+  return { n, doing: startAt > now ? 'coming' : 'striking', ms: Math.max(0, startAt - now) };
 }
 
 const no = (message: string): Outcome => ({ ok: false, code: 'unknown-player', message });
@@ -97,7 +112,9 @@ export class Admin {
       // They may have been signed out, or no longer be an admin, since the request began.
       if (!this.whoHas(given!)) return answer(401, { message: 'Only an admin of this galaxy can do that.' });
       try {
-        const { outcome, more } = this.carryOut(asked, who.login);
+        const { outcome, more, after } = this.carryOut(asked, who.login);
+        // Some things close this very connection.
+        if (outcome.ok && after) response.on('finish', () => setImmediate(after));
         answer(outcome.ok ? 200 : 409, outcome.ok ? { ok: true, ...more } : { message: outcome.message });
       } catch (error) {
         console.error('An admin asked for something that could not be done.', error);
@@ -116,9 +133,13 @@ export class Admin {
 
   private report(you: string | null): AdminReport {
     const { galaxy, pilots, deeds } = this.world.overview();
+    const { clock = new GameClock(), controls } = this.host ?? {};
     const minute = Math.floor(Date.now() / MINUTE_MS);
     return {
-      now: Date.now(), you, pilots, galaxy, deeds,
+      now: Date.now(), you, galaxy, deeds,
+      // The game does not count time it stood still, so neither does how long ago they were here.
+      pilots: pilots.map((pilot) => ({ ...pilot, seenAt: clock.onWall(pilot.seenAt), createdAt: clock.onWall(pilot.createdAt) })),
+      game: controls ? { ...controls.settings(), tideNow: tideNow(this.world.snapshot().tide, clock.now()), reopens: controls.canReopen } : null,
       server: {
         startedAt: this.startedAt,
         connections: this.connections(),
@@ -131,7 +152,7 @@ export class Admin {
     };
   }
 
-  private carryOut(asked: AdminRequest, login: string | null): { outcome: Outcome; more?: object } {
+  private carryOut(asked: AdminRequest, login: string | null): { outcome: Outcome; more?: object; after?: () => void } {
     const { world } = this;
     const { logins } = world;
     const by = login ?? 'The server key';
@@ -140,6 +161,34 @@ export class Admin {
       if (!this.host) return { outcome: no('No copies of the save are made here.') };
       this.host.backUp();
       return done('Backed up the save.');
+    }
+    if (asked.action === 'pause' || asked.action === 'tide' || asked.action === 'surge' || asked.action === 'seasons' || asked.action === 'restart') {
+      const controls = this.host?.controls;
+      if (!controls) return { outcome: no('This game cannot be changed from here.') };
+      const { paused, tide, strength, seasons } = controls.settings();
+      switch (asked.action) {
+        case 'pause':
+          return paused === asked.on ? { outcome: { ok: true } } : (controls.pause(asked.on), done(asked.on ? 'Paused the game.' : 'Let the game go on.'));
+        case 'tide': {
+          if (tide === asked.tide && strength === asked.strength) return { outcome: { ok: true } };
+          const outcome = controls.tide(asked.tide, asked.strength);
+          const named = TIDE_STRENGTHS.find(({ is }) => is === asked.strength)?.name.toLowerCase();
+          return outcome.ok ? done(asked.tide === 'off' ? 'Turned the Tide off.' : `Set the Tide to ${asked.tide}, and its strength to ${named}.`) : { outcome };
+        }
+        case 'surge': {
+          const outcome = controls.surge();
+          return outcome.ok ? done('Sent a Tide.') : { outcome };
+        }
+        default: {
+          if (!controls.canReopen) return { outcome: no('This game has neither seasons nor a way to start again.') };
+          if (asked.action === 'restart') return { ...done('Started the galaxy again from the beginning.'), after: controls.restart() };
+          return asked.on === seasons ? { outcome: { ok: true } } : { ...done(asked.on ? 'Turned seasons on.' : 'Turned seasons off.'), after: controls.seasons(asked.on) };
+        }
+      }
+    }
+    if (asked.action === 'bot') {
+      const outcome = world.addBot(asked.kind);
+      return outcome.ok ? done(`Added a computer pilot: ${world.roster().at(-1)!.name}, ${BOT_INFO[asked.kind].name.toLowerCase()}.`) : { outcome };
     }
     if (asked.action === 'announce') {
       const text = asked.text.replace(/\s+/g, ' ').trim();

@@ -1,3 +1,4 @@
+import type { BotKind } from './bots.ts';
 import type { Pirate } from './pirates.ts';
 import type { Patrol } from './patrols.ts';
 import type { Raid } from './raids.ts';
@@ -109,6 +110,8 @@ export interface Player {
   /** How their ships are painted. */
   livery: Livery;
   online: boolean;
+  /** What kind of pilot the computer plays them as, if it does. */
+  bot?: BotKind;
   /** Credits held at the moment `asOf`. Use creditsAt() for the amount now. */
   credits: number;
   /** Credits earned each second from the systems held, less what everything costs to keep: see upkeep.ts. */
@@ -145,9 +148,15 @@ export interface Player {
 }
 
 /** A player's credits at a given time: what they had, plus income since, up to the cap. Nobody goes into debt. */
-export function creditsAt(player: Pick<Player, 'credits' | 'income' | 'asOf'>, now: number): number {
-  return Math.max(0, Math.min(CREDIT_CAP, player.credits + (player.income * Math.max(0, now - player.asOf)) / 1000));
+export function creditsAt(player: Pick<Player, 'credits' | 'income' | 'asOf'>, now: number, cap = CREDIT_CAP): number {
+  // Whoever has more than an absence can bring keeps it.
+  return Math.max(0, Math.min(Math.max(cap, Math.min(CREDIT_CAP, player.credits)), player.credits + (player.income * Math.max(0, now - player.asOf)) / 1000));
 }
+
+/** While a player is away their systems earn and make this share of the usual, and nothing is used up. */
+export const AWAY_SHARE = 0.25;
+/** How full that can make each of their stores, as a share of what it holds. */
+export const AWAY_FILL = 0.5;
 
 export interface Stop {
   /** System id. */
