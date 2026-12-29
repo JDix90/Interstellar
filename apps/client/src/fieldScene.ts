@@ -19,7 +19,7 @@ const TRAIL_S = 1.3;
 const MISSING_MS = 900;
 
 /** How large each thing is drawn: half its length, in map units. */
-const SIZE: Partial<Record<Craft, number>> = { 'site-heart': 2.6, flagship: 2.1, bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, freighter: 2, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'depot-city': 1.7, 'depot-farm': 1.6, 'depot-mine': 1.6, 'depot-skimmer': 1.6, 'depot-shipyard': 2.7, 'depot-relay': 2.4, 'depot-fortress': 2.9, 'depot-sensors': 2.3, 'depot-drydock': 2.5, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9 };
+const SIZE: Partial<Record<Craft, number>> = { 'site-heart': 2.6, flagship: 2.1, bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, 'raider-darter': 0.9, 'raider-sniper': 1.15, 'raider-brute': 1.35, 'raider-captain': 1.7, freighter: 2, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'depot-city': 1.7, 'depot-farm': 1.6, 'depot-mine': 1.6, 'depot-skimmer': 1.6, 'depot-shipyard': 2.7, 'depot-relay': 2.4, 'depot-fortress': 2.9, 'depot-sensors': 2.3, 'depot-drydock': 2.5, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9 };
 const GREAT_SIZE: Record<string, number> = { gate: 5.2, lighthouse: 5, yard: 4.6, ring: 3.8 };
 const RELIC_SIZE = 4.6;
 const sizeOf = (craft: Craft) => (craft.startsWith('relic-') ? RELIC_SIZE : craft.startsWith('great-') ? GREAT_SIZE[craft.split('-')[1]!]! : SIZE[craft] ?? 1);
@@ -43,6 +43,10 @@ const GUNS: Partial<Record<Craft, Gun>> = {
   tender: { shot: 'bolt', every: 0.8, width: 0.08, ahead: 1.2, aside: 0.2 },
   flagship: { shot: 'bolt', every: 0.2, width: 0.2, ahead: 0.5, aside: 0.7 },
   raider: { shot: 'bolt', every: 0.28, width: 0.1, ahead: 0.9, aside: 0.2 },
+  'raider-darter': { shot: 'bolt', every: 0.18, width: 0.08, ahead: 0.9, aside: 0.4 },
+  'raider-sniper': { shot: 'beam', every: 1.3, width: 0.16, ahead: 1.6, aside: 0 },
+  'raider-brute': { shot: 'bolt', every: 0.6, width: 0.2, ahead: 1, aside: 0.5 },
+  'raider-captain': { shot: 'bolt', every: 0.2, width: 0.15, ahead: 1.1, aside: 0.9 },
   breaker: { shot: 'arc', every: 0.45, width: 0.09, ahead: 0.8, aside: 0.4 },
   rising: { shot: 'bolt', every: 0.3, width: 0.18, ahead: 0, aside: 0 },
   battery: { shot: 'bolt', every: 0.42, width: 0.2, ahead: 1.4, aside: 0.2 },
@@ -249,7 +253,7 @@ export class FieldScene {
     if (isPatrol(unit.id)) return { craft: 'warden-sentry', look: darkLook(PATROL_COLOR), fins: 'none' };
     if (isRisen(unit.id)) return { craft: 'rising', look: darkLook(REBEL_COLOR, 0.25), fins: 'none' };
     if (isRebel(unit.id)) return { craft: 'raider', look: darkLook(REBEL_COLOR, 0.3), fins: 'none' };
-    if (unit.owner === null) return { craft: 'raider', look: darkLook(RAIDER_COLOR), fins: 'none' };
+    if (unit.owner === null) return { craft: unit.craft && unit.craft !== 'raider' ? `raider-${unit.craft}` : 'raider', look: darkLook(RAIDER_COLOR), fins: 'none' };
     const owner = store.players.get(unit.owner);
     const look = shipLook(owner?.livery, owner?.color ?? '#ffffff');
     if (unit.id === RING_ID) return { craft: 'great-ring', look, fins: 'none' };

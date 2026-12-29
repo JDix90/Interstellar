@@ -18,6 +18,11 @@ import {
   signalHeart,
   signalPlan,
   economyOf,
+  AMBUSH_RAIDERS,
+  FOLLOW_MS,
+  HAZARD_PRIZE,
+  ambushFor,
+  followersFor,
   type Fit,
   type Reading,
   type Ship,
@@ -327,5 +332,79 @@ describe('World: other ways to win a system', () => {
     expect(works()).toMatchObject([{ kind: 'fortress', hurt: true }]);
     until(() => !works()[0]!.hurt, 400_000);
     expect(game.ships(ada).filter((s) => ids.includes(s.id)).length).toBeGreaterThan(3);
+  });
+});
+
+describe('raiders who came for whoever answers a signal', () => {
+  /** A vault, and how lucky whoever goes there is. */
+  const risky = (luck: number, fits: Fit[] = ['cutter', 'cutter', 'bulwark']) => {
+    const game = signalled('vault', fits);
+    const saved = (game.world as unknown as { signals: Map<string, { luck: number; hazard?: { kind: string; size: number; sprung: boolean; beaten: boolean } | null; until: number }> }).signals.get(game.id)!;
+    saved.luck = luck;
+    const camp = () => (game.world as unknown as { camps: Map<string, { countFrom(n: number): number; raiders: { n: number; hull: number }[] }> }).camps.get(game.id)!;
+    const band = () => camp().countFrom(AMBUSH_RAIDERS);
+    return { ...game, saved, band, camp };
+  };
+
+  it('follow the first ships there in, a little later', () => {
+    const { arrive, run, until, band, saved, tough, news, ada } = risky(0.3);
+    arrive();
+    tough();
+    expect(saved.hazard).toMatchObject({ kind: 'followed', size: followersFor(3, 0), sprung: false });
+    run(FOLLOW_MS.soonest - 2000);
+    expect(band()).toBe(0);
+    until(() => saved.hazard!.sprung);
+    expect(band()).toBe(followersFor(3, 0));
+    expect(told(news, ada, /raiders have followed you to the signal/)).toBe(true);
+  });
+
+  it('close in once a ship is near what it came for, and pay for being beaten', () => {
+    const { world, arrive, run, band, saved, tough, news, ada, id, heart, camp, until, clock, credits } = risky(0);
+    arrive();
+    tough();
+    run(FOLLOW_MS.latest + 5000);
+    expect([saved.hazard!.kind, saved.hazard!.sprung, band()]).toEqual(['trap', false, 0]);
+    world.steer(ada, id, heart.x, heart.y);
+    until(() => saved.hazard!.sprung);
+    expect(band()).toBe(ambushFor(3));
+    expect(told(news, ada, /It is a trap/)).toBe(true);
+    // Beaten, they are not there again when the next ships come.
+    for (const raider of camp().raiders) raider.hull = 0.01;
+    const before = credits();
+    until(() => saved.hazard!.beaten);
+    expect(credits() - before).toBeGreaterThan(HAZARD_PRIZE.trap);
+    expect(told(news, ada, /The last of the raiders is destroyed/)).toBe(true);
+    expect(saved.until).toBeGreaterThan(clock.now);
+  });
+
+  it('are still there after a restart in the middle of it', () => {
+    const store = new MemoryStore();
+    const game = signalled('vault', ['cutter', 'cutter'], store);
+    const saved = (game.world as unknown as { signals: Map<string, { luck: number; hazard?: { sprung: boolean } }> }).signals.get(game.id)!;
+    saved.luck = 0.3;
+    game.arrive();
+    game.tough();
+    game.until(() => saved.hazard!.sprung);
+    game.world.rest();
+    const later = new World(galaxy, store, () => game.clock.now, () => 0, 1, false, false, true, true);
+    for (let i = 0; i < 3; i++) {
+      game.clock.now += FIELD_STEP_MS;
+      later.tick();
+    }
+    const camp = (later as unknown as { camps: Map<string, { countFrom(n: number): number }> }).camps.get(game.id)!;
+    expect(camp.countFrom(AMBUSH_RAIDERS)).toBeGreaterThan(0);
+  });
+
+  it('are nowhere to be seen for the lucky, and sensors tell of them beforehand', () => {
+    const lucky = risky(0.99);
+    lucky.arrive();
+    expect(lucky.saved.hazard).toBeNull();
+    const warned = risky(0);
+    warned.inside.changeWorks(capital, { works: [{ ...plain, body: ORBIT, kind: 'sensors' }] }, warned.clock.now);
+    warned.inside.supplyStale = true;
+    warned.run(3000);
+    expect(warned.readings).toEqual([{ to: warned.ada, reading: { id: warned.id, kind: 'vault', hazard: 'trap' } }]);
+    expect(warned.world.readingsOf(warned.ada)).toEqual([{ id: warned.id, kind: 'vault', hazard: 'trap' }]);
+    expect(told(warned.news, warned.ada, /lying in wait/)).toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-import { GREAT_INFO, PIRATE_SHARE, ROB_SHARE, fleetText, isLaden, stockWords, totalOf, type Freighter, type Ship } from '@galaxy/shared';
+import { bandOf, GREAT_INFO, PIRATE_SHARE, ROB_SHARE, fleetText, isLaden, stockWords, totalOf, type Freighter, type Ship } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 import type { GameStore } from './store.ts';
 import type { Friendly } from './tide.ts';
@@ -26,7 +26,7 @@ export function raidText(store: GameStore, freighter: Freighter): string {
   const when = freighter.until > store.now() ? `in ${formatCountdown(freighter.until - store.now())}` : 'any moment';
   if (by !== undefined && by === store.you) return `They have its ${stockWords(freighter.cargo)} ${when}, unless somebody beats them.`;
   const whose = by === undefined ? '' : ` flying for ${store.players.get(by)?.name ?? 'a pirate'}`;
-  return `${left} ${left === 1 ? 'raider' : 'raiders'}${whose} ${left === 1 ? 'takes' : 'take'} its ${stockWords(freighter.cargo)} ${when} unless ${left === 1 ? 'it is' : 'they are'} driven off.`;
+  return `${fleetText(freighter.raid ? bandOf(freighter.raid) : [])}${whose} ${left === 1 ? 'takes' : 'take'} its ${stockWords(freighter.cargo)} ${when} unless ${left === 1 ? 'it is' : 'they are'} driven off.`;
 }
 
 /** Everything about one freighter. `chosen` are the ships that orders go to. */

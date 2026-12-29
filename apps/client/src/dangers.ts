@@ -1,4 +1,4 @@
-import { FREE_SHIPS, NEEDS, REACHES, SHIP_USES, SHORT_MEANS, friendsOf, inWords, paced, priceText, readDepot, usesOf, usesText, WORK_INFO, type Costs, type Player, type Raid, type Resource, type RouteGraph, type WorkKind } from '@galaxy/shared';
+import { fleetText, bandOf, FREE_SHIPS, NEEDS, REACHES, SHIP_USES, SHORT_MEANS, friendsOf, inWords, paced, priceText, readDepot, usesOf, usesText, WORK_INFO, type Costs, type Player, type Raid, type Resource, type RouteGraph, type WorkKind } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -33,8 +33,8 @@ export function sackText(store: GameStore, raid: Raid): { title: string; text: s
   const what = nameOfTarget(raid.target);
   const now = store.now();
   const place = store.nameOfSystem(raid.system);
-  if (!raid.here) return { title: `Raiders are coming for your ${what}`, text: `${raid.left} of them reach ${place} in ${formatCountdown(Math.max(0, raid.comesAt - now))}. Ships and batteries there fight them off.` };
-  return { title: `Raiders are breaking into your ${what}`, text: `${raid.left} of them at ${place}. ${raid.until - now > 1500 ? `They are done in ${formatCountdown(raid.until - now)} unless something stops them.` : 'Destroy them to save it.'}` };
+  if (!raid.here) return { title: `Raiders are coming for your ${what}`, text: `${fleetText(bandOf(raid))} ${raid.left === 1 ? 'reaches' : 'reach'} ${place} in ${formatCountdown(Math.max(0, raid.comesAt - now))}. Ships and batteries there fight them off.` };
+  return { title: `Raiders are breaking into your ${what}`, text: `${fleetText(bandOf(raid))} at ${place}. ${raid.until - now > 1500 ? `They are done in ${formatCountdown(raid.until - now)} unless something stops them.` : 'Destroy them to save it.'}` };
 }
 
 /** A patrol that has stopped this player's ships, in words, and what can be done about it. */

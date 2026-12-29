@@ -80,6 +80,7 @@ import {
   type StarSystem,
   type Ship,
   SIGNAL_INFO,
+  bandOf,
   DEN_BUILD_MS,
   guardedBy,
   hashString,
@@ -1040,7 +1041,7 @@ function start(data: GalaxyData): void {
     if (!store.raidersAtPeace(system) && (store.raidersHold(system) || lair !== null)) parts.push(`${lair !== null ? `${store.players.get(lair)?.name ?? 'another pilot'}'s ` : ''}${fleetText(store.raiderForce(system))}`);
     const sack = store.me?.raid;
     if (sack?.here && sack.system === system) {
-      parts.push(fleetText(Array<Combatant>(sack.left).fill('raider')));
+      parts.push(fleetText(bandOf(sack)));
       ids.push(`raid${sack.comesAt}`);
     }
     return parts.length === 0 ? null : { text: inWords(parts), ids, batteries, guards, fort: fort || warlords };
@@ -1145,6 +1146,10 @@ function start(data: GalaxyData): void {
   el('sysPay').addEventListener('click', () => game.patrol('pay'));
   el('sysPatrolFight').addEventListener('click', () => game.patrol('fight'));
   el('sysTurnBack').addEventListener('click', () => game.patrol('back'));
+  el('sysLeave').addEventListener('click', () => {
+    const signal = closeUp && store.signals.get(closeUp.place.id);
+    if (signal) game.move(shipsHere(), signal.base);
+  });
   el('sysAutoFight').addEventListener('click', () => closeUp && game.autofight(closeUp.place.id));
 
   /** Opens a signal, where this player's ships are flown as they are in a system. */
@@ -1729,8 +1734,8 @@ function start(data: GalaxyData): void {
     if (el('sysChoose').textContent !== choice) el('sysChoose').textContent = choice;
     const note = kind ? SIGNAL_INFO[kind].text : 'Fly round to find out what is here. You see only what is near your ships; ripples off a ship point roughly towards what it has not found.';
     if (el('sysField').textContent !== note) el('sysField').textContent = note;
-    el('sysOut').hidden = mine === 0;
-    el('sysOut').textContent = 'When the signal fades your ships go back to the nearest system by themselves. To leave sooner, send them somewhere from the galaxy map.';
+    el('sysOut').hidden = el('sysLeaveBox').hidden = mine === 0;
+    el('sysOut').textContent = 'When the signal fades your ships go back to the nearest system by themselves. "Leave" sends them there now.';
     document.body.classList.toggle('commanding', mine > 0);
     el('mission').hidden = false;
     updateNews();
@@ -1759,7 +1764,7 @@ function start(data: GalaxyData): void {
     if (!closeUp || store.link !== 'online' || !store.natives || !store.me) {
       for (const id of ['mission', 'sysFlight', 'sysNews', 'sysHint', 'radar']) el(id).hidden = true;
       document.body.classList.remove('commanding');
-      el('sysAuto').hidden = true;
+      el('sysAuto').hidden = el('sysLeaveBox').hidden = true;
       return;
     }
     if (closeUp.signal) return updateAtSignal(closeUp.signal);
@@ -1786,6 +1791,7 @@ function start(data: GalaxyData): void {
     const pirate = store.natives ? pirateChoice(store, system.id) : null;
     const act = pirate?.act?.kind === 'den' ? pirate.act : null;
     el('sysDen').hidden = !act?.enabled;
+    el('sysLeaveBox').hidden = true;
     el('sysAuto').hidden = foe === null && !(act && mine > 0 && store.raidersOf(system.id).left > 0) && !(raid && mine > 0);
     el('sysYard').hidden = foe !== null || !store.buildsShipsAt(system.id);
     el('sysAutoFight').title = `Without you, ${autoText(mine)}`;

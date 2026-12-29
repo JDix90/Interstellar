@@ -3,7 +3,7 @@ import type { ChronicleEntry } from './chronicle.ts';
 import type { Freighter, Pile } from './freight.ts';
 import { isGreatKind, type GreatKind, type GreatWork } from './greatworks.ts';
 import type { Scans } from './surveys.ts';
-import type { Signal, SignalKind } from './signals.ts';
+import type { Signal, Hazard, SignalKind } from './signals.ts';
 import type { Governor } from './governors.ts';
 import { isRole, type Role } from './roles.ts';
 import { ORBIT, isWorkKind, type Stock, type WorkKind, type Works } from './works.ts';
@@ -22,7 +22,7 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 43;
+export const PROTOCOL_VERSION = 44;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -180,6 +180,8 @@ export interface Raiders {
 export interface Reading {
   id: string;
   kind: SignalKind;
+  /** What else is out there, for one whose sensors have made it out. */
+  hazard?: Hazard;
 }
 
 /** Whether a player looks after this galaxy; `open` is while nobody does, and the code to become its admin would work. */

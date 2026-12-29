@@ -5,6 +5,10 @@ import { shapeOf, type Craft } from '../src/models.ts';
 const everything: Craft[] = [
   ...FIT_IDS,
   'raider',
+  'raider-darter',
+  'raider-sniper',
+  'raider-brute',
+  'raider-captain',
   'breaker',
   'battery',
   ...WARDEN_KINDS.map((kind): Craft => `warden-${kind}`),

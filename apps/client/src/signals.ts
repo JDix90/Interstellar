@@ -1,4 +1,4 @@
-import { ARK_MS, ENDING_INFO, HOLD_MOST, LOST_MS, SIGNAL_INFO, fleetText, isBreaker, signalAhead, signalAt, type Ship, type Signal, type SignalKind, type StarSystem } from '@galaxy/shared';
+import { AMBUSH_RAIDERS, ARK_MS, HAZARD_TEXT, ENDING_INFO, HOLD_MOST, LOST_MS, SIGNAL_INFO, fleetText, isBreaker, signalAhead, signalAt, type Ship, type Signal, type SignalKind, type StarSystem } from '@galaxy/shared';
 import { reachNote } from './dangers.ts';
 import { formatCountdown } from './format.ts';
 import type { Mission } from './mission.ts';
@@ -32,6 +32,7 @@ export function signalCard(store: GameStore, signal: Signal, chosen: readonly Sh
   const now = store.now();
   const kind = store.readings.get(signal.id);
   const mine = store.myShips.filter((ship) => signalAt(ship.journey, now) === signal.id);
+  const hazard = mine.length === 0 ? store.hazards.get(signal.id) : undefined;
   const heart = kind === 'heart';
   const coming = store.myShips.flatMap((ship) => { const ahead = signalAhead(ship.journey, now); return ahead?.id === signal.id && ahead.arrives > now ? [ahead.arrives] : []; });
   // How far this player has got with it, so that nobody is told to send ships that are there.
@@ -41,7 +42,7 @@ export function signalCard(store: GameStore, signal: Signal, chosen: readonly Sh
   const fades = `It ${heart ? 'is settled' : 'fades'} in ${formatCountdown(Math.max(0, signal.until - now))}.`;
   const reach = reachNote(store, signal.id);
   const far = reach ? ` ${reach.name}: ${reach.far ? 'patrols are likely on the way there, and whatever is out there is tough' : 'a patrol may stop your ships on the way'}.` : '';
-  const text = heart && store.season?.heart ? `${weightsText(weightsNow(store))}. ${holdingText(store)} ${fades}` : `${kind ? SIGNAL_INFO[kind].text : `Something is out there in empty space, near ${store.nameOfSystem(signal.base)}.`}${step}${mine.length > 0 ? '' : far} ${fades}`;
+  const text = heart && store.season?.heart ? `${weightsText(weightsNow(store))}. ${holdingText(store)} ${fades}` : `${kind ? SIGNAL_INFO[kind].text : `Something is out there in empty space, near ${store.nameOfSystem(signal.base)}.`}${hazard ? ` ${HAZARD_TEXT[hazard]}` : ''}${step}${mine.length > 0 ? '' : far} ${fades}`;
   const going = chosen.filter((ship) => signalAhead(ship.journey, now)?.id !== signal.id);
   const ships = fleetText(going.map((ship) => ship.fit));
   const trip = going.length > 0 ? tripTo(signal, going) : null;
@@ -104,9 +105,11 @@ export function signalMission(store: GameStore, signal: Signal | undefined): Mis
   const raiders = units.filter((unit) => /^[rh]\d+$/.test(unit.id)).length;
   const sites = field?.sites ?? [];
   const open = sites.filter((site) => !site.spent);
+  const beset = units.filter((unit) => /^r\d+$/.test(unit.id) && Number(unit.id.slice(1)) >= AMBUSH_RAIDERS).length;
   const over = kind === 'remnant' ? breakers === 0 && !open.some((site) => site.kind === 'wreck') : sites.length > 0 && open.length === 0;
   const danger = kind === 'muster' || kind === 'remnant' || raiders > 0;
   const { name } = SIGNAL_INFO[kind];
+  if (field && beset > 0) return { title: 'Ambushed', line: `Beat them all for what they carry, or leave. ${left}`, tone: 'danger', goals: [{ text: 'Destroy the raiders', value: `${beset} in sight`, state: 'now' }, { text: GOAL[kind], value: '', state: over ? 'done' : 'next' }] };
   if (field && over) return { title: name, line: `There is nothing more to be had here. ${left}`, tone: 'good', goals: [{ text: GOAL[kind], value: '', state: 'done' }] };
   if (kind === 'remnant') {
     const fighting = breakers > 0;

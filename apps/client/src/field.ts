@@ -5,6 +5,7 @@ import {
   RISEN_GUNS,
   BATTERY,
   BREAKER,
+  RAIDERS,
   DEN,
   FIELD_RADIUS,
   SHELL_MS,
@@ -408,6 +409,16 @@ export class FieldLayer {
         ctx.strokeText('Patrol', at.x, at.y - Math.max(16, r * 0.9 + 6));
         ctx.fillStyle = PATROL_COLOR;
         ctx.fillText('Patrol', at.x, at.y - Math.max(16, r * 0.9 + 6));
+      }
+      // Raiders who are more than plain ones are worth telling apart.
+      if (unit.craft && !named.has(unit.craft)) {
+        named.add(unit.craft);
+        ctx.font = `500 11px ${FONT_FAMILY}`;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
+        ctx.strokeText(RAIDERS[unit.craft].name, at.x, at.y - Math.max(16, r * 0.9 + 6));
+        ctx.fillStyle = RAIDER_COLOR;
+        ctx.fillText(RAIDERS[unit.craft].name, at.x, at.y - Math.max(16, r * 0.9 + 6));
       }
       if (unit.owner === null || named.has(`${unit.owner}|${what}`)) continue;
       // From far off, depots and stations crowd together, and so would their names.

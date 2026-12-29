@@ -168,7 +168,8 @@ const goal = (text: string, value: string, state: Goal['state']): Goal => ({ tex
 /** What the card in a system's view says while the first steps have something to do there, or null for what it says anyway. */
 export function stepMission(progress: Progress, store: GameStore, atlas: Atlas, system: string, touch: boolean): Mission | null {
   const step = progress.over ? undefined : STEP_IDS.find((id) => !progress.done.includes(id));
-  if (!step || !store.me || store.enemiesAt(system)) return null;
+  // Raiders at the door come before any lesson.
+  if (!step || !store.me || store.enemiesAt(system) || store.me.raid?.system === system) return null;
   if (system === store.me.capital && (step === 'fly' || step === 'fight')) {
     if (docked(store, system).length === 0) return null;
     const out = step === 'fight';

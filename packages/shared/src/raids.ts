@@ -1,3 +1,4 @@
+import type { RaiderKind } from './raiders.ts';
 import { REACHES } from './reach.ts';
 import { WORK_YIELDS, depotId, inAction, isStation, noStock, type GroundKind, type Stock, type Work } from './works.ts';
 
@@ -15,8 +16,9 @@ export interface Raid {
   from: string;
   /** The depot they are after, by its id. */
   target: string;
-  /** How many of them are left. */
+  /** How many of them are left, and what they fly: see bandOf(). */
   left: number;
+  band?: RaiderKind[];
   /** Set once they are there. */
   here?: boolean;
   /** When they get there, and when they have what they came for if nobody has stopped them. */
@@ -44,6 +46,19 @@ export const raidable = (works: readonly Work[]): Work[] => works.filter((work) 
 /** How many raiders come for a system: more, the more there is, and further out. */
 export const sackersFor = (works: readonly Work[], reach: number): number =>
   Math.min(8, 2 + Math.floor(raidable(works).reduce((sum, { level }) => sum + level, 0) / 4) + REACHES[reach]!.help);
+
+/**
+ * How strong a band they send, in plain raiders. An empire is worth more to
+ * them the larger it is, and the more dens there are about, but a place with
+ * little in it never draws more than twice as many as it would have by itself.
+ */
+export const MOST_SACKERS = 15;
+export function sackStrength(works: readonly Work[], reach: number, systems: number, dens: number): number {
+  const base = sackersFor(works, reach);
+  return Math.min(MOST_SACKERS, base + Math.min(base, Math.floor(Math.max(0, systems - 2) / 3) + Math.max(0, dens - 1)));
+}
+/** How much of that comes: no two raids are alike. */
+export const sackShare = (random: () => number): number => 0.7 + random() * 0.6;
 
 /** How much a system's guards count for, each battery, warden and ship as one and a fortress as five, before raiders turn round at the sight of them. */
 export const putsOff = (guards: number, raiders: number): boolean => guards >= raiders;

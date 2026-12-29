@@ -50,7 +50,7 @@ describe('the card of a freighter', () => {
     expect(card(freighter({ cargo, journey: way('mine', 'home') })).text).toMatch(/^Carrying 40 ore and 12 fuel from mine to home\. There in 0:0[89]\.$/);
     expect(card(freighter({ cargo, at: 'home' })).text).toBe('Unloading 40 ore and 12 fuel at home.');
     expect(card(freighter({ back: true, at: 'home', journey: way('home', 'mine') })).text).toContain('On its way back to mine, empty.');
-    expect(card(raided).text).toMatch(/2 raiders take its 40 ore and 12 fuel in 0:3\d unless they are driven off/);
+    expect(card(raided).text).toMatch(/2 Raiders take its 40 ore and 12 fuel in 0:3\d unless they are driven off/);
     expect(card(freighter()).action).toMatchObject({ kind: 'escort', label: 'Escort it with 1 Cutter', enabled: true });
     expect(card(freighter(), []).action).toMatchObject({ kind: 'escort', enabled: false, why: 'Choose ships first.' });
     expect(card(freighter(), [ship('s1', 'home', { order: { kind: 'escort', of: 'mine' } })]).action).toMatchObject({ label: 'Escorting it', enabled: false });

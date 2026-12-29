@@ -75,7 +75,7 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'signals', group: 'Getting about', title: 'Signals',
     card: 'A violet light on the map is something in empty space, and it fades after a while. Press it to send ships there. It may be a dead fleet, settlers, or a trap.',
-    text: (pace) => `Now and then something is picked up from empty space: a violet light on the map, there for ${formatSpan(SIGNAL_MS * pace)}. Press it and send some ships, then "Enter" once they arrive, to look for it by hand. It may be a dead fleet to strip, a lost ship to bring home, settlers for one of your cities, or a trap. The first to get it has it. Your ships come back by themselves when it fades.`,
+    text: (pace) => `Now and then something is picked up from empty space: a violet light on the map, there for ${formatSpan(SIGNAL_MS * pace)}. Press it and send some ships, then "Enter" once they arrive, to look for it by hand. It may be a dead fleet to strip, a lost ship to bring home, settlers for one of your cities, or a trap. Raiders like a good find too: they may follow you in, or be lying in wait, more often far from home. Beat them all for a prize, or press "Leave". A sensor array nearby warns you. The first to get it has it.`,
     view: 'map',
     met: ({ store }) => [...store.signals.values()].some(({ id }) => id !== store.season?.heart?.signal),
   },
@@ -158,7 +158,7 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'raids', group: 'Your empire', title: 'Raids',
     card: 'Raiders are coming for something you have built. A few ships or a battery there turn them away or fight them off. What they break mends by itself.',
-    text: (pace) => `Raiders come for farms, mines and cities now and then, where little guards them. You have ${formatSpan(RAID_WARNING_MS * pace)}' warning. Batteries or a few ships left there keep most away. What they break into is out of action until it mends, and what they take is in their den.`,
+    text: (pace) => `Raiders come for farms, mines and cities now and then, where little guards them. You have ${formatSpan(RAID_WARNING_MS * pace)}' warning. Batteries or a few ships left there keep most away. The more you hold, and the more dens are near, the more of them come and the more they fly: quick Darters, Snipers that fire from afar, Brutes in heavy plate, and a Captain with a price on their head at the front of the largest. What they break into is out of action until it mends, and what they take is in their den.`,
     view: 'map', urgent: true,
     met: ({ store }) => store.me?.raid !== undefined,
   },

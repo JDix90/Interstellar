@@ -85,7 +85,25 @@ import {
   reachFrom,
   remnantFor,
   sackGap,
-  sackersFor,
+  sackShare,
+  sackStrength,
+  gatherBand,
+  bandOf,
+  bandBounty,
+  kindOfRaider,
+  boldness,
+  hazardOf,
+  ambushFor,
+  followersFor,
+  RAIDERS,
+  AMBUSH_RAIDERS,
+  CAPTAIN_FROM,
+  FOLLOW_MS,
+  TRAP_RADIUS,
+  HAZARD_PRIZE,
+  HAZARD_TEXT,
+  type Hazard,
+  type RaiderKind,
   tollFor,
   trustOf,
   type Patrol,
@@ -139,7 +157,6 @@ import {
   LOAD_MS,
   LOOT_CAP,
   MS_PER_TRAVEL_HOUR,
-  RAIDER,
   RAID_GAP_MS,
   RAID_MS,
   RETRY_MS,
@@ -245,7 +262,6 @@ import {
   DEN_BOUNTY,
   FIELD_STEP_MS,
   Field,
-  RAIDER_BOUNTY,
   DEN_RAIDERS,
   RAIDER_RETURN_MS,
   SITE_INFO,
@@ -2483,7 +2499,8 @@ export class World {
       field.haul(this.freightAt(system, t).map((freighter) => ({ id: freighter.id, owner: freighter.owner, ...comingIn(berthOf(this.seed, freighter.id), t - freighter.since) })));
       const sack = this.sackAt(system)?.troubles.raid;
       field.prize = sack?.target ?? null;
-      field.waylay(sack?.left ?? raid?.raid?.left ?? 0, sack ? workPost(this.seed, this.systems.get(system)!, readDepot(sack.target)!) : raid ? berthOf(this.seed, raid.id) : { x: 0, y: 0 });
+      const band = sack ?? raid?.raid;
+      field.waylay(band ? bandOf(band) : [], sack ? workPost(this.seed, this.systems.get(system)!, readDepot(sack.target)!) : raid ? berthOf(this.seed, raid.id) : { x: 0, y: 0 });
       field.dock = field.denOwner ?? (this.stationAt(system, 'drydock') ? holder! : null);
       field.supply(holder ?? null, holder === undefined && !this.warlordsFort(system) ? [] : this.worksAt(system).filter((work) => inAction(work) && !(work.kind === 'fortress' && this.dark.has(system))).map((work): { id: string; hull?: number; x: number; y: number } => ({ id: depotId(work), ...workPost(this.seed, this.systems.get(system)!, work) })).concat(holder === undefined ? [] : this.greatsAt(system)));
       for (const ship of docked.get(system) ?? []) {
@@ -2715,11 +2732,12 @@ export class World {
     this.changeOutskirts(system, { downed: [...(this.outskirts.get(system)?.downed ?? []), ...lost.map(({ n }) => n).filter((n) => n < DEN_RAIDERS)], out: this.fields.get(system)?.sorties ?? [], downedAt: t });
     for (const by of new Set(lost.map((raider) => raider.by))) {
       if (by === null) continue;
-      const n = lost.filter((raider) => raider.by === by).length;
-      this.earn(by, RAIDER_BOUNTY * n, t);
+      const theirs = lost.filter((raider) => raider.by === by).map(({ n }) => kindOfRaider(n));
+      const n = theirs.length;
+      this.earn(by, bandBounty(theirs), t);
       const more = this.raidersHold(system);
       const one = this.raidersAt(system) + Number(this.denAt(system) !== null) === 1;
-      this.tell(by, `${n === 1 ? 'Raider' : `${n} raiders`} destroyed: ${RAIDER_BOUNTY * n} credits.${more ? ` ${upperFirst(this.raidersText(system))} still ${one ? 'stands' : 'stand'} between you and ${this.placeName(system)}.` : this.addTrust(by, system, RAIDER_TRUST * n, t)}`);
+      this.tell(by, `${n === 1 ? 'Raider' : `${n} raiders`} destroyed: ${bandBounty(theirs)} credits.${more ? ` ${upperFirst(this.raidersText(system))} still ${one ? 'stands' : 'stand'} between you and ${this.placeName(system)}.` : this.addTrust(by, system, RAIDER_TRUST * n, t)}`);
     }
     const last = lost.at(-1)!.by;
     // Where they never had a den, whoever destroys the last of them has freed the people there.
@@ -4490,7 +4508,42 @@ export class World {
 
   /** What each signal a player knows about is. */
   readingsOf(playerId: string): Reading[] {
-    return [...this.signals.values()].filter((signal) => signal.known.includes(playerId)).map(({ id, kind }) => ({ id, kind }));
+    return [...this.signals.values()].filter((signal) => signal.known.includes(playerId)).map((signal) => this.readingOf(signal, playerId));
+  }
+
+  private readingOf(signal: SavedSignal, playerId: string): Reading {
+    const hazard = signal.warned?.includes(playerId) ? this.hazardAt(signal, playerId) : null;
+    return { id: signal.id, kind: signal.kind, ...(hazard && { hazard }) };
+  }
+
+  /** What else is at a signal, for the first of whose ships to get there: once some have, that is settled for everyone. */
+  private hazardAt(signal: SavedSignal, playerId: string): Hazard | null {
+    if (signal.hazard !== undefined) return signal.hazard && !signal.hazard.beaten ? signal.hazard.kind : null;
+    if (this.accounts.get(playerId)?.pirate) return null;
+    return hazardOf(signal.kind, signal.luck ?? 1, this.reachOf(playerId, signal), this.countOf(playerId));
+  }
+
+  /** How many systems a player holds. */
+  private countOf(playerId: string): number {
+    let count = 0;
+    for (const holder of this.holdings.values()) if (holder === playerId) count++;
+    return count;
+  }
+
+  /** Raiders who came for the ships at a signal show themselves, when it is time. */
+  private springTrap(signal: SavedSignal, camp: Field, t: number): boolean {
+    const { hazard } = signal;
+    if (!hazard || hazard.sprung) return false;
+    const heart = signalHeart(this.seedOf(signal), signal.id);
+    const close = hazard.kind === 'trap' && camp.shipIds().some((id) => { const at = camp.placeOf(id)!; return Math.hypot(at.x - heart.x, at.y - heart.y) <= TRAP_RADIUS; });
+    if (!close && !(hazard.comesAt !== null && t >= hazard.comesAt)) return false;
+    hazard.sprung = true;
+    // Only a large band has a captain.
+    const first = AMBUSH_RAIDERS + Number(hazard.size < CAPTAIN_FROM);
+    if (close) camp.spring(hazard.size, first, heart);
+    else camp.summon(hazard.size, first);
+    for (const player of this.dwellers(camp)) this.tell(player, close ? `It is a trap. ${hazard.size} raiders are closing in on all sides.` : `${hazard.size} raiders have followed you to the signal, and are coming in.`);
+    return true;
   }
 
   /** A signal is picked up, somewhere in reach of someone, if there is room for another. */
@@ -4538,7 +4591,7 @@ export class World {
   place({ gx, gy, base, kind }: Pick<SavedSignal, 'gx' | 'gy' | 'base' | 'kind'>, t: number, lasts = SIGNAL_MS): SavedSignal {
     const signal: SavedSignal = {
       id: newId('x'), gx, gy, base, startedAt: t, until: t + paced(lasts, this.pace), kind,
-      gone: [], downed: [], crew: kind === 'muster' ? MUSTER_CREW : null, out: [], breakers: kind === 'remnant' ? REMNANT.breakers : 0, wreck: kind === 'remnant', known: [], secret: Math.floor(this.random() * 2 ** 32),
+      gone: [], downed: [], crew: kind === 'muster' ? MUSTER_CREW : null, out: [], breakers: kind === 'remnant' ? REMNANT.breakers : 0, wreck: kind === 'remnant', known: [], luck: this.random(), secret: Math.floor(this.random() * 2 ** 32),
     };
     this.signals.set(signal.id, signal);
     this.store.saveSignal(signal);
@@ -4554,8 +4607,10 @@ export class World {
       for (const player of this.accounts.keys()) {
         if (signal.known.includes(player) || !this.senses(player, signal.base, now)) continue;
         const { name, text } = SIGNAL_INFO[signal.kind];
+        (signal.warned ??= []).push(player);
+        const hazard = this.hazardAt(signal, player);
         this.learn(signal, player);
-        this.tell(player, `Your sensors have made out the signal near ${this.placeName(signal.base)}. ${name}: ${text.charAt(0).toLowerCase()}${text.slice(1)}`);
+        this.tell(player, `Your sensors have made out the signal near ${this.placeName(signal.base)}. ${name}: ${text.charAt(0).toLowerCase()}${text.slice(1)}${hazard ? ` ${HAZARD_TEXT[hazard]}` : ''}`);
       }
     }
   }
@@ -4564,7 +4619,7 @@ export class World {
     if (signal.known.includes(player)) return;
     signal.known.push(player);
     this.store.saveSignal(signal);
-    this.afterwards(() => this.onReading(player, { id: signal.id, kind: signal.kind }));
+    this.afterwards(() => this.onReading(player, this.readingOf(signal, player)));
   }
 
   /** A signal fades. Ships that were there are on their way back. */
@@ -4655,6 +4710,17 @@ export class World {
           this.story!.state.waveAt = t + paced(HEART_WAVE_MS, this.pace);
           this.saveStory();
         }
+        if (signal.hazard === undefined) {
+          const first = ships[0]!.owner;
+          const kind = this.hazardAt(signal, first);
+          const worth = shipsWorth(ships);
+          signal.hazard = kind && {
+            kind, sprung: false, beaten: false,
+            size: kind === 'trap' ? ambushFor(worth) : followersFor(worth, this.reachOf(first, signal)),
+            comesAt: kind === 'trap' ? null : t + FOLLOW_MS.soonest + this.random() * (FOLLOW_MS.latest - FOLLOW_MS.soonest),
+          };
+          this.store.saveSignal(signal);
+        }
         camp = new Field([], 0, signalPlan(this.seedOf(signal), id, signal.kind), signal.gone, signal.downed, this.random);
         camp.man(signal.crew, signal.out);
         const heart = signalHeart(this.seedOf(signal), id);
@@ -4688,6 +4754,7 @@ export class World {
       if (signal.kind === 'heart') this.tendHeart(signal, camp, t);
       if (camp.shipCount === 0) continue;
       const { base } = signal;
+      const sprung = this.springTrap(signal, camp, t);
       const events = camp.step(t, (a, b) => this.atOdds(a, b, signal, t));
       const plan = signalPlan(this.seedOf(signal), id, signal.kind);
       for (const player of new Set([...events.sighted.map(({ by }) => by), ...(signal.kind === 'remnant' ? this.dwellers(camp) : [])])) {
@@ -4709,16 +4776,27 @@ export class World {
         losers.add(ship.owner);
       }
       this.relaunch(t, ...losers);
-      let changed = events.stirred !== null || events.sortied > 0;
+      let changed = sprung || events.stirred !== null || events.sortied > 0;
       for (const by of new Set(events.lostRaiders.map((raider) => raider.by))) {
         if (by === null) continue;
-        const n = events.lostRaiders.filter((raider) => raider.by === by).length;
-        this.earn(by, RAIDER_BOUNTY * n, t);
-        this.tell(by, `${n === 1 ? 'Raider' : `${n} raiders`} destroyed: ${RAIDER_BOUNTY * n} credits.`);
+        const theirs = events.lostRaiders.filter((raider) => raider.by === by).map(({ n }) => kindOfRaider(n));
+        this.earn(by, bandBounty(theirs), t);
+        this.tell(by, `${theirs.length === 1 ? RAIDERS[theirs[0]!].name : `${theirs.length} raiders`} destroyed: ${bandBounty(theirs)} credits.`);
       }
       if (events.lostRaiders.length > 0) {
         signal.downed.push(...events.lostRaiders.map(({ n }) => n).filter((n) => n < DEN_RAIDERS));
         changed = true;
+      }
+      const { hazard } = signal;
+      const beset = hazard?.sprung === true && camp.countFrom(AMBUSH_RAIDERS) > 0;
+      if (hazard?.sprung && !hazard.beaten && !beset) {
+        hazard.beaten = changed = true;
+        const winner = events.lostRaiders.map(({ by }) => by).filter((by) => by !== null).at(-1);
+        if (winner) {
+          const prize = HAZARD_PRIZE[hazard.kind];
+          this.earn(winner, prize, t);
+          this.tell(winner, `The last of the raiders is destroyed. What they had with them brings ${prize} credits.`);
+        }
       }
       if (events.stirred !== null) this.tell(events.stirred, 'It was a trap. Raiders are manning their ships, and will come out a few at a time until the den is empty or destroyed.');
       if (events.lostBreakers > 0) {
@@ -4741,7 +4819,7 @@ export class World {
       signal.out = camp.sorties;
       // With nothing more to be had there, it does not last.
       const empty = signal.kind === 'heart' ? false : signal.kind === 'remnant' ? !signal.wreck : signal.gone.length >= plan.sites.length;
-      if (empty && signal.until > t + SIGNAL_LINGER_MS) this.cutShort(signal, t + SIGNAL_LINGER_MS);
+      if (empty && !beset && signal.until > t + SIGNAL_LINGER_MS) this.cutShort(signal, t + SIGNAL_LINGER_MS);
       this.store.saveSignal(signal);
     }
   }
@@ -6487,17 +6565,19 @@ export class World {
     const easy = held.flatMap((system) => {
       const target = this.dark.has(system) || this.live.has(system) || this.raidAt(system) || this.enemiesAt(id, system, t) ? null : prizeOf(this.worksAt(system));
       const dens = target === null ? [] : this.densBy(system);
-      const left = sackersFor(this.worksAt(system), this.reachOf(id, this.systems.get(system)!)) + Number(this.after === 'break');
-      return target === null || dens.length === 0 || putsOff(this.guardsAt(id, system, t), left) ? [] : [{ system, target, dens, left }];
+      const strength = sackStrength(this.worksAt(system), this.reachOf(id, this.systems.get(system)!), held.length, dens.length) + Number(this.after === 'break');
+      return target === null || dens.length === 0 || putsOff(this.guardsAt(id, system, t), strength) ? [] : [{ system, target, dens, strength }];
     });
     if (easy.length === 0) return;
-    const { system, target, dens, left } = easy[Math.floor(this.random() * easy.length)]!;
+    const { system, target, dens, strength } = easy[Math.floor(this.random() * easy.length)]!;
     const from = dens[Math.floor(this.random() * dens.length)]!;
     const comesAt = t + paced(RAID_WARNING_MS, this.pace) * (this.senses(id, system, t) || this.works.get(system)?.role === 'watch' ? 2 : 1);
-    troubles.raid = { system, from, target, left, comesAt, until: comesAt + paced(SACK_MS, this.pace) };
+    const band = gatherBand(Math.max(2, strength * sackShare(this.random)), held.length, this.random);
+    const left = band.length;
+    troubles.raid = { system, from, target, left, band, comesAt, until: comesAt + paced(SACK_MS, this.pace) };
     this.changedTroubles(account);
     this.reliefStale = true;
-    this.keepNews(id, `${left} raiders from ${from === system ? 'the den there' : this.placeName(from)} are making for ${this.workName(system, readDepot(target)!)} at ${this.placeName(system)}.`, 'raid');
+    this.keepNews(id, `${fleetText(band)} from ${from === system ? 'the den there' : this.placeName(from)} are making for ${this.workName(system, readDepot(target)!)} at ${this.placeName(system)}.`, 'raid');
   }
 
   /** Raiders get to where they were going, or have had time to do what they came for. */
@@ -6528,9 +6608,9 @@ export class World {
   /** Works out at once how whatever is at a system does against the raiders there. If they are not beaten, they have what they came for. */
   private settleSack(account: Account, t: number): void {
     const raid = account.troubles.raid!;
-    const { downed, beaten, by, cost } = this.repel(account.id, raid.system, raid.left, t);
-    raid.left -= downed;
-    if (beaten) this.raidBeaten(account, by, downed > 0 ? ` ${RAIDER_BOUNTY * downed} credits for ${downed === 1 ? 'the raider' : `${downed} raiders`} destroyed.` : '', cost);
+    const { left, beaten, by, cost, bounty } = this.repel(account.id, raid.system, bandOf(raid), t);
+    Object.assign(raid, { left: left.length, band: left });
+    if (beaten) this.raidBeaten(account, by, bounty, cost);
     else this.sacked(account, cost, t);
   }
 
@@ -7227,13 +7307,17 @@ export class World {
       if (kept) kept.at = t;
       this.changed(ship);
     }
-    const left = raidersFor(freighter.cargo);
-    Object.assign(freighter, { journey: null, raid: { from, left, ...(pirate && { by: pirate.id }) }, since: t, until: t + this.raidMs(freighter.owner, at, t) });
+    const systems = this.countOf(freighter.owner);
+    const strength = raidersFor(freighter.cargo);
+    // A pirate has only the plain ones.
+    const band: RaiderKind[] = pirate ? Array<RaiderKind>(strength).fill('raider') : gatherBand(strength + boldness(systems), systems, this.random, true);
+    const left = band.length;
+    Object.assign(freighter, { journey: null, raid: { from, left, band, ...(pirate && { by: pirate.id }) }, since: t, until: t + this.raidMs(freighter.owner, at, t) });
     this.changedFreighter(freighter);
     this.reliefStale = true;
     if (pirate) this.changePirate(pirate, { readyAt: t + paced(SORTIE_MS, this.pace) });
     if (pirate) this.tell(pirate.id, `Your raiders have stopped ${this.nameOf(freighter.owner)}'s freighter at ${this.placeName(at)}, with ${stockWords(freighter.cargo)} aboard.`);
-    this.tell(freighter.owner, `${left === 1 ? 'A raider' : `${left} raiders`} ${pirate ? `flying for ${pirate.name}` : `from ${from === at ? 'the den there' : this.placeName(from)}`} stopped your freighter at ${this.placeName(at)}, with ${stockWords(freighter.cargo)} aboard. Drive them off before they empty it.`, 'freight');
+    this.tell(freighter.owner, `${left === 1 ? 'A raider' : pirate ? `${left} raiders` : fleetText(band)} ${pirate ? `flying for ${pirate.name}` : `from ${from === at ? 'the den there' : this.placeName(from)}`} stopped your freighter at ${this.placeName(at)}, with ${stockWords(freighter.cargo)} aboard. Drive them off before they empty it.`, 'freight');
     return true;
   }
 
@@ -7261,19 +7345,19 @@ export class World {
   /** Works out at once how whatever is at a system does against raiders who have stopped a freighter there. If they are not beaten, they have its cargo. */
   private settleRaid(freighter: Freighter, t: number): void {
     const { at, owner, raid } = freighter;
-    const { downed, beaten, by, cost } = this.repel(owner, at, raid!.left, t);
-    raid!.left -= downed;
-    if (beaten) this.savedFreight(freighter, by, downed > 0 ? ` ${RAIDER_BOUNTY * downed} credits for ${downed === 1 ? 'the raider' : `${downed} raiders`} destroyed.` : '', t, cost);
+    const { left, beaten, by, cost, bounty } = this.repel(owner, at, bandOf(raid!), t);
+    Object.assign(raid!, { left: left.length, band: left });
+    if (beaten) this.savedFreight(freighter, by, bounty, t, cost);
     else this.robbedByRaiders(freighter, t, cost);
   }
 
   /**
    * Works out at once how whatever there is at a system on a player's side does
    * against so many raiders who have come there for something of theirs.
-   * Returns how many were destroyed and by whom, whether the rest were driven
-   * off, and what it cost whom, in words.
+   * Returns which are left and who destroyed the others, what that brought, in
+   * words, whether the rest were driven off, and what it cost whom, in words.
    */
-  private repel(owner: string, at: string, count: number, t: number): { downed: number; beaten: boolean; by: string; cost: Map<string, string> } {
+  private repel(owner: string, at: string, band: readonly RaiderKind[], t: number): { left: RaiderKind[]; beaten: boolean; by: string; bounty: string; cost: Map<string, string> } {
     const field = this.fields.get(at);
     const holder = this.holdings.get(at);
     const ships = this.dockedAt(at).filter((ship) => !this.hostile(ship.owner, owner, at, t) && !this.roaming(ship));
@@ -7282,10 +7366,10 @@ export class World {
     const guards = ours ? this.levyAt(at) : [];
     const forts = ours ? this.fortAt(at) : [];
     const defenders = [...ships.map((ship) => ({ id: ship.id, fit: ship.fit, hull: this.hullAt(ship, t) })), ...guns.map((gun) => ({ ...gun, fit: 'battery' as const })), ...guards, ...forts];
-    if (defenders.length === 0) return { downed: 0, beaten: false, by: owner, cost: new Map() };
+    if (defenders.length === 0) return { left: [...band], beaten: false, by: owner, bounty: '', cost: new Map() };
     const here = field?.waylaying ?? [];
-    const raiders = here.length === count ? here : Array.from({ length: count }, (_, i) => ({ id: `h${i}`, hull: RAIDER.hull }));
-    const { left, a } = settleBattle(raiders.map((raider) => ({ ...raider, fit: 'raider' as const })), defenders, 'b');
+    const raiders = here.length === band.length ? here : band.map((craft, i) => ({ id: `h${i}`, hull: RAIDERS[craft].hull, craft }));
+    const { left, a } = settleBattle(raiders.map(({ id, hull, craft }) => ({ id, hull, fit: craft })), defenders, 'b');
     // What it cost, for each to be told of their own.
     const lost = new Map<string, string[]>();
     const lose = (player: string, what: string) => lost.set(player, [...(lost.get(player) ?? []), what]);
@@ -7314,11 +7398,12 @@ export class World {
     field?.settle('forts', left);
     this.depotsFell(at, forts.filter((fort) => !left.has(fort.id)).map(({ id }) => ({ id, by: null })), t);
     field?.settle('robbers', left);
-    const downed = a.lost.length;
+    const downed = raiders.filter(({ id }) => !left.has(id)).map(({ craft }) => craft);
     const by = ships[0]?.owner ?? owner;
-    if (downed > 0) this.earn(by, RAIDER_BOUNTY * downed, t);
+    const credits = bandBounty(downed);
+    if (credits > 0) this.earn(by, credits, t);
     this.relaunch(t, ...new Set(ships.map((ship) => ship.owner)));
-    return { downed, beaten: a.fled || downed === count, by, cost };
+    return { left: raiders.filter(({ id }) => left.has(id)).map(({ craft }) => craft), beaten: a.fled || downed.length === band.length, by, bounty: credits > 0 ? ` ${credits} credits for ${downed.length === 1 ? 'the raider' : `${downed.length} raiders`} destroyed.` : '', cost };
   }
 
   /** The raiders who had stopped a freighter are gone, thanks to a player's ships, or what defends the system. It goes on its way. */
@@ -7354,20 +7439,21 @@ export class World {
   }
 
   /** Raiders who had stopped a freighter have been destroyed in a system's field, by the players listed. */
-  private robbersFell(system: string, by: readonly (string | null)[], t: number): void {
+  private robbersFell(system: string, lost: FieldEvents['lostRobbers'], t: number): void {
+    const by = lost.map((robber) => robber.by);
+    const left = this.fields.get(system)!.waylaying.map(({ craft }) => craft);
+    for (const player of new Set(by)) if (player !== null) this.earn(player, bandBounty(lost.filter((robber) => robber.by === player).map(({ craft }) => craft)), t);
     const freighter = this.raidAt(system);
     const ransacked = this.sackAt(system);
     if (ransacked) {
       const raid = ransacked.troubles.raid!;
-      raid.left = this.fields.get(system)!.waylaying.length;
+      Object.assign(raid, { left: left.length, band: left });
       this.changedTroubles(ransacked);
-      for (const player of new Set(by)) if (player !== null) this.earn(player, RAIDER_BOUNTY * by.filter((other) => other === player).length, t);
       if (raid.left === 0) this.raidBeaten(ransacked, by.at(-1) ?? ransacked.id, '', new Map());
       return;
     }
     if (!freighter) return;
-    freighter.raid!.left = this.fields.get(system)!.waylaying.length;
-    for (const player of new Set(by)) if (player !== null) this.earn(player, RAIDER_BOUNTY * by.filter((other) => other === player).length, t);
+    Object.assign(freighter.raid!, { left: left.length, band: left });
     const last = by.at(-1) ?? freighter.owner;
     if (freighter.raid!.left > 0) return this.changedFreighter(freighter);
     this.savedFreight(freighter, last, '', t);

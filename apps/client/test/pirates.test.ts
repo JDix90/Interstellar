@@ -101,7 +101,7 @@ describe('sending raiders after a freighter', () => {
     const store = storeOf({ prey: 'f1' }, { freighters: [raid] });
     expect(alertsOf(store, friendly)).toMatchObject([{ tone: 'info', title: "Your raiders have stopped Bob's freighter" }]);
     const bobs = storeOf(null, { you: 'p2', freighters: [raid] });
-    expect(raidText(bobs, raid)).toMatch(/^2 raiders flying for Ada take its 12 ore/);
+    expect(raidText(bobs, raid)).toMatch(/^2 Raiders flying for Ada take its 12 ore/);
     expect(alertsOf(bobs, (owner) => owner === 'p2')[0]).toMatchObject({ tone: 'danger', title: 'Raiders have stopped your freighter' });
   });
 

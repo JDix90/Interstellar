@@ -546,11 +546,11 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     if (journey) expect(journey.stops[(journey.passed ?? 0) + 1]!.at).toBeGreaterThan(now);
     else expect(until).toBeGreaterThan(now);
     if (raid) {
-      expect([journey, raid.left > 0 && raid.left <= 4, now < since + RAID_MS * SENSOR_RAID + LANDFALL_LIMIT_MS + RETRY_MS]).toEqual([null, true, true]);
+      expect([journey, raid.left > 0 && raid.left <= 8 && raid.band?.length === raid.left, now < since + RAID_MS * SENSOR_RAID + LANDFALL_LIMIT_MS + RETRY_MS]).toEqual([null, true, true]);
       expect([at, ...graph.edges[graph.index.get(at)!]!.map((edge) => graph.ids[edge.to])]).toContain(raid.from);
     }
-    // One at most for each system, and one that has lost its own only finishes what it was doing.
-    if (holder.get(home) !== owner) expect(totalOf(cargo)).toBeGreaterThan(0);
+    // One at most for each system, and one that has lost its own only finishes what it was doing, or flies back from a great work.
+    if (holder.get(home) !== owner && !(to && journey)) expect(totalOf(cargo)).toBeGreaterThan(0);
     // Those that supply a great work are besides, though what was the capital when they set out may be so no longer.
     else if (!to && home !== player.get(owner)!.capital && totalOf(cargo) === 0) {
       expect(serving.has(home)).toBe(false);
@@ -975,7 +975,7 @@ describe('World: random play', () => {
     expect(world.snapshot().season!.over!.ending).not.toBeNull();
   }, 60_000);
 
-  it.each([[13, 'abreast finished opened crossed flagships'], [9, 'abreast finished opened']])('does so with freighters flying between what everyone holds (seed %i)', (seed, rare) => {
+  it.each([[10, 'abreast finished opened crossed flagships'], [7, 'abreast finished opened']])('does so with freighters flying between what everyone holds (seed %i)', (seed, rare) => {
     const { counts } = play(seed, 700, true, false, false, true);
     expect(counts.carried).toBeGreaterThan(100);
     expect(counts.waylaid).toBeGreaterThan(5);
@@ -1000,7 +1000,7 @@ describe('World: random play', () => {
     if (process.env.COUNTS) console.log(seed, JSON.stringify(counts));
   }, 60_000);
 
-  it.each([[4, 'sorties settledDown rehoused'], [18, 'sorties settledDown rehoused'], [8, 'sorties settledDown rehoused']])('does so when those who lose everything turn pirate (seed %i)', (seed, rare) => {
+  it.each([[4, 'sorties settledDown rehoused'], [7, 'sorties settledDown rehoused'], [9, 'sorties settledDown rehoused']])('does so when those who lose everything turn pirate (seed %i)', (seed, rare) => {
     const { counts, store, world, clock } = play(seed, 400, true, false, false, true, true);
     if (process.env.COUNTS) console.log(seed, JSON.stringify(counts));
     expect(counts.turned).toBeGreaterThan(3);

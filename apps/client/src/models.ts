@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DEFAULT_LIVERY, HULL_PAINTS, MARKS, TRIM_PAINTS, type Fit, type GreatKind, type Livery, type RelicPower, type SiteKind, type WorkKind, type WardenKind } from '@galaxy/shared';
+import { DEFAULT_LIVERY, HULL_PAINTS, MARKS, TRIM_PAINTS, type Fit, type RaiderKind, type GreatKind, type Livery, type RelicPower, type SiteKind, type WorkKind, type WardenKind } from '@galaxy/shared';
 
 // Everything that flies or stands in a system, built from simple solids:
 // matte hulls with lit trim, in the manner of Pyxis. Shapes are made in code
@@ -288,6 +288,34 @@ const OTHERS = {
     k.wings([[0.05, 0.2], [0.24, 0.98], [0.02, 1.02], [-0.82, 0.5], [-0.5, 0.15]], 0, 0.07, HULL, 0.12);
     k.wings([[0.16, 0.8], [0.46, 1.06], [0.02, 1.04]], 0, 0.09, TRIM, 0.12);
     k.ball([0.42, 0.1, 0], [0.16, 0.07, 0.09], TRIM).box([-0.2, 0.18, 0.06], [0.5, 0.1, 0.12], METAL).box([-0.74, 0, 0], [0.12, 0.12, 0.26], ENGINE);
+  },
+  // Hardly more than an engine with two long hooks.
+  'raider-darter': (k: Kit) => {
+    k.loft([[1.15, 0.03, 0.03, 0.03], [0.1, 0.16, 0.12, 0.08], [-0.8, 0.12, 0.09, 0.07]], HULL);
+    k.wings([[-0.1, 0.12], [0.62, 0.5], [0.5, 0.58], [-0.6, 0.42], [-0.7, 0.1]], 0, 0.06, HULL, 0.1).wings([[0.4, 0.42], [1.0, 0.56], [0.44, 0.58]], 0, 0.08, TRIM, 0.1);
+    k.ball([0.36, 0.08, 0], [0.14, 0.05, 0.07], TRIM).pair([-0.82, 0, 0.12], [0.18, 0.13, 0.12], ENGINE);
+  },
+  // One very long gun, and somebody behind it.
+  'raider-sniper': (k: Kit) => {
+    k.tube([0.62, 0.02, 0], 1.7, 0.09, 0.06, METAL).box([1.46, 0.02, 0], [0.14, 0.18, 0.18], TRIM);
+    k.loft([[0.3, 0.14, 0.12, 0.12], [-0.2, 0.26, 0.18, 0.14], [-0.9, 0.14, 0.1, 0.08]], HULL);
+    k.wings([[0.1, 0.2], [-0.1, 0.86], [-0.36, 0.9], [-0.62, 0.18]], 0, 0.07, HULL, 0.3).wings([[-0.08, 0.76], [-0.06, 0.92], [-0.38, 0.92], [-0.3, 0.76]], 0.02, 0.09, TRIM, 0.3);
+    k.box([-0.92, 0, 0], [0.12, 0.14, 0.2], ENGINE);
+  },
+  // A ram: plates bolted on plates.
+  'raider-brute': (k: Kit) => {
+    k.loft([[0.7, 0.42, 0.24, 0.2], [0.2, 0.52, 0.3, 0.24], [-0.8, 0.4, 0.24, 0.2]], HULL);
+    k.box([0.86, 0, 0], [0.24, 0.42, 1.2], PLATE).pair([0.98, 0, 0.44], [0.2, 0.26, 0.2], TRIM);
+    k.pair([-0.1, 0.02, 0.68], [1.1, 0.36, 0.26], PLATE).pair([0.05, 0.22, 0.68], [0.6, 0.06, 0.16], TRIM);
+    k.box([-0.1, 0.32, 0], [0.7, 0.14, 0.4], METAL).pair([-0.86, 0, 0.26], [0.16, 0.24, 0.26], ENGINE);
+  },
+  // The raiders' dart grown large, with a crest and two pairs of hooks.
+  'raider-captain': (k: Kit) => {
+    k.loft([[1.3, 0.05, 0.05, 0.05], [0.3, 0.28, 0.22, 0.14], [-0.9, 0.24, 0.16, 0.12]], HULL);
+    k.wings([[0.2, 0.2], [0.5, 1.0], [0.2, 1.08], [-0.5, 0.6], [-0.4, 0.15]], 0, 0.08, HULL, 0.14).wings([[0.38, 0.84], [0.86, 1.1], [0.2, 1.1]], 0, 0.1, TRIM, 0.14);
+    k.wings([[-0.4, 0.16], [-0.6, 0.8], [-1.05, 0.96], [-0.9, 0.14]], 0.02, 0.08, PLATE, 0.3).wings([[-0.6, 0.72], [-1.0, 1.0], [-1.1, 0.92]], 0.02, 0.1, TRIM, 0.3);
+    k.loft([[0.3, 0.02, 0.02, 0.02], [-0.3, 0.05, 0.2, 0.05], [-0.95, 0.03, 0.34, 0.05]], TRIM, 0.5, 0, 0.2);
+    k.ball([0.6, 0.14, 0], [0.2, 0.08, 0.1], GLASS).pair([-0.95, 0, 0.13], [0.16, 0.18, 0.18], ENGINE);
   },
   // One of the Tide's: a cresting wave of splinters.
   breaker: (k: Kit) => {
@@ -612,7 +640,7 @@ const RELIC: Record<RelicPower, (kit: Kit) => void> = {
 
 // --- Geometry and paint --------------------------------------------------------
 
-export type Craft = Fit | 'freighter' | 'raider' | 'breaker' | 'battery' | 'rising' | `relic-${RelicPower}` | `warden-${WardenKind}` | `site-${SiteKind}` | `depot-${WorkKind}` | `great-${GreatKind}-${number}` | 'great-ring';
+export type Craft = Fit | 'freighter' | 'raider' | `raider-${Exclude<RaiderKind, 'raider'>}` | 'breaker' | 'battery' | 'rising' | `relic-${RelicPower}` | `warden-${WardenKind}` | `site-${SiteKind}` | `depot-${WorkKind}` | `great-${GreatKind}-${number}` | 'great-ring';
 
 const made = new Map<string, THREE.BufferGeometry>();
 
