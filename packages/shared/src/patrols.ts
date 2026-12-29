@@ -33,7 +33,7 @@ export const PATROL_MS = 60_000;
 export const TOLL_LASTS_MS = 10 * 60_000;
 export const BEATEN_LASTS_MS = 5 * 60_000;
 /** Credits for each ship of one destroyed. */
-export const PATROL_BOUNTY = 15;
+export const PATROL_BOUNTY = 25;
 export const MOST_PATROL = 10;
 
 export const patrolSize = (ships: number, reach: number): number => Math.min(MOST_PATROL, Math.max(2, Math.round(ships * REACHES[reach]!.patrol)));

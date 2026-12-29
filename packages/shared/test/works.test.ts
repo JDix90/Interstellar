@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BASE_FLEET, DEPOT_HULL, FIT_STOCK, Field, HAVEN_RADIUS, GROUND_KINDS, MAX_GUARDS, MOST_FLEET, RESOURCES, STOCK_CAP, YIELD, beltIndex, cityGuards, cityPays, depotId, depotPost, fleetLimit, generateGalaxy, isDepot, isPost, localWorkers, mostLevels, noStock, populationOf, priceText, readDepot, resourcesAt, roomAt, shortOf, stockAt, stockRefund, systemDetail, workKindsAt, workMs, workPrice, workersOf, workersUsed, yieldsOf, type Work, type WorkKind } from '../src/index.ts';
+import { runningCost, empireUpkeep, MOST_TO_RUN, BASE_FLEET, DEPOT_HULL, FIT_STOCK, Field, HAVEN_RADIUS, GROUND_KINDS, MAX_GUARDS, MOST_FLEET, RESOURCES, STOCK_CAP, YIELD, beltIndex, cityGuards, cityPays, depotId, depotPost, fleetLimit, generateGalaxy, isDepot, isPost, localWorkers, mostLevels, noStock, populationOf, priceText, readDepot, resourcesAt, roomAt, shortOf, stockAt, stockRefund, systemDetail, workKindsAt, workMs, workPrice, workersOf, workersUsed, yieldsOf, type Work, type WorkKind } from '../src/index.ts';
 
 const galaxy = generateGalaxy(20261223, 300);
 const work = (body: number, kind: WorkKind, level: number, more: Partial<Work> = {}): Work => ({ body, kind, level, doneAt: null, hurt: false, mendsAt: null, ...more });
@@ -64,9 +64,17 @@ describe('what is built', () => {
     expect(yieldsOf(few, [work(1, 'mine', 2, { hurt: true })])).toEqual(noStock());
   });
 
+  it('costs more to run the more systems there are, but never more than a small city pays and its people do', () => {
+    expect([0, 4, 5, 6, 12, 13, 20].map(runningCost)).toEqual([0, 0, 1, 3, 36, 44, 100]);
+    for (let n = 0; n < 200; n++) expect(runningCost(n + 1) - runningCost(n)).toBeLessThanOrEqual(MOST_TO_RUN);
+    expect(empireUpkeep(12)).toEqual({ credits: 36 / 60, ore: 0, fuel: 0, food: 0 });
+    // What the fewest people there are pay, and a small city among them, is more than that.
+    expect((cityPays([work(0, 'city', 1)]) + 0.0625) * 60).toBeGreaterThan(MOST_TO_RUN);
+  });
+
   it('gives nothing while it is out of action', () => {
     const cities = [work(0, 'city', 3), work(1, 'city', 2, { hurt: true })];
-    expect([cityPays(cities), cityGuards(cities)]).toEqual([0.6, 2]);
+    expect([cityPays(cities), cityGuards(cities)]).toEqual([0.3, 2]);
     expect(cityGuards([0, 1, 2, 3].map((body) => work(body, 'city', 3)))).toBe(MAX_GUARDS);
     expect([fleetLimit(0), fleetLimit(3), fleetLimit(99)]).toEqual([BASE_FLEET, BASE_FLEET + 3, MOST_FLEET]);
   });

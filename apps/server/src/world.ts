@@ -115,6 +115,7 @@ import {
   type Patrol,
   type PatrolAct,
   SHORT_UNTIL,
+  empireUpkeep,
   fleetUpkeep,
   noCosts,
   paceWhen,
@@ -6550,9 +6551,13 @@ export class World {
   private upkeepOf(owner: string): Costs {
     if (!this.natives || this.pirates.has(owner)) return noCosts();
     const all = [fleetUpkeep(shipsWorth(this.fleetOf(owner)))];
+    let lit = 0;
     for (const [system, holder] of this.holdings) {
-      if (holder === owner && !this.dark.has(system)) all.push(upkeepAt(this.worksAt(system), this.defences.get(system)?.length ?? 0, this.shortOf(owner)));
+      if (holder !== owner || this.dark.has(system)) continue;
+      lit++;
+      all.push(upkeepAt(this.worksAt(system), this.defences.get(system)?.length ?? 0, this.shortOf(owner)));
     }
+    all.push(empireUpkeep(lit));
     for (const great of this.greats.values()) if (greatInAction(great) && this.holdings.get(great.system) === owner && !this.dark.has(great.system)) all.push(GREAT_USES);
     const total = sumCosts(all);
     return { credits: total.credits / this.pace, ore: total.ore / this.pace, fuel: total.fuel / this.pace, food: total.food / this.pace };

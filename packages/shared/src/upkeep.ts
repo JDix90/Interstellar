@@ -2,7 +2,7 @@ import { RESOURCES, inAction, isStation, noStock, type Resource, type Stock, typ
 
 // Upkeep: what it takes to keep things going. Whatever is built uses
 // something up all the time, each kind at its own pace, and ships have crews
-// to pay and feed. It all comes out of its holder's stores, wherever it is.
+// to pay and feed. Past the first few, each system takes some running too. It all comes out of its holder's stores, wherever it is.
 //
 // When a store runs dry, what needs it works at half its pace until there is
 // some again: nothing is lost, and nothing stops altogether, so there is
@@ -73,6 +73,18 @@ export function upkeepAt(works: readonly Work[], batteries: number, short: reado
   add(total, BATTERY_USES, batteries);
   return perSecond(total);
 }
+
+/** Systems anyone can run for nothing. Each one more costs a credit a minute more than the last, up to the most any does. */
+export const FREE_SYSTEMS = 4;
+export const MOST_TO_RUN = 8;
+/** What it costs to run so many systems, in credits a minute. */
+export function runningCost(systems: number): number {
+  const more = Math.max(0, systems - FREE_SYSTEMS);
+  const rising = Math.min(more, MOST_TO_RUN);
+  return (rising * (rising + 1)) / 2 + (more - rising) * MOST_TO_RUN;
+}
+/** The same, as part of what somebody uses up each second. */
+export const empireUpkeep = (systems: number): Costs => perSecond({ ...noCosts(), credits: runningCost(systems) });
 
 /** What a fleet uses up each second. */
 export function fleetUpkeep(ships: number): Costs {

@@ -24,6 +24,7 @@ import {
   mostLevels,
   cityGuards,
   cityPays,
+  empireUpkeep,
   fleetUpkeep,
   noCosts,
   paceWhen,
@@ -758,7 +759,7 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     const { goods } = supplyLine(new Set(tree.keys()), (system) => economies.get(system)!, (system) => holder.get(system) === p.id || allies.has(system));
     counts.trade = Math.max(counts.trade, tradeShare(goods));
     const short = p.short ?? [];
-    const used = natives && !p.pirate ? sumCosts([fleetUpkeep(shipsWorth(fleet)), ...mine.filter((h) => !isDark(h, now) && greats.has(h.system) && greatInAction(greats.get(h.system)!)).map(() => GREAT_USES), ...mine.filter((h) => !isDark(h, now)).map((h) => upkeepAt(built.get(h.system)?.works ?? [], h.defence, short))]) : noCosts();
+    const used = natives && !p.pirate ? sumCosts([empireUpkeep(mine.filter((h) => !isDark(h, now)).length), fleetUpkeep(shipsWorth(fleet)), ...mine.filter((h) => !isDark(h, now) && greats.has(h.system) && greatInAction(greats.get(h.system)!)).map(() => GREAT_USES), ...mine.filter((h) => !isDark(h, now)).map((h) => upkeepAt(built.get(h.system)?.works ?? [], h.defence, short))]) : noCosts();
     expect(p.income).toBeCloseTo((mine.filter((h) => !isDark(h, now)).reduce((sum, h) => sum + size.get(h.system)!.pays + cityPays(built.get(h.system)?.works ?? []) * paceWhen(short, 'city'), 0) + trade) * tradeShare(goods) - used.credits, 9);
     // What is made at the capital comes straight in. The rest waits where it was made.
     for (const h of mine) {
@@ -952,7 +953,7 @@ describe('World: random play', () => {
   }, 20_000);
 
   // The game's rules hold for any seed. In these, everything counted below also happens to come up, and what is rare in at least one of them.
-  it.each([[4, 'struck captures cancelled'], [5, 'struck avenged raided captures cancelled'], [8, 'struck raided captures']])('does so with wardens, and enemies sharing systems (seed %i)', (seed, rare) => {
+  it.each([[8, 'struck avenged raided captures cancelled'], [11, 'struck avenged raided captures cancelled'], [15, 'struck avenged raided captures cancelled']])('does so with wardens, and enemies sharing systems (seed %i)', (seed, rare) => {
     const { counts, store } = play(seed, 2500, true);
     expect(counts.settled).toBeGreaterThan(5);
     expect(counts.built).toBeGreaterThan(20);
@@ -1010,7 +1011,7 @@ describe('World: random play', () => {
     expect(world.snapshot().season!.over!.ending).not.toBeNull();
   }, 60_000);
 
-  it.each([[7, 'abreast finished opened crossed'], [2, 'abreast finished opened flagships']])('does so with freighters flying between what everyone holds (seed %i)', (seed, rare) => {
+  it.each([[40, 'abreast finished opened crossed'], [17, 'abreast finished opened flagships']])('does so with freighters flying between what everyone holds (seed %i)', (seed, rare) => {
     const { counts } = play(seed, 700, true, false, false, true);
     expect(counts.carried).toBeGreaterThan(100);
     // Several Riggers at one thing, and things that waited for one.
@@ -1038,7 +1039,7 @@ describe('World: random play', () => {
     if (process.env.COUNTS) console.log(seed, JSON.stringify(counts));
   }, 60_000);
 
-  it.each([[1, 'sorties'], [2, 'settledDown'], [3, 'sorties settledDown rehoused']])('does so when those who lose everything turn pirate (seed %i)', (seed, rare) => {
+  it.each([[1, 'sorties'], [2, 'settledDown'], [5, 'sorties settledDown rehoused']])('does so when those who lose everything turn pirate (seed %i)', (seed, rare) => {
     const { counts, store, world, clock } = play(seed, 400, true, false, false, true, true);
     if (process.env.COUNTS) console.log(seed, JSON.stringify(counts));
     expect(counts.turned).toBeGreaterThan(3);

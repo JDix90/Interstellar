@@ -43,8 +43,8 @@ export const DRAWN_RAIDERS = 200;
 export const MOST_DRAWN = 15;
 export const drawnBy = (ships: number): number => Math.min(MOST_DRAWN, 3 * Math.max(0, ships - 3));
 /** Credits for destroying a den, and for each raider. */
-export const DEN_BOUNTY = 60;
-export const RAIDER_BOUNTY = 8;
+export const DEN_BOUNTY = 120;
+export const RAIDER_BOUNTY = 14;
 /** While a system's den stands, or raiders hold the system, those lost there are replaced this long after the last was destroyed. */
 export const RAIDER_RETURN_MS = 5 * 60_000;
 
@@ -117,7 +117,7 @@ export function outskirtsOf(seed: number, systemId: string): Outskirts {
   const sites = kinds.map((kind, id) => {
     const angle = turn + ((id + rng.range(-0.25, 0.25)) / kinds.length) * Math.PI * 2;
     const radius = rng.range(125, 215);
-    return { id, kind, x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, worth: kind === 'derelict' ? 20 + 5 * rng.int(7) : 0 };
+    return { id, kind, x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, worth: kind === 'derelict' ? 40 + 10 * rng.int(7) : 0 };
   });
 
   const way = () => (rng.next() < 0.5 ? 1 : -1);

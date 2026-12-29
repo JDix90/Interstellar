@@ -100,6 +100,7 @@ import {
   type RelicPower,
   type Ship,
   type StarSystem,
+  runningCost,
 } from '@galaxy/shared';
 import { MemoryStore, SqliteStore, type Store } from '../src/store.ts';
 import { IDLER_MS, World, type Delta } from '../src/world.ts';
@@ -1644,7 +1645,8 @@ describe('World: wardens and flying a system by hand', () => {
     const me = () => world.snapshot().players.find((p) => p.id === ada)!;
     // With the small city she starts with.
     const plain = [home, ...near].reduce((sum, id) => sum + INCOME_BY_TIER[tierOf(id)]!, 0) + cityAt(1).pays;
-    expect(me().income).toBeCloseTo(plain * 1.05);
+    const running = runningCost(near.length + 1) / 60;
+    expect(me().income).toBeCloseTo(plain * 1.05 - running);
     run(120_000);
     const spent = (act: () => unknown) => {
       const had = creditsAt(me(), clock.now);
@@ -2468,7 +2470,7 @@ describe('World: wardens and flying a system by hand', () => {
       expect(rovers()).toBe(0);
       expect(holder(target)).toBe(ada);
       expect(ships(ada)).toHaveLength(4);
-      expect(news.some((item) => /^Raider destroyed: 8 credits\. (A raider|\d raiders) still stands? between you and /.test(item.text))).toBe(true);
+      expect(news.some((item) => /^Raider destroyed: 14 credits\. (A raider|\d raiders) still stands? between you and /.test(item.text))).toBe(true);
     });
 
     it('leaves raiders out of it if they were all destroyed first', () => {
@@ -2530,7 +2532,7 @@ describe('World: wardens and flying a system by hand', () => {
       expect(rovers()).toBe(0);
       expect(world.snapshot().raiders).toContainEqual({ system: target, left: 0, den: true });
       expect(holder(target)).toBeUndefined();
-      expect(news.some((item) => /^Raider destroyed: 8 credits\. The raiders' den still stands between you and /.test(item.text))).toBe(true);
+      expect(news.some((item) => /^Raider destroyed: 14 credits\. The raiders' den still stands between you and /.test(item.text))).toBe(true);
       // Its guns fire first, and the first hit on it brings out who is inside.
       // Named from the main world, out of sight, they go all the way to it.
       expect(world.target(ada, target, `d${den}`)).toEqual({ ok: true });
@@ -2544,7 +2546,7 @@ describe('World: wardens and flying a system by hand', () => {
       }
       expect(news.some((item) => /^The den at .+ is awake\. /.test(item.text))).toBe(true);
       expect(most).toBeGreaterThan(0);
-      expect(news.some((item) => /^Raider den destroyed: 60 credits\./.test(item.text))).toBe(true);
+      expect(news.some((item) => /^Raider den destroyed: 120 credits\./.test(item.text))).toBe(true);
       expect(world.snapshot().raiders).toContainEqual({ system: target, left: 0, den: false, rescuer: ada });
       expect(holder(target)).toBe(ada);
     });
@@ -2591,7 +2593,7 @@ describe('World: wardens and flying a system by hand', () => {
       expect(holder(target)).toBe(ada);
       expect(world.snapshot().raiders).toContainEqual({ system: target, left: 0, den: false, rescuer: ada });
       expect(ships(ada).length).toBeGreaterThan(5);
-      expect(news.some((item) => /^Raider den destroyed: 60 credits\./.test(item.text))).toBe(true);
+      expect(news.some((item) => /^Raider den destroyed: 120 credits\./.test(item.text))).toBe(true);
     });
 
     it('has ships left to fight take on the wardens and then the raiders', () => {

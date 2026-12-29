@@ -126,9 +126,9 @@ export const WORK_YIELDS: Record<WorkKind, Resource | null> = { city: null, farm
 
 /** What a city's level gives. */
 const CITY = [
-  { pays: 0.15, workers: 2, wardens: 0 },
-  { pays: 0.35, workers: 4, wardens: 1 },
-  { pays: 0.6, workers: 6, wardens: 2 },
+  { pays: 0.1, workers: 2, wardens: 0 },
+  { pays: 0.2, workers: 4, wardens: 1 },
+  { pays: 0.3, workers: 6, wardens: 2 },
 ];
 /** The most wardens the cities of one system put up. */
 export const MAX_GUARDS = 4;

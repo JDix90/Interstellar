@@ -1,5 +1,5 @@
 import {
-  BASE_FLEET, DILEMMA_MS, FRAGMENTS, FREE_SHIPS, GIFT_COST, GREAT_CITY, HAVEN_RADIUS, MAX_DEFENCE, MOST_FLEET, PARTS, PART_MS, POPULATIONS, PUBLISH_RENOWN, MOST_CREW, MOST_RIGGERS, RIGGER_CREDITS, RAID_WARNING_MS, RELICS, RELOCATE_COST,
+  BASE_FLEET, DILEMMA_MS, FRAGMENTS, FREE_SHIPS, FREE_SYSTEMS, GIFT_COST, GREAT_CITY, HAVEN_RADIUS, MAX_DEFENCE, MOST_FLEET, PARTS, PART_MS, POPULATIONS, PUBLISH_RENOWN, MOST_CREW, MOST_RIGGERS, RIGGER_CREDITS, RAID_WARNING_MS, RELICS, RELOCATE_COST,
   SIGNAL_MS, SPARE, STOCKPILE_MS, SYSTEMS_EACH, WATCH_CYCLE_MS, WATCH_WINDOW_MS, hasGreatCity, RESOURCES, type Ending,
 } from '@galaxy/shared';
 import { runsLow } from './dangers.ts';
@@ -144,7 +144,7 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'upkeep', group: 'Your empire', title: 'Running short',
     card: 'Everything you have uses something up. An amber number at the top will soon run out, and a red one has. Nothing breaks, but what needs it slows down.',
-    text: () => `Mines burn fuel, farms and skimmers wear out ore, cities eat, stations take credits, and so does every ship past your first ${FREE_SHIPS}, with food besides. The bar at the top shows what is left over each minute, amber for a store that will soon run dry and red for one that has. Running out breaks nothing, but slows what needs it. More credits come from fighting and exploring than from sitting still.`,
+    text: () => `Mines burn fuel, farms and skimmers wear out ore, cities eat, stations take credits, and so does every ship past your first ${FREE_SHIPS}, with food besides. Past your first ${FREE_SYSTEMS} systems, each one more costs a little to run too, so build them up. The bar at the top shows what is left over each minute, amber for a store that will soon run dry and red for one that has. Running out breaks nothing, but slows what needs it. More credits come from fighting and exploring than from sitting still.`,
     view: 'map', spot: '#barStock',
     met: ({ store }) => (store.me?.short?.length ?? 0) > 0 || RESOURCES.some((resource) => runsLow(store.myStock[resource], store.myMaking[resource], store.pace)),
   },

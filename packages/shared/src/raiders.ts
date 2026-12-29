@@ -31,10 +31,10 @@ export interface RaiderInfo {
 
 export const RAIDERS: Record<RaiderKind, RaiderInfo> = {
   raider: { name: 'Raider', ...RAIDER, handling: RAIDER_HANDLING, bounty: RAIDER_BOUNTY, worth: 1 },
-  darter: { name: 'Darter', hull: 32, damage: 6, range: 17, handling: { speed: 18, engine: 10, thrusters: 6, turn: 3 }, bounty: 8, worth: 1 },
-  sniper: { name: 'Sniper', hull: 32, damage: 8, range: 32, handling: { speed: 9, engine: 5, thrusters: 3.5, turn: 1.8 }, bounty: 12, worth: 1.5 },
-  brute: { name: 'Brute', hull: 135, damage: 10, range: 18, handling: { speed: 8, engine: 4.5, thrusters: 3.5, turn: 1.6 }, bounty: 20, worth: 2.5 },
-  captain: { name: 'Captain', hull: 210, damage: 12, range: 24, handling: { speed: 11, engine: 6, thrusters: 4, turn: 2.2 }, bounty: 80, worth: 4 },
+  darter: { name: 'Darter', hull: 32, damage: 6, range: 17, handling: { speed: 18, engine: 10, thrusters: 6, turn: 3 }, bounty: 14, worth: 1 },
+  sniper: { name: 'Sniper', hull: 32, damage: 8, range: 32, handling: { speed: 9, engine: 5, thrusters: 3.5, turn: 1.8 }, bounty: 20, worth: 1.5 },
+  brute: { name: 'Brute', hull: 135, damage: 10, range: 18, handling: { speed: 8, engine: 4.5, thrusters: 3.5, turn: 1.6 }, bounty: 35, worth: 2.5 },
+  captain: { name: 'Captain', hull: 210, damage: 12, range: 24, handling: { speed: 11, engine: 6, thrusters: 4, turn: 2.2 }, bounty: 130, worth: 4 },
 };
 export const RAIDER_KINDS: readonly RaiderKind[] = ['raider', 'darter', 'sniper', 'brute', 'captain'];
 export const isRaiderKind = (kind: string): kind is RaiderKind => Object.hasOwn(RAIDERS, kind);

@@ -1,4 +1,4 @@
-import { fleetText, bandOf, FREE_SHIPS, NEEDS, REACHES, SHIP_USES, SHORT_MEANS, friendsOf, inWords, paced, priceText, readDepot, usesOf, usesText, WORK_INFO, type Costs, type Player, type Raid, type Resource, type RouteGraph, type WorkKind } from '@galaxy/shared';
+import { fleetText, bandOf, FREE_SHIPS, NEEDS, REACHES, SHIP_USES, SHORT_MEANS, friendsOf, inWords, paced, priceText, readDepot, runningCost, usesOf, usesText, WORK_INFO, type Costs, type Player, type Raid, type Resource, type RouteGraph, type WorkKind } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -60,7 +60,9 @@ export function usesNote(kind: WorkKind, level: number, pace: number): string {
 export function upkeepText(store: GameStore): string {
   const { credits, ore, fuel, food } = store.myUpkeep;
   const uses = usesText(scaled({ credits: credits * 60, ore: ore * 60, fuel: fuel * 60, food: food * 60 }, 1));
-  return uses === '' ? '' : `Upkeep: ${uses} a minute, already taken off what you see above.`;
+  const systems = [...store.holdings].filter(([system, owner]) => owner === store.you && store.supplyOf(system) !== 'dark').length;
+  const running = store.me?.pirate ? 0 : runningCost(systems);
+  return uses === '' ? '' : `Upkeep: ${uses} a minute, already taken off what you see above.${running > 0 ? ` ${running} of the credits go on running ${systems} systems.` : ''}`;
 }
 
 /** What one more ship costs to keep, for those past the first few. */
