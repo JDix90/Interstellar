@@ -145,9 +145,15 @@ export interface Player {
 }
 
 /** A player's credits at a given time: what they had, plus income since, up to the cap. Nobody goes into debt. */
-export function creditsAt(player: Pick<Player, 'credits' | 'income' | 'asOf'>, now: number): number {
-  return Math.max(0, Math.min(CREDIT_CAP, player.credits + (player.income * Math.max(0, now - player.asOf)) / 1000));
+export function creditsAt(player: Pick<Player, 'credits' | 'income' | 'asOf'>, now: number, cap = CREDIT_CAP): number {
+  // Whoever has more than an absence can bring keeps it.
+  return Math.max(0, Math.min(Math.max(cap, Math.min(CREDIT_CAP, player.credits)), player.credits + (player.income * Math.max(0, now - player.asOf)) / 1000));
 }
+
+/** While a player is away their systems earn and make this share of the usual, and nothing is used up. */
+export const AWAY_SHARE = 0.25;
+/** How full that can make each of their stores, as a share of what it holds. */
+export const AWAY_FILL = 0.5;
 
 export interface Stop {
   /** System id. */

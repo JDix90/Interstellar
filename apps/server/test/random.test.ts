@@ -1017,8 +1017,8 @@ describe('World: random play', () => {
 
   it('comes back from a restart exactly as it was', () => {
     const { store, world, clock } = play(4, 800);
-    const before = world.snapshot();
     world.rest();
+    const before = world.snapshot();
     const again = new World(galaxy, store, () => clock.now);
     const after = again.snapshot();
     const hulls = (of: World) => Object.fromEntries(byId(of.snapshot().ships).map((ship) => [ship.id, Math.round((of as unknown as { hullAt(ship: unknown, t: number): number }).hullAt(ship, clock.now))]));

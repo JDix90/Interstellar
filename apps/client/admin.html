@@ -29,6 +29,37 @@
         <div id="tCopyBox"><b id="tCopy"></b><span>since the last backup</span><small id="tCopyMore"></small><button id="backup" type="button">Back up now</button></div>
       </section>
 
+      <section id="game" class="wide" hidden>
+        <div class="head">
+          <h2>The game</h2>
+          <button id="pause" type="button"></button>
+        </div>
+        <dl class="settings">
+          <div>
+            <dt id="gTideName">Tide</dt>
+            <dd id="gTide" class="pick" role="group" aria-labelledby="gTideName"></dd>
+          </div>
+          <div>
+            <dt id="gStrengthName">Its strength</dt>
+            <dd id="gStrength" class="pick" role="group" aria-labelledby="gStrengthName"></dd>
+          </div>
+          <div>
+            <dt>Now</dt>
+            <dd><span id="gTideNow"></span> <button id="surge" type="button">Send one now</button></dd>
+          </div>
+          <div id="gSeasonsBox">
+            <dt id="gSeasonsName">Seasons</dt>
+            <dd id="gSeasons" class="pick" role="group" aria-labelledby="gSeasonsName"></dd>
+          </div>
+        </dl>
+        <form id="again">
+          <label for="againSure" id="againLabel"></label>
+          <input id="againSure" required autocomplete="off" autocapitalize="none" />
+          <button class="danger" type="submit">Start again</button>
+        </form>
+        <p id="gSaid" role="status" class="note"></p>
+      </section>
+
       <section class="wide">
         <h2 id="tellTitle">Message to everyone</h2>
         <form id="tell">

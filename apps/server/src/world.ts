@@ -90,7 +90,6 @@ import {
   trustOf,
   type Patrol,
   type PatrolAct,
-  SHORT_MEANS,
   SHORT_UNTIL,
   fleetUpkeep,
   noCosts,
@@ -300,6 +299,8 @@ import {
   CHRONICLE_SENT,
   CLAIM_MS,
   COMPASS_TIME,
+  AWAY_FILL,
+  AWAY_SHARE,
   CREDIT_CAP,
   CROWN_RENOWN,
   type Build,
@@ -520,8 +521,6 @@ const upperFirst = (text: string): string => text.charAt(0).toUpperCase() + text
 
 /** How often systems with a role are looked over. Not stretched: it is only how soon they notice. */
 const ROLES_EVERY_MS = 1000;
-/** Somebody who keeps running out of the same thing is told again no sooner than this. Stretched by the game's pace. */
-const SHORT_AGAIN_MS = 5 * 60_000;
 /** What of a patrol is for everyone to know. */
 const publicPatrol = ({ owner, system, region, left, size, toll, until, fighting }: Patrol): Patrol => ({ owner, system, region, left, size, toll, until, fighting });
 const STOPPED = 'A patrol has stopped those ships. Pay its toll, turn back or fight it first.';
@@ -703,7 +702,10 @@ export class World {
   private readonly relics = new Map<RelicPower, Relic>();
   /** The Tide coming or under way, and how much slower than the quick one it runs. */
   private tide!: Tide;
-  private readonly tidePace: number;
+  private tidePace: number;
+  /** Whether there are no Tides, and how many breakers come as a share of the usual. */
+  private tideOff = false;
+  private tideStrength = 1;
   /** Systems where breakers have come in and are being fought by hand: when that is cut short, and the batteries there were before. */
   private readonly live = new Map<string, { until: number; stood: number[] }>();
   /** The batteries that stood before a fight with the Tide which a restart cut short, by system. */
@@ -719,9 +721,8 @@ export class World {
   private readonly income = new Map<string, number>();
   /** Resources each player gets each second, less what they use up. */
   private readonly output = new Map<string, Stock>();
-  /** The resources each player has run out of, and when they were last told about each. */
+  /** The resources each player has run out of. */
   private readonly short = new Map<string, readonly Resource[]>();
-  private readonly warned = new Map<string, number>();
   /** Peoples under attack who have called for help: against whom, how many ships are still to come, when the next is there, and since when nobody has been there to fight. */
   private readonly help = new Map<string, { against: string; left: number; at: number; quiet: number | null }>();
   /** Systems raiders hold to which those from elsewhere have been drawn. */
@@ -964,16 +965,17 @@ export class World {
       const account = this.accounts.get(id)!;
       const { stock, asOf } = account;
       const output = this.output.get(id)!;
-      for (const resource of RESOURCES) if (this.natives && output[resource] < 0 && stockAt({ stock, output, asOf }, t)[resource] < 1) this.setShort(account, resource, true, t, true);
+      for (const resource of RESOURCES) if (this.natives && output[resource] < 0 && stockAt({ stock, output, asOf }, t)[resource] < 1) this.setShort(account, resource, true, t);
     }
     // Nobody holds a system that is still guarded: saves from before wardens existed.
     for (const system of this.holdings.keys()) {
       if (this.wardensAt(system) > 0) this.setWardens(system, 0);
     }
+    this.tideOff = !tides;
     if (!tides) {
       // A game without the Tide: the first one never comes.
-      this.tide = { n: 1, origin: null, tremorAt: Number.MAX_SAFE_INTEGER, startAt: Number.MAX_SAFE_INTEGER, strikes: [], last: null };
-    } else if (saved.tide && Array.isArray(saved.tide.strikes) && [saved.tide.origin, ...saved.tide.strikes.map((strike) => strike.system)].every((system) => system === null || this.tierOf.has(system))) {
+      this.tide = this.nextTide(saved.tide?.n ?? 1, t, saved.tide?.last ?? null);
+    } else if (saved.tide && saved.tide.tremorAt !== Number.MAX_SAFE_INTEGER && Array.isArray(saved.tide.strikes) && [saved.tide.origin, ...saved.tide.strikes.map((strike) => strike.system)].every((system) => system === null || this.tierOf.has(system))) {
       const { fights, ...tide } = saved.tide;
       this.tide = tide;
       for (const { system, stood, fallen, fort } of fights ?? []) {
@@ -1013,6 +1015,8 @@ export class World {
     for (const id of this.connections.keys()) {
       const account = this.accounts.get(id)!;
       account.seenAt = this.now();
+      // While they are not here they earn less, so what they earned until now has to be counted first.
+      this.settleCredits(account, account.seenAt);
       this.store.saveAccount(account);
     }
     this.store.saveAlive(this.now());
@@ -1022,6 +1026,8 @@ export class World {
   /** Brings the saved state of every ship up to date with what it has been through. */
   private keepDamage(t: number): void {
     this.damageDue = t + DAMAGE_MS;
+    // The game goes on from here when the server next starts.
+    this.store.saveAlive(t);
     for (const ship of this.ships.values()) {
       const inField = this.fieldOf(ship)?.hullOf(ship.id);
       const kept = inField === undefined ? this.hulls.get(ship.id) : { hull: inField, at: t };
@@ -1065,7 +1071,7 @@ export class World {
     return [...this.accounts.values()].map((account) => {
       const { id, name, createdAt, seenAt, acted, renown, capital } = account;
       const online = this.connections.has(id);
-      return { id, name, online, createdAt, seenAt: online ? this.now() : seenAt, acted, login: this.logins.nameOf(id), admin: this.logins.isAdmin(id), devices: this.logins.devices(id), capital: capital && (this.systemName.get(capital) ?? null), systems: held.get(id) ?? 0, ships: this.fleetOf(id).length, credits: Math.floor(creditsAt({ credits: account.credits, income: this.income.get(id) ?? 0, asOf: account.asOf }, this.now())), renown };
+      return { id, name, online, createdAt, seenAt: online ? this.now() : seenAt, acted, login: this.logins.nameOf(id), admin: this.logins.isAdmin(id), devices: this.logins.devices(id), capital: capital && (this.systemName.get(capital) ?? null), systems: held.get(id) ?? 0, ships: this.fleetOf(id).length, credits: Math.floor(this.creditsOf(account, this.now())), renown };
     });
   }
 
@@ -1135,7 +1141,6 @@ export class World {
     }
     if (account.acted) this.record('departure', `${account.name} ${how} the galaxy.${systems.length > 0 ? ` ${systems.length === 1 ? 'The system' : `The ${systems.length} systems`} they held ${systems.length === 1 ? 'is' : 'are'} free.` : ''}`, account.capital ?? systems[0] ?? null, null);
     for (const map of [this.accounts, this.trust, this.networks, this.feeds, this.hubs, this.income, this.output, this.viewing, this.scanning, this.sighted, this.short, this.kept]) map.delete(id);
-    for (const resource of RESOURCES) this.warned.delete(`${id}|${resource}`);
     for (const key of [...this.charts.keys()]) if (key.startsWith(`${id}|`)) this.charts.delete(key);
     for (const [system, { owner }] of this.starving) if (owner === id) this.relent(system);
     for (const key of [...this.surveys.keys()]) if (key.startsWith(`${id}|`)) this.surveys.delete(key);
@@ -1163,7 +1168,9 @@ export class World {
     for (const account of [...this.accounts.values()]) {
       if (this.connections.has(account.id)) {
         account.seenAt = t;
+        this.settleCredits(account, t);
         this.store.saveAccount(account);
+        this.touched.players.add(account.id);
       } else if (this.keepFor !== null && t - account.seenAt >= (account.acted ? this.keepFor : Math.min(this.keepFor, IDLER_MS))) {
         // Whoever is saved under a name can still come back to it, and start again.
         if (this.logins.nameOf(account.id) === null) this.logins.forget(account.id);
@@ -1232,7 +1239,10 @@ export class World {
     }
     const open = (this.connections.get(account.id) ?? 0) + 1;
     this.connections.set(account.id, open);
-    if (open === 1) this.touched.players.add(account.id);
+    if (open === 1) {
+      this.touched.players.add(account.id);
+      this.reprice(account.id, now);
+    }
     this.finish(now);
     return { playerId: account.id, token: key };
   }
@@ -1246,9 +1256,12 @@ export class World {
       this.connections.set(playerId, open);
       return;
     }
-    this.connections.delete(playerId);
+    const now = this.now();
     const account = this.accounts.get(playerId)!;
-    account.seenAt = this.now();
+    this.settleCredits(account, now);
+    this.connections.delete(playerId);
+    this.reprice(playerId, now);
+    account.seenAt = now;
     this.store.saveAccount(account);
     this.viewing.delete(playerId);
     this.touched.players.add(playerId);
@@ -3337,7 +3350,7 @@ export class World {
     if (!isLaden(freighter) && at === home) {
       const account = this.accounts.get(owner)!;
       const need = great ? stillNeeded(great, this.comingFor(to!)) : noStock();
-      const cargo = materialsFrom(stockAt({ stock: account.stock, output: this.output.get(owner) ?? noStock(), asOf: account.asOf }, t), need);
+      const cargo = materialsFrom(this.stockOf(account, t), need);
       // It waits for a load worth taking, or the last of what is needed.
       if (totalOf(cargo) < Math.min(SUPPLY_LOAD, totalOf(need)) || totalOf(cargo) === 0 || this.contested(owner, home, t)) {
         freighter.until = t + paced(RETRY_MS, this.pace);
@@ -3385,9 +3398,8 @@ export class World {
       const account = this.accounts.get(holder ?? '');
       // It does not add to what a holder who has run out of something has to keep.
       if (!role || !account || this.shortOf(account.id).length > 0 || account.capital === at || this.dark.has(at) || this.live.has(at) || this.enemiesAt(account.id, at, now)) continue;
-      const rate = { asOf: account.asOf };
-      const credits = creditsAt({ credits: account.credits, income: this.income.get(account.id) ?? 0, ...rate }, now);
-      const stock = stockAt({ stock: account.stock, output: this.output.get(account.id) ?? noStock(), ...rate }, now);
+      const credits = this.creditsOf(account, now);
+      const stock = this.stockOf(account, now);
       if (role === 'watch') {
         const batteries = this.gunsAt(at).map((gun) => gun.hull);
         const goods = this.goodsAt(account.id, at);
@@ -4994,10 +5006,32 @@ export class World {
         season: { n: season.n + 1, after: over.ending, startedAt: now, endsAt: null, published: [], heart: null, over: null, home: null },
         found: {}, firstAt: {}, seen: state.seen, away: [...this.accounts.keys()], waveAt: 0, heldMs: 0,
       },
-      accounts: [...this.accounts.values()].map((account) => ({
-        ...account, credits: START_CREDITS, stock: { ...START_STOCK }, asOf: now, renown: 0, tideRenown: 0, raidDue: now, capital: null, allies: [], offers: [], ruin: null, troubles: noTroubles(), pirate: null,
-      })),
+      accounts: this.startingOut(now),
       chronicle: { id: last + 1, at: Math.round(now), kind: 'story', text: `Season ${season.n + 1} begins, in a new galaxy. ${begins}.`, system: null, who: null },
+    };
+  }
+
+  /** Everyone, with what they had when they first joined, their names, paint and trims. */
+  private startingOut(now: number): Account[] {
+    return [...this.accounts.values()].map((account) => ({
+      ...account, credits: START_CREDITS, stock: { ...START_STOCK }, asOf: now, renown: 0, tideRenown: 0, raidDue: now, capital: null, allies: [], offers: [], ruin: null, troubles: noTroubles(), pirate: null,
+    }));
+  }
+
+  /** The same galaxy from its very beginning, for an admin who wants to start it again. Any season it is in starts again too. */
+  startOver(): Turn {
+    const now = this.now();
+    const { season, seen } = this.story?.state ?? { season: null, seen: {} };
+    return {
+      galaxy: null,
+      past: null,
+      story: season && {
+        season: { n: season.n, after: season.after, startedAt: now, endsAt: null, published: [], heart: null, over: null, home: null },
+        found: {}, firstAt: {}, seen, away: [...this.accounts.keys()], waveAt: 0, heldMs: 0,
+      },
+      // They are as new to it as on their first day.
+      accounts: this.startingOut(now).map((account) => ({ ...account, createdAt: now })),
+      chronicle: { id: (this.chronicle.at(-1)?.id ?? 0) + 1, at: Math.round(now), kind: 'story', text: 'The galaxy began again.', system: null, who: null },
     };
   }
 
@@ -5406,9 +5440,68 @@ export class World {
     return this.dockedAt(system).some((ship) => this.hostile(ship.owner, playerId, system, t) && !this.roaming(ship) && !this.heldOff(ship.owner, system, t) && !this.hiddenFrom(playerId, ship.owner, system));
   }
 
-  /** The Tide that follows one ending at `t`. */
+  /** The Tide that follows one ending at `t`. In a game without Tides, one that never comes. */
   private nextTide(n: number, t: number, last: Tide['last']): Tide {
-    return { n, origin: null, tremorAt: t + paced(CALM_MS, this.tidePace), startAt: t + paced(CALM_MS + WARNING_MS, this.tidePace), strikes: [], last };
+    const [tremorAt, startAt] = this.tideOff ? [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER] : [t + paced(CALM_MS, this.tidePace), t + paced(CALM_MS + WARNING_MS, this.tidePace)];
+    return { n, origin: null, tremorAt, startAt, strikes: [], last, ...(this.tideStrength !== 1 && { strength: this.tideStrength }) };
+  }
+
+  /** Whether the way the last season ended has done away with the Tide. */
+  get tideBroken(): boolean {
+    return this.after === 'break';
+  }
+
+  /** Changes how slow the Tide is, or does away with it (null), and how many breakers come. One on its way comes that much sooner or later. */
+  tuneTide(pace: number | null, strength: number): void {
+    const now = this.now();
+    this.advance(now);
+    this.tideStrength = strength;
+    const wasOff = this.tideOff;
+    this.tideOff = pace === null || this.tideBroken;
+    if (pace !== null) {
+      if (!wasOff) this.hastenTide(pace / this.tidePace, now);
+      this.tidePace = pace;
+    }
+    // Whatever it had come for is left alone.
+    if (this.tideOff) for (const strike of [...this.tide.strikes]) if (strike.outcome === null) this.endStrike(strike, 'passed', now);
+    if (this.tideOff !== wasOff) this.tide = this.nextTide(this.tide.n, now, this.tide.last);
+    if (strength === 1) delete this.tide.strength;
+    else this.tide.strength = strength;
+    this.changeTide();
+    this.finish(now);
+  }
+
+  /** Has everything the Tide has yet to do come after a share of the time there was until then. */
+  private hastenTide(share: number, t: number): void {
+    const at = (due: number) => t + Math.max(0, due - t) * share;
+    this.tide.startAt = at(this.tide.startAt);
+    if (this.tide.origin === null) this.tide.tremorAt = at(this.tide.tremorAt);
+    for (const strike of this.tide.strikes) {
+      if (strike.outcome !== null || this.live.has(strike.system)) continue;
+      if (strike.breakers === null) strike.gathersAt = at(strike.gathersAt);
+      strike.landsAt = at(strike.landsAt);
+    }
+  }
+
+  /** Sends a Tide now, at the pace of the quick game, for an admin who wants to see one. */
+  surge(): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      if (this.tideBroken) return fail('no-story', 'The Tide was broken when the last season ended, so there is none in this one.');
+      if (this.tide.origin !== null) {
+        // One that still has a long way to come is hurried along.
+        if (this.tide.strikes.some((strike) => strike.breakers !== null || strike.outcome !== null) || this.tide.startAt - now <= paced(WARNING_MS, this.pace)) return fail('no-story', 'A Tide is on its way already.');
+        this.hastenTide(paced(WARNING_MS, this.pace) / (this.tide.startAt - now), now);
+        this.changeTide();
+        return { ok: true };
+      }
+      this.tide.startAt = now;
+      this.tremor(undefined, this.pace);
+      return this.tide.origin === null ? fail('no-story', 'There is nothing for the Tide to come for: nobody holds a system it could reach.') : { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
   }
 
   /** What the Tide does next, and when. */
@@ -5468,20 +5561,15 @@ export class World {
     });
   }
 
-  /** The machine has been asleep for so long. The Tide, freighters, patrols and escorts wait, as they do while the server is down. */
-  slept(ms: number): void {
-    this.delayTide(ms);
-    this.story?.putOff(ms);
-    this.delayHeart(ms);
-    if (this.story) this.changeSeason();
-    for (const account of this.accounts.values()) this.putOff(account, ms);
-    for (const freighter of this.freighters.values()) {
-      freighter.since += ms;
-      freighter.until += ms;
-      if (freighter.journey) freighter.journey = { ...freighter.journey, stops: freighter.journey.stops.map((stop) => ({ ...stop, at: stop.at + ms })) };
-      this.changedFreighter(freighter);
+  /** The game has stood still for so long. Pilots chose their watches by the clock on their wall, so those stay where they were on it. */
+  stoodStill(ms: number): void {
+    const cycle = paced(WATCH_CYCLE_MS, this.pace);
+    if (Math.round(ms) % cycle === 0) return;
+    for (const account of this.accounts.values()) {
+      account.watch = (((account.watch - Math.round(ms)) % cycle) + cycle) % cycle;
+      this.store.saveAccount(account);
+      this.touched.players.add(account.id);
     }
-    for (const ship of this.keptWaiting(ms, this.now())) this.changed(ship);
   }
 
   /** Puts off everything the Tide has yet to do, for when nobody could have been playing. */
@@ -5498,16 +5586,16 @@ export class World {
   }
 
   /** The tremor: where the next Tide comes from and what it will strike are decided, and made known. */
-  private tremor(called?: string): void {
+  private tremor(called?: string, pace = this.tidePace): void {
     // One that had to wait for whoever had the Heart gives no less warning for it.
-    this.tide.startAt = Math.max(this.tide.startAt, this.clock + paced(WARNING_MS, this.tidePace));
+    this.tide.startAt = Math.max(this.tide.startAt, this.clock + paced(WARNING_MS, pace));
     const caller = called === undefined ? undefined : this.accounts.get(this.caller()!)!;
     const spare = (owner: string) => caller !== undefined && this.holdings.get(called!) !== owner && (owner === caller.id || caller.allies.includes(owner));
     const lights = [...this.greats.values()].filter((great) => great.kind === 'lighthouse' && greatInAction(great) && this.holdings.has(great.system) && !this.dark.has(great.system)).map(({ system }) => system);
     const lit = underLight(this.graph, lights);
     const spared = [...this.holdings.keys()].some((system) => lit.has(system));
     const turned = spared ? ` The light of ${inWords(lights.map((system) => this.placeName(system)))} turns it aside from every system near ${lights.length === 1 ? 'it' : 'them'}.` : '';
-    const plan = planTide(this.graph, new Map([...this.holdings].filter(([system, owner]) => !lit.has(system) && !spare(owner))), this.tide.startAt, this.tidePace, this.random, called);
+    const plan = planTide(this.graph, new Map([...this.holdings].filter(([system, owner]) => !lit.has(system) && !spare(owner))), this.tide.startAt, pace, this.random, called);
     if (!plan) {
       // Nobody holds anything for it to come for.
       if (spared) this.record('tide', `Tide ${this.tide.n} found nothing it could reach.${turned}`, lights[0]!, null);
@@ -5529,7 +5617,7 @@ export class World {
     // The Anchor turns the Tide away from the system it rests at, while that is supplied, and thins it elsewhere.
     const anchored = this.wields(holder, 'anchor');
     if (anchored && this.relics.get('anchor')!.at === system) return this.endStrike(strike, 'passed', t);
-    strike.breakers = breakersFor([...this.holdings.values()].filter((owner) => owner === holder).length, anchored, this.after === 'leave');
+    strike.breakers = breakersFor([...this.holdings.values()].filter((owner) => owner === holder).length, anchored, this.after === 'leave', this.tideStrength);
     this.fallen.delete(system);
     // Any that stayed behind from an earlier Tide are among them.
     const wild = this.wild.get(system);
@@ -6114,7 +6202,7 @@ export class World {
       for (const resource of RESOURCES) total[resource] += yields[resource] / this.pace;
     }
     const used = this.upkeepOf(owner);
-    for (const resource of RESOURCES) total[resource] -= used[resource];
+    for (const resource of RESOURCES) total[resource] = this.isHere(owner) ? total[resource] - used[resource] : Math.max(0, total[resource] - used[resource]) * AWAY_SHARE;
     return total;
   }
 
@@ -6173,7 +6261,7 @@ export class World {
   }
 
   /** A player has run out of a resource, or has enough of it again. */
-  private setShort(account: Account, resource: Resource, short: boolean, t: number, quietly = false): void {
+  private setShort(account: Account, resource: Resource, short: boolean, t: number): void {
     this.settleCredits(account, t);
     if (short) account.stock[resource] = 0;
     else account.stock[resource] = Math.max(account.stock[resource], SHORT_UNTIL);
@@ -6184,12 +6272,6 @@ export class World {
     if (resource === 'fuel') for (const [system, holder] of this.holdings) {
       if (holder === account.id && this.works.has(system) && this.worksAt(system).some((work) => work.kind === 'shipyard')) for (const builder of new Set([...this.builds.values()].filter((build) => build.at === system).map((build) => build.owner))) this.reflow(builder, system, t);
     }
-    if (quietly || !short) return;
-    // Someone going in and out of it need not hear of it every time.
-    const key = `${account.id}|${resource}`;
-    if (t - (this.warned.get(key) ?? -Infinity) < paced(SHORT_AGAIN_MS, this.pace)) return;
-    this.warned.set(key, t);
-    this.keepNews(account.id, `You have run out of ${resource}. ${SHORT_MEANS[resource]} Make more of it, bring some in, or keep less that uses it.`, `short-${resource}`);
   }
 
   /** Credits per second from the systems a player holds that are not dark, and from traders who are their allies, with what the trade on their supply line adds. */
@@ -6201,7 +6283,22 @@ export class World {
     for (const system of this.alliedPeoples(owner)) {
       if (this.peopleAt(system)?.craft === 'traders') total += this.yieldOf(system) * TRADE_SHARE;
     }
-    return total * tradeShare(this.networks.get(owner)?.goods ?? {}) - this.upkeepOf(owner).credits;
+    const earned = total * tradeShare(this.networks.get(owner)?.goods ?? {}) - this.upkeepOf(owner).credits;
+    return this.isHere(owner) ? earned : Math.max(0, earned) * AWAY_SHARE;
+  }
+
+  /** Whether a player is connected. While they are not they earn less, and use nothing up. */
+  private isHere(playerId: string): boolean {
+    return !this.natives || this.connections.has(playerId);
+  }
+
+  /** What a player has in credits and resources at a given time. An absence fills their stores only so far. */
+  private creditsOf(account: Account, t: number): number {
+    return creditsAt({ credits: account.credits, income: this.income.get(account.id) ?? 0, asOf: account.asOf }, t, CREDIT_CAP * (this.isHere(account.id) ? 1 : AWAY_FILL));
+  }
+
+  private stockOf(account: Account, t: number): Stock {
+    return stockAt({ stock: account.stock, output: this.output.get(account.id) ?? noStock(), asOf: account.asOf }, t, STOCK_CAP * (this.isHere(account.id) ? 1 : AWAY_FILL));
   }
 
   /** Ends a public call: brings supply up to date, then sends out what changed. */
@@ -6825,15 +6922,14 @@ export class World {
 
   /** Moves a player's count of credits and resources up to time `t`. */
   private settleCredits(account: Account, t: number): void {
-    account.credits = creditsAt({ credits: account.credits, income: this.income.get(account.id) ?? 0, asOf: account.asOf }, t);
-    account.stock = stockAt({ stock: account.stock, output: this.output.get(account.id) ?? noStock(), asOf: account.asOf }, t);
+    account.credits = this.creditsOf(account, t);
+    account.stock = this.stockOf(account, t);
     account.asOf = Math.max(account.asOf, t);
   }
 
   /** Takes a price from a player's credits if they have it. Changes nothing if they do not. */
   private pay(account: Account, cost: number, t: number): boolean {
-    const income = this.income.get(account.id) ?? 0;
-    if (creditsAt({ credits: account.credits, income, asOf: account.asOf }, t) < cost) return false;
+    if (this.creditsOf(account, t) < cost) return false;
     this.settleCredits(account, t);
     account.credits -= cost;
     this.store.saveAccount(account);
@@ -6843,9 +6939,7 @@ export class World {
 
   /** Takes a price in credits and resources from a player if they have all of it. If not, takes nothing and says what is missing. */
   private spend(account: Account, price: Price, t: number): string[] {
-    const output = this.output.get(account.id) ?? noStock();
-    const credits = creditsAt({ credits: account.credits, income: this.income.get(account.id) ?? 0, asOf: account.asOf }, t);
-    const missing = shortOf(price, credits, stockAt({ stock: account.stock, output, asOf: account.asOf }, t));
+    const missing = shortOf(price, this.creditsOf(account, t), this.stockOf(account, t));
     if (missing.length > 0 || !this.pay(account, price.credits, t)) return missing;
     for (const resource of RESOURCES) account.stock[resource] -= price[resource] ?? 0;
     this.store.saveAccount(account);
@@ -6862,7 +6956,7 @@ export class World {
     const account = this.accounts.get(playerId);
     if (!account) return;
     this.settleCredits(account, t);
-    for (const resource of RESOURCES) account.stock[resource] = Math.max(account.stock[resource], Math.min(STOCK_CAP, account.stock[resource] + (stock[resource] ?? 0)));
+    account.stock = addStock(account.stock, stock, STOCK_CAP * (this.isHere(playerId) ? 1 : AWAY_FILL));
     this.store.saveAccount(account);
     this.touched.players.add(playerId);
   }
@@ -6907,7 +7001,7 @@ export class World {
       const output = noStock();
       if (!hubs.includes(system) && !this.dark.has(system)) {
         const yields = this.yieldsAt(owner, system);
-        for (const resource of RESOURCES) output[resource] = yields[resource] / this.pace;
+        for (const resource of RESOURCES) output[resource] = (yields[resource] / this.pace) * (this.isHere(owner) ? 1 : AWAY_SHARE);
       }
       if (!pile && totalOf(output) === 0) continue;
       const waiting = pile ? pileAt(pile, t) : noStock();

@@ -172,7 +172,7 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'orders', group: 'Your empire', title: 'Standing orders',
     card: 'The game goes on while you are away. Ships told to "Relieve" fly to your sieges and robbed freighters by themselves, and "Patrol" goes back and forth between two systems.',
-    text: () => '"Guard" stays where it is sent. "Relieve" flies by itself to sieges, Tide attacks and robbed freighters, yours or an ally\'s. "Patrol" shuttles between where the ship is and the system you have selected, fighting what it meets and stopping to claim anything free. "Escort" flies with the freighter of a system of yours. The buttons are in the dock, and go to all the ships you have chosen.',
+    text: () => '"Guard" stays where it is sent. "Relieve" flies by itself to sieges, Tide attacks and robbed freighters, yours or an ally\'s. "Patrol" shuttles between where the ship is and the system you have selected, fighting what it meets and stopping to claim anything free. "Escort" flies with the freighter of a system of yours. The buttons are in the dock, and go to all the ships you have chosen. While you are away you earn a quarter as much, until your stores are half full, and use nothing up.',
     view: 'map', spot: '#dockOrders',
     met: ({ store }) => store.myShips.length >= 3,
   },

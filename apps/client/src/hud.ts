@@ -115,6 +115,7 @@ export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: 
   if (store.link !== 'online' || !me) return [];
   const now = store.now();
   const alerts: Alert[] = [];
+  if (store.paused) alerts.push({ key: 'paused', tone: 'warn', title: 'The game is paused', text: store.admin === 'yes' ? 'Let it go on from the dashboard.' : 'Everything waits until it goes on.' });
   if (store.piracy.offer) alerts.push({ key: 'fallen', tone: 'warn', title: 'Your last system has fallen', text: 'Start again, or turn pirate.', fallen: true });
   const den = store.piracy.mine?.den;
   if (den && store.enemiesAt(den)) {

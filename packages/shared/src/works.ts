@@ -164,9 +164,9 @@ export function yieldsOf(population: Population, works: readonly Work[], pace: (
 }
 
 /** What is left of a player's stores at a given time, after what has come in and been used up since. */
-export function stockAt({ stock, output, asOf }: { stock: Stock; output: Stock; asOf: number }, now: number): Stock {
+export function stockAt({ stock, output, asOf }: { stock: Stock; output: Stock; asOf: number }, now: number, cap = STOCK_CAP): Stock {
   const after = noStock();
-  for (const resource of RESOURCES) after[resource] = output[resource] > 0 ? Math.max(stock[resource], Math.min(STOCK_CAP, stock[resource] + (output[resource] * Math.max(0, now - asOf)) / 1000)) : Math.max(0, stock[resource] + (output[resource] * Math.max(0, now - asOf)) / 1000);
+  for (const resource of RESOURCES) after[resource] = output[resource] > 0 ? Math.max(stock[resource], Math.min(cap, stock[resource] + (output[resource] * Math.max(0, now - asOf)) / 1000)) : Math.max(0, stock[resource] + (output[resource] * Math.max(0, now - asOf)) / 1000);
   return after;
 }
 

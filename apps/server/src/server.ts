@@ -12,6 +12,7 @@ import {
   type ServerMessage,
 } from '@galaxy/shared';
 import type { Admin } from './admin.ts';
+import { GameClock } from './clock.ts';
 import { Gate } from './gate.ts';
 import { hashToken } from './logins.ts';
 import { MAP_PATH, servePage, type Page } from './page.ts';
@@ -22,13 +23,14 @@ const HEARTBEAT_MS = 30_000;
 const MAX_CONNECTIONS = 500;
 /** A connection with more than this waiting to be sent has stopped listening. In bytes. */
 const MAX_WAITING = 4_000_000;
-/** A gap this long between ticks means the machine was asleep. */
-const ASLEEP_MS = 30_000;
 /** A tick longer than this is felt as the game standing still, so whoever runs the server is told of it. */
 const STILL_MS = 1000;
 /** Each connection may send this many messages a second, with a burst allowed: orders to a whole fleet go out one for each ship. */
 const RATE_PER_SECOND = 25;
 const RATE_BURST = 120;
+
+/** What can be done while the game is paused: nothing that changes anything in it. */
+const LOOKING = new Set<ClientMessage['type']>(['view', 'rename', 'paint']);
 
 export interface ServerOptions {
   world: World;
@@ -44,6 +46,8 @@ export interface ServerOptions {
   gate?: Gate;
   /** What whoever runs the game can do, if anything. */
   admin?: Admin;
+  /** The clock the world goes by. It can be paused, and then takes no orders. */
+  clock?: GameClock;
   /** How often arrivals are settled, in milliseconds. */
   tickMs?: number;
   /** Told when the game has stood still. */
@@ -81,7 +85,7 @@ function sameHost(origin: string, host: string | undefined): boolean {
 
 /** Puts a world on the network: one WebSocket per player, JSON messages, changes sent to everyone. */
 export function startServer(options: ServerOptions): Promise<RunningServer> {
-  const { world, admin, gate = new Gate() } = options;
+  const { world, admin, gate = new Gate(), clock = new GameClock() } = options;
   const sessions = new Map<WebSocket, Session>();
 
   const http = createServer((request, response) => {
@@ -127,7 +131,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
   };
 
   world.onDelta = (delta) => {
-    const now = Date.now();
+    const now = clock.now();
     const textFor = (playerId: string | null) => JSON.stringify({ type: 'delta', now, ...world.seenBy(delta, playerId), ...(delta.governors && { governors: delta.governors.map((governor) => governorSeenBy(governor, playerId)) }) } satisfies ServerMessage);
     const text = textFor(null);
     const concerned = new Set([...(delta.governors ?? []).flatMap(({ owner, captor }) => [owner, captor]), ...(delta.ships || delta.builds || delta.battles ? world.insiders() : [])]);
@@ -165,13 +169,16 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     admin.connections = () => sessions.size;
     admin.turnOut = turnOut;
   }
-  world.onField = (system, view, playerId) => show(playerId, system, { type: 'field', system, now: Date.now(), ...view });
+  world.onField = (system, view, playerId) => show(playerId, system, { type: 'field', system, now: clock.now(), ...view });
   world.onRemoved = (playerId) => {
     for (const [socket, session] of sessions) {
       if (session.playerId !== playerId) continue;
       session.playerId = null;
       refuse(socket, 'removed', 'Your pilot has been removed from this galaxy.', true);
     }
+  };
+  clock.onPause = (paused) => {
+    for (const [socket, { playerId }] of sessions) if (playerId) send(socket, { type: 'pause', now: clock.now(), paused });
   };
   world.onNews = (playerId, text) => tell(playerId, { type: 'news', text });
   world.onUnseen = (playerId, system) => show(playerId, system, { type: 'unseen', system });
@@ -260,7 +267,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         session.playerId = joined.playerId;
         session.key = hashToken(joined.token);
         const { governors, ...state } = world.snapshot();
-        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, login: world.logins.nameOf(joined.playerId), admin: world.logins.standing(joined.playerId), now: Date.now(), pace: world.pace, ...world.seenBy(state, joined.playerId), governors: governors.map((governor) => governorSeenBy(governor, joined.playerId)), readings: world.readingsOf(joined.playerId), trust: world.trustIn(joined.playerId), scans: world.scansOf(joined.playerId), missed: world.takeMissed(joined.playerId), piracy: world.piracyOf(joined.playerId), found: world.foundBy(joined.playerId) });
+        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, login: world.logins.nameOf(joined.playerId), admin: world.logins.standing(joined.playerId), now: clock.now(), paused: clock.paused, pace: world.pace, ...world.seenBy(state, joined.playerId), governors: governors.map((governor) => governorSeenBy(governor, joined.playerId)), readings: world.readingsOf(joined.playerId), trust: world.trustIn(joined.playerId), scans: world.scansOf(joined.playerId), missed: world.takeMissed(joined.playerId), piracy: world.piracyOf(joined.playerId), found: world.foundBy(joined.playerId) });
       }
 
       if (!session.playerId) return refuse(socket, 'not-joined', 'Say hello first.');
@@ -278,6 +285,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         if (done.ok) world.keepDeed({ at: Date.now(), by: world.logins.nameOf(playerId)!, what: 'Became the first admin, with the code from the server.' });
         return done.ok ? undefined : refuse(socket, done.code, done.message);
       }
+      if (clock.paused && !LOOKING.has(message.type)) return refuse(socket, 'paused', 'The game is paused.');
       const outcome = ((): Outcome => {
         switch (message.type) {
           case 'move':
@@ -386,18 +394,18 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     });
   });
 
-  // The Tide and freighters wait for as long as this machine was asleep.
-  let ticked = Date.now();
+  // While the game is paused its clock stands still, so there is nothing for these to do.
   const tick = setInterval(() => {
-    const gap = Date.now() - ticked;
-    if (gap > ASLEEP_MS) world.slept(gap);
-    ticked = Date.now();
+    const ticked = Date.now();
+    const now = clock.now();
+    const held = clock.takeHeld();
+    if (held > 0) world.stoodStill(held);
     world.tick();
     const took = Date.now() - ticked;
     admin?.paused(took);
     if (took < STILL_MS) return;
     const { events, since } = world.caughtUp;
-    (options.onStill ?? console.warn)(`The game stood still for ${(took / 1000).toFixed(1)} seconds, playing out ${events} things due over the last ${Math.round((ticked - since) / 60_000)} minutes.`);
+    (options.onStill ?? console.warn)(`The game stood still for ${(took / 1000).toFixed(1)} seconds, playing out ${events} things due over the last ${Math.round((now - since) / 60_000)} minutes.`);
   }, options.tickMs ?? (world.natives ? 100 : 250));
   // Drop connections that stopped answering, so their players show as offline.
   const heartbeat = setInterval(() => {

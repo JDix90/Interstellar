@@ -25,6 +25,8 @@ const REPORTS_KEPT = 5;
 
 /** How much news is remembered, and how long it stays up by itself. */
 const NEWS_KEPT = 6;
+/** Messages are never this late, in milliseconds. */
+const STOOD_STILL_MS = 4000;
 export const NEWS_MS = 14_000;
 
 /**
@@ -149,6 +151,8 @@ export class GameStore {
 
   /** Server clock minus this device's clock, in milliseconds. */
   private offset = 0;
+  /** What the server's clock stands at while an admin has paused the game, or null while it runs. */
+  private stoppedAt: number | null = null;
   private readonly listeners = new Set<() => void>();
   private readonly systemName: (id: string) => string;
 
@@ -169,7 +173,11 @@ export class GameStore {
 
   /** The server's clock, which all journey, claim and credit times are measured on. */
   now(): number {
-    return Date.now() + this.offset;
+    return this.stoppedAt ?? Date.now() + this.offset;
+  }
+
+  get paused(): boolean {
+    return this.stoppedAt !== null;
   }
 
   /** The pace this player builds and flies at: the game's, or quicker while they are new to it. */
@@ -469,6 +477,7 @@ export class GameStore {
         this.login = message.login;
         this.admin = message.admin;
         this.offset = message.now - receivedAt;
+        this.stoppedAt = message.paused ? message.now : null;
         this.pace = message.pace;
         this.darkAt.clear();
         this.players.clear();
@@ -531,7 +540,9 @@ export class GameStore {
         break;
       case 'delta':
         // Every message is a little late, so the largest gap seen is the closest to the truth.
-        this.offset = Math.max(this.offset, message.now - receivedAt);
+        // One far behind means that the server's clock has stood still, as it does while its computer is asleep.
+        const gap = message.now - receivedAt;
+        this.offset = gap < this.offset - STOOD_STILL_MS ? gap : Math.max(this.offset, gap);
         const renownBefore = this.me?.renown ?? 0;
         for (const player of message.players ?? []) {
           this.reportDiplomacy(this.players.get(player.id), player, message);
@@ -653,6 +664,10 @@ export class GameStore {
         break;
       case 'past':
         this.past = message.season;
+        break;
+      case 'pause':
+        this.stoppedAt = message.paused ? message.now : null;
+        this.offset = message.now - receivedAt;
         break;
       case 'scans':
         this.scans.set(message.system, { system: message.system, bodies: message.bodies, scanning: message.scanning });

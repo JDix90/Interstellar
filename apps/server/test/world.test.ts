@@ -1209,14 +1209,14 @@ describe('World: wardens and flying a system by hand', () => {
       const plan = outskirtsOf(galaxy.seed, system);
       inside.changeOutskirts(system, { gone: plan.sites.find((site) => site.kind === 'den')?.id, downed: plan.raiders.map((_, n) => n).slice(but), downedAt: clock.now });
     };
-    const ada = world.join(undefined, 'Ada').playerId;
+    const { playerId: ada, token } = world.join(undefined, 'Ada');
     world.tick();
     const home = ships(ada)[0]!.at;
     /** A free system of a tier whose people are of the temper asked for: by default, hostile. */
     const free = (tier: number, trust = -6, craft?: Craft) => galaxy.systems.find((s) => s.tier === tier && s.id !== home && peopleOf(galaxy.seed, s.id, economyOf(s)).trust === trust && (!craft || peopleOf(galaxy.seed, s.id, economyOf(s)).craft === craft))!.id;
     const trusts: Trust[] = [];
     world.onTrust = (_to, trust) => trusts.push(trust);
-    return { world, store, clock, deltas, frames, news, trusts, run, raise, quiet, ships, holder, left, fly, ada, home, free };
+    return { world, store, clock, deltas, frames, news, trusts, run, raise, quiet, ships, holder, left, fly, ada, token, home, free };
   }
 
   describe('the other worlds of a system', () => {
@@ -1306,7 +1306,7 @@ describe('World: wardens and flying a system by hand', () => {
 
     it('builds farms and mines, one thing at a time, which take workers and bring in what they make', () => {
       const store = new SqliteStore(':memory:');
-      const { world, clock, run, ada, at, main, works, put, me, rich, account } = settler(store);
+      const { world, token, clock, run, ada, at, main, works, put, me, rich, account } = settler(store);
       put(built(main, 'city', 1));
       rich();
       const [farm, mine] = [placeFor(at, 'farm'), placeFor(at, 'mine', [main])];
@@ -1330,9 +1330,12 @@ describe('World: wardens and flying a system by hand', () => {
       expect(me().output.food).toBeCloseTo(YIELD - eaten / 2);
       run(workMs(2) + 200);
       expect(me().output.food).toBeCloseTo(2 * YIELD - eaten / 2);
+      world.rest();
       const later = new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true);
       const bySystem = (w: World) => w.snapshot().works.sort((a, b) => a.system.localeCompare(b.system));
       expect(bySystem(later)).toEqual(bySystem(world));
+      // Nobody is there until they join.
+      later.join(token, undefined);
       expect(later.snapshot().players[0]).toMatchObject({ output: me().output });
       expect(later.snapshot().players[0]!.stock.food).toBeCloseTo(me().stock.food);
       // Cleared away, it is gone for good.
@@ -1651,10 +1654,13 @@ describe('World: wardens and flying a system by hand', () => {
   it('works out the same supply line after a restart', () => {
     const store = new MemoryStore();
     const map = generateGalaxy(7, 200);
-    const { world, clock, run, ada } = guarded(store, map);
+    const { world, clock, run, ada, token } = guarded(store, map);
     run(5000);
     const before = world.snapshot().players.find((p) => p.id === ada)!;
-    const again = new World(map, store, () => clock.now, () => 0, 1, false, false, true).snapshot().players.find((p) => p.id === ada)!;
+    world.rest();
+    const later = new World(map, store, () => clock.now, () => 0, 1, false, false, true);
+    later.join(token, undefined);
+    const again = later.snapshot().players.find((p) => p.id === ada)!;
     expect(again.income).toBe(before.income);
     expect(creditsAt(again, clock.now)).toBeCloseTo(creditsAt(before, clock.now));
   });
@@ -3601,7 +3607,8 @@ describe('World: saving', () => {
     const after = second.snapshot();
     expect(after.holdings).toEqual(before.holdings);
     expect(after.ships.sort((a, b) => a.id.localeCompare(b.id))).toEqual(before.ships.sort((a, b) => a.id.localeCompare(b.id)));
-    expect(after.players[0]).toMatchObject({ name: 'Ada', online: true, income: INCOME_BY_TIER[1], credits: before.players[0]!.credits, asOf: before.players[0]!.asOf });
+    expect(after.players[0]).toMatchObject({ name: 'Ada', online: true, income: INCOME_BY_TIER[1] });
+    expect(creditsAt(after.players[0]!, first.clock.now)).toBeCloseTo(creditsAt(before.players[0]!, first.clock.now + 500), 0);
     store.close();
   });
 

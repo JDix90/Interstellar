@@ -358,3 +358,46 @@ dd {
     display: none;
   }
 }
+
+/* What the game is set to. */
+#game.paused {
+  border-color: var(--warm);
+}
+
+#game.paused #pause {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.settings {
+  display: block;
+}
+
+.settings > div {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  align-items: center;
+  min-height: 48px;
+}
+
+.pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pick [aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+#again {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+#again label {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 13px;
+}
