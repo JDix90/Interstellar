@@ -104,5 +104,14 @@ export function rigPost(seed: number, system: StarSystem, detail: SystemDetail, 
   return about(at, scanBerth(world), at.x === 0 && at.y === 0 ? 0 : Math.atan2(-at.y, -at.x));
 }
 
+/** Where one with nothing to do waits, and which way it faces: beside the shipyard, or where that would be. */
+export function rigBerth(seed: number, system: StarSystem, n: number): { x: number; y: number; facing: number } {
+  const yard = workPost(seed, system, { body: ORBIT, kind: 'shipyard' });
+  const out = Math.atan2(yard.y, yard.x);
+  // To either side in turn, clear of what may be fixed to the yard.
+  const aside = (n % 2 ? -1 : 1) * (11 + Math.floor(n / 2) * 6);
+  return { x: yard.x - Math.sin(out) * aside, y: yard.y + Math.cos(out) * aside, facing: out };
+}
+
 /** Whether a unit in a field is a Rigger. */
 export const isRigger = (id: string): boolean => id.startsWith('k_');

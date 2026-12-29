@@ -8,6 +8,7 @@ import {
   unrestWord,
   workPost,
   RIGGER_CREDITS,
+  rigBerth,
   rigLimit,
   FLAGSHIP_MS,
   FLAGSHIP_WORTH,
@@ -2204,7 +2205,7 @@ function start(data: GalaxyData): void {
         const v = new THREE.Vector3(main.x + x * FIELD_SCALE, 0, main.z + y * FIELD_SCALE).project(systemCamera);
         return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight };
       },
-      __atlas: { data, rig, systemRig, state, select, routeGraph, enterSystem, exitSystem, chooseFreighter, enterSignal, goToSignal, focusBody, closeUp: () => closeUp, store, game, ships, labels, events, sound, fieldLayer, chosen: () => chosen, choose, sendTo },
+      __atlas: { data, rig, systemRig, state, select, routeGraph, enterSystem, exitSystem, chooseFreighter, enterSignal, goToSignal, focusBody, closeUp: () => closeUp, store, game, ships, labels, events, sound, fieldLayer, fieldScene, chosen: () => chosen, choose, sendTo },
     });
   }
 
@@ -2257,6 +2258,7 @@ function start(data: GalaxyData): void {
         port: capital && !store.worksAt(here.id).some((work) => work.kind === 'city' && work.body === view.mainIndex && work.level > 0) ? { owner: capital.id, ...workPost(data.seed, here, { body: view.mainIndex, kind: 'city' }) } : null,
         relic: relic ? { power: relic.id, wielded: store.wielderOf(relic) !== null, ...relicPost(data.seed, here) } : null,
         worldRadius: (body: number) => view.bodyRadius(body),
+        waiting: closeUp.signal ? [] : store.waitingRiggers(here.id).map(({ id, owner }, n) => ({ id, owner, ...rigBerth(data.seed, here, n) })),
         rising: units ? risingAt(store, data.seed, here) : [],
       };
       fieldScene.update(store, here.id, units, setting, systemCamera, systemRig.distance, time, dt, innerWidth, innerHeight, dpr);
@@ -2280,7 +2282,7 @@ function start(data: GalaxyData): void {
       fieldLayer.drawMarks(fieldScene, {
         ...(units && setting.yard && { [YARD_ID]: { text: 'Shipyard', color: capital!.color } }),
         ...(relic && { [RELIC_ID]: { text: relicKind(relic.id).name, color: RELIC_COLOR } }),
-      }, mark, project, dpr);
+      }, units ? setting.waiting.map(({ id, owner }) => ({ id, name: owner === store.you ? 'Your Rigger' : `${store.players.get(owner)?.name ?? 'Someone'}'s Rigger`, color: store.players.get(owner)?.color ?? '#ffffff' })) : [], mark, project, dpr);
       if (units && !el('radar').hidden) radar.draw(store, units, here.id, kind, fieldLayer.chosen, fieldLayer.goal, belt, systemRig.azimuth, time, dpr);
       flyByHand(Date.now());
       keepInView(dt);

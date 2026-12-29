@@ -178,8 +178,10 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
       if (isRising(work)) row.note = `${doing}${by}, done in ${formatCountdown(Math.max(0, work.doneAt - store.now()))}.${coming.length > 0 ? ` Another is on its way, there in ${arrival(store, coming[0]!)}.` : ''}`;
       else if (coming.length > 0) row.note = `A Rigger is on its way, there in ${arrival(store, coming[0]!)}.`;
       else row.note = !mine ? 'Waiting for a Rigger.' : store.myRiggers.length === 0 ? 'Waiting for a Rigger, and you have none. Build one at a shipyard.' : 'Waiting for a Rigger. Yours are all busy.';
-      if (mine && work.site?.by === 'riggers' && here.length + coming.length > 0 && here.length + coming.length < MOST_CREW && store.freeRigger) {
-        row.offer = { label: 'Add a Rigger', enabled: store.link === 'online', why: '' };
+      if (mine && work.site?.by === 'riggers' && here.length + coming.length > 0 && here.length + coming.length < MOST_CREW) {
+        const free = store.freeRiggers;
+        if (free > 0) row.note += ` You have ${free} more free.`;
+        row.offer = { label: 'Add a Rigger', enabled: free > 0 && store.link === 'online', why: free > 0 ? '' : 'You have none free. Build one at a shipyard.' };
         row.deed = 'rig';
       }
       continue;

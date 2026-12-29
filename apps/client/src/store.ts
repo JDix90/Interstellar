@@ -244,7 +244,17 @@ export class GameStore {
 
   /** Whether something of this player's can be built for want of nothing but a Rigger: they have one with nothing to do. */
   get freeRigger(): boolean {
-    return this.myRiggers.some((rigger) => rigger.job === null && !rigger.journey);
+    return this.freeRiggers > 0;
+  }
+
+  /** How many of this player's Riggers have nothing to do. */
+  get freeRiggers(): number {
+    return this.myRiggers.filter((rigger) => rigger.job === null && !rigger.journey).length;
+  }
+
+  /** The Riggers with nothing to do that wait in a system. */
+  waitingRiggers(system: string): Rigger[] {
+    return [...this.riggers.values()].filter((rigger) => rigger.at === system && rigger.job === null && !rigger.journey);
   }
 
   /** The Riggers building something in a system, and those on their way to it, the first to arrive first. */
