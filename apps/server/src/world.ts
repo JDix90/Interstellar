@@ -980,10 +980,8 @@ export class World {
       if (natives && this.accounts.has(rigger.owner) && [rigger.at, ...(rigger.journey?.stops ?? []).map((stop) => stop.id), ...(rigger.job ? [rigger.job.system] : [])].every((id) => this.tierOf.has(id))) this.riggers.set(rigger.id, rigger);
       else this.store.deleteRigger(rigger.id);
     }
-    // Pilots from before there were any are given what they would have had by now.
-    if (natives && saved.riggers.length === 0) {
-      for (const { id, capital } of this.accounts.values()) if (capital !== null) for (let i = 0; i < rigLimit(this.heldBy(id)) - 1; i++) this.giveRigger(id, capital);
-    }
+    // Pilots from before there were any get the one that everybody starts with.
+    if (natives && saved.beforeRiggers) for (const { id, capital } of this.accounts.values()) if (capital !== null) this.giveRigger(id, capital);
     for (const build of saved.builds) {
       if (this.accounts.has(build.owner) && this.tierOf.has(build.at)) this.builds.set(build.id, build);
       else this.store.deleteBuild(build.id);

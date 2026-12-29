@@ -139,8 +139,8 @@ export class FieldLayer {
     return this.marks.find((at) => Math.hypot(at.x - x, at.y - y) <= Math.max(16, at.r * 0.85))?.id ?? null;
   }
 
-  /** Names what stands here that is not in the field: a capital's shipyard, and a relic. `hover` is the one being pointed at. */
-  drawMarks(solid: FieldScene, names: Partial<Record<typeof YARD_ID | typeof RELIC_ID, { text: string; color: string }>>, hover: string | null, project: Project, dpr: number): void {
+  /** Names what stands here that is not in the field: a capital's shipyard, a relic, and Riggers with nothing to do. `hover` is the one being pointed at. */
+  drawMarks(solid: FieldScene, names: Partial<Record<typeof YARD_ID | typeof RELIC_ID, { text: string; color: string }>>, waiting: readonly { id: string; name: string; color: string }[], hover: string | null, project: Project, dpr: number): void {
     const { ctx } = this;
     this.marks = [];
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -170,6 +170,16 @@ export class FieldLayer {
       ctx.strokeText(name.text, p.x, y);
       ctx.fillStyle = name.color;
       ctx.fillText(name.text, p.x, y);
+    }
+    ctx.font = `500 11px ${FONT_FAMILY}`;
+    for (const { id, name, color } of waiting) {
+      const at = solid.spot(id);
+      const r = solid.reach(id);
+      if (!at || r < CROWDED_PX / 2) continue;
+      const p = project(at.x, at.y, solid.height(id));
+      ctx.strokeText(name, p.x, p.y + Math.max(24, r + 12));
+      ctx.fillStyle = color;
+      ctx.fillText(name, p.x, p.y + Math.max(24, r + 12));
     }
     ctx.textAlign = 'left';
   }
@@ -228,7 +238,9 @@ export class FieldLayer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    const placed = new Map(units.map((unit) => [unit.id, { unit, at: project(unit.x, unit.y, solid.height(unit.id)) }]));
+    // A Rigger may still be on its way to where it is said to be.
+    const spot = (unit: FieldUnit) => (isRigger(unit.id) && solid.spot(unit.id)) || unit;
+    const placed = new Map(units.map((unit) => [unit.id, { unit, at: project(spot(unit).x, spot(unit).y, solid.height(unit.id)) }]));
     const fitOf = (unit: FieldUnit): Fit => store.ships.get(unit.id)?.fit ?? 'cutter';
     const wardens = units.filter((unit) => unit.id.startsWith('w'));
     const mine = units.filter((unit) => unit.owner === store.you && !isPost(unit.id));

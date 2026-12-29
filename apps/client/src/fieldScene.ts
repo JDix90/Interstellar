@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { type WorkKind, onPort, isRebel, isRisen, risenBody, type RelicPower, FITS, GREAT_ID, PARTS, RING_ID, type GreatKind, type GreatWork, isPatrol, isFreighter, isRigger, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
+import { type WorkKind, onPort, isRebel, isRisen, risenBody, type RelicPower, FITS, GREAT_ID, PARTS, RING_ID, type GreatKind, type GreatWork, isPatrol, isFreighter, isRigger, RIGGER_HULL, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
 import { Effects, tint } from './effects.ts';
 import { TIDE_COLOR } from './events.ts';
 import { PATROL_COLOR, RAIDER_COLOR, REBEL_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
@@ -125,6 +125,10 @@ export const RUIN_ID = 'ruin';
 export const YARD_ID = 'yard';
 export const RELIC_ID = 'relic';
 const PORT_ID = 'port';
+/** How fast a Rigger flies about a system, at least, in units of the field a second. */
+const RIG_SPEED = 22;
+/** A Rigger with nothing to do, as something to be seen in the field. */
+const waiter = ({ id, owner, x, y, facing }: Setting['waiting'][number]): FieldUnit => ({ id, owner, x, y, hull: RIGGER_HULL, max: RIGGER_HULL, aim: null, heading: facing, burn: false, mends: null, special: false, wait: 0, target: null });
 /** How far out from the middle of a world that has risen its guns are, in radii of it. */
 const RISING_REACH = 1.55;
 
@@ -144,6 +148,8 @@ export interface Setting {
   port: { owner: string; x: number; y: number } | null;
   /** The relic resting here, where it stands, and whether anyone wields it. */
   relic: { power: RelicPower; wielded: boolean; x: number; y: number } | null;
+  /** Riggers here with nothing to do, where each waits, and which way it faces. */
+  waiting: readonly { id: string; owner: string; x: number; y: number; facing: number }[];
   /** What is being built here. */
   rising: readonly Rising[];
   /** Drawn radius of a world, by its number, in map units. */
@@ -165,6 +171,8 @@ export class FieldScene {
   /** How hard the camera is being shaken, from 0 to 1. It dies away by itself. */
   jolt = 0;
   private system: string | null = null;
+  /** Where each Rigger has got to: they fly to their work and back, while the server only says where that is. */
+  private rigs = new Map<string, { x: number; y: number; heading: number; there: boolean }>();
   private readonly v = new THREE.Vector3();
   private moving = true;
   private readonly ear: Ear | null;
@@ -217,6 +225,7 @@ export class FieldScene {
     this.jolt = 0;
     this.effects.clear();
     this.system = null;
+    this.rigs.clear();
     this.ear?.engine(0, 1);
   }
 
@@ -309,6 +318,7 @@ export class FieldScene {
    */
   update(store: GameStore, system: string, units: readonly FieldUnit[] | null, setting: Setting, camera: THREE.PerspectiveCamera, focusDist: number, time: number, dt: number, width: number, height: number, dpr: number): void {
     if (this.system !== system) this.clear();
+    const settled = this.system === system && this.actors.size > 0;
     this.system = system;
     this.hostile = (owner, { owner: other, id }) => (other === null ? !id.startsWith('w') || setting.stance === 'enemy' : other !== owner && !(store.players.get(owner)?.allies.includes(other) ?? false));
     this.group.position.copy(setting.main);
@@ -318,7 +328,9 @@ export class FieldScene {
     const pxPerUnit = height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
     const sites = units ? store.field!.sites : [];
     const seen = new Set<string>();
-    for (const unit of units ?? []) {
+    const idle = units ? setting.waiting.filter(({ id }) => !units.some((unit) => unit.id === id)) : [];
+    for (const sent of [...(units ?? []), ...idle.map(waiter)]) {
+      const unit = isRigger(sent.id) ? this.flown(sent, idle.some(({ id }) => id === sent.id), settled, dt) : sent;
       seen.add(unit.id);
       const fresh = !this.actors.has(unit.id);
       const { craft, look, fins } = this.craftOf(store, unit, setting);
@@ -527,6 +539,26 @@ export class FieldScene {
     actor.mesh.material.uniforms.uLit!.value = lit;
   }
 
+  /** A Rigger as it is on its way to where it should be. One that comes into sight does so from the shipyard's side if it is off to wait, and from further out if it came to work. */
+  private flown(unit: FieldUnit, waits: boolean, settled: boolean, dt: number): FieldUnit {
+    let rig = this.rigs.get(unit.id);
+    if (!rig) {
+      const [far, from] = [Math.hypot(unit.x, unit.y) || 1, waits ? 0.8 : 1 + 90 / (Math.hypot(unit.x, unit.y) || 1)];
+      rig = settled && this.moving ? { x: unit.x * from, y: unit.y * from, heading: waits ? unit.heading : Math.atan2(-unit.y / far, -unit.x / far), there: false } : { x: unit.x, y: unit.y, heading: unit.heading, there: true };
+      this.rigs.set(unit.id, rig);
+    }
+    const [dx, dy] = [unit.x - rig.x, unit.y - rig.y];
+    const off = Math.hypot(dx, dy);
+    // Quicker the further it has to go, so that nobody waits long for it.
+    const step = Math.max(RIG_SPEED, off * 0.9) * dt;
+    if (!this.moving || off <= step) Object.assign(rig, { x: unit.x, y: unit.y, there: true });
+    else Object.assign(rig, { x: rig.x + (dx / off) * step, y: rig.y + (dy / off) * step, there: false });
+    const towards = rig.there ? unit.heading : Math.atan2(dy, dx);
+    const turn = Math.atan2(Math.sin(towards - rig.heading), Math.cos(towards - rig.heading));
+    rig.heading = this.moving ? rig.heading + turn * Math.min(1, dt * 5) : towards;
+    return { ...unit, x: rig.x, y: rig.y, heading: rig.heading, burn: !rig.there };
+  }
+
   /** Something being built: a frame that fills from the bottom up, sparks where the work is, and the light of whoever is at it. */
   private raise({ body, x, y, angle, share, going, crew }: Rising, setting: Setting, time: number, dt: number): void {
     const { effects } = this;
@@ -551,14 +583,15 @@ export class FieldScene {
       // A brace across each side, up to where it has got to.
       if (share > 0.05) effects.streak(...corner(i, 0), ...corner((i + 1) % 4, share), 0.05, done, 0.6);
     }
-    if (!going) return;
+    // Nothing is to be seen of the work until somebody has got there.
+    if (!going || (crew.length > 0 && !crew.some((id) => this.rigs.get(id)?.there))) return;
     const spot = new THREE.Vector3(...corner(Math.floor(time * 1.3) % 4, share));
     const beat = this.moving ? 0.55 + 0.45 * Math.sin(time * 31) * Math.sin(time * 17) : 0.7;
     effects.glow(spot.x, spot.y, spot.z, 0.9, tint('#cfeaff'), 0.9 * beat);
     if (this.moving && Math.random() < dt * 9) effects.burst(spot, Math.random() < 0.5 ? '#ffd27a' : '#dff2ff', 4, 2.4, 0.1, 0.55);
     for (const id of crew) {
       const rigger = this.actors.get(id);
-      if (!rigger) continue;
+      if (!rigger || !this.rigs.get(id)?.there) continue;
       const [ahead, aside] = [1.2 * rigger.scale, 0.36 * rigger.scale];
       const [c, s] = [Math.cos(rigger.heading), Math.sin(rigger.heading)];
       for (const side of [-aside, aside]) effects.streak(rigger.x + c * ahead - s * side, rigger.y, rigger.z + s * ahead + c * side, spot.x, spot.y, spot.z, 0.05, tint('#9fd8ff'), 0.7 * beat, 0.9 * beat, 0.6);
@@ -848,6 +881,10 @@ export class FieldScene {
     const now = Date.now();
     for (const [id, actor] of this.actors) {
       if (seen.has(id)) continue;
+      const rigger = store.riggers.get(id);
+      // Word of what it is to do can come a moment before it is seen at it.
+      if (showing && rigger && !rigger.journey && rigger.at === this.system && now - (actor.missing ??= now) <= MISSING_MS) continue;
+      this.rigs.delete(id);
       if (!showing || id === RUIN_ID || id === YARD_ID || id === PORT_ID || id === RELIC_ID || actor.craft.startsWith('site-') || actor.craft === 'battery' && !actor.shotAt) {
         this.drop(id);
         continue;
@@ -882,7 +919,7 @@ export class FieldScene {
       actor.missing ??= now;
       const pilots = actor.unit.owner !== null && !isPost(id);
       // Word that a ship is lost can come a moment after the last sight of it.
-      const lost = pilots ? !store.ships.has(id) : actor.shotAt && actor.unit.hull < actor.unit.max * 0.5;
+      const lost = isRigger(id) ? !store.riggers.has(id) : pilots ? !store.ships.has(id) : actor.shotAt && actor.unit.hull < actor.unit.max * 0.5;
       if (lost) {
         const [cos, sin] = [Math.cos(actor.heading), Math.sin(actor.heading)];
         const slide = actor.burn * 2;

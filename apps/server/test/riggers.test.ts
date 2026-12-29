@@ -185,8 +185,13 @@ describe('Riggers', () => {
     const again = () => new World(galaxy, store, () => clock.now, () => 0, 1, false, false, true);
     expect(again().snapshot().riggers.filter(({ owner }) => owner === ada)).toEqual(riggers());
     expect(again().snapshot().works.find((w) => w.system === outpost)!.works).toEqual(JSON.parse(JSON.stringify([city(outpost, 3), work(outpost, body, 'mine')])));
+    // Whoever has lost all of theirs has to build another: starting the server again gives none back.
     for (const { id } of riggers()) store.deleteRigger(id);
-    expect(again().snapshot().riggers.filter(({ owner }) => owner === ada)).toHaveLength(rigLimit(3) - 1);
+    expect(again().snapshot().riggers.filter(({ owner }) => owner === ada)).toEqual([]);
+    // A save from before there were any gives one, however much its pilot holds, and only once.
+    const load = store.load.bind(store);
+    store.load = () => ({ ...load(), beforeRiggers: true });
+    expect(again().snapshot().riggers.filter(({ owner }) => owner === ada)).toMatchObject([{ at: capital, job: null }]);
     store.close();
   });
 

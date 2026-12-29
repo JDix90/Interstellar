@@ -233,6 +233,8 @@ export interface Saved {
   works: Works[];
   freighters: Freighter[];
   riggers: Rigger[];
+  /** Whether the save is from before there were any Riggers. True only the first time it is loaded since. */
+  beforeRiggers: boolean;
   piles: Pile[];
   signals: SavedSignal[];
   governors: Governor[];
@@ -385,6 +387,7 @@ export class MemoryStore implements Store {
       works: [...this.works.values()].map((works) => structuredClone(works)),
       freighters: [...this.freighters.values()].map((freighter) => structuredClone(freighter)),
       riggers: [...this.riggers.values()].map((rigger) => structuredClone(rigger)),
+      beforeRiggers: false,
       piles: [...this.piles.values()].map((pile) => structuredClone(pile)),
       signals: [...this.signals.values()].map((signal) => structuredClone(signal)),
       governors: [...this.governors.values()].map((governor) => structuredClone(governor)),
@@ -857,6 +860,8 @@ export function copySave(db: DatabaseSync, file: string): void {
 
 /** One SQLite file, using the database built into Node. */
 export class SqliteStore implements Store {
+  /** Set when a save from before there were any Riggers is opened, until it is loaded. */
+  private beforeRiggers = false;
   private readonly db: DatabaseSync;
   private readonly statements = new Map<string, StatementSync>();
   /** Whether there are writes that have not been committed. */
@@ -943,6 +948,7 @@ export class SqliteStore implements Store {
     this.addColumn('builds', 'paid', 'INTEGER NOT NULL DEFAULT 0');
     this.addColumn('builds', 'locked', 'INTEGER NOT NULL DEFAULT 0');
     this.db.exec('CREATE TABLE IF NOT EXISTS freighters (id TEXT PRIMARY KEY, state TEXT NOT NULL);');
+    this.beforeRiggers = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'riggers'").get() === undefined;
     this.db.exec('CREATE TABLE IF NOT EXISTS riggers (id TEXT PRIMARY KEY, state TEXT NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS piles (system TEXT PRIMARY KEY, stock TEXT NOT NULL, output TEXT NOT NULL, as_of INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS signals (id TEXT PRIMARY KEY, state TEXT NOT NULL);');
@@ -1138,7 +1144,9 @@ export class SqliteStore implements Store {
     const keys = this.db.prepare('SELECT hash, player, made_at, seen_at FROM keys').all().map((row) => ({ hash: String(row.hash), player: String(row.player), madeAt: Number(row.made_at), seenAt: Number(row.seen_at) }));
     const logins = this.db.prepare('SELECT player, name, salt, hash, recovery, made_at, admin FROM logins').all().map((row) => ({ player: String(row.player), name: String(row.name), salt: String(row.salt), hash: String(row.hash), recovery: String(row.recovery), madeAt: Number(row.made_at), admin: Number(row.admin) !== 0 }));
     const deeds = this.db.prepare('SELECT at, by_whom, what FROM deeds ORDER BY n DESC LIMIT ?').all(DEEDS_KEPT).reverse().map((row) => ({ at: Number(row.at), by: String(row.by_whom), what: String(row.what) }));
-    return { aliveAt: alive ? Number(alive.at) : null, damage, accounts, keys, logins, deeds, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, unrest, outskirts, charts, works, freighters, riggers, piles, signals, governors, greats, surveys, missed, trust, story: parseStory(this.db.prepare('SELECT state FROM story WHERE id = 1').get()?.state) };
+    const { beforeRiggers } = this;
+    this.beforeRiggers = false;
+    return { beforeRiggers, aliveAt: alive ? Number(alive.at) : null, damage, accounts, keys, logins, deeds, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, unrest, outskirts, charts, works, freighters, riggers, piles, signals, governors, greats, surveys, missed, trust, story: parseStory(this.db.prepare('SELECT state FROM story WHERE id = 1').get()?.state) };
   }
 
   saveAccount(account: Account): void {

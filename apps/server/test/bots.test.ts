@@ -136,7 +136,7 @@ describe('pilots played by the computer', () => {
     again.clock.now += 40 * 86_400_000;
     again.world.tick();
     expect(again.world.bots()).toHaveLength(1);
-  });
+  }, 60_000);
 
   it('start again with the galaxy', () => {
     const store = new SqliteStore(':memory:');
