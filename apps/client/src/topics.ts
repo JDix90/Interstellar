@@ -214,7 +214,7 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'allies', group: 'Other pilots', title: 'Allies, and breaking with them',
     card: 'You share this galaxy. Pilots, in the bar at the top, lists the others: press "Ally" beside one to offer an alliance. Allies do not fight, and share supply lines.',
-    text: () => 'Pilots, in the bar along the top, lists the others. Press "Ally" beside one to offer an alliance; it starts when they accept. Allies do not fight, block or take from each other, and supply runs through an ally\'s systems as if they were yours. Either side can break it, but not everywhere at once: the break starts at one system the breaker holds or has a ship at, and spreads from there at ship speed. Where it has not arrived, you are still allies.',
+    text: () => 'Pilots, in the bar along the top, lists the others. Those marked Computer are played by the game itself: some keep to themselves, and some attack others. Press "Ally" beside one to offer an alliance; it starts when they accept. Allies do not fight, block or take from each other, and supply runs through an ally\'s systems as if they were yours. Either side can break it, but not everywhere at once: the break starts at one system the breaker holds or has a ship at, and spreads from there at ship speed. Where it has not arrived, you are still allies.',
     view: 'map', spot: '#pilotsBtn',
     met: ({ store }) => [...store.players.values()].some((player) => player.id !== store.you && player.online),
   },

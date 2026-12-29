@@ -12,6 +12,7 @@ import {
   type ServerMessage,
 } from '@galaxy/shared';
 import type { Admin } from './admin.ts';
+import type { Bots } from './bots.ts';
 import { GameClock } from './clock.ts';
 import { Gate } from './gate.ts';
 import { hashToken } from './logins.ts';
@@ -44,6 +45,8 @@ export interface ServerOptions {
   map?: Page;
   /** Who may come in. Without one, anyone may, within the limits for each address. */
   gate?: Gate;
+  /** Has the pilots the computer plays think, if there can be any. */
+  bots?: Bots;
   /** What whoever runs the game can do, if anything. */
   admin?: Admin;
   /** The clock the world goes by. It can be paused, and then takes no orders. */
@@ -85,7 +88,7 @@ function sameHost(origin: string, host: string | undefined): boolean {
 
 /** Puts a world on the network: one WebSocket per player, JSON messages, changes sent to everyone. */
 export function startServer(options: ServerOptions): Promise<RunningServer> {
-  const { world, admin, gate = new Gate(), clock = new GameClock() } = options;
+  const { world, admin, bots, gate = new Gate(), clock = new GameClock() } = options;
   const sessions = new Map<WebSocket, Session>();
 
   const http = createServer((request, response) => {
@@ -403,6 +406,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     const held = clock.takeHeld();
     if (held > 0) world.stoodStill(held);
     world.tick();
+    if (!clock.paused) bots?.tick(now);
     const took = Date.now() - ticked;
     admin?.paused(took);
     if (took < STILL_MS) return;

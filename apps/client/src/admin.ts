@@ -1,4 +1,4 @@
-import { ADMIN_PATH, ANNOUNCE_MAX, RESTART_WORD, TIDE_STRENGTHS, type AdminPilot, type AdminReport, type AdminRequest } from '@galaxy/shared';
+import { BOT_INFO, BOT_KINDS, ADMIN_PATH, ANNOUNCE_MAX, RESTART_WORD, TIDE_STRENGTHS, type AdminPilot, type AdminReport, type AdminRequest } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 
 // The dashboard for whoever looks after a galaxy. It knows who is asking by
@@ -95,7 +95,6 @@ function renderPilots(): void {
         if (by !== 'name') continue;
         const tag = document.createElement('span');
         tag.className = 'tag';
-        tag.textContent = 'admin';
         const button = document.createElement('button');
         button.type = 'button';
         cell.append(button, tag);
@@ -108,7 +107,11 @@ function renderPilots(): void {
       const at = by === 'name' ? cell.querySelector('button')! : cell;
       const text = column.text(pilot);
       if (at.textContent !== text) at.textContent = text;
-      if (by === 'name') cell.querySelector<HTMLElement>('.tag')!.hidden = !pilot.admin;
+      if (by === 'name') {
+        const tag = cell.querySelector<HTMLElement>('.tag')!;
+        tag.hidden = !pilot.admin && pilot.bot === null;
+        tag.textContent = pilot.bot === null ? 'admin' : 'computer';
+      }
       if (by === 'seen') cell.classList.toggle('here', pilot.online);
     });
     const body = el('rows');
@@ -128,10 +131,10 @@ function renderCard(): void {
   }
   el('pName').textContent = pilot.name;
   const facts: [string, string][] = [
-    ['Signs in as', pilot.login ?? 'Not saved: only their browser can open them'],
+    pilot.bot ? ['Played by', `The computer. ${BOT_INFO[pilot.bot].name}: ${BOT_INFO[pilot.bot].text}`] : ['Signs in as', pilot.login ?? 'Not saved: only their browser can open them'],
     ['Last here', pilot.online ? 'Playing now' : ago(pilot.seenAt)],
     ['Started', ago(pilot.createdAt)],
-    ['Opens on', some(pilot.devices, 'browser')],
+    ...(pilot.bot ? [] : [['Opens on', some(pilot.devices, 'browser')] as [string, string]]),
     ['Capital', pilot.capital ?? 'None'],
     ['Has', `${some(pilot.systems, 'system')}, ${some(pilot.ships, 'ship')}, ${some(pilot.credits, 'credit')}, ${pilot.renown} Renown`],
   ];
@@ -184,12 +187,13 @@ function render(): void {
   const { now, pilots, galaxy, server, deeds, you } = report!;
   el('shut').hidden = true;
   el('board').hidden = false;
-  const online = pilots.filter((pilot) => pilot.online);
+  const online = pilots.filter((pilot) => pilot.online && pilot.bot === null);
+  const bots = pilots.filter((pilot) => pilot.bot !== null).length;
   const say = (id: string, text: string) => (el(id).textContent = text);
   say('tOnline', String(online.length));
   say('tOnlineMore', some(server.connections, 'connection'));
-  say('tPilots', String(pilots.length));
-  say('tPilotsMore', `${pilots.filter(({ login }) => login !== null).length} saved, ${pilots.filter(({ seenAt, online }) => online || now - seenAt < 86_400_000).length} here in the last day`);
+  say('tPilots', String(pilots.length - bots));
+  say('tPilotsMore', `${bots > 0 ? `and ${bots} played by the computer. ` : ''}${pilots.filter(({ login }) => login !== null).length} saved, ${pilots.filter(({ seenAt, online, bot }) => bot === null && (online || now - seenAt < 86_400_000)).length} here in the last day`);
   say('tHeld', String(galaxy.held));
   say('tHeldMore', `of ${galaxy.systems}`);
   say('tServer', span(now - server.startedAt));
@@ -313,6 +317,14 @@ el('again').addEventListener('submit', (event) => {
   sure.value = '';
   void act(submit('again'), { action: 'restart' }, inGame, 'The galaxy starts again in a moment.');
 });
+el('bots').append(...BOT_KINDS.map((kind) => {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = BOT_INFO[kind].name;
+  button.title = BOT_INFO[kind].text;
+  button.addEventListener('click', () => void act(button, { action: 'bot', kind }, (text) => (el('botSaid').textContent = text), `Added. ${BOT_INFO[kind].text} It plays while anyone else does. To remove one, press its name below.`));
+  return button;
+}));
 el('pRename').addEventListener('submit', async (event) => {
   event.preventDefault();
   const name = el<HTMLInputElement>('pNew');

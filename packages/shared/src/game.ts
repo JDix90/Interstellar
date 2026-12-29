@@ -1,3 +1,4 @@
+import type { BotKind } from './bots.ts';
 import type { Pirate } from './pirates.ts';
 import type { Patrol } from './patrols.ts';
 import type { Raid } from './raids.ts';
@@ -109,6 +110,8 @@ export interface Player {
   /** How their ships are painted. */
   livery: Livery;
   online: boolean;
+  /** What kind of pilot the computer plays them as, if it does. */
+  bot?: BotKind;
   /** Credits held at the moment `asOf`. Use creditsAt() for the amount now. */
   credits: number;
   /** Credits earned each second from the systems held, less what everything costs to keep: see upkeep.ts. */

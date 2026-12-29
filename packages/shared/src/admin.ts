@@ -1,6 +1,8 @@
 // What whoever looks after a galaxy sees and can do, as the dashboard
 // (apps/client/admin.html) and scripts/pilots.ts ask for it over HTTP.
 
+import type { BotKind } from './bots.ts';
+
 export const ADMIN_PATH = '/admin/pilots';
 /** The most characters in a message to everyone. */
 export const ANNOUNCE_MAX = 240;
@@ -14,6 +16,8 @@ export interface AdminPilot {
   /** How many browsers can open them. */
   devices: number;
   online: boolean;
+  /** What kind of pilot the computer plays them as, or null for a person. */
+  bot: BotKind | null;
   createdAt: number;
   seenAt: number;
   /** Whether they ever gave an order. */
@@ -83,6 +87,8 @@ export type AdminRequest =
   /** Has every browser forget them. */
   | { action: 'signout'; id: string }
   | { action: 'admin'; id: string; on: boolean }
+  /** Adds a pilot played by the computer. They are removed as anyone is. */
+  | { action: 'bot'; kind: BotKind }
   | { action: 'announce'; text: string }
   | { action: 'backup' }
   | { action: 'pause'; on: boolean }

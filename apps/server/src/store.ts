@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
-import { type AdminDeed, type GameSettings, type Hazard, TIDE_STRENGTHS, PARTS, isGreatKind, validateGalaxy, type GalaxyData, type PastSeason, type Season, type GreatWork, type Patrol, type Raid, type Hideout, type Pirate, CREEDS, DILEMMA_KINDS, GOVERNOR_STRENGTHS, isRole, type Governor, SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Rigger, type Pile, readLivery, type Livery, type Missed, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Unrest, type Wild } from '@galaxy/shared';
+import { isBotKind, type BotKind, type AdminDeed, type GameSettings, type Hazard, TIDE_STRENGTHS, PARTS, isGreatKind, validateGalaxy, type GalaxyData, type PastSeason, type Season, type GreatWork, type Patrol, type Raid, type Hideout, type Pirate, CREEDS, DILEMMA_KINDS, GOVERNOR_STRENGTHS, isRole, type Governor, SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Rigger, type Pile, readLivery, type Livery, type Missed, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Unrest, type Wild } from '@galaxy/shared';
 
 /** A saved player. */
 export interface Account {
@@ -36,6 +36,8 @@ export interface Account {
   ruin: { from: string; start: string | null } | null;
   /** Trims earned in seasons that are over. */
   trims: string[];
+  /** What kind of pilot the computer plays them as, or null for a person. */
+  bot: BotKind | null;
   /** What they have run into, if anything. */
   troubles: Troubles;
   /** How they stand as a pirate, if they are one. */
@@ -954,6 +956,7 @@ export class SqliteStore implements Store {
     this.db.exec('CREATE TABLE IF NOT EXISTS logins (player TEXT PRIMARY KEY, name TEXT NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL, recovery TEXT NOT NULL, made_at INTEGER NOT NULL);');
     this.addColumn('logins', 'admin', 'INTEGER NOT NULL DEFAULT 0');
     this.db.exec('CREATE TABLE IF NOT EXISTS deeds (n INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, by_whom TEXT NOT NULL, what TEXT NOT NULL);');
+    this.addColumn('accounts', 'bot', 'TEXT');
     this.addColumn('accounts', 'trims', "TEXT NOT NULL DEFAULT '[]'");
     this.addColumn('colonies', 'role', 'TEXT');
     this.addColumn('outskirts', 'loot', 'TEXT');
@@ -992,7 +995,7 @@ export class SqliteStore implements Store {
 
   load(): Saved {
     const accounts = this.db
-      .prepare('SELECT id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted, livery, stock, raid_due, ruin, troubles, pirate, trims FROM accounts ORDER BY created_at')
+      .prepare('SELECT id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted, livery, stock, raid_due, ruin, troubles, pirate, trims, bot FROM accounts ORDER BY created_at')
       .all()
       .map((row) => ({
         id: String(row.id),
@@ -1019,6 +1022,7 @@ export class SqliteStore implements Store {
         tideRenown: Number(row.tide_renown),
         ruin: parseRuin(row.ruin),
         trims: parseIds(row.trims),
+        bot: isBotKind(row.bot) ? row.bot : null,
         troubles: parseTroubles(row.troubles),
         pirate: parsePirate(row.pirate),
       }));
@@ -1139,14 +1143,14 @@ export class SqliteStore implements Store {
 
   saveAccount(account: Account): void {
     this.write(
-      `INSERT INTO accounts (id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted, livery, stock, raid_due, ruin, troubles, pirate, trims) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO accounts (id, name, color, token_hash, created_at, credits, as_of, allies, offers, capital, watch, renown, tide_renown, seen_at, acted, livery, stock, raid_due, ruin, troubles, pirate, trims, bot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET name = excluded.name, color = excluded.color, created_at = excluded.created_at, credits = excluded.credits,
          as_of = excluded.as_of, allies = excluded.allies, offers = excluded.offers, capital = excluded.capital, watch = excluded.watch,
          renown = excluded.renown, tide_renown = excluded.tide_renown, seen_at = excluded.seen_at, acted = excluded.acted, livery = excluded.livery, stock = excluded.stock, raid_due = excluded.raid_due, ruin = excluded.ruin, troubles = excluded.troubles, pirate = excluded.pirate, trims = excluded.trims`,
       account.id, account.name, account.color, account.tokenHash, account.createdAt, account.credits, account.asOf,
       JSON.stringify(account.allies), JSON.stringify(account.offers), account.capital, account.watch, account.renown, account.tideRenown,
       account.seenAt, Number(account.acted), JSON.stringify(account.livery), JSON.stringify(account.stock), Math.round(account.raidDue),
-      account.ruin && JSON.stringify(account.ruin), JSON.stringify(account.troubles), account.pirate && JSON.stringify(account.pirate), JSON.stringify(account.trims),
+      account.ruin && JSON.stringify(account.ruin), JSON.stringify(account.troubles), account.pirate && JSON.stringify(account.pirate), JSON.stringify(account.trims), account.bot,
     );
   }
 

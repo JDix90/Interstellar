@@ -17,6 +17,7 @@ import { Controls, tidePaceOf } from './controls.ts';
 import { BACKUP_EVERY_MS, backUp, backupFolder, listBackups, openSave } from './backups.ts';
 import { Gate } from './gate.ts';
 import { loadPage, mapPage } from './page.ts';
+import { Bots } from './bots.ts';
 import { startServer } from './server.ts';
 import { World } from './world.ts';
 
@@ -99,7 +100,7 @@ async function run(): Promise<void> {
   };
   const copy = () => backUp(backups, (file) => store.copyTo(file));
   const admin = need(() => new Admin(world, gate, env.ADMIN_KEY || null, { invited: invites.length > 0, keepDays, backups: copied, backUp: copy, clock, controls }));
-  const server = await startServer({ world, port, host, allowedOrigins, page, map: mapPage(text), gate, admin, clock });
+  const server = await startServer({ world, port, host, allowedOrigins, page, map: mapPage(text), gate, admin, clock, bots: new Bots(world, map) });
 
   const { players, ships, season } = world.snapshot();
   console.log(page ? `The game is at http://${host}:${server.port}` : `Game server on ws://${host}:${server.port}/ws`);

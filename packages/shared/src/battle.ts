@@ -31,6 +31,8 @@ const LONGEST = 300;
 export type Combatant = Fit | WardenKind | 'patrol' | 'battery' | 'fortress' | 'breaker' | RaiderKind | 'den' | 'rebel' | 'world';
 
 const statsOf = (kind: Combatant): { hull: number; damage: number; range: number } => (kind === 'battery' ? BATTERY : kind === 'patrol' ? PATROL : kind === 'fortress' ? FORTRESS : kind === 'breaker' ? BREAKER : isRaiderKind(kind) ? RAIDERS[kind] : kind === 'rebel' ? RAIDER : kind === 'world' ? { hull: RISEN_HULL, ...RISEN_GUNS } : kind === 'den' ? DEN : isFit(kind) ? FITS[kind] : WARDENS[kind]);
+/** What one has when it is whole. */
+export const hullOf = (kind: Combatant): number => statsOf(kind).hull;
 /** What one fighter deals each second: a wild system's wardens hit harder than others of their kind. */
 const damageOf = ({ fit, wild, tough }: Fighter): number => (wild ? wildWarden(statsOf(fit)) : statsOf(fit)).damage * (tough?.damage ?? 1);
 

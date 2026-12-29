@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { ANNOUNCE_MAX, TIDE_STRENGTHS, type AdminReport, type AdminRequest, type Tide } from '@galaxy/shared';
+import { ANNOUNCE_MAX, BOT_INFO, isBotKind, TIDE_STRENGTHS, type AdminReport, type AdminRequest, type Tide } from '@galaxy/shared';
 import { GameClock } from './clock.ts';
 import type { Controls } from './controls.ts';
 import { MAX_WRONG, Tally, sameSecret, type Gate } from './gate.ts';
@@ -18,10 +18,11 @@ const MINUTES = 10;
 
 function parse(body: string): AdminRequest | null {
   try {
-    const { action, id, name, on, text, tide, strength } = JSON.parse(body) as Record<string, unknown>;
+    const { action, id, name, on, text, tide, strength, kind } = JSON.parse(body) as Record<string, unknown>;
     if (action === 'backup' || action === 'surge' || action === 'restart') return { action };
     if (action === 'pause' || action === 'seasons') return typeof on === 'boolean' ? { action, on } : null;
     if (action === 'tide') return (tide === 'off' || tide === 'slow' || tide === 'fast') && typeof strength === 'number' ? { action, tide, strength } : null;
+    if (action === 'bot') return isBotKind(kind) ? { action, kind } : null;
     if (action === 'announce') return typeof text === 'string' && text.trim() !== '' && text.length <= ANNOUNCE_MAX ? { action, text } : null;
     if (typeof id !== 'string') return null;
     if (action === 'remove' || action === 'reset' || action === 'signout') return { action, id };
@@ -184,6 +185,10 @@ export class Admin {
           return asked.on === seasons ? { outcome: { ok: true } } : { ...done(asked.on ? 'Turned seasons on.' : 'Turned seasons off.'), after: controls.seasons(asked.on) };
         }
       }
+    }
+    if (asked.action === 'bot') {
+      const outcome = world.addBot(asked.kind);
+      return outcome.ok ? done(`Added a computer pilot: ${world.roster().at(-1)!.name}, ${BOT_INFO[asked.kind].name.toLowerCase()}.`) : { outcome };
     }
     if (asked.action === 'announce') {
       const text = asked.text.replace(/\s+/g, ' ').trim();
