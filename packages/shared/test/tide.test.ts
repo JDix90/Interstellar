@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BATTERY, BREAKER, ENTRY_RADIUS, FIELD_STEP_MS, FITS, Field, GATHER_MS, HAVEN_RADIUS, MAX_BREAKERS, MAX_DEFENCE, SPREAD_MS, batteryPosts, breakerMuster, breakersFor, buildRouteGraph, createRng, generateGalaxy,
-  holdAgainst, isBreaker, planTide, rhythmOf, strikeOn, tideRegion, type Combatant, type FieldEvents, type Fighter, type Strike,
+  holdAgainst, isBreaker, MOST_OVERRUN, PLAY_RHYTHM, breakersForWorld, findRoute, overrunOn, planOverrun, planTide, rhythmOf, strikeOn, tideRegion, type Combatant, type FieldEvents, type Fighter, type Strike,
 } from '../src/index.ts';
 
 const galaxy = generateGalaxy(7, 200);
@@ -55,6 +55,72 @@ describe('planning a Tide', () => {
     const strike = (system: string, outcome: Strike['outcome']): Strike => ({ system, gathersAt: 0, landsAt: 1, breakers: 1, outcome });
     const tide = { strikes: [strike('a', 'held'), strike('b', null)] };
     expect([strikeOn(tide, 'a'), strikeOn(tide, 'b')?.system, strikeOn(null, 'b')]).toEqual([null, 'b', null]);
+  });
+});
+
+describe('the free worlds in its way', () => {
+  const near = tideRegion(graph, start).map((place) => place.system);
+  const plans = [rhythmOf(1), PLAY_RHYTHM].flatMap((rhythm) => {
+    const rng = createRng(9);
+    return Array.from({ length: 150 }, () => {
+      const held = new Map(near.slice(0, 1 + rng.int(8)).map((system) => [system, 'ada']));
+      const startAt = 1000 + rhythm.warning;
+      const plan = planTide(graph, held, startAt, rhythm, () => rng.next())!;
+      const barred = new Set(galaxy.systems.filter(() => rng.next() < 0.4).map(({ id }) => id));
+      const may = (system: string) => !held.has(system) && !barred.has(system);
+      return { rhythm, startAt, plan, may, overrun: planOverrun(graph, plan, 1000, rhythm.gather, 99, may) };
+    });
+  });
+
+  it('are a few, each of them one it may have, and never one it strikes', () => {
+    for (const { plan, may, overrun } of plans) {
+      // There are none only if there is nothing about that it may have.
+      if (overrun.length === 0) expect(tideRegion(graph, plan.origin).some(({ system }) => may(system))).toBe(false);
+      expect(overrun.length).toBeLessThanOrEqual(Math.min(MOST_OVERRUN, plan.strikes.length + 1));
+      expect(new Set(overrun.map(({ system }) => system)).size).toBe(overrun.length);
+      for (const { system } of overrun) expect([may(system), plan.strikes.some((strike) => strike.system === system)]).toEqual([true, false]);
+    }
+  });
+
+  it('go one after another, all of them before it gets to what anybody holds', () => {
+    expect(plans.filter(({ overrun }) => overrun.length > 1).length).toBeGreaterThan(200);
+    for (const { overrun, startAt } of plans.filter((plan) => plan.overrun.length > 0)) {
+      const times = overrun.map(({ gathersAt }) => gathersAt);
+      expect(times).toEqual([...times].sort((a, b) => a - b));
+      expect(new Set(times).size).toBe(times.length);
+      expect(times[0]).toBeGreaterThanOrEqual(1000 + (startAt - 1000) / 4);
+      for (const { gathersAt, landsAt } of overrun) expect(gathersAt < landsAt && landsAt <= startAt).toBe(true);
+    }
+    // Where there is time for it, each has fallen before the next is reached.
+    for (const { overrun, rhythm } of plans.filter((plan) => plan.rhythm === PLAY_RHYTHM)) {
+      for (const [i, { gathersAt, landsAt }] of overrun.entries()) expect([landsAt - gathersAt, (overrun[i + 1]?.gathersAt ?? Infinity) >= landsAt]).toEqual([rhythm.gather, true]);
+    }
+  });
+
+  it('lie along the lanes it comes by, if enough of them do', () => {
+    let along = 0;
+    for (const { plan, may, overrun } of plans) {
+      const way = new Set(plan.strikes.flatMap(({ system }) => findRoute(graph, plan.origin, system)?.legs.flatMap(({ path }) => path) ?? []).filter((system) => may(system) && !plan.strikes.some((strike) => strike.system === system)));
+      const there = overrun.filter(({ system }) => way.has(system)).length;
+      expect(there).toBe(Math.min(way.size, Math.min(MOST_OVERRUN, plan.strikes.length + 1)));
+      along += there;
+    }
+    expect(along).toBeGreaterThan(100);
+  });
+
+  it('are none where there is no room for more, or none it may have', () => {
+    const { plan, may, rhythm } = plans[0]!;
+    expect(planOverrun(graph, plan, 1000, rhythm.gather, 0, may)).toEqual([]);
+    expect(planOverrun(graph, plan, 1000, rhythm.gather, -3, may)).toEqual([]);
+    expect(planOverrun(graph, plan, 1000, rhythm.gather, 1, may)).toHaveLength(1);
+    expect(planOverrun(graph, plan, 1000, rhythm.gather, 9, () => false)).toEqual([]);
+  });
+
+  it('are met by a few breakers, and are looked up until they are settled', () => {
+    expect([breakersForWorld(1), breakersForWorld(4), breakersForWorld(4, false, 0.1), breakersForWorld(1, true, 9)]).toEqual([3, 2, 1, MAX_BREAKERS]);
+    const world: Strike = { system: 'a', gathersAt: 0, landsAt: 1, breakers: 2, outcome: null };
+    expect(overrunOn({ overrun: [world] }, 'a')).toBe(world);
+    expect([overrunOn({ overrun: [{ ...world, outcome: 'fell' }] }, 'a'), overrunOn({}, 'a'), overrunOn(null, 'a')]).toEqual([null, null, null]);
   });
 });
 

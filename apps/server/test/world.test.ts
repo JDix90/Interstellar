@@ -1932,7 +1932,11 @@ describe('World: wardens and flying a system by hand', () => {
       clock.now = tremorAt;
       world.tick();
       const tide = { n: 1, origin: home, tremorAt, startAt, strikes: [{ system: home, gathersAt: startAt, landsAt, breakers: null, outcome: null }], last: null };
-      expect(deltas.at(-1)!.tide).toEqual(tide);
+      const { overrun, ...rest } = deltas.at(-1)!.tide!;
+      expect(rest).toEqual(tide);
+      // So is what it takes on its way, all of it before it gets to her.
+      expect(overrun!.length).toBeGreaterThan(0);
+      expect(overrun!.every((world) => world.system !== home && world.landsAt <= startAt)).toBe(true);
       clock.now = startAt;
       world.tick();
       expect(world.snapshot().tide.strikes[0]).toMatchObject({ breakers: 1, outcome: null });
@@ -1991,9 +1995,10 @@ describe('World: wardens and flying a system by hand', () => {
       expect(holding()).toBeUndefined();
       const { pays, wardens } = populationOf(galaxy.systems.find((s) => s.id === home)!);
       const wild = { system: home, tide: 1, worth: wreckWorth(pays, 0), breakers: MAX_STAYING, taken: false };
-      expect(world.snapshot().wild).toEqual([wild]);
+      const wilds = (on: World) => on.snapshot().wild.filter(({ system }) => system === home);
+      expect(wilds(world)).toEqual([wild]);
       expect(deltas.flatMap((d) => d.wild ?? [])).toContainEqual(wild);
-      expect(new World(galaxy, store, () => clock.now, () => 0, 1, true, false, true).snapshot().wild).toEqual([wild]);
+      expect(wilds(new World(galaxy, store, () => clock.now, () => 0, 1, true, false, true))).toEqual([wild]);
       // New pilots are not started there, nor is anyone's trust to be had.
       expect(world.snapshot().ships.find((s) => s.owner === world.join(undefined, 'Cy').playerId)?.at).not.toBe(home);
       for (const id of ids) fly(ada, id, home);
@@ -2014,7 +2019,7 @@ describe('World: wardens and flying a system by hand', () => {
       expect(ships(ada)).toHaveLength(3);
       expect(news.map((item) => item.text)).toContainEqual(expect.stringMatching(new RegExp(`^Tidewreck recovered at .+: ${wild.worth} credits\\.$`)));
       expect(creditsAt(player(), clock.now) - (income * (clock.now - from)) / 1000).toBeGreaterThanOrEqual(wild.worth);
-      expect(world.snapshot().wild).toEqual([{ ...wild, worth: 0, breakers: 0 }]);
+      expect(wilds(world)).toEqual([{ ...wild, worth: 0, breakers: 0 }]);
       expect(holder(home)).toBeUndefined();
 
       // With its wardens gone the system is hers, and there is nothing wild about it.
@@ -2024,7 +2029,7 @@ describe('World: wardens and flying a system by hand', () => {
       world.steer(ada, home, 0, 0);
       run(30_000);
       expect(holder(home)).toBe(ada);
-      expect(world.snapshot().wild).toEqual([]);
+      expect(wilds(world)).toEqual([]);
       expect(deltas.flatMap((d) => d.tamed ?? [])).toEqual([home]);
       expect(world.snapshot().chronicle.at(-1)!.text).toMatch(/^Ada won .+ back from the wild\.$/);
       expect(wardens).toBeGreaterThan(0);

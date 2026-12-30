@@ -1,12 +1,15 @@
 import * as THREE from 'three';
 import { RIPPLE_WARNING_MS, createRng, findRoute, hashString, type RouteGraph } from '@galaxy/shared';
+import { darkWorlds } from './omens.ts';
 import type { RouteHop } from './overlays.ts';
 import type { GameStore } from './store.ts';
 
 // The Tide on the map: something black that wells up where it gathers and
 // creeps along the lanes to each system it will strike. It gets there just as
 // the breakers do, closes round the place from behind, and draws back once it
-// is over. All of it is worked out from what every pilot is told anyway.
+// is over. It closes round the free worlds it takes on the way as it comes to
+// them, and leaves a mark on every place it has had until somebody takes that
+// back. All of it is worked out from what every pilot is told anyway.
 
 /** One way the Tide is taking. */
 export interface Way {
@@ -18,12 +21,16 @@ export interface Way {
   close: number;
   /** Whether it is only what a breaker sent alone brings with it. */
   lone: boolean;
+  /** Whether it goes to a free world, which may lie on the way to something else. */
+  aside?: true;
 }
 
 export interface Spread {
   ways: Way[];
   /** Where it wells up, and how much of it there is, from 0 to 1. */
   pool: { at: string; deep: number } | null;
+  /** The systems it has had that nobody has taken back. */
+  scars: string[];
 }
 
 const part = (now: number, start: number, end: number) => Math.max(0, Math.min(1, (now - start) / Math.max(1, end - start)));
@@ -33,7 +40,8 @@ export function spreadOf(store: GameStore): Spread {
   const { tide } = store;
   // Before the tremor only those who share an observatory's view see where it gathers.
   const origin = tide?.origin ?? store.foresight ?? null;
-  if (!tide) return { ways: [], pool: null };
+  const scars = darkWorlds(store);
+  if (!tide) return { ways: [], pool: null, scars };
   const now = store.tideNow();
   const ways: Way[] = [];
   for (const { system, from, gathersAt, landsAt, breakers, outcome } of tide.strikes) {
@@ -49,7 +57,16 @@ export function spreadOf(store: GameStore): Spread {
       lone: from !== undefined,
     });
   }
-  return { ways, pool: origin === null ? null : { at: origin, deep: tide.origin === null ? 0.3 : 0.45 + 0.55 * part(now, tide.tremorAt, tide.startAt) } };
+  for (const { system, gathersAt, landsAt, breakers, outcome } of tide.origin === null ? [] : tide.overrun ?? []) {
+    if (outcome !== null && outcome !== 'fell') continue;
+    const fell = outcome === 'fell';
+    ways.push({
+      key: `${tide.n}|${tide.origin}|${system}`, from: tide.origin!, to: system, lone: false, aside: true,
+      reach: fell || breakers !== null ? 1 : part(now, tide.tremorAt, gathersAt),
+      close: fell ? 1 : breakers === null ? 0 : part(now, gathersAt, landsAt),
+    });
+  }
+  return { ways, scars, pool: origin === null ? null : { at: origin, deep: tide.origin === null ? 0.3 : 0.45 + 0.55 * part(now, tide.tremorAt, tide.startAt) } };
 }
 
 /** How wide it spreads where it wells up, and how much more it comes on once it is there, in world units. */
@@ -248,6 +265,24 @@ export function poolOf(at: THREE.Vector3, deep: number, few = false): Strand {
   return new Strand([at.clone()], new Float32Array(out), 0, 0, POOL, deep * POOL, random);
 }
 
+/** What stays of it on a place it has had. */
+const SCAR = 4;
+export function scarOf(at: THREE.Vector3, few = false): Strand {
+  const random = createRng(Math.round(Math.abs(at.x * 89 + at.z * 17)) + 7).next;
+  const out: number[] = [];
+  const apart = few ? 1.7 : 1;
+  const add: Add = (x, y, z, size, when) => out.push(x, y, z, size * Math.sqrt(apart), random(), Math.min(when, SCAR - SOFT));
+  for (let n = 0; n < 12 / apart; n++) {
+    const [far, turn] = [1.1 * Math.sqrt(random()), random() * Math.PI * 2];
+    add(at.x + Math.cos(turn) * far, at.y, at.z + Math.sin(turn) * far, 0.55 + random() * 0.3, far);
+  }
+  for (let arm = 0; arm < 5; arm++) {
+    const turn = random() * Math.PI * 2;
+    root(add, random, { x: at.x + Math.cos(turn) * 0.9, y: at.y, z: at.z + Math.sin(turn) * 0.9 }, turn, 0.8 + random() * 1.4, 0.36, 0.8, 0.4, apart * 1.6);
+  }
+  return new Strand([at.clone()], new Float32Array(out), 0, 0, SCAR, SCAR, random);
+}
+
 const TILE = 256;
 const CELLS = 32;
 
@@ -442,8 +477,13 @@ export class Stain {
     return points;
   }
 
+  /** Whether a free world lies along the way to something else, so that no arm of its own need come for it. */
+  private passes({ from, to, aside }: Way, ways: readonly Way[]): boolean {
+    return aside === true && ways.some((other) => !other.aside && other.from === from && findRoute(this.graph, from, other.to)?.legs.some(({ path }) => path.includes(to)));
+  }
+
   /** Has it be where it should: call once a second or so. */
-  set({ ways, pool }: Spread): void {
+  set({ ways, pool, scars }: Spread): void {
     const { graph, strands, few } = this;
     const live = new Set<string>();
     const keep = (key: string, make: () => Strand, want: (strand: Strand) => number) => {
@@ -456,8 +496,9 @@ export class Stain {
       strand.want = want(strand);
     };
     if (pool && graph.index.has(pool.at)) keep(`pool|${pool.at}`, () => poolOf(this.positions[graph.index.get(pool.at)!]!, pool.deep, few), () => pool.deep * POOL);
+    for (const at of scars) if (graph.index.has(at)) keep(`scar|${at}`, () => scarOf(this.positions[graph.index.get(at)!]!, few), () => SCAR);
     for (const way of ways) {
-      if (graph.index.has(way.from) && graph.index.has(way.to)) keep(way.key, () => armOf(this.lanes(way.from, way.to), way, few), ({ length }) => goneTo(length, way));
+      if (graph.index.has(way.from) && graph.index.has(way.to)) keep(way.key, () => armOf(this.passes(way, ways) ? [this.positions[graph.index.get(way.to)!]!] : this.lanes(way.from, way.to), way, few), ({ length }) => goneTo(length, way));
     }
     for (const [key, strand] of strands) if (!live.has(key)) strand.over ??= 0;
   }

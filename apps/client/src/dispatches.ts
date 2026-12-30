@@ -4,7 +4,7 @@ import { formatCountdown } from './format.ts';
 import { raidText, whoseFreighter } from './freight.ts';
 import { trip, type Atlas, type Lead } from './guide.ts';
 import type { GameStore } from './store.ts';
-import type { Friendly } from './tide.ts';
+import { breakersText, type Friendly } from './tide.ts';
 
 // Dispatches: what is going on near this player that ships could do something
 // about, all in one place. Each is worked out afresh from the game as it is,
@@ -13,7 +13,7 @@ import type { Friendly } from './tide.ts';
 
 export interface Dispatch {
   key: string;
-  kind: 'freight' | 'raid' | 'plea' | 'rescue' | 'signal';
+  kind: 'freight' | 'raid' | 'plea' | 'world' | 'rescue' | 'signal';
   /** Whether it is this player's own that is in trouble. */
   mine: boolean;
   tone: 'danger' | 'warn' | 'info';
@@ -107,6 +107,20 @@ export function dispatchesFor(store: GameStore, atlas: Atlas, friendly: Friendly
       stake: `${gain}Every raider has a bounty.${counted ? ` If nobody comes they trust you ${LET_DOWN_TRUST} less${partners ? ', and their freighter stays at home' : ''}.` : ''}`,
       reach: how.reach, late: how.late, lead: leadTo(plea.system, how),
     });
+  }
+
+  // The next free world to fall that there is time to get to. One is enough to choose from.
+  for (const { system, breakers, landsAt } of [...store.tide?.overrun ?? []].filter(({ outcome }) => outcome === null).sort((a, b) => a.landsAt - b.landsAt)) {
+    const until = landsAt - store.tideNow() + now;
+    const how = reachOf(store, atlas, system, until);
+    if (how.late || store.holdings.has(system)) continue;
+    list.push({
+      key: `world|${system}|${store.tide!.n}`, kind: 'world', mine: false, tone: breakers === null ? 'info' : 'warn', system, until,
+      title: `The Tide is ${breakers === null ? 'coming for' : 'at'} ${name(system)}`,
+      text: `Nobody holds it, so nobody will stop it. It falls in ${formatCountdown(Math.max(0, until - now))}.`,
+      stake: `Destroy the ${breakers === null ? 'Breakers there' : breakersText(breakers)} before then to save it. That earns Renown, and its people will trust you more.`, reach: how.reach, late: false, lead: leadTo(system, how),
+    });
+    break;
   }
 
   const room = [...store.holdings].some(([system, owner]) => owner === me.id && store.supplyOf(system) !== 'dark' && store.worksAt(system).some((work) => work.kind === 'city' && work.level > 0 && work.level < MAX_LEVEL && !work.hurt && work.doneAt === null));

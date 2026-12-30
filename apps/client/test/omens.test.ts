@@ -150,6 +150,55 @@ describe('the wave behind the breakers', () => {
   });
 });
 
+describe('a free world the Tide takes', () => {
+  const free = 'elsewhere';
+  const doomed = (more: Partial<Strike> = {}) => storeOf({ ...calm, origin, tremorAt: T, startAt: T + 1_800_000, strikes: [strike(home)], overrun: [strike(free, { gathersAt: T + 600_000, landsAt: T + 690_000, ...more })] });
+
+  it('darkens and is heard like any other it comes for, and has its wave let go before it falls', () => {
+    const store = doomed();
+    stop(store, T + 540_000);
+    expect(duskAt(store, free, new Set()).dark).toBeGreaterThan(0.3);
+    expect(nearing(store, 7, free)!.near).toBeCloseTo(0.5);
+    store.tide!.overrun![0]!.breakers = 2;
+    stop(store, T + 630_000);
+    expect(nearing(store, 7, free)).toBeNull();
+    expect(musterAt(store, 7, free)).not.toBeNull();
+    expect(waveAt(store, 7, free)).toMatchObject({ loose: false });
+    stop(store, T + 670_000);
+    expect(waveAt(store, 7, free)).toMatchObject({ gathered: 1, loose: true });
+    // Where somebody could hold them back it waits for the breakers.
+    expect(waveAt(storeOf({ ...calm, origin, strikes: [strike(home, { gathersAt: T - 80_000, landsAt: T + 5000, breakers: 2 })] }), 7, home)).toMatchObject({ loose: false });
+  });
+
+  it('has its lamps go out as they gather, and stay out until somebody takes it', () => {
+    const store = doomed({ breakers: 2 });
+    stop(store, T);
+    expect(lampsOut(graph, store).out).toContain(free);
+    store.tide = calm;
+    expect(lampsOut(graph, store).out.size).toBe(0);
+    store.wild.set(free, { system: free, tide: 2, worth: 70, breakers: 2, taken: false });
+    expect([...lampsOut(graph, store).out]).toEqual([free]);
+    store.wild.set(free, { system: free, tide: 2, worth: 70, breakers: 2, taken: true });
+    expect(lampsOut(graph, store).out.size).toBe(0);
+  });
+
+  it('is in the news as it falls, and in what the Tide card lists', () => {
+    const store = doomed({ breakers: 2 });
+    stop(store, T + 660_000);
+    expect(tideView(store, friendly)!.worlds).toEqual([{ system: free, text: '2 Breakers there. It falls in 0:30.', state: 'In its way' }]);
+    const before = structuredClone(store.tide);
+    store.tide!.overrun![0]!.outcome = 'fell';
+    expect(tideNews(store, before, () => false, [], 0)).toMatch(/ has gone dark\.$/);
+    expect(tideNews(store, store.tide, () => false, [], 0)).toBeNull();
+    expect(tideView(store, friendly)!.worlds).toEqual([]);
+    expect(tideView(store, friendly)!.gone).toMatch(/ has gone dark\.$/);
+    store.tide!.overrun![0]!.outcome = 'held';
+    expect(tideView(store, friendly)!.gone).toMatch(/ was saved\.$/);
+    store.tide = { ...calm, n: 3, last: { n: 2, winner: null, renown: 0, held: 1, fell: 0, dark: 3 } };
+    expect(tideView(store, friendly)!.last).toBe('Tide 2: 1 held and 0 fell, and 3 free worlds went dark.');
+  });
+});
+
 describe('the clicking', () => {
   const none = { nearing: null, wave: null, lights: [], busy: false, hushed: false };
   const wave = (more: object) => ({ ...none, wave: { gathered: 1, loose: false, round: 0, left: 1, ...more } });

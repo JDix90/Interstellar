@@ -1,4 +1,4 @@
-import { BREAKER, BATTERY, FITS, BOARD_MS, RECOVER_MS, breakersFor, fleetText, holdAgainst, inWords, strikeOn, tidePhase, type Fighter, type WardenKind, WARDENS, type Ship, type Strike, type Wild } from '@galaxy/shared';
+import { BREAKER, BATTERY, FITS, BOARD_MS, RECOVER_MS, breakersFor, overrunOn, fleetText, holdAgainst, inWords, strikeOn, tidePhase, type Fighter, type WardenKind, WARDENS, type Ship, type Strike, type Wild } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -139,6 +139,26 @@ export function tideStatus(store: GameStore, friendly: Friendly): { text: string
   return { text: `${from} ${threats.map(line).join(' ')}`, clock, near };
 }
 
+/** The free world that the Tide takes next, or undefined. */
+export const nextToFall = (tide: GameStore['tide']): Strike | undefined => tide?.overrun?.filter(({ outcome }) => outcome === null).sort((a, b) => a.landsAt - b.landsAt)[0];
+
+/** A free world the Tide is coming for, or null: how long until it falls, and how many Breakers are there. */
+export function doomAt(store: GameStore, system: string): { left: number; breakers: number | null } | null {
+  const strike = store.holdings.has(system) ? null : overrunOn(store.tide, system);
+  return strike && { left: Math.max(0, strike.landsAt - store.tideNow()), breakers: strike.breakers };
+}
+
+/** The same as a note for the details panel. */
+export const doomNote = ({ left, breakers }: { left: number; breakers: number | null }): string => `${breakers === null ? 'in the way of the Tide' : `${breakersText(breakers)} here`}: it falls in ${formatCountdown(left)}`;
+
+/** The same in the system view, for whoever has ships there, or could send some. */
+export function doomText({ left, breakers }: { left: number; breakers: number | null }, there: boolean, fly: string): string {
+  const time = formatCountdown(left);
+  if (breakers === null) return `The Tide takes this world in ${time}, unless somebody destroys its Breakers once they gather here.${there ? '' : ' Send ships here to do that.'}`;
+  const one = breakers === 1;
+  return `${breakersText(breakers)} ${one ? 'has' : 'have'} gathered in the outskirts, and ${one ? 'takes' : 'take'} this world in ${time}. ${there ? `${fly} ${one ? 'It leaves' : 'They leave'} your ships alone outside the blue ring. Destroy ${one ? 'it' : 'them all'} in time, and its people will trust you more.` : 'Send ships here to save it.'}`;
+}
+
 /** What is wild about a system, as a note for the details panel, or null if nothing is. */
 export function wildNote({ tide, taken, worth, breakers, survivors }: Wild): string | null {
   const wreck = worth > 0 ? `a wreck worth ${worth} credits in its outskirts${breakers > 0 ? `, guarded by ${breakersText(breakers)}` : ''}` : null;
@@ -171,6 +191,8 @@ export function tideNews(store: GameStore, before: GameStore['tide'], mine: (sys
   // The first of them that comes for anybody comes by itself.
   if (ripple && !was) parts.push(`Something has come out of the dark at ${store.nameOfSystem(ripple.from!)}. It is on its way to ${store.nameOfSystem(ripple.system)}, and gets there in ${formatCountdown(ripple.gathersAt - store.tideNow())}. Have a ship there.`);
   else if (ripple?.outcome === 'held' && was?.outcome === null) parts.push(`${store.nameOfSystem(ripple.system)} held${earned > 0 ? `, and earned you ${earned} Renown` : ''}. That was one Breaker. When the Tide comes, it brings more of them, to several systems at once.`);
+  const dark = over ? [] : (tide.overrun ?? []).filter(({ system, outcome }) => outcome === 'fell' && before.overrun?.find((other) => other.system === system)?.outcome === null).map(({ system }) => system);
+  if (dark.length > 0) parts.push(`${names(dark)} ${dark.length === 1 ? 'has' : 'have'} gone dark.`);
   for (const strike of tide.strikes) {
     if (over || strike.breakers === null || strike.outcome !== null || !mine(strike.system) || before.strikes.find((other) => other.system === strike.system)?.breakers != null) continue;
     parts.push(`${breakersText(strike.breakers)} ${strike.breakers === 1 ? 'is' : 'are'} gathering at ${store.nameOfSystem(strike.system)}, and will attack in ${formatCountdown(strike.landsAt - store.tideNow())}.`);

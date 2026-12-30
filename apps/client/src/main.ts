@@ -100,7 +100,7 @@ import {
   type Work,
   signalAhead,
   type Signal,
-  strikeOn,
+  comingTo,
   isBreaker,
 } from '@galaxy/shared';
 import { greatNote, greatPanel, letsMeThrough, myGate } from './greatworks.ts';
@@ -114,7 +114,7 @@ import { RELIC, YARD, setupWorldCard } from './world.ts';
 import { relicMarks, setupPassages, wielderText } from './relics.ts';
 import { isMoment, quarryOf, specialState, type Quarry } from './quarry.ts';
 import { EDGE_PX, EDGE_PX_COVERED, EDGE_WAIT_MS, LOOK_KEYS, edgePush } from './roam.ts';
-import { breakersText, defendersText, threatNote, threatTo, wildNote, wreckText, type Threat } from './tide.ts';
+import { breakersText, defendersText, doomAt, doomNote, doomText, threatNote, threatTo, wildNote, wreckText, type Threat } from './tide.ts';
 import { EventLayer, RIFT_COLOR, type Front } from './events.ts';
 import { LabelLayer, type LabelState } from './labels.ts';
 import { formatRate, formatCountdown, formatPay, formatSpan } from './format.ts';
@@ -514,6 +514,8 @@ function start(data: GalaxyData): void {
     if (raiders.loot) tags.push({ text: `the raiders' den holds ${stockWords(raiders.loot)}`, tone: 'good' });
     const threat = threatTo(store, selected, friendly);
     if (threat) tags.push({ text: threatNote(threat), tone: threat.wouldHold ? 'warn' : 'danger' });
+    const doom = doomAt(store, selected);
+    if (doom) tags.push({ text: doomNote(doom), tone: doom.breakers === null ? 'warn' : 'danger' });
     const reach = reachNote(store, selected);
     if (reach && holder?.id !== me.id) tags.push({ text: reach.text, tone: reach.far ? 'danger' : 'warn' });
     const friends = people && people.stance !== 'ally' ? friendsNote(store, routeGraph, selected) : null;
@@ -1389,7 +1391,7 @@ function start(data: GalaxyData): void {
   }
 
   /** Whether Breakers have gathered at a system, and it is not over yet. */
-  const tideAt = (id: string): boolean => (strikeOn(store.tide, id)?.breakers ?? 0) > 0;
+  const tideAt = (id: string): boolean => (comingTo(store.tide, id)?.breakers ?? 0) > 0;
 
   /** Whether anything is going on at a place that will not wait for this player to get there. */
   function troubleAt(id: string): boolean {
@@ -2116,7 +2118,8 @@ function start(data: GalaxyData): void {
     const act = pirate?.act?.kind === 'den' ? pirate.act : null;
     el('sysDen').hidden = !act?.enabled;
     el('sysLeaveBox').hidden = true;
-    el('sysAuto').hidden = foe === null && !(act && mine > 0 && store.raidersOf(system.id).left > 0) && !(raid && mine > 0) && !(plea?.here && mine > 0 && !pirate);
+    // Left to themselves ships fight a system's own defenders, which would not save it from the Tide.
+    el('sysAuto').hidden = !!doomAt(store, system.id)?.breakers || (foe === null && !(act && mine > 0 && store.raidersOf(system.id).left > 0) && !(raid && mine > 0) && !(plea?.here && mine > 0 && !pirate));
     const step = store.buildsShipsAt(system.id) ? null : yardStep(store, data.seed, system);
     // Whoever is still being shown how things are done has something else to build first.
     const taught = coach.mission(system.id);
@@ -2152,10 +2155,12 @@ function start(data: GalaxyData): void {
     const threat = threatTo(store, system.id, friendly);
     const struck = threat !== null && threat.stage !== 'coming' && (holder?.id === store.you || (mine > 0 && friendly(holder!.id, system.id)));
     const lair = store.lairAt(system.id);
+    const doom = doomAt(store, system.id);
     if (pirate && pirate.act?.kind === 'settle' && !foe && raided) text = `The raiders here let you be, until you fire on them. ${pirate.text}`;
     else if (pirate && pirate.act?.kind !== 'settle' && pirate.act?.kind !== 'unsettle' && !(foe && lair === null)) text = `${pirate.title}. ${pirate.text}${lair !== null && lair !== store.you ? denText : ''}`;
     else if (raid && !struck && !foe) text = `Raiders have stopped ${whoseFreighter(store, raid)} here. ${raidText(store, raid)} ${mine > 0 ? `${tap} where ${ships} should fly. If you do not, whatever is here fights them when the time is up.` : 'Get ships here before then. What they take goes to their den, and whoever destroys that gets it back.'}`;
     else if (plea && !foe && !pirate) text = pleaText(plea, people!, mine > 0, `${tap} where ${ships} should fly.`);
+    else if (doom?.breakers && !foe) text = doomText(doom, mine > 0, `${tap} where ${ships} should fly.`);
     else if (struck) text = strikeText(threat, mine, `${tap} where ${ships} should fly.`);
     else if (foe?.fort) text = `${foe.text.replace(/^./, (c) => c.toUpperCase())} ${foe.text.includes(' and ') ? 'defend' : 'defends'} this system. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly. The fortress reaches further than a battery and hits more than twice as hard: come in force, with Bulwarks in front. While it stands you cannot besiege the system.`;
     else if (foe && foe.batteries > 0) text = `${holder!.name} holds this system with ${foe.batteries} ${foe.batteries === 1 ? 'battery' : 'batteries'}${foe.guards > 0 ? `, ${foe.guards} ${foe.guards === 1 ? 'warden' : 'wardens'} of its cities` : ''}${enemies.length > 0 ? ` and ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly. A battery fires on whatever comes inside its red ring, so ${foe.batteries === 1 ? 'together you do better than alone' : 'come in from one side and take them one at a time'}. Until ${foe.batteries === 1 ? 'it is' : 'all are'} gone you cannot besiege the system.`;
@@ -2175,6 +2180,7 @@ function start(data: GalaxyData): void {
     else if (people?.stance === 'ally') text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} your allies here. ${known} None of your ships are here.`;
     else if (guards > 0) text = `${guards} ${guards === 1 ? 'warden guards' : 'wardens guard'} this system. ${known} Send ships here to deal with its people, or to take it.`;
     else text = 'Nothing guards this system. The first ship to dock here takes it.';
+    if (doom?.breakers === null) text += ` ${doomText(doom, mine > 0, '')}`;
     if (foe) text += ` If you let them fight without you, ${autoText(mine)}`;
     if (note.textContent !== text) note.textContent = text;
     const patrol = store.me.patrol?.system === system.id && !store.me.patrol.fighting ? patrolText(store) : null;

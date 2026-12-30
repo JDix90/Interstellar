@@ -475,6 +475,10 @@ import {
   WARNING_MS,
   breakerMuster,
   breakersFor,
+  breakersForWorld,
+  overrunOn,
+  planOverrun,
+  WILD_SHARE,
   holdAgainst,
   inWords,
   planTide,
@@ -1199,7 +1203,7 @@ export class World {
     if (!tides) {
       // A game without the Tide: the first one never comes.
       this.tide = this.nextTide(saved.tide?.n ?? 1, t, saved.tide?.last ?? null);
-    } else if (saved.tide && saved.tide.tremorAt !== Number.MAX_SAFE_INTEGER && Array.isArray(saved.tide.strikes) && [saved.tide.origin, ...saved.tide.strikes.map((strike) => strike.system)].every((system) => system === null || this.tierOf.has(system))) {
+    } else if (saved.tide && saved.tide.tremorAt !== Number.MAX_SAFE_INTEGER && Array.isArray(saved.tide.strikes) && [saved.tide.origin, ...[...saved.tide.strikes, ...(saved.tide.overrun ?? [])].map((strike) => strike.system)].every((system) => system === null || this.tierOf.has(system))) {
       const { fights, ...tide } = saved.tide;
       this.tide = tide;
       for (const { system, stood, fallen, fort } of fights ?? []) {
@@ -3322,6 +3326,11 @@ export class World {
         this.rouse(system, t);
         const strike = strikeOn(this.tide, system);
         const wild = this.wild.get(system);
+        const world = overrunOn(this.tide, system);
+        if (world !== null && world.breakers !== null) {
+          if (events.lostBreakers > 0) this.stood(world, field.storming.length, events.breakerKillers, t);
+          continue;
+        }
         if (!strike || strike.breakers === null) {
           if (wild && events.lostBreakers > 0) this.changeWild({ ...wild, breakers: field.storming.length });
           continue;
@@ -6777,7 +6786,7 @@ export class World {
       else delete this.tide.byPlay;
     }
     // Whatever it had come for is left alone.
-    if (this.tideOff) for (const strike of [...this.tide.strikes]) if (strike.outcome === null) this.endStrike(strike, 'passed', now);
+    if (this.tideOff) for (const strike of [...this.tide.strikes, ...(this.tide.overrun ?? [])]) if (strike.outcome === null) this.endStrike(strike, 'passed', now);
     if (this.tideOff !== wasOff) this.tide = this.nextTide(this.tide.n, now, this.tide.last);
     if (this.tideOff) delete this.tide.still;
     else if (!this.anyoneHere()) this.restTide(now);
@@ -6792,7 +6801,7 @@ export class World {
     const at = (due: number) => t + Math.max(0, due - t) * share;
     this.tide.startAt = at(this.tide.startAt);
     if (this.tide.origin === null) this.tide.tremorAt = at(this.tide.tremorAt);
-    for (const strike of this.tide.strikes) {
+    for (const strike of [...this.tide.strikes, ...(this.tide.overrun ?? [])]) {
       if (strike.outcome !== null || strike.from !== undefined || this.live.has(strike.system)) continue;
       if (strike.breakers === null) strike.gathersAt = at(strike.gathersAt);
       strike.landsAt = at(strike.landsAt);
@@ -6852,6 +6861,10 @@ export class World {
       const at = strike.breakers === null ? strike.gathersAt : live ? live.until : strike.landsAt;
       if (at < next.at) next = { at, run: () => (strike.breakers === null ? this.gather(strike, at) : live ? this.settleStrike(strike, at) : this.land(strike, at)) };
     }
+    if (!begun) for (const strike of this.tide.overrun ?? []) {
+      const at = strike.breakers === null ? strike.gathersAt : strike.landsAt;
+      if (strike.outcome === null && at < next.at) next = { at, run: () => (strike.breakers === null ? this.reach(strike, at) : this.overrun(strike, at)) };
+    }
     return next;
   }
 
@@ -6863,7 +6876,7 @@ export class World {
   /** Saves the Tide, with what must be remembered of fights that a restart would cut short. */
   private saveTide(): void {
     const fights: TideFight[] = [];
-    for (const { system, outcome } of this.tide.strikes) {
+    for (const { system, outcome } of [...this.tide.strikes, ...(this.tide.overrun ?? [])]) {
       const stood = this.live.get(system)?.stood ?? this.stoodBefore.get(system) ?? null;
       const fallen = [...(this.fallen.get(system) ?? [])];
       const fort = this.shattered.has(system);
@@ -6914,7 +6927,7 @@ export class World {
     this.tide.tremorAt += this.tide.origin === null ? ms : 0;
     this.tide.startAt += this.tideHasStruck() ? 0 : ms;
     for (const id of Object.keys(this.tide.ripples ?? {})) this.tide.ripples![id]! += ms;
-    for (const strike of this.tide.strikes) {
+    for (const strike of [...this.tide.strikes, ...(this.tide.overrun ?? [])]) {
       if (strike.outcome !== null || this.live.has(strike.system)) continue;
       if (strike.breakers === null) strike.gathersAt += ms;
       strike.landsAt += ms;
@@ -6947,9 +6960,100 @@ export class World {
     const ripples = this.tide.strikes.filter((strike) => strike.from !== undefined && strike.outcome === null);
     this.tide.strikes = [...plan.strikes.filter(({ system }) => !ripples.some((strike) => strike.system === system)), ...ripples];
     if (this.rhythm.byPlay) for (const { system } of plan.strikes) this.meets(this.holdings.get(system)!);
+    const overrun = this.inItsWay(plan, rhythm.gather, lit);
+    if (overrun.length > 0) this.tide.overrun = overrun;
     this.changeTide();
     const places = plan.strikes.map((strike) => this.placeName(strike.system));
-    this.record('tide', `${caller ? `${caller.name} has called the Tide. ` : ''}A tremor at ${this.placeName(plan.origin)}: Tide ${this.tide.n} gathers there, and will strike ${places.length > 6 ? `${places.slice(0, 5).join(', ')} and ${places.length - 5} other systems` : inWords(places)}.${turned}`, plan.origin, null);
+    const way = overrun.length === 0 ? '' : ` ${inWords(overrun.map((strike) => this.placeName(strike.system)))} ${overrun.length === 1 ? 'lies' : 'lie'} in its way.`;
+    this.record('tide', `${caller ? `${caller.name} has called the Tide. ` : ''}A tremor at ${this.placeName(plan.origin)}: Tide ${this.tide.n} gathers there, and will strike ${places.length > 6 ? `${places.slice(0, 5).join(', ')} and ${places.length - 5} other systems` : inWords(places)}.${way}${turned}`, plan.origin, null);
+  }
+
+  // The free worlds it takes on its way: see planOverrun.
+
+  /** Whether the Tide could have a free world: its people are there, whole and well, they are nobody's allies, and nothing about it matters to anybody. */
+  private mayFall(system: string): boolean {
+    if (this.peopleAt(system) === null || this.wardensAt(system) < this.population.get(system)!.wardens || system === this.story?.season.home) return false;
+    if (this.lairs.has(system) || this.unrest.has(system) || this.greats.has(system)) return false;
+    if ([...this.relics.values()].some((relic) => relic.at === system)) return false;
+    return ![...this.trust.keys()].some((id) => this.accounts.has(id) && this.stance(id, system) === 'ally');
+  }
+
+  /**
+   * The free worlds a Tide will take on its way. Those that somebody has ships
+   * at or on their way to are left alone, or has begun to win over. So are those
+   * meant for new pilots: what only one warden guards, and the best places to start.
+   */
+  private inItsWay(plan: { origin: string; strikes: readonly Strike[] }, gather: number, lit: ReadonlySet<string>): Strike[] {
+    if (!this.natives) return [];
+    const busy = new Set([...this.ships.values()].map((ship) => ship.journey?.stops.at(-1)!.id ?? ship.at));
+    const homes = new Set(this.starts.slice(0, 3).flat());
+    const wild = [...this.wild.values()].filter(({ taken }) => !taken).length;
+    const known = new Set([...this.trust].flatMap(([id, trusts]) => (this.accounts.has(id) ? [...trusts].flatMap(([system, trust]) => (trust > 0 ? [system] : [])) : [])));
+    const may = (system: string) => !busy.has(system) && !known.has(system) && !lit.has(system) && !homes.has(system) && !this.pleas.has(system) && !isBeginners(this.seed, this.systems.get(system)!) && this.mayFall(system);
+    return planOverrun(this.graph, plan, this.clock, gather, Math.floor(this.graph.ids.length * WILD_SHARE) - wild, may);
+  }
+
+  /** The Tide gets to a free world. Its breakers keep to the outskirts, and leave alone whoever does not come near them. */
+  private reach(strike: Strike, t: number): void {
+    const { system } = strike;
+    if (!this.mayFall(system)) return this.endStrike(strike, 'passed', t);
+    strike.breakers = breakersForWorld(this.tierOf.get(system) ?? 4, this.after === 'leave', this.tideStrength);
+    this.fallen.delete(system);
+    const wild = this.wild.get(system);
+    if (wild && wild.breakers > 0) this.changeWild({ ...wild, breakers: 0 });
+    this.changeTide();
+  }
+
+  /** Nobody stopped it: a free world goes dark. Its wardens turn, and ships that are there are left alone. */
+  private overrun(strike: Strike, t: number): void {
+    const { system } = strike;
+    if (!this.mayFall(system)) return this.endStrike(strike, 'passed', t);
+    const { pays, wardens } = this.population.get(system)!;
+    if (this.pleas.has(system)) this.endPlea(system);
+    this.help.delete(system);
+    this.relent(system);
+    this.changeWild({ system, tide: this.tide.n, worth: wreckWorth(pays, 0) + (this.wild.get(system)?.worth ?? 0), breakers: Math.min(MAX_STAYING, strike.breakers!), taken: false });
+    this.setWardens(system, wardens);
+    this.afresh(system, t);
+    this.supplyStale = this.claimsStale = true;
+    const place = this.placeName(system);
+    for (const id of new Set(this.dockedAt(system).map((ship) => ship.owner))) this.tell(id, `The Tide has taken ${place}. It left your ships alone, but the wardens have turned.`, { system, tone: 'bad', log: true });
+    this.record('tide', `${place} has gone dark: the Tide took it on its way.`, system, null);
+    this.endStrike(strike, 'fell', t);
+  }
+
+  /** Breakers have been destroyed at a free world, by these players, and so many are left. With none left it is saved, and its people know by whom. */
+  private stood(strike: Strike, left: number, by: readonly string[], t: number): void {
+    const { system } = strike;
+    const who = new Set([...(this.fallen.get(system) ?? []), ...by]);
+    this.fallen.set(system, who);
+    strike.breakers = left;
+    if (left > 0) return this.changeTide();
+    const place = this.placeName(system);
+    const worth = Math.ceil(this.renownAt(system) * HELPER_RENOWN);
+    const saviours = [...who].flatMap((id) => this.accounts.get(id) ?? []);
+    for (const account of saviours) {
+      const gain = this.reward(account, worth);
+      this.count(account.id, 'saved');
+      this.tell(account.id, `${place} is saved, and you earned ${gain} Renown.${this.addTrust(account.id, system, PLEA_TRUST, t, true)}`, { system, tone: 'good', log: true });
+    }
+    if (saviours.length > 0) this.record('tide', `${inWords(saviours.map(({ name }) => name))} saved ${place} from the Tide.`, system, saviours[0]!.id);
+    this.endStrike(strike, 'held', t);
+  }
+
+  /** What holding a system against the Tide is worth. */
+  private renownAt(system: string): number {
+    return (RENOWN_BY_TIER[this.tierOf.get(system) ?? 0] ?? 0) * (this.after === 'leave' ? FIERCE_RENOWN : 1);
+  }
+
+  /** Gives somebody Renown for standing up to the Tide, and returns how much. `whole` says whether it counts towards winning this one. */
+  private reward(account: Account, renown: number, whole = true): number {
+    const gain = this.wields(account.id, 'crown') ? Math.ceil(renown * CROWN_RENOWN) : renown;
+    account.renown += gain;
+    if (whole) account.tideRenown += gain;
+    this.store.saveAccount(account);
+    this.touched.players.add(account.id);
+    return gain;
   }
 
   /** Breakers gather in the outskirts of a system the Tide strikes, as many as its holder's reach has drawn. */
@@ -7024,7 +7128,7 @@ export class World {
     const could = [...steps.keys()].flatMap((system) => {
       const people = this.peopleAt(system);
       const stance = this.stance(id, system);
-      if (!people || stance === 'enemy' || this.pleas.has(system) || this.raidAt(system) || this.hasRisen(system) || this.help.has(system)) return [];
+      if (!people || stance === 'enemy' || this.pleas.has(system) || this.raidAt(system) || this.hasRisen(system) || this.help.has(system) || overrunOn(this.tide, system)) return [];
       // Nobody asks for help while they are being attacked.
       if (this.dockedAt(system).some((ship) => this.stance(ship.owner, system) === 'enemy')) return [];
       const dens = this.densBy(system);
@@ -7220,23 +7324,15 @@ export class World {
     if (this.shattered.has(system)) this.changeWorks(system, { works: this.worksAt(system).map((work) => (work.kind === 'fortress' ? { ...work, hurt: false, mendsAt: null } : work)) }, t);
     const works = this.works.get(system);
     if (works && works.guards < cityGuards(works.works)) this.changeWorks(system, { guards: cityGuards(works.works) }, t);
-    const worth = (RENOWN_BY_TIER[this.tierOf.get(system) ?? 0] ?? 0) * (this.after === 'leave' ? FIERCE_RENOWN : 1);
-    const reward = (account: Account, renown: number): number => {
-      const gain = this.wields(account.id, 'crown') ? Math.ceil(renown * CROWN_RENOWN) : renown;
-      account.renown += gain;
-      if (strike.from === undefined) account.tideRenown += gain;
-      this.store.saveAccount(account);
-      this.touched.players.add(account.id);
-      return gain;
-    };
-    reward(holder, worth);
+    const worth = this.renownAt(system);
+    this.reward(holder, worth, strike.from === undefined);
     this.count(holder.id, 'held');
     this.keepNews(holder.id, `${this.placeName(system)} held against the Tide.`, { system, tone: 'good', log: true });
     this.sway(this.governorAt(system), LOYALTY.saved, t);
     for (const id of new Set([...this.defendersOf(system, t).map((ship) => ship.owner), ...(this.fallen.get(system) ?? [])])) {
       const helper = this.accounts.get(id);
       if (!helper || helper === holder || this.hostile(id, holder.id, system, t)) continue;
-      earned.set(id, reward(helper, Math.ceil(worth * HELPER_RENOWN)));
+      earned.set(id, this.reward(helper, Math.ceil(worth * HELPER_RENOWN), strike.from === undefined));
       this.count(id, 'held');
     }
     strike.breakers = 0;
@@ -7293,10 +7389,7 @@ export class World {
     // What is built stays, but does nothing until somebody holds the system and it has mended.
     if (this.works.has(system)) this.changeWorks(system, { works: this.damaged(system, null), guards: 0, role: undefined }, t);
     this.greatLeft(system);
-    // The space round it is made afresh, with the wardens in it.
-    const field = this.fields.get(system);
-    for (const id of field?.shipIds() ?? []) this.keepHull(id, field!.hullOf(id)!, t);
-    this.fields.delete(system);
+    this.afresh(system, t);
     // Its people trade again with whoever they were friends with.
     for (const [friend, trusts] of this.trust) if (trusts.has(system)) this.reprice(friend, t);
     this.supplyStale = this.claimsStale = this.reliefStale = true;
@@ -7305,6 +7398,13 @@ export class World {
       if (!this.natives) this.beginClaim(ship, t);
       this.changed(ship);
     }
+  }
+
+  /** Has the space round a system be made anew, with its wardens in it, and ships there as they come in. */
+  private afresh(system: string, t: number): void {
+    const field = this.fields.get(system);
+    for (const id of field?.shipIds() ?? []) this.keepHull(id, field!.hullOf(id)!, t);
+    this.fields.delete(system);
   }
 
   /** Notes how a strike came out. After the last of them the Tide is over: whoever earned the most in it wins it. */
@@ -7317,15 +7417,17 @@ export class World {
     this.changeTide();
     const { n } = this.tide;
     const strikes = this.tide.strikes.filter((other) => other.from === undefined);
-    if (strike.from !== undefined || strikes.some((other) => other.outcome === null)) return;
+    const overrun = this.tide.overrun ?? [];
+    if (strike.from !== undefined || [...strikes, ...overrun].some((other) => other.outcome === null)) return;
     const earned = [...this.accounts.values()].filter((account) => account.tideRenown > 0).sort((x, y) => y.tideRenown - x.tideRenown || x.createdAt - y.createdAt);
     const [winner, ...others] = earned;
     const count = (which: Strike['outcome']) => strikes.filter((other) => other.outcome === which).length;
-    const last = { n, winner: winner?.id ?? null, renown: winner?.tideRenown ?? 0, held: count('held'), fell: count('fell') };
+    const dark = overrun.filter((other) => other.outcome === 'fell').length;
+    const last = { n, winner: winner?.id ?? null, renown: winner?.tideRenown ?? 0, held: count('held'), fell: count('fell'), ...(dark > 0 && { dark }) };
     const runners = others.slice(0, 2).map((account) => `${account.name} ${account.tideRenown}`);
     this.record(
       'tide',
-      `Tide ${n} is over: ${last.held} held against it and ${last.fell} fell.${winner ? ` ${winner.name} earned the most, ${winner.tideRenown} Renown${runners.length > 0 ? `; then ${runners.join(', ')}` : ''}.` : ''}`,
+      `Tide ${n} is over: ${last.held} held against it and ${last.fell} fell.${dark > 0 ? ` ${dark} free ${dark === 1 ? 'world' : 'worlds'} went dark on its way.` : ''}${winner ? ` ${winner.name} earned the most, ${winner.tideRenown} Renown${runners.length > 0 ? `; then ${runners.join(', ')}` : ''}.` : ''}`,
       null,
       winner?.id ?? null,
     );
@@ -7340,10 +7442,12 @@ export class World {
 
   /** Has a system's field hold the breakers there are at it now. */
   private stormField(system: string, field: Field): void {
-    const strike = strikeOn(this.tide, system);
+    const world = overrunOn(this.tide, system);
+    const strike = world ?? strikeOn(this.tide, system);
     const wild = this.wild.get(system);
     const gathered = strike !== null && strike.breakers !== null;
-    field.strays = !gathered;
+    // Those that have come for a free world have no quarrel with any pilot either.
+    field.strays = !gathered || world !== null;
     // Between Tides there may be a few that stayed behind.
     const tide = gathered || !wild ? this.tide.n : wild.tide;
     field.storm((gathered ? strike.breakers : wild?.breakers) ?? 0, breakerMuster(this.seed, system, tide), this.live.has(system));
