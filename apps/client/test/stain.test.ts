@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { buildRouteGraph, findRoute, generateGalaxy, gridToWorld, tideRegion } from '@galaxy/shared';
-import { Stain, armOf, poolOf, spreadOf, type Spread, type Strand, type Way } from '../src/stain.ts';
+import { Stain, armOf, poolOf, scarOf, spreadOf, type Spread, type Strand, type Way } from '../src/stain.ts';
 import type { GameStore } from '../src/store.ts';
 
 const galaxy = generateGalaxy(7, 800);
@@ -13,7 +13,7 @@ const places = galaxy.systems.map(({ gx, gy, h }) => {
 const [origin, near, far] = [0, 4, 11].map((n) => tideRegion(graph, galaxy.systems[0]!.id)[n]!.system) as [string, string, string];
 const T = 5_000_000;
 
-const seen = (tide: object | null, now: number, foresight: string | null = null) => spreadOf({ tide, foresight, tideNow: () => now } as unknown as GameStore);
+const seen = (tide: object | null, now: number, foresight: string | null = null, wild: { system: string; taken: boolean }[] = []) => spreadOf({ tide, foresight, wild: new Map(wild.map((one) => [one.system, one])), tideNow: () => now } as unknown as GameStore);
 const tide = { n: 2, origin, tremorAt: T, startAt: T + 1000, strikes: [{ system: near, gathersAt: T + 1000, landsAt: T + 1200, breakers: null as number | null, outcome: null as string | null }] };
 const struck = (more: object) => ({ ...tide, strikes: [{ ...tide.strikes[0]!, ...more }] });
 
@@ -33,8 +33,8 @@ describe('how far the Tide has spread', () => {
 
   it('shows nothing in between, but to those who were told', () => {
     const calm = { ...tide, origin: null, strikes: [] };
-    expect(seen(null, T)).toEqual({ ways: [], pool: null });
-    expect(seen(calm, T - 500)).toEqual({ ways: [], pool: null });
+    expect(seen(null, T)).toEqual({ ways: [], pool: null, scars: [] });
+    expect(seen(calm, T - 500)).toEqual({ ways: [], pool: null, scars: [] });
     expect(seen(calm, T - 500, origin)).toMatchObject({ ways: [], pool: { at: origin } });
   });
 
@@ -42,6 +42,32 @@ describe('how far the Tide has spread', () => {
     const lone = { ...tide, origin: null, strikes: [{ ...tide.strikes[0]!, from: far, gathersAt: T + 90_000, landsAt: T + 150_000 }] };
     expect(seen(lone, T)).toMatchObject({ ways: [{ from: far, to: near, lone: true }], pool: null });
     expect(seen(lone, T).ways[0]!.reach).toBeGreaterThan(0);
+  });
+});
+
+describe('the free worlds it takes', () => {
+  const world = (more: object = {}) => ({ ...tide, overrun: [{ system: far, gathersAt: T + 400, landsAt: T + 600, breakers: null, outcome: null, ...more }] });
+  const last = (tide: object, now: number) => seen(tide, now).ways.at(-1)!;
+
+  it('are reached as its breakers gather there, and closed round as they fall', () => {
+    expect(last(world(), T + 200)).toMatchObject({ from: origin, to: far, reach: 0.5, close: 0, aside: true });
+    expect(last(world({ breakers: 2 }), T + 500)).toMatchObject({ reach: 1, close: 0.5 });
+    expect(last(world({ breakers: 2, outcome: 'fell' }), T + 900)).toMatchObject({ reach: 1, close: 1 });
+    // One that somebody saved it lets go of.
+    for (const outcome of ['held', 'passed']) expect(seen(world({ breakers: 0, outcome }), T + 500).ways.map(({ to }) => to)).toEqual([near]);
+  });
+
+  it('keep a mark of it for as long as nobody has taken them back', () => {
+    const calm = { ...tide, origin: null, strikes: [] };
+    expect(seen(calm, T, null, [{ system: far, taken: false }, { system: near, taken: true }]).scars).toEqual([far]);
+    expect(seen(null, T, null, [{ system: far, taken: false }]).scars).toEqual([far]);
+    const mark = scarOf(new THREE.Vector3(5, 1, 5));
+    expect(mark.patches.length).toBeGreaterThan(0);
+    // It is all there, and a good deal smaller than what is there while the Tide is.
+    const all = patches(mark);
+    expect(all.every(({ grown }) => grown === 1)).toBe(true);
+    expect(Math.max(...all.map(({ x, z }) => Math.hypot(x - 5, z - 5)))).toBeLessThan(5);
+    expect(all.length).toBeLessThan(patches(poolOf(new THREE.Vector3(5, 1, 5), 1)).length / 3);
   });
 });
 
@@ -127,7 +153,7 @@ describe('an arm of it', () => {
 
 describe('all of it', () => {
   const lanes = (hop: { from: number; to: number }) => [places[hop.from]!, places[hop.to]!];
-  const spread = (more: Partial<Way> = {}): Spread => ({ ways: [way({ key: 'near', ...more }), way({ key: 'far', to: far, ...more })], pool: { at: origin, deep: 1 } });
+  const spread = (more: Partial<Way> = {}): Spread => ({ ways: [way({ key: 'near', ...more }), way({ key: 'far', to: far, ...more })], pool: { at: origin, deep: 1 }, scars: [] });
   const drawn = (stain: Stain) => (stain.group.children[0] as THREE.Mesh<THREE.InstancedBufferGeometry>).geometry;
   const go = (stain: Stain, seconds: number) => {
     for (let i = 0; i < seconds * 20; i++) stain.update(i / 20, 1 / 20);
@@ -141,6 +167,29 @@ describe('all of it', () => {
     for (const id of findRoute(graph, origin, far)!.path) expect(line.some((at) => at.distanceTo(places[graph.index.get(id)!]!) < 1)).toBe(true);
   });
 
+  it('has no arm of its own come for a free world that lies on its way, and one for any other', () => {
+    const { path } = findRoute(graph, origin, far)!;
+    const [on] = path.slice(1, -1) as [string];
+    const off = tideRegion(graph, origin).map(({ system }) => system).find((id) => id !== origin && ![near, far].some((to) => findRoute(graph, origin, to)!.path.includes(id)))!;
+    const stain = new Stain(graph, places, lanes);
+    stain.set({ ...spread({ reach: 1 }), ways: [...spread({ reach: 1 }).ways, way({ key: 'on', to: on, reach: 1, close: 1, aside: true }), way({ key: 'off', to: off, reach: 1, close: 1, aside: true })] });
+    expect(stain.strands.get('on')!.length).toBe(0);
+    expect(stain.strands.get('on')!.line[0]!.distanceTo(places[graph.index.get(on)!]!)).toBe(0);
+    expect(stain.strands.get('off')!.length).toBeGreaterThan(0);
+  });
+
+  it('leaves its mark when it goes, until the place is taken back', () => {
+    const stain = new Stain(graph, places, lanes);
+    stain.set({ ...spread({ reach: 1, close: 1 }), scars: [far] });
+    stain.set({ ways: [], pool: null, scars: [far] });
+    go(stain, 8);
+    expect([...stain.strands.keys()]).toEqual([`scar|${far}`]);
+    expect(stain.group.visible).toBe(true);
+    stain.set({ ways: [], pool: null, scars: [] });
+    go(stain, 4);
+    expect([stain.strands.size, stain.group.visible]).toEqual([0, false]);
+  });
+
   it('goes away by itself when there is no more of it, and is not drawn', () => {
     const stain = new Stain(graph, places, lanes);
     stain.set(spread({ reach: 1, close: 1 }));
@@ -152,7 +201,7 @@ describe('all of it', () => {
     go(stain, 8);
     expect([...stain.strands.keys()]).toEqual([`pool|${origin}`, 'far']);
     expect(drawn(stain).instanceCount).toBeLessThan(all);
-    stain.set({ ways: [], pool: null });
+    stain.set({ ways: [], pool: null, scars: [] });
     go(stain, 8);
     expect([stain.strands.size, stain.group.visible]).toEqual([0, false]);
   });
@@ -161,7 +210,7 @@ describe('all of it', () => {
     for (const few of [true, false]) {
       const stain = new Stain(graph, places, lanes, few);
       const ways = galaxy.systems.filter((_, i) => i % 16 === 0).map(({ id }) => way({ key: id, to: id, reach: 1, close: 1 }));
-      stain.set({ ways, pool: { at: origin, deep: 1 } });
+      stain.set({ ways, pool: { at: origin, deep: 1 }, scars: [] });
       go(stain, 0.2);
       const most = few ? 1900 : 5200;
       expect(drawn(stain).instanceCount).toBeLessThanOrEqual(most);
@@ -180,7 +229,7 @@ describe('all of it', () => {
     const before = arm.glints.map(({ at }) => at);
     go(stain, 2);
     expect(arm.glints.map(({ at }) => at)).toEqual(before);
-    stain.set({ ways: [], pool: null });
+    stain.set({ ways: [], pool: null, scars: [] });
     go(stain, 0.1);
     expect(stain.strands.size).toBe(0);
   });

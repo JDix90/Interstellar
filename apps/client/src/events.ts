@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { RESISTANCE_WARNING_MS, LIGHT_RANGE, PARTS, greatInAction, isFinished, PATROL_MS, RAID_WARNING_MS, REACHES, SACK_MS, gridToWorld, paced, type RouteGraph } from '@galaxy/shared';
+import { RESISTANCE_WARNING_MS, LIGHT_RANGE, PARTS, greatInAction, comingTo, isFinished, PATROL_MS, RAID_WARNING_MS, REACHES, SACK_MS, gridToWorld, paced, type RouteGraph } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 import { clearBelow, type Placed } from './place.ts';
 import { PATROL_COLOR, REBEL_COLOR, RAIDER_COLOR, drawGreat } from './glyphs.ts';
 import { GREAT_COLOR, works } from './greatworks.ts';
 import type { RouteHop } from './overlays.ts';
 import type { GameStore } from './store.ts';
-import { breakersText } from './tide.ts';
+import { breakersText, nextToFall } from './tide.ts';
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 /** The Tide's colour on the map, and the colour of an alliance breaking. */
@@ -224,6 +224,23 @@ export class EventLayer {
     if (!tide || (start === undefined && !lone)) return;
     const now = store.tideNow();
     const from = start === undefined ? null : this.project(this.positions[start]!, camera, width, height);
+    // The free worlds it takes on its way. Only the next to fall says when, or they would write over each other.
+    const next = nextToFall(tide);
+    for (const strike of tide.overrun ?? []) {
+      const index = this.indexById.get(strike.system);
+      const p = strike.outcome !== null || index === undefined ? null : this.project(this.positions[index]!, camera, width, height);
+      if (!p) continue;
+      ctx.globalAlpha = 0.6;
+      ctx.strokeStyle = TIDE_COLOR;
+      ctx.lineWidth = strike.breakers === null ? 1 : 1.5;
+      ctx.setLineDash([2, 5]);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 17, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      if (strike === next) this.label(`Falls in ${formatCountdown(strike.landsAt - now)}`, p.x + 22, p.y - 18, TIDE_COLOR);
+    }
     for (const strike of tide.strikes) {
       const index = this.indexById.get(strike.system);
       if (strike.outcome !== null || index === undefined) continue;
@@ -243,7 +260,7 @@ export class EventLayer {
       const label = !gathered ? `${strike.from === undefined ? 'Tide' : 'Breaker'} in ${formatCountdown(strike.gathersAt - now)}` : share > 0 ? `${breakersText(strike.breakers!)}, in ${formatCountdown(strike.landsAt - now)}` : `${breakersText(strike.breakers!)} attacking`;
       this.label(label, p.x + 22, p.y - 18, TIDE_COLOR);
     }
-    if (from && !tide.strikes.some((strike) => strike.system === tide.origin && strike.outcome === null)) this.label(`Tide ${tide.n} comes from here`, from.x + 20, from.y + 16, TIDE_COLOR);
+    if (from && comingTo(tide, tide.origin!) === null) this.label(`Tide ${tide.n} comes from here`, from.x + 20, from.y + 16, TIDE_COLOR);
   }
 
   /** Great works: the parts of each as arcs round its system, the way a gate goes, and how far a lighthouse shines. */

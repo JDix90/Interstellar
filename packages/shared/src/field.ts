@@ -241,8 +241,9 @@ export interface FieldEvents {
   lostPatrol: (string | null)[];
   /** Raiders destroyed, by number, and whose ships did it. */
   lostRaiders: { n: number; craft: RaiderCraft; by: string | null }[];
-  /** How many breakers were destroyed. */
+  /** How many breakers were destroyed, and players whose ships destroyed one. */
   lostBreakers: number;
+  breakerKillers: string[];
   /** The den destroyed, and whose ships did it. */
   lostDen: { site: number; by: string | null; inside: number } | null;
   /** Worlds that had risen and have now given in, by number, and to whose ships. */
@@ -1500,7 +1501,8 @@ export class Field {
       const by = hitBy.get(id)?.by ?? null;
       return { n, craft: by === null ? craft : raised(craft, this.levels(by)), by };
     });
-    const lostBreakers = cull(this.breakers).length;
+    const stopped = cull(this.breakers);
+    const breakerKillers = [...new Set(stopped.map((breaker) => hitBy.get(breaker.id)?.by).filter((by) => by != null))];
     const lostRebels = cull(this.rebels).map((rebel) => hitBy.get(rebel.id)?.by ?? null);
     const quelled = cull(this.risen).map(({ id, body }) => ({ body, by: hitBy.get(id)?.by ?? null }));
     // Worlds that have risen send up what they have, a few at a time, while there is anyone about to fight.
@@ -1541,7 +1543,7 @@ export class Field {
     }
     const { crossed } = this;
     this.crossed = false;
-    return { lostShips, lostWardens: fallen.length, wardenKillers, struck, lostBatteries, lostGuards, lostDepots, lostHaulers, lostRiggers, lostRobbers, lostPatrol, lostRaiders, lostBreakers, lostDen, quelled, lostRebels, rose, stirred, sortied, crossed, ...this.useSites(t, dt) };
+    return { lostShips, lostWardens: fallen.length, wardenKillers, struck, lostBatteries, lostGuards, lostDepots, lostHaulers, lostRiggers, lostRobbers, lostPatrol, lostRaiders, lostBreakers: stopped.length, breakerKillers, lostDen, quelled, lostRebels, rose, stirred, sortied, crossed, ...this.useSites(t, dt) };
   }
 
   /** Whether something is fixed in its place, which a flagship hits harder. */

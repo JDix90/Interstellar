@@ -210,7 +210,17 @@ A Breaker used to be a graceful pale fan, and six of them were six ships. The Ti
 - **What to watch.** Whether it is frightening is for people to say. Whether a real phone keeps up: it has about a third as many, but has only been tried in a browser of that size.
 - **It spreads.** A line with a dot said where the Tide was going. A stain that creeps along the lanes, forks and closes round a system says it is alive. It is drawn from the times already in the messages, so it is always as far along as the clock is, and it is only a picture: what it passes over is not harmed.
 - **No roar.** A great many small things make a small sound. It is clicking, far off at first and from one side, then everywhere. It stops all at once rather than fading, because they do.
-- **Not done:** free worlds do not fall to it. That would change the rules, so it waits for a decision.
+
+## Afterwards: worlds that fall
+
+The Tide was said to ravage the galaxy, and only ever touched pilots. The answer could not be to take more from them, because a Tide must not feel like it keeps erasing progress.
+
+- **It takes what is nobody's.** Two to four free worlds on its way, one by one, before it reaches anyone. You see it coming over the galaxy toward you, and what it does to those it reaches, while there is still time to get ready. It costs you nothing.
+- **Nothing is asked.** No card asks for anything. A world in its way has a dotted ring on the map and a line in the Tide's panel. Only the next one says when on the map, and only the next one that a ship of yours can reach is among the dispatches. Saving one pays in Renown and in trust, for whoever wants to.
+- **Left alone:** everybody's friends, relics, great works, places where somebody already has ships, and the easy worlds that new pilots need. One system in twenty at most is dark at a time, so a galaxy that nobody tends does not end up black.
+- **It is what a wild system already was.** Same wardens, wreck and ring as a system of yours that fell, so there is nothing new to learn and nothing new in the save. The mark and the dark star stay until somebody takes it, so the map remembers each Tide.
+- **By hand only.** "Let them fight" is not offered for saving one. It is the same as with Breakers round a wreck.
+- **What to watch.** Whether dark worlds pile up in a small galaxy, where few people take systems back, and whether two to four is enough to feel like something is coming.
 
 ## Risks that remain
 
@@ -241,4 +251,5 @@ A Breaker used to be a graceful pale fan, and six of them were six ships. The Ti
 | The Tide arrives: a clock that runs by play, the first Breaker, horn, lamps, dark sky, rows of wreckage | Built, tested, seen at desktop and phone size. Not heard by anyone, and not played by a person |
 | The swarm: splinters round every Breaker, the wave, taking apart | Built, tested, seen at desktop and phone size. Not played by a person |
 | The stain on the map, and the clicking | Built, tested, seen at desktop and phone size, recorded and measured. Not heard or played by a person |
+| Free worlds that fall to the Tide | Built, tested, seen at desktop and phone size. Not played by a person |
 | Playing by people, on a real phone, at real length | **Not done** |

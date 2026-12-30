@@ -1,4 +1,4 @@
-import { breakerMuster, FIELD_SCALE, RIPPLE_WARNING_MS, strikeOn, tideRegion, type RouteGraph } from '@galaxy/shared';
+import { breakerMuster, comingTo, FIELD_SCALE, RIPPLE_WARNING_MS, tideRegion, type RouteGraph } from '@galaxy/shared';
 import type { Clicking } from './sound.ts';
 import type { GameStore } from './store.ts';
 import { callerOf } from './tide.ts';
@@ -57,15 +57,19 @@ export const hornSound = ({ kind }: Horn, right: number): { gain: number; pan: n
   rate: { far: 1.06, tremor: 1, lone: 1.12, near: 0.89 }[kind],
 });
 
-/** The systems of free peoples whose lamps have gone out, and how far a Tide's dark has spread, from 0 to 1. */
+/** The systems of free peoples whose lamps have gone out, and how far a Tide's dark has spread, from 0 to 1. Where the Tide has been they stay out. */
 export function lampsOut(graph: RouteGraph, store: GameStore): { out: Set<string>; spread: number } {
   const { tide } = store;
-  if (!tide || tide.origin === null) return { out: new Set(), spread: 0 };
+  const gone = [...darkWorlds(store), ...(tide?.overrun ?? []).filter(({ breakers, outcome }) => breakers !== null && outcome === null).map(({ system }) => system)];
+  if (!tide || tide.origin === null) return { out: new Set(gone), spread: 0 };
   const over = Math.max(1, (tide.startAt - tide.tremorAt) * LAMPS_SHARE);
   const spread = Math.max(0, Math.min(1, (store.tideNow() - tide.tremorAt) / over));
   const free = region(graph, tide.origin).filter((system) => !store.holdings.has(system));
-  return { out: new Set(free.slice(0, Math.floor(spread * free.length))), spread };
+  return { out: new Set([...free.slice(0, Math.floor(spread * free.length)), ...gone]), spread };
 }
+
+/** The systems the Tide has taken that nobody has taken back. */
+export const darkWorlds = (store: GameStore): string[] => [...store.wild.values()].filter(({ taken }) => !taken).map(({ system }) => system);
 
 let last: { graph: RouteGraph; origin: string; systems: string[] } | null = null;
 function region(graph: RouteGraph, origin: string): string[] {
@@ -76,7 +80,7 @@ function region(graph: RouteGraph, origin: string): string[] {
 /** How dark it is at a system, from 0 to 1, and the system it comes from. */
 export function duskAt(store: GameStore, system: string, out: ReadonlySet<string>): { dark: number; from: string | null } {
   const { tide } = store;
-  const strike = strikeOn(tide, system);
+  const strike = comingTo(tide, system);
   if (tide && strike) {
     const now = store.tideNow();
     const from = strike.from ?? tide.origin;
@@ -96,7 +100,7 @@ const CLICKS_AHEAD_MS = 120_000;
 
 /** Those on their way to a system, once they are near enough to be heard: how near, from 0 to 1, and where they will gather. */
 export function nearing(store: GameStore, seed: number, system: string): { near: number; at: { x: number; z: number } } | null {
-  const strike = strikeOn(store.tide, system);
+  const strike = comingTo(store.tide, system);
   if (!strike || strike.breakers !== null) return null;
   const near = 1 - (strike.gathersAt - store.tideNow()) / CLICKS_AHEAD_MS;
   if (near <= 0) return null;
@@ -135,18 +139,23 @@ export function clicksOf(at: {
 
 /** Where breakers at a system gather and take what they get, in map units from its main world, or null if there are none. */
 export function musterAt(store: GameStore, seed: number, system: string): { x: number; z: number } | null {
-  const strike = strikeOn(store.tide, system);
+  const strike = comingTo(store.tide, system);
   const wild = store.wild.get(system);
   if (!wild && (!strike || strike.breakers === null)) return null;
   const { x, y } = breakerMuster(seed, system, strike && strike.breakers !== null ? store.tide!.n : wild!.tide);
   return { x: x * FIELD_SCALE, z: y * FIELD_SCALE };
 }
 
+/** How long before a free world falls the wave is let go, at the most. Nobody holds it back there. */
+const SWEEP_MS = 25_000;
+
 /** The wave behind the breakers at a system. A breaker sent alone has none. */
 export function waveAt(store: GameStore, seed: number, system: string): Omit<Coming, 'left'> | null {
-  const strike = strikeOn(store.tide, system);
+  const strike = comingTo(store.tide, system);
   if (!strike || strike.breakers === null || strike.from !== undefined) return null;
   const now = store.tideNow();
-  const gathered = Math.max(0, Math.min(1, (now - strike.gathersAt) / Math.max(1, strike.landsAt - strike.gathersAt)));
-  return { muster: musterAt(store, seed, system)!, gathered, loose: now >= strike.landsAt };
+  const { gathersAt, landsAt } = strike;
+  const loose = store.holdings.has(system) ? landsAt : landsAt - Math.min(SWEEP_MS, (landsAt - gathersAt) / 3);
+  const gathered = Math.max(0, Math.min(1, (now - gathersAt) / Math.max(1, loose - gathersAt)));
+  return { muster: musterAt(store, seed, system)!, gathered, loose: now >= loose };
 }

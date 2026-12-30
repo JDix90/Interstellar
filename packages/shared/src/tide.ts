@@ -1,6 +1,6 @@
 import { paced } from './game.ts';
 import { FIERCE_BREAKERS } from './story.ts';
-import { travelHoursFrom, type RouteGraph } from './route.ts';
+import { findRoute, travelHoursFrom, type RouteGraph } from './route.ts';
 
 // The Tide: something that comes, again and again, for what pilots have built.
 // It gathers somewhere near a system one of them holds. A tremor gives its
@@ -12,6 +12,9 @@ import { travelHoursFrom, type RouteGraph } from './route.ts';
 // A system that is held stays as it was, and earns its holder Renown. One that
 // falls is free again, and wild (see wild.ts). Then comes a calm, and another
 // Tide.
+//
+// On its way it also takes a few of the worlds that nobody holds: see
+// planOverrun. That costs no pilot anything, and nobody has to stop it.
 //
 // As a rule it keeps time by play: see PLAY_RHYTHM. Nobody who is new meets a
 // whole Tide first: see `from` in Strike.
@@ -82,8 +85,19 @@ export const breakersFor = (systemsHeld: number, anchored = false, fierce = fals
 
 /** Renown for holding a system of each tier against the Tide. */
 export const RENOWN_BY_TIER = [0, 8, 4, 2, 1];
-/** What an ally whose ships helped hold a system earns, as a share of what its holder does, rounded up. */
+/** What an ally whose ships helped hold a system earns, as a share of what its holder does, rounded up. Whoever saves a free world earns as much. */
 export const HELPER_RENOWN = 0.5;
+
+// The free worlds in its way. They go dark one after another, before it gets
+// to what pilots hold, and are wild from then on, until somebody takes them.
+/** The most of them one Tide takes. */
+export const MOST_OVERRUN = 4;
+/** How much of the map can be wild before it takes no more of them. */
+export const WILD_SHARE = 0.05;
+/** How long after the tremor it gets to the first of them, at the soonest, as a share of the time until it gets to a pilot's. */
+const FIRST_OVERRUN = 0.25;
+/** How many breakers it takes: more for a well-known one. */
+export const breakersForWorld = (tier: number, fierce = false, strength = 1): number => Math.max(1, Math.min(MAX_BREAKERS, Math.round((tier <= 2 ? 3 : 2) * (fierce ? FIERCE_BREAKERS : 1) * strength)));
 
 /** How a finished Tide came out. */
 export interface TideResult {
@@ -94,6 +108,8 @@ export interface TideResult {
   /** How many systems held against it, and how many fell. */
   held: number;
   fell: number;
+  /** How many worlds that nobody held it took on its way, if any. */
+  dark?: number;
 }
 
 /** One system the Tide strikes. */
@@ -124,6 +140,8 @@ export interface Tide {
   startAt: number;
   /** The systems it strikes, the first first. Empty until the tremor. */
   strikes: Strike[];
+  /** The free worlds it takes on its way there, the first first. Nothing of anybody's is at stake, but whoever destroys the breakers before they come in has saved one. */
+  overrun?: Strike[];
   last: TideResult | null;
   /** Since when its clock has stood still, if nobody is playing: see `tideTime`. */
   still?: number;
@@ -150,6 +168,12 @@ export const tidePhase = (tide: Pick<Tide, 'tremorAt' | 'startAt'>, now: number)
 
 /** The strike on a system that is still to be settled, if there is one. */
 export const strikeOn = (tide: Pick<Tide, 'strikes'> | null, system: string): Strike | null => tide?.strikes.find((strike) => strike.system === system && strike.outcome === null) ?? null;
+
+/** The same for a free world in its way. */
+export const overrunOn = (tide: Pick<Tide, 'overrun'> | null, system: string): Strike | null => tide?.overrun?.find((strike) => strike.system === system && strike.outcome === null) ?? null;
+
+/** Whatever of the Tide is on its way to a system, or there. */
+export const comingTo = (tide: Pick<Tide, 'strikes' | 'overrun'> | null, system: string): Strike | null => strikeOn(tide, system) ?? overrunOn(tide, system);
 
 /** The systems within reach of a Tide that comes from `origin`, the nearest first: itself, then by travel time. */
 export function tideRegion(graph: RouteGraph, origin: string): { system: string; hours: number }[] {
@@ -197,4 +221,50 @@ export function planTide(graph: RouteGraph, holdings: ReadonlyMap<string, string
       return { system, gathersAt, landsAt: gathersAt + gather, breakers: null, outcome: null };
     }),
   };
+}
+
+/**
+ * Which free worlds a Tide takes on its way to what it strikes, and when: some
+ * of those along the lanes it comes by, as it gets to each of them, and if
+ * there are too few the nearest to where it gathers. `may` says which it can
+ * have, and `room` how many at the most.
+ */
+export function planOverrun(graph: RouteGraph, { origin, strikes }: { origin: string; strikes: readonly Strike[] }, from: number, gather: number, room: number, may: (system: string) => boolean): Strike[] {
+  const hours = travelHoursFrom(graph, origin);
+  const count = Math.min(room, MOST_OVERRUN, strikes.length + 1);
+  if (!hours || strikes.length === 0 || count <= 0) return [];
+  const away = (system: string) => hours[graph.index.get(system)!]!;
+  const struck = new Set(strikes.map(({ system }) => system));
+  const reached = new Map<string, number>();
+  for (const { system, gathersAt } of strikes) {
+    for (const { path } of findRoute(graph, origin, system)?.legs ?? []) {
+      for (const on of path) {
+        if (struck.has(on) || !may(on)) continue;
+        const at = from + (away(on) / away(system)) * (gathersAt - from);
+        reached.set(on, Math.min(at, reached.get(on) ?? Infinity));
+      }
+    }
+  }
+  const along = [...reached].sort(([a, x], [b, y]) => x - y || a.localeCompare(b));
+  // Of more than enough, some from all along the way.
+  const taken = along.filter((_, i) => along.length <= count || Math.floor(((i + 1) * count) / along.length) > Math.floor((i * count) / along.length));
+  const first = Math.min(...strikes.map(({ gathersAt }) => gathersAt));
+  const last = strikes.reduce((a, b) => (away(b.system) > away(a.system) ? b : a));
+  const far = away(last.system);
+  for (const { system, hours: off } of tideRegion(graph, origin)) {
+    if (taken.length >= count) break;
+    if (reached.has(system) || struck.has(system) || !may(system)) continue;
+    taken.push([system, from + (far > 0 ? Math.min(1, off / far) : 0) * (last.gathersAt - from)]);
+  }
+  taken.sort(([a, x], [b, y]) => x - y || a.localeCompare(b));
+  // The last of them has fallen by the time it gets to the first of what pilots hold, and if there is time for it each has before it gets to the next.
+  const soonest = from + (first - from) * FIRST_OVERRUN;
+  const latest = Math.max(soonest, first - gather);
+  const apart = Math.min(gather, (latest - soonest) / Math.max(1, taken.length - 1));
+  let due = soonest;
+  return taken.map(([system, at], i) => {
+    const gathersAt = Math.round(Math.min(Math.max(at, due), latest - (taken.length - 1 - i) * apart));
+    due = gathersAt + apart;
+    return { system, gathersAt, landsAt: Math.min(gathersAt + gather, first), breakers: null, outcome: null };
+  });
 }

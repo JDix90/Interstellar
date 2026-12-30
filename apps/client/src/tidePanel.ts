@@ -13,7 +13,7 @@ export interface TideRow {
   system: string;
   text: string;
   /** Reckoned, and so never put as a promise. */
-  state: 'Should hold' | 'Likely to fall' | 'Undefended' | 'Under attack';
+  state: 'Undefended' | 'Likely to fall' | 'Should hold' | 'Under attack' | 'In its way';
 }
 /** Something to do about it. `system` is where the button leads. */
 export interface TideDeed {
@@ -28,6 +28,9 @@ export interface TideView {
   text: string;
   rowsTitle: string;
   rows: TideRow[];
+  /** The free worlds still in its way, and what has become of the others. */
+  worlds: TideRow[];
+  gone: string;
   more: string;
   deeds: TideDeed[];
   last: string;
@@ -60,6 +63,12 @@ export function tideView(store: GameStore, friendly: Friendly): TideView | null 
         state: threat.stage === 'in' ? 'Under attack' : defendersText(threat) === null ? 'Undefended' : threat.wouldHold ? 'Should hold' : 'Likely to fall',
       }))
     : weak.map(({ system, bare }) => ({ system, text: system === me.capital ? 'Your capital.' : bare ? 'Nothing is there to defend it.' : 'What is there would not be enough.', state: bare ? 'Undefended' : 'Likely to fall' }));
+
+  const inWay = tide.overrun ?? [];
+  const worlds = inWay.filter(({ outcome }) => outcome === null).map(({ system, landsAt, breakers }): TideRow =>
+    ({ system, text: `${breakers === null ? 'Falls' : `${breakersText(breakers)} there. It falls`} in ${formatCountdown(Math.max(0, landsAt - now))}.`, state: 'In its way' }));
+  const became = (outcome: string) => inWay.filter((world) => world.outcome === outcome).map(({ system }) => name(system));
+  const [dark, saved] = [became('fell'), became('held')];
 
   const deeds: TideDeed[] = [];
   if (!known && store.foresight !== null) deeds.push({ text: `Look at ${name(store.foresight)}, where it will come from.`, system: store.foresight });
@@ -100,9 +109,11 @@ export function tideView(store: GameStore, friendly: Friendly): TideView | null 
       : !known ? status : threats.length === 0 ? `Tide ${tide.n} comes from ${name(tide.origin!)} and strikes ${plural(tide.strikes.length, 'system')}, none of them yours or an ally's.` : `It comes from ${name(tide.origin!)}. A system that holds is kept whole and earns you Renown. One that falls goes wild, and has to be won back.`,
     rowsTitle: known || lone ? (rows.length > 0 ? 'In its path' : '') : held === 0 ? '' : held === 1 ? `If it came now, ${name(ready[0]!.system)} ${weak.length === 0 ? 'should hold' : 'would likely fall'}` : `If it came now, ${weak.length === 0 ? 'all' : held - weak.length} of ${held} should hold`,
     rows: rows.slice(0, MOST_ROWS),
+    worlds,
+    gone: [dark.length && `${inWords(dark)} ${dark.length === 1 ? 'has' : 'have'} gone dark.`, saved.length && `${inWords(saved)} ${saved.length === 1 ? 'was' : 'were'} saved.`].filter(Boolean).join(' '),
     more: rows.length > MOST_ROWS ? `And ${rows.length - MOST_ROWS} more.` : '',
     deeds: rows.length === 0 && seen === null ? [] : deeds.slice(0, 3),
-    last: last ? `Tide ${last.n}: ${last.held} held and ${last.fell} fell.${last.winner === null ? '' : ` ${last.winner === me.id ? 'You' : store.players.get(last.winner)?.name ?? 'Another pilot'} earned the most, ${last.renown} Renown.`}` : '',
+    last: last ? `Tide ${last.n}: ${last.held} held and ${last.fell} fell${last.dark ? `, and ${plural(last.dark, 'free world')} went dark` : ''}.${last.winner === null ? '' : ` ${last.winner === me.id ? 'You' : store.players.get(last.winner)?.name ?? 'Another pilot'} earned the most, ${last.renown} Renown.`}` : '',
     wrecks,
   };
 }
@@ -127,7 +138,7 @@ export function setupTidePanel(store: GameStore, friendly: Friendly, onGo: (syst
     const view = tideView(store, friendly);
     if (!view) return;
     // Everything but the clocks says when to build it afresh, so that a button is not taken from under a finger.
-    const key = JSON.stringify([view.step, view.rowsTitle, view.rows.map(({ system, state }) => [system, state]), view.more, view.deeds, view.last, view.wrecks]);
+    const key = JSON.stringify([view.step, view.rowsTitle, [...view.rows, ...view.worlds].map(({ system, state }) => [system, state]), view.more, view.deeds, view.gone, view.last, view.wrecks]);
     if (key !== shown) {
       shown = key;
       const steps = make('ol', '', 'tide-steps');
@@ -136,16 +147,19 @@ export function setupTidePanel(store: GameStore, friendly: Friendly, onGo: (syst
         if (i === view.step) item.setAttribute('aria-current', 'step');
         return item;
       }));
-      const rows = make('ul', '', 'tide-rows');
-      rows.append(...view.rows.map((row) => {
-        const item = make('li');
-        const words = make('div');
-        const head = make('b', store.nameOfSystem(row.system));
-        const state = make('span', row.state, `tide-state ${row.state === 'Should hold' ? 'good' : 'bad'}`);
-        words.append(head, state, make('small'));
-        item.append(words, go('Show', row.system));
-        return item;
-      }));
+      const list = (all: TideRow[]) => {
+        const rows = make('ul', '', 'tide-rows');
+        rows.append(...all.map((row) => {
+          const item = make('li');
+          const words = make('div');
+          const head = make('b', store.nameOfSystem(row.system));
+          const state = make('span', row.state, `tide-state ${row.state === 'Should hold' ? 'good' : 'bad'}`);
+          words.append(head, state, make('small'));
+          item.append(words, go('Show', row.system));
+          return item;
+        }));
+        return rows;
+      };
       const deeds = make('ul', '', 'tide-deeds');
       deeds.append(...view.deeds.map(({ text, system }) => {
         const item = make('li');
@@ -160,8 +174,10 @@ export function setupTidePanel(store: GameStore, friendly: Friendly, onGo: (syst
       }));
       box.replaceChildren(
         steps, make('h3', '', 'tide-title'), make('p', '', 'tide-text'),
-        ...(view.rowsTitle ? [make('h3', view.rowsTitle)] : []), ...(view.rows.length ? [rows] : []), ...(view.more ? [make('p', view.more)] : []),
+        ...(view.rowsTitle ? [make('h3', view.rowsTitle)] : []), ...(view.rows.length ? [list(view.rows)] : []), ...(view.more ? [make('p', view.more)] : []),
         ...(view.deeds.length ? [make('h3', 'What you can do'), deeds] : []),
+        ...(view.worlds.length || view.gone ? [make('h3', 'Free worlds in its way')] : []), ...(view.gone ? [make('p', view.gone)] : []),
+        ...(view.worlds.length ? [make('p', 'You lose nothing if they fall. Destroy the Breakers at one in time, and its people will trust you more.'), list(view.worlds)] : []),
         ...(view.last || view.wrecks.length ? [make('h3', 'What it left behind')] : []), ...(view.last ? [make('p', view.last)] : []), ...(view.wrecks.length ? [after] : []),
       );
     }
@@ -169,7 +185,7 @@ export function setupTidePanel(store: GameStore, friendly: Friendly, onGo: (syst
     say(box.querySelector('.tide-title'), view.title);
     say(box.querySelector('.tide-text'), view.text);
     const notes = box.querySelectorAll('.tide-rows small');
-    view.rows.forEach((row, i) => say(notes[i], row.text));
+    [...view.rows, ...view.worlds].forEach((row, i) => say(notes[i], row.text));
   };
   panel.addEventListener('opened', () => {
     shown = '';

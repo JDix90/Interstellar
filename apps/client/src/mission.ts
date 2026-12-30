@@ -6,7 +6,7 @@ import { whoseFreighter } from './freight.ts';
 import { pirateMission } from './pirates.ts';
 import { relicGoal } from './relics.ts';
 import type { GameStore } from './store.ts';
-import { breakersText, defendersText, threatTo, type Friendly } from './tide.ts';
+import { breakersText, defendersText, doomAt, threatTo, type Friendly } from './tide.ts';
 
 // What there is for this player to do at the system in view, as a title, a
 // line and a few steps that are ticked off: worked out from the store alone.
@@ -117,6 +117,18 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
       goals: [{ text: 'Destroy the raiders', value: `${raid.raid!.left} left`, state: 'now' }, ...extras],
     };
   }
+
+  // A free world that the Tide is taking, which anyone can save.
+  const doom = enemies.length === 0 ? doomAt(store, id) : null;
+  if (doom && doom.breakers !== null) {
+    return {
+      title: 'The Tide is taking this world',
+      line: `It falls in ${formatCountdown(doom.left)}.${mine.length === 0 ? ' Send ships here from the galaxy map.' : ''}`,
+      tone: 'danger',
+      goals: [{ text: doom.breakers === 1 ? 'Destroy the Breaker' : 'Destroy every Breaker', value: breakersText(doom.breakers), state: 'now' }, ...extras],
+    };
+  }
+  if (doom) extras.push({ text: 'Save it from the Tide', value: `falls in ${formatCountdown(doom.left)}`, state: 'extra' });
 
   // Raiders after what a people have, which anyone they do not count as an enemy can stop.
   const plea = store.pleas.get(id);

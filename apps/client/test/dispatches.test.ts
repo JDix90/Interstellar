@@ -132,6 +132,18 @@ describe('a people who ask for help', () => {
     expect(missionOf(here, target, (id) => id === 'p1')).toMatchObject({ title: expect.stringMatching(/^Protect the/), goals: expect.arrayContaining([expect.objectContaining({ value: '3 left' })]) });
   });
 
+  it('lists a free world the Tide is taking until it falls, for those who can be there', () => {
+    const tide = (left: number, breakers: number | null) => ({ n: 3, origin: target.id, tremorAt: Date.now() - 1000, startAt: Date.now() + 9e6, strikes: [], last: null, overrun: [{ system: target.id, gathersAt: Date.now() + left / 2, landsAt: Date.now() + left, breakers, outcome: null }] });
+    const [coming] = list(scene({ dispatches: true, tide: tide(8e6, null) }));
+    expect(coming).toMatchObject({ kind: 'world', tone: 'info', system: target.id, title: `The Tide is coming for ${target.name}` });
+    const [there] = list(scene({ dispatches: true, tide: tide(8e6, 2) }));
+    expect(there).toMatchObject({ tone: 'warn', title: `The Tide is at ${target.name}`, stake: 'Destroy the 2 Breakers before then to save it. That earns Renown, and its people will trust you more.' });
+    // It is something to do there, and in the way once they have come.
+    expect(missionOf(scene({ dispatches: true, tide: tide(8e6, 2) }), target, nobody)).toMatchObject({ title: 'The Tide is taking this world', goals: expect.arrayContaining([expect.objectContaining({ value: '2 Breakers' })]) });
+    expect(list(scene({ dispatches: true, tide: tide(500, null) }))).toEqual([]);
+    expect(list(scene({ tide: tide(8e6, 2) }))).toEqual([]);
+  });
+
   it('lists people who got away from the Tide until the tremor, for those who can be there', () => {
     const tide = (left: number) => ({ n: 3, origin: null, tremorAt: Date.now() + left, startAt: Date.now() + left * 2, strikes: [], last: null });
     const wild = [{ system: target.id, tide: 2, worth: 0, breakers: 1, taken: false, survivors: true as const }];
