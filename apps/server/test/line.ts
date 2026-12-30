@@ -1,5 +1,6 @@
 // Ada's three systems in a line, which several of these tests are played on.
 import {
+  type Build,
   FIELD_STEP_MS,
   buildRouteGraph,
   creditsAt,
@@ -43,6 +44,7 @@ export const [capital, middle, outpost] = (() => {
 })() as [string, string, string];
 
 export interface Inside {
+  builds: Map<string, Build>;
   holdings: Map<string, string>;
   ships: Map<string, Ship>;
   freighters: Map<string, Freighter>;

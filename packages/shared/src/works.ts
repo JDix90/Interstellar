@@ -313,7 +313,7 @@ export const WORK_INFO: Record<WorkKind, { name: string; depot: string; text: st
   farm: { name: 'Farm', depot: 'granary', text: 'Food, which cities need to grow.' },
   mine: { name: 'Mine', depot: 'ore depot', text: 'Ore, for building and for tougher ships.' },
   skimmer: { name: 'Fuel skimmer', depot: 'fuel depot', text: 'Fuel, for faster and sharper ships.' },
-  shipyard: { name: 'Shipyard', depot: 'shipyard', text: 'Builds ships here, two at a time. Your capital always has one.' },
+  shipyard: { name: 'Shipyard', depot: 'shipyard', text: 'Builds ships here, one at a time. Your capital always has one.' },
   relay: { name: 'Relay', depot: 'relay', text: 'Ships and freighters that set out from here take half as long.' },
   fortress: { name: 'Fortress', depot: 'fortress', text: 'A great gun platform. Nobody can besiege this system while it stands.' },
   sensors: { name: 'Sensor array', depot: 'sensor array', text: 'Warns you of enemies on their way here and next door, shows the outskirts, and gives you twice as long to answer raiders.' },

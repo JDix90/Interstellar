@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  type Build,
   workPrice,
   ORBIT,
   depotPost,
@@ -104,22 +105,31 @@ describe('World: stations', () => {
     expect(worksAt()).toEqual([]);
   });
 
-  it('builds two ships at once at a shipyard, and goes back to one while it is out of action', () => {
-    const { world, ada, builds, clock, inside, run, worksAt } = stations(['shipyard'], middle);
+  it('builds one ship at a time at a shipyard, and the next only once that is done', () => {
+    const { world, ada, builds, clock, run } = stations(['shipyard'], middle);
     const from = clock.now;
-    for (let i = 0; i < 4; i++) expect(world.build(ada, middle)).toEqual({ ok: true });
+    for (let i = 0; i < 3; i++) expect(world.build(ada, middle)).toEqual({ ok: true });
     const long = builds()[0]!.doneAt - from;
-    expect(builds().map((b) => b.startedAt - from)).toEqual([0, 0, long, long]);
-    // Out of action: both that are begun go on, and the others wait their turn, one by one.
-    inside.changeWorks(middle, { works: worksAt().map((work) => (work.kind === 'shipyard' ? { ...work, hurt: true, mendsAt: clock.now + 1e6 } : work)) }, clock.now);
-    expect(builds().map((b) => b.startedAt - from)).toEqual([0, 0, long, long * 2]);
-    inside.changeWorks(middle, { works: worksAt().map((work) => (work.kind === 'shipyard' ? { ...work, hurt: false, mendsAt: null } : work)) }, clock.now);
-    expect(builds().map((b) => b.startedAt - from)).toEqual([0, 0, long, long]);
-    // Cancelling one that is under way brings the next forward.
+    expect(builds().map((b) => b.startedAt - from)).toEqual([0, long, long * 2]);
+    // Cancelling the one under way brings the others forward.
     expect(world.cancel(ada, builds()[0]!.id)).toEqual({ ok: true });
-    expect(builds().map((b) => b.startedAt - from)).toEqual([0, 0, long]);
+    expect(builds().map((b) => b.startedAt - from)).toEqual([0, long]);
     run(long + 400);
     expect(builds()).toHaveLength(1);
+  });
+
+  it('lets two that an older game had under way side by side both finish, and the rest wait for both', () => {
+    const { world, ada, builds, clock, inside } = stations(['shipyard'], middle);
+    const from = clock.now;
+    for (let i = 0; i < 3; i++) expect(world.build(ada, middle)).toEqual({ ok: true });
+    const long = builds()[0]!.doneAt - from;
+    // As they were kept: two begun together, and a third to follow the first of them.
+    const [first, second, third] = [...inside.builds.values()] as [Build, Build, Build];
+    Object.assign(second, { startedAt: from, doneAt: from + long + 50 });
+    Object.assign(third, { startedAt: from + long, doneAt: from + long * 2 });
+    clock.now = first.doneAt;
+    world.tick();
+    expect(builds().map((b) => b.startedAt - from)).toEqual([0, long + 50]);
   });
 
   it('sends ships off from a relay in half the time, an ally\u2019s too, and freighters as well', () => {

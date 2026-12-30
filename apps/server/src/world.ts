@@ -244,11 +244,11 @@ import {
   RAID_STATION,
   RELAY_TIME,
   SENSOR_RAID,
-  SHIPYARD_SHIPS,
   hasStation,
   isFortress,
   isStation,
   mostLevels,
+  sameYard,
   yardFree,
   type StationKind,
   fleetLimit,
@@ -1965,9 +1965,9 @@ export class World {
       const cost = fit === 'flagship' ? FLAGSHIP_CREDITS : fit === 'rigger' ? RIGGER_CREDITS : shipPrice(fleet, yard.builders?.craft ?? null, yard.goods, fit);
       const missing = this.spend(account, { credits: cost, ...this.stockFor(fit) }, now);
       if (missing.length > 0) return fail('too-poor', `You still need ${inWords(missing)} for a ${FITS[fit].name}.`);
-      // A yard works on one ship of each pilot's at a time, or two where there is a shipyard: this one starts when those of theirs before it are done.
+      // A yard works on one ship of each pilot's at a time: this one starts when those of theirs before it are done.
       const queue = this.queueOf(playerId, at);
-      const startedAt = yardFree(now, queue.map((build) => build.doneAt), this.slipsAt(playerId, at, now));
+      const startedAt = yardFree(now, queue.filter((other) => sameYard(other, { fit })).map((build) => build.doneAt));
       const build: Build = { id: newShipId(now), owner: playerId, at, fit, paid: cost, locked: queue.some((other) => other.locked), startedAt, doneAt: startedAt + paced(fit === 'flagship' ? FLAGSHIP_MS : this.lairs.get(at) === playerId ? DEN_BUILD_MS : this.population.get(at)!.buildMs, this.paceFor(playerId, now)) };
       this.builds.set(build.id, build);
       this.store.saveBuild(build);
@@ -2166,7 +2166,6 @@ export class World {
         if (this.dark.has(at)) return fail('cut-off', 'That system has gone dark. Link it to your capital first.');
         if (!this.pay(account, RELOCATE_COST, now)) return fail('too-poor', `Moving your capital costs ${RELOCATE_COST} credits.`);
       }
-      const from = account.capital;
       account.capital = at;
       this.settleDown(at);
       // A capital is not for ruling by fear.
@@ -2177,8 +2176,6 @@ export class World {
         this.tell(playerId, `Your capital would never stand for ${tyrant.name}, who waits for another post.`);
       }
       if (account.troubles.raid?.rebels && account.troubles.raid.system === at) this.endRaid(account);
-      // The shipyard that comes with it does too.
-      for (const place of [from, at]) if (place !== null) for (const owner of new Set([...this.builds.values()].filter((build) => build.at === place).map((build) => build.owner))) this.reflow(owner, place, now);
       // Its pilot runs a capital themselves.
       if (this.works.get(at)?.role) this.changeWorks(at, { role: undefined }, now);
       this.store.saveAccount(account);
@@ -3271,7 +3268,6 @@ export class World {
     // Whether there are any at all decides what enemies there can do.
     const changes = (kind: StationKind) => hasStation(before.works, kind) !== hasStation(after.works, kind);
     if (before.guards > 0 !== after.guards > 0 || changes('fortress')) this.supplyStale = this.claimsStale = this.reliefStale = true;
-    if (changes('shipyard')) for (const owner of new Set([...this.builds.values()].filter((build) => build.at === system).map((build) => build.owner))) this.reflow(owner, system, t);
   }
 
   /** Wardens of a system's cities have been destroyed in its field, by the players listed. */
@@ -5966,7 +5962,7 @@ export class World {
         // One that has had to wait is finished the moment nothing stops it.
         const at = Math.max(build.doneAt, this.clock);
         // Those queued behind it come after it, however late it is.
-        if (this.queueOf(build.owner, build.at)[0] !== build) continue;
+        if (this.queueOf(build.owner, build.at).find((other) => sameYard(other, build)) !== build) continue;
         if (at > now || at >= dueAt || this.dark.has(build.at) || this.contested(build.owner, build.at) || (build.fit === 'flagship' && !this.yardWorks(build.at))) continue;
         dueAt = at;
         run = () => this.completeBuild(build);
@@ -6096,27 +6092,18 @@ export class World {
     if (fit === 'flagship') this.record('great', `${this.nameOf(owner)} launched a flagship at ${this.placeName(at)}.`, at, owner);
   }
 
-  /** How many ships of a player's are built at once at a system. */
-  private slipsAt(playerId: string, system: string, t: number): number {
-    const holder = this.holdings.get(system);
-    const capital = this.natives && holder !== undefined && this.accounts.get(holder)?.capital === system && !this.dark.has(system) && !this.hostile(playerId, holder, system, t);
-    return capital || this.hasUse(playerId, system, 'shipyard', t) ? SHIPYARD_SHIPS : 1;
-  }
-
   /**
    * Has the ships a player has queued at a system start as soon as they can,
-   * after `gone` has left the queue or how many are built at once has changed.
-   * Those under way go on as they are.
+   * after `gone` has left the queue. Whatever is under way goes on as it is.
    */
-  private reflow(owner: string, at: string, t: number, gone?: Build): void {
-    const queue = this.queueOf(owner, at);
-    const all = gone ? [...queue, gone] : queue;
+  private reflow(owner: string, at: string, t: number, gone: Build): void {
+    const queue = this.queueOf(owner, at).filter((build) => sameYard(build, gone));
     // One held up by enemies is not done when it was to be, and whatever was to follow it has not begun.
-    const waits = (build: Build) => build.startedAt > t || all.some((other) => other !== build && other.doneAt <= build.startedAt);
+    const waits = (build: Build) => build.startedAt > t || [...queue, gone].some((other) => other !== build && other.doneAt <= build.startedAt);
     const waiting = queue.filter(waits);
     const done = queue.filter((build) => !waiting.includes(build)).map((build) => Math.max(t, build.doneAt));
     for (const build of waiting) {
-      const startedAt = yardFree(t, done, this.slipsAt(owner, at, t));
+      const startedAt = yardFree(t, done);
       const late = startedAt - build.startedAt;
       if (late !== 0) {
         build.startedAt += late;
@@ -6824,7 +6811,6 @@ export class World {
     this.dark.add(system);
     // Its batteries are down, so they no longer hold anyone off.
     if (this.natives || this.defences.has(system)) this.supplyStale = this.claimsStale = true;
-    for (const owner of new Set([...this.builds.values()].filter((build) => build.at === system).map((build) => build.owner))) this.reflow(owner, system, t);
     this.reprice(this.holdings.get(system)!, t);
     this.sway(this.governorAt(system), LOYALTY.dark, t);
     // An ally may have had nothing left but a ship being built here.
@@ -7113,7 +7099,6 @@ export class World {
           this.keepNews(owner, `${this.placeName(system)} is linked to your capital again.`, { topic: `supply|${system}`, system, tone: 'good' });
           if (this.dark.delete(system)) {
             relit = true;
-            for (const builder of new Set([...this.builds.values()].filter((build) => build.at === system).map((build) => build.owner))) this.reflow(builder, system, t);
             // Its batteries are up again, and enemies there may no longer be in the way of supply.
             if (this.natives && (this.defences.has(system) || hasStation(this.worksAt(system), 'fortress'))) this.supplyStale = this.claimsStale = true;
           }
@@ -7279,10 +7264,6 @@ export class World {
     const now = short ? [...this.shortOf(account.id), resource] : this.shortOf(account.id).filter((other) => other !== resource);
     this.short.set(account.id, RESOURCES.filter((other) => now.includes(other)));
     this.reprice(account.id, t);
-    // Yards that stop or start again change when what is ordered there is done.
-    if (resource === 'fuel') for (const [system, holder] of this.holdings) {
-      if (holder === account.id && this.works.has(system) && this.worksAt(system).some((work) => work.kind === 'shipyard')) for (const builder of new Set([...this.builds.values()].filter((build) => build.at === system).map((build) => build.owner))) this.reflow(builder, system, t);
-    }
   }
 
   /** Credits per second from the systems a player holds that are not dark, and from traders who are their allies, with what the trade on their supply line adds. */

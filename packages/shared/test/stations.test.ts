@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FIELD_STEP_MS, FORTRESS, Field, HAVEN_RADIUS, ORBIT, PART_KINDS, STATION_KINDS, isPart, partRoom, partsTaken, roomTaken, WORK_YIELDS, depotId, depotPost, fleetText, generateGalaxy, hasStation, isDepot, isFortress, isStation, mostLevels, parseClientMessage, populationOf, readDepot, roomAt, systemDetail, workKindsAt, workMs, workPost, workPrice, workersUsed, yardFree, yieldsOf, type Work, type WorkKind } from '../src/index.ts';
+import { FIELD_STEP_MS, FORTRESS, Field, HAVEN_RADIUS, ORBIT, PART_KINDS, STATION_KINDS, isPart, partRoom, partsTaken, roomTaken, WORK_YIELDS, depotId, depotPost, fleetText, generateGalaxy, hasStation, isDepot, isFortress, isStation, mostLevels, parseClientMessage, populationOf, readDepot, roomAt, systemDetail, workKindsAt, workMs, workPost, workPrice, workersUsed, sameYard, yardFree, yieldsOf, type Work, type WorkKind } from '../src/index.ts';
 
 const galaxy = generateGalaxy(20261223, 60);
 const work = (body: number, kind: WorkKind, level: number, more: Partial<Work> = {}): Work => ({ body, kind, level, doneAt: null, hurt: false, mendsAt: null, ...more });
@@ -70,12 +70,13 @@ describe('stations', () => {
     }
   });
 
-  it('let a yard start two ships at once', () => {
-    expect(yardFree(100, [], 1)).toBe(100);
-    expect(yardFree(100, [500], 1)).toBe(500);
-    expect(yardFree(100, [500], 2)).toBe(100);
-    expect(yardFree(100, [500, 900], 2)).toBe(500);
-    expect(yardFree(100, [500, 900, 950], 2)).toBe(900);
+  it('have a yard build one ship at a time, and flagships somewhere else', () => {
+    expect(yardFree(100, [])).toBe(100);
+    expect(yardFree(100, [50])).toBe(100);
+    expect(yardFree(100, [500])).toBe(500);
+    expect(yardFree(100, [900, 500])).toBe(900);
+    expect(sameYard({ fit: 'cutter' }, { fit: 'rigger' })).toBe(true);
+    expect(sameYard({ fit: 'cutter' }, { fit: 'flagship' })).toBe(false);
   });
 });
 

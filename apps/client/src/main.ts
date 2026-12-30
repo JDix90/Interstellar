@@ -583,8 +583,8 @@ function start(data: GalaxyData): void {
     // Without a shipyard here, the way to one.
     const step = yard && !builds ? yardStep(store, data.seed, data.systems[state.selected]!) : null;
     panel.setQueue(ordered.map((build) => {
-      const { left, held } = store.buildState(build);
-      return { id: build.id, fit: build.fit, refund: priceText({ ...stockRefund(FIT_STOCK[build.fit]), credits: cancelRefund(build) }), locked: build.locked, text: held === 'dark' ? 'finished, held until supplied' : held === 'enemy' ? 'finished, held while enemies are here' : `ready in ${formatCountdown(left)}` };
+      const { left, held, queued } = store.buildState(build);
+      return { id: build.id, fit: build.fit, refund: priceText({ ...stockRefund(FIT_STOCK[build.fit]), credits: cancelRefund(build) }), locked: build.locked, text: queued ? 'waiting' : held === 'dark' ? 'finished, held until supplied' : held === 'enemy' ? 'finished, held while enemies are here' : `ready in ${formatCountdown(left)}` };
     }), ordered.some((build) => build.locked) ? 'You have cancelled one ship. The rest cannot be cancelled until the enemy ships leave.' : ordered.length > 1 && store.enemiesAt(selected) ? 'Enemy ships are here, so you can cancel only one of these until they leave.' : step ? step.why || null : null);
     if (!yard) panel.setBuild(null);
     else if (!builds) panel.setBuild(step);
