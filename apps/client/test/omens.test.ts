@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LIVERY, buildRouteGraph, generateGalaxy, tideRegion, type Player, type ServerMessage, type Strike, type Tide } from '@galaxy/shared';
-import { HORN_AHEAD_MS, HornWatch, duskAt, hornSound, lampsOut } from '../src/omens.ts';
+import { DEFAULT_LIVERY, FIELD_SCALE, breakerMuster, buildRouteGraph, generateGalaxy, tideRegion, type Player, type ServerMessage, type Strike, type Tide } from '@galaxy/shared';
+import { HORN_AHEAD_MS, HornWatch, duskAt, hornSound, lampsOut, musterAt, waveAt } from '../src/omens.ts';
 import { GameStore } from '../src/store.ts';
 import { tideNews, tideStatus } from '../src/tide.ts';
 import { tideView } from '../src/tidePanel.ts';
@@ -118,6 +118,35 @@ describe('the dark', () => {
     expect(duskAt(store, 'elsewhere', new Set(['elsewhere'])).dark).toBeGreaterThan(0);
     store.wild.set('elsewhere', { system: 'elsewhere', tide: 1, worth: 0, breakers: 0, taken: false });
     expect(duskAt(store, 'elsewhere', new Set()).dark).toBeGreaterThan(0);
+  });
+});
+
+describe('the wave behind the breakers', () => {
+  it('is there from when they gather until it is settled, and let go when they come in', () => {
+    const store = storeOf({ ...calm, origin, strikes: [strike(home, { gathersAt: T, landsAt: T + 40_000 })] });
+    expect([musterAt(store, 7, home), waveAt(store, 7, home)]).toEqual([null, null]);
+    store.tide!.strikes[0]!.breakers = 3;
+    const { x, y } = breakerMuster(7, home, store.tide!.n);
+    const muster = { x: x * FIELD_SCALE, z: y * FIELD_SCALE };
+    expect(waveAt(store, 7, home)).toEqual({ muster, gathered: 0, loose: false });
+    stop(store, T + 20_000);
+    expect(waveAt(store, 7, home)).toMatchObject({ gathered: 0.5, loose: false });
+    stop(store, T + 40_000);
+    expect(waveAt(store, 7, home)).toMatchObject({ gathered: 1, loose: true });
+    expect(waveAt(store, 7, other)).toBeNull();
+    store.tide!.strikes[0]!.outcome = 'fell';
+    expect(waveAt(store, 7, home)).toBeNull();
+  });
+
+  it('is not sent with one that comes alone, nor there with those that stay behind', () => {
+    const store = storeOf({ ...calm, strikes: [strike(home, { from: origin, gathersAt: T, landsAt: T + 40_000, breakers: 1 })] });
+    expect(musterAt(store, 7, home)).not.toBeNull();
+    expect(waveAt(store, 7, home)).toBeNull();
+    // Those that stayed are where the Tide that brought them gathered.
+    store.wild.set('elsewhere', { system: 'elsewhere', tide: 1, worth: 0, breakers: 2, taken: false });
+    const { x, y } = breakerMuster(7, 'elsewhere', 1);
+    expect(musterAt(store, 7, 'elsewhere')).toEqual({ x: x * FIELD_SCALE, z: y * FIELD_SCALE });
+    expect(waveAt(store, 7, 'elsewhere')).toBeNull();
   });
 });
 

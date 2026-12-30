@@ -101,6 +101,7 @@ import {
   signalAhead,
   type Signal,
   strikeOn,
+  isBreaker,
 } from '@galaxy/shared';
 import { greatNote, greatPanel, letsMeThrough, myGate } from './greatworks.ts';
 import { HASTE, OrbitRig } from './camera.ts';
@@ -126,7 +127,7 @@ import { buildSpaceView, buildSystemView, type SystemView } from './systemView.t
 import { FieldLayer, unitsNow } from './field.ts';
 import { FieldScene, RELIC_ID, RELIC_SIZE, YARD_ID } from './fieldScene.ts';
 import { SoundBoard } from './sound.ts';
-import { HornWatch, duskAt, hornSound, lampsOut } from './omens.ts';
+import { HornWatch, duskAt, hornSound, lampsOut, musterAt, waveAt } from './omens.ts';
 import { setupPaint } from './paint.ts';
 import { raidText, whoseFreighter } from './freight.ts';
 import { missionOf, type Mission } from './mission.ts';
@@ -155,6 +156,8 @@ const FOCUS_DIST = [0, 60, 44, 34, 26];
 const FADE_MS = 320;
 /** How long a system stays in view after the last of this player's ships there is lost: long enough to see it go. */
 const LAST_LOOK_MS = 2600;
+/** The same where breakers are left with the place to themselves. */
+const LAST_LOOK_TIDE_MS = 7000;
 /** How far to the right something lies as a camera is turned, from -1 to 1, given which way it is on the map. */
 function seenRight(camera: THREE.Camera, x: number, z: number): number {
   const across = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
@@ -326,7 +329,7 @@ function start(data: GalaxyData): void {
   const fieldLayer = new FieldLayer(labelCanvas);
   fieldLayer.animate = !reducedMotion;
   const sound = new SoundBoard();
-  const fieldScene = new FieldScene(sound);
+  const fieldScene = new FieldScene(sound, lowPower);
   fieldScene.animate = !reducedMotion;
   ships.animate = events.animate = !reducedMotion;
   // ?profile=<name> keeps a separate pilot, for trying two players in one browser.
@@ -758,6 +761,8 @@ function start(data: GalaxyData): void {
   });
   // What there is to hear and see of the Tide besides what the screen says: see omens.ts.
   const horns = new HornWatch();
+  /** How dark it is where the player is looking. */
+  let dusky = 0;
   function updateOmens(): void {
     const { out, spread } = lampsOut(routeGraph, store);
     const origin = store.tide?.origin ?? null;
@@ -773,6 +778,7 @@ function start(data: GalaxyData): void {
     if (!closeUp) return;
     const { id } = data.systems[closeUp.index]!;
     const dusk = duskAt(store, id, out);
+    dusky = dusk.dark;
     const from = dusk.from === null ? null : store.placeOf(dusk.from);
     const free = store.natives && !closeUp.signal && !store.holdings.has(id) && !store.wild.has(id);
     closeUp.view.darken(closeUp.signal ? Math.min(0.5, dusk.dark) : dusk.dark, from && here && dusk.from !== id ? { x: from.gx - here.gx, z: from.gy - here.gy } : null, !free ? 'none' : out.has(id) ? 'out' : 'lit');
@@ -2583,7 +2589,7 @@ function start(data: GalaxyData): void {
       systemRig.update(dt);
       const here = closeUp.place;
       // The last look at a place where every ship is lost stays only long enough to see them go.
-      if (store.field?.over && Date.now() - store.field.over > LAST_LOOK_MS) store.clearField();
+      if (store.field?.over && Date.now() - store.field.over > ([...store.field.units.keys()].some(isBreaker) ? LAST_LOOK_TIDE_MS : LAST_LOOK_MS)) store.clearField();
       const field = store.link === 'online' && store.field?.system === here.id ? store.field : null;
       const scanning = store.scans.get(here.id)?.scanning;
       closeUp.scan = scanning ? { body: scanning.body, share: scanning.doneAt === null ? 0 : Math.min(1, Math.max(0, 1 - (scanning.doneAt - store.now()) / SCAN_MS)) } : null;
@@ -2610,6 +2616,9 @@ function start(data: GalaxyData): void {
         worldRadius: (body: number) => view.bodyRadius(body),
         waiting: closeUp.signal ? [] : store.waitingRiggers(here.id).map(({ id, owner }, n) => ({ id, owner, ...rigBerth(data.seed, here, n) })),
         rising: units ? risingAt(store, data.seed, here) : [],
+        tide: closeUp.signal ? null : waveAt(store, data.seed, here.id),
+        muster: closeUp.signal ? null : musterAt(store, data.seed, here.id),
+        dark: closeUp.signal ? 0 : dusky,
       };
       fieldScene.update(store, here.id, units, setting, systemCamera, systemRig.distance, time, dt, innerWidth, innerHeight, dpr);
       // A blast is felt as well as seen, by those who do not mind things moving.

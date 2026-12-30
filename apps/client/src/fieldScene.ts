@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RELIC_SPAN, STUDY_REACH, RAIDERS, type WorkKind, onPort, isRebel, isRisen, risenBody, type RelicPower, FITS, GREAT_ID, PARTS, RING_ID, type GreatKind, type GreatWork, isPatrol, isFreighter, isRigger, RIGGER_HULL, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
+import { BREAKER, RELIC_SPAN, STUDY_REACH, RAIDERS, type WorkKind, onPort, isRebel, isRisen, risenBody, type RelicPower, FITS, GREAT_ID, PARTS, RING_ID, type GreatKind, type GreatWork, isPatrol, isFreighter, isRigger, RIGGER_HULL, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
 import { Effects, tint } from './effects.ts';
 import { TIDE_COLOR } from './events.ts';
 import { PATROL_COLOR, RAIDER_COLOR, REBEL_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
@@ -8,6 +8,8 @@ import { GREAT_COLOR } from './greatworks.ts';
 import { buildCraft, darkLook, relicShapes, repaint, shipLook, type Craft, type CraftMesh, type Look } from './models.ts';
 import type { Ear, Playing } from './sound.ts';
 import { heardFrom, type SoundName } from './sounds.ts';
+import { beatAt, Swarm, type Light } from './swarm.ts';
+import { TideWave, type Coming } from './tidewave.ts';
 import type { Rising } from './building.ts';
 import type { GameStore } from './store.ts';
 
@@ -16,6 +18,9 @@ import type { GameStore } from './store.ts';
 const MIN_PX = 27;
 /** How long an engine's trail hangs behind a ship, in seconds. */
 const TRAIL_S = 1.3;
+/** How near a breaker has to be to something that is destroyed for it to be taken apart, in map units. */
+const FEED_REACH = BREAKER.range * FIELD_SCALE * 1.7;
+const WHITE = new THREE.Color('#ffffff');
 /** How long to wait, when a ship drops out of sight, for word of whether it was destroyed. */
 const MISSING_MS = 900;
 
@@ -183,6 +188,12 @@ export interface Setting {
   relic: { power: RelicPower; wielded: boolean; awake: boolean; x: number; y: number; heading: number; marks: readonly RelicMark[] } | null;
   /** Riggers here with nothing to do, where each waits, and which way it faces. */
   waiting: readonly { id: string; owner: string; x: number; y: number; facing: number }[];
+  /** The Tide that is here or gathering, as far as the scene goes by it: `left` is worked out from who is there. */
+  tide: Omit<Coming, 'left'> | null;
+  /** Where breakers here come from and take what they get, in map units from the main world. */
+  muster: { x: number; z: number } | null;
+  /** How dark it is, from 0 to 1. */
+  dark: number;
   /** What is being built here. */
   rising: readonly Rising[];
   /** Drawn radius of a world, by its number, in map units. */
@@ -218,21 +229,30 @@ export class FieldScene {
   private readonly v = new THREE.Vector3();
   private moving = true;
   private readonly ear: Ear | null;
+  /** What goes round the breakers here, and the wave they come in on. */
+  private readonly swarm: Swarm;
+  private readonly wave: TideWave;
+  /** Where breakers here take what they get, as last heard of: they go on with it for a moment after it is over. */
+  private muster: Setting['muster'] = null;
+  /** The most breakers seen here at once. */
+  private breakers = 0;
   /** Things to happen a moment from now, in seconds. */
   private later: { in: number; run: () => void }[] = [];
   /** Where things are heard from: set afresh each frame. */
   private hearing: { camera: THREE.PerspectiveCamera; main: THREE.Vector3; distance: number; you: string | null } | null = null;
 
-  /** `ear` is told of everything here that makes a noise. */
-  constructor(ear: Ear | null = null) {
+  /** `ear` is told of everything here that makes a noise. With `few`, there is less of what there is a great deal of. */
+  constructor(ear: Ear | null = null, few = false) {
     this.ear = ear;
+    this.swarm = new Swarm(few);
+    this.wave = new TideWave(few);
     this.dust = buildDust();
-    this.group.add(this.effects.group, this.dust);
+    this.group.add(this.effects.group, this.dust, this.swarm.group, this.wave.group);
   }
 
   set animate(on: boolean) {
     this.moving = on;
-    this.effects.animate = on;
+    this.effects.animate = this.swarm.animate = this.wave.animate = on;
   }
 
   /** How large something is on the screen, as a radius in pixels. */
@@ -240,7 +260,8 @@ export class FieldScene {
     const actor = this.actors.get(id);
     // Of a world that has risen, the world itself and not the guns round it.
     if (actor?.craft === 'rising') return (actor.px / RISING_REACH) * 1.1;
-    return actor?.px ?? MIN_PX / 2;
+    // What is round a breaker is part of it, for whoever aims at it.
+    return (actor?.px ?? MIN_PX / 2) * (actor?.craft === 'breaker' ? 1.5 : 1);
   }
 
   /** Which way the great work here faced when last seen, for what is left of it. */
@@ -266,6 +287,10 @@ export class FieldScene {
     this.later = [];
     this.jolt = 0;
     this.effects.clear();
+    this.swarm.clear();
+    this.wave.clear();
+    this.breakers = 0;
+    this.muster = null;
     this.system = null;
     this.rigs.clear();
     this.ear?.engine(0, 1);
@@ -422,7 +447,9 @@ export class FieldScene {
         if (target && (den.nextShot -= dt) <= 0) this.fire(den, aim!, target);
       }
     }
+    this.muster = setting.muster ?? this.muster;
     this.vanish(store, seen, units !== null);
+    this.storm(units !== null && store.field?.over != null, settled, setting, camera, pxPerUnit * dpr, time, dt);
     const due = this.later.filter((event) => (event.in -= dt) <= 0);
     this.later = this.later.filter((event) => event.in > 0);
     for (const { run } of due) run();
@@ -436,6 +463,54 @@ export class FieldScene {
     this.dust.material.uniforms.uPxScale!.value = pxPerUnit * dpr;
     this.dust.material.uniforms.uAlpha!.value = THREE.MathUtils.clamp((150 - focusDist) / 70, 0, 1) * 0.5;
     effects.end(dt, camera, width, height, dpr);
+  }
+
+  /** The breakers here, with what goes round them, and the wave behind them. */
+  private storm(over: boolean, settled: boolean, setting: Setting, camera: THREE.PerspectiveCamera, pxScale: number, time: number, dt: number): void {
+    const lights: Light[] = [];
+    for (const [id, actor] of this.actors) {
+      if (actor.craft !== 'breaker') continue;
+      const { x, y, z, scale, heading, unit } = actor;
+      // Once a system is theirs there is nobody left to fight, and they go over what is built there.
+      const prey = over ? this.near(actor, 60) : this.actors.get(unit.aim ?? '');
+      lights.push({ id, x, y, z, scale, heading, hull: unit.hull / unit.max, prey: prey ? { x: prey.x, y: prey.y, z: prey.z, scale: prey.scale, harm: over ? 0.9 : 1 - prey.unit.hull / prey.unit.max } : null });
+    }
+    const { muster, tide, dark } = setting;
+    this.swarm.lights(lights, settled && muster ? { x: muster.x * 1.5, y: 0, z: muster.z * 1.5 } : null);
+    this.swarm.home = this.muster;
+    const sun = tint(setting.sunColor);
+    this.swarm.update(time, dt, sun, dark, this.effects, pxScale);
+    this.breakers = tide ? Math.max(this.breakers, lights.length) : 0;
+    this.wave.update(tide && { ...tide, left: this.breakers > 0 ? lights.length / this.breakers : 1 }, time, dt, sun, dark, this.v.copy(camera.position).sub(setting.main), pxScale);
+  }
+
+  /** The nearest thing that is built here, within so many map units. */
+  private near(at: Actor, within: number): Actor | undefined {
+    const built = [...this.actors.values()].filter((actor) => (actor.craft === 'battery' || actor.craft.startsWith('depot-')) && Math.hypot(actor.x - at.x, actor.z - at.z) < within);
+    return built.sort((p, q) => Math.hypot(p.x - at.x, p.z - at.z) - Math.hypot(q.x - at.x, q.z - at.z))[0];
+  }
+
+  /** Leaves something that has been destroyed to the breakers that are by it, to take apart. False if there are none. */
+  private taken(id: string, actor: Actor): boolean {
+    const { muster } = this;
+    const by = this.swarm.nearest(actor);
+    if (!by || !muster || !this.moving || (!by.leaving && Math.hypot(by.x - actor.x, by.z - actor.z) > FEED_REACH)) return false;
+    const { mesh } = actor;
+    const { uHull, uTrim, uPilot } = mesh.material.uniforms;
+    const colors = [uHull!.value, uPilot!.value, uHull!.value, uTrim!.value].map((color: THREE.Color) => color.clone().lerp(WHITE, 0.12));
+    this.group.remove(mesh);
+    // Clear of where the wreck of the whole system would be.
+    const rows = { x: muster.x, y: -0.4, z: muster.z + 4 };
+    if (!this.swarm.strip(mesh, actor.scale, colors, rows, 2.6 + Math.min(2.4, actor.scale * 0.7))) {
+      this.group.add(mesh);
+      return false;
+    }
+    if (actor.ring) {
+      actor.ring.material.dispose();
+      this.group.remove(actor.ring);
+    }
+    this.actors.delete(id);
+    return true;
   }
 
   /** A raider come out of its den: a flash at the mouth of it, and the rush of an engine. */
@@ -530,13 +605,14 @@ export class FieldScene {
     mesh.rotation.set(actor.roll, spin === null || !this.moving ? -heading : spin, 0, 'YXZ');
     const { uniforms } = mesh.material;
     this.light(mesh, setting);
-    uniforms.uBurn!.value = actor.burn * (this.moving ? 0.88 + 0.12 * Math.sin(time * 40 + actor.x) : 1);
+    const breaker = actor.craft === 'breaker';
+    uniforms.uBurn!.value = breaker ? (this.moving ? 0.25 + beatAt(time, 0, unit.hull / unit.max) : 0.7) : actor.burn * (this.moving ? 0.88 + 0.12 * Math.sin(time * 40 + actor.x) : 1);
     uniforms.uHit!.value = actor.hit;
     // Badly hurt, its lights fail.
     const hurt = unit.hull / unit.max < 0.35;
     if (world) return this.burning(actor, dt);
     uniforms.uLit!.value = !hurt || !this.moving ? 1 : Math.sin(time * 23 + actor.x * 3) > 0.1 ? 0.9 : 0.25;
-    if (hurt && this.moving && Math.random() < dt * 7) this.effects.burst(mesh.position, '#ff8a3d', 2, 2.2, 0.16, 0.6);
+    if (hurt && this.moving && Math.random() < dt * 7) this.effects.burst(mesh.position, breaker ? '#d6f3ff' : '#ff8a3d', 2, 2.2, 0.16, 0.6);
     if (ring) {
       ring.position.set(actor.x, actor.y - 0.35 * actor.scale, actor.z);
       ring.scale.setScalar(actor.scale);
@@ -770,7 +846,7 @@ export class FieldScene {
   /** The light an engine leaves behind it, which shows how a ship has been sliding. */
   private trail(actor: Actor, time: number): void {
     const { trail, unit } = actor;
-    if (!this.moving || actor.craft === 'battery' || actor.craft.startsWith('warden-') && actor.craft !== 'warden-skimmer') return;
+    if (!this.moving || actor.craft === 'battery' || actor.craft === 'breaker' || actor.craft.startsWith('warden-') && actor.craft !== 'warden-skimmer') return;
     const back = 0.85 * actor.scale;
     const at = { x: actor.x - Math.cos(unit.heading) * back, y: actor.y, z: actor.z - Math.sin(unit.heading) * back, at: time, burn: actor.burn };
     const last = trail.at(-1);
@@ -823,6 +899,7 @@ export class FieldScene {
   private land(targetId: string, at: THREE.Vector3, color: string, gun: Gun): void {
     const target = this.actors.get(targetId);
     if (target) target.hit = Math.max(target.hit, gun.shot === 'beam' ? 0.9 : 0.4);
+    if (target?.craft === 'breaker') this.swarm.struck(targetId, at, gun.shot === 'beam' ? 11 : 4 + gun.width * 12);
     this.effects.burst(at, color, 1, 0, gun.shot === 'beam' ? 2.2 : 1.1, 0.16);
     this.effects.burst(at, '#ffd9a0', gun.shot === 'beam' ? 9 : 3, 4.5, 0.13, 0.4);
     this.sound('hit', at, target?.unit.owner === this.hearing?.you ? 0.4 : 0.22, { rate: 0.85 + Math.random() * 0.3 });
@@ -1020,7 +1097,22 @@ export class FieldScene {
 
   /** Deals with whatever is no longer in sight: destroyed, or only gone from view. */
   private vanish(store: GameStore, seen: ReadonlySet<string>, showing: boolean): void {
+    const { muster } = this;
     const now = Date.now();
+    // Breakers first, as what they leave with goes in the same moment.
+    for (const [id, actor] of this.actors) {
+      if (seen.has(id) || actor.craft !== 'breaker' || !showing) continue;
+      const hull = actor.unit.hull / actor.unit.max;
+      if (hull < 0.15 || actor.shotAt && hull < 0.5) {
+        this.swarm.die(id);
+        this.effects.burst(actor.mesh.position, '#ffffff', 1, 0, 5 * actor.scale, 0.35);
+        this.effects.burst(actor.mesh.position, actor.color, 34, 11 * actor.scale, 0.2, 1);
+        this.effects.shockwave(actor.mesh.position, actor.color, 9 * actor.scale, 0.9);
+        this.jolt = Math.max(this.jolt, 0.5);
+        this.sound('blast', actor.mesh.position, 1, { rate: 0.85 });
+      } else this.swarm.leave(id, muster ?? actor);
+      this.drop(id);
+    }
     for (const [id, actor] of this.actors) {
       if (seen.has(id)) continue;
       const rigger = store.riggers.get(id);
@@ -1029,6 +1121,11 @@ export class FieldScene {
       this.rigs.delete(id);
       if (!showing || id === RUIN_ID || id === YARD_ID || id === PORT_ID || id === RELIC_ID || actor.craft.startsWith('site-') || actor.craft === 'battery' && !actor.shotAt) {
         this.drop(id);
+        continue;
+      }
+      // What is built here goes only if it is taken.
+      if (actor.craft.startsWith('depot-') && this.taken(id, actor)) {
+        this.jolt = Math.max(this.jolt, 0.3);
         continue;
       }
       // A world that has had enough: its guns go, and the world is still there.
@@ -1063,6 +1160,16 @@ export class FieldScene {
       // Word that a ship is lost can come a moment after the last sight of it.
       const lost = isRigger(id) ? !store.riggers.has(id) : pilots ? !store.ships.has(id) : actor.shotAt && actor.unit.hull < actor.unit.max * 0.5;
       if (lost) {
+        const position = actor.mesh.position.clone();
+        if (actor.craft !== 'breaker' && this.taken(id, actor)) {
+          const own = actor.unit.owner !== null && actor.unit.owner === store.you;
+          this.effects.burst(position, '#ffd9a0', 16, 5, 0.18, 0.8);
+          this.effects.shockwave(position, TIDE_COLOR, 3.4 * actor.scale, 0.6);
+          this.jolt = Math.max(this.jolt, own ? 0.7 : 0.3);
+          this.sound('blast', position, 0.7, { rate: 0.8 });
+          if (own) this.ear?.play('lost', { gain: 0.7, skip: -0.35 });
+          continue;
+        }
         const [cos, sin] = [Math.cos(actor.heading), Math.sin(actor.heading)];
         const slide = actor.burn * 2;
         this.effects.blast(actor.mesh.position, actor.color, Math.min(1.6, actor.scale), { x: cos * slide, z: sin * slide });

@@ -1,6 +1,7 @@
-import { RIPPLE_WARNING_MS, strikeOn, tideRegion, type RouteGraph } from '@galaxy/shared';
+import { breakerMuster, FIELD_SCALE, RIPPLE_WARNING_MS, strikeOn, tideRegion, type RouteGraph } from '@galaxy/shared';
 import type { GameStore } from './store.ts';
 import { callerOf } from './tide.ts';
+import type { Coming } from './tidewave.ts';
 
 // What there is to hear and see of the Tide besides what the screen says: its
 // horn, the lamps of the free peoples near where it gathers going out one by
@@ -87,4 +88,22 @@ export function duskAt(store: GameStore, system: string, out: ReadonlySet<string
   // What it has taken it leaves half dark, until somebody takes it back.
   const wild = store.wild.get(system);
   return { dark: wild && !wild.taken ? 0.42 : 0, from: null };
+}
+
+/** Where breakers at a system gather and take what they get, in map units from its main world, or null if there are none. */
+export function musterAt(store: GameStore, seed: number, system: string): { x: number; z: number } | null {
+  const strike = strikeOn(store.tide, system);
+  const wild = store.wild.get(system);
+  if (!wild && (!strike || strike.breakers === null)) return null;
+  const { x, y } = breakerMuster(seed, system, strike && strike.breakers !== null ? store.tide!.n : wild!.tide);
+  return { x: x * FIELD_SCALE, z: y * FIELD_SCALE };
+}
+
+/** The wave behind the breakers at a system. A breaker sent alone has none. */
+export function waveAt(store: GameStore, seed: number, system: string): Omit<Coming, 'left'> | null {
+  const strike = strikeOn(store.tide, system);
+  if (!strike || strike.breakers === null || strike.from !== undefined) return null;
+  const now = store.tideNow();
+  const gathered = Math.max(0, Math.min(1, (now - strike.gathersAt) / Math.max(1, strike.landsAt - strike.gathersAt)));
+  return { muster: musterAt(store, seed, system)!, gathered, loose: now >= strike.landsAt };
 }

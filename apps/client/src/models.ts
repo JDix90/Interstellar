@@ -330,15 +330,24 @@ const OTHERS = {
     k.loft([[0.3, 0.02, 0.02, 0.02], [-0.3, 0.05, 0.2, 0.05], [-0.95, 0.03, 0.34, 0.05]], TRIM, 0.5, 0, 0.2);
     k.ball([0.6, 0.14, 0], [0.2, 0.08, 0.1], GLASS).pair([-0.95, 0, 0.13], [0.16, 0.18, 0.18], ENGINE);
   },
-  // One of the Tide's: a cresting wave of splinters.
+  // What is in the middle of a breaker: a light, held in ribs that close round it like the fingers of a hand. The rest of it is in swarm.ts.
   breaker: (k: Kit) => {
-    for (let i = -4; i <= 4; i++) {
-      const [z, back] = [i * 0.24, Math.abs(i) * Math.abs(i) * 0.055];
-      const size = 1 - Math.abs(i) * 0.13;
-      k.loft([[0.95 * size - back, 0.02, 0.02, 0.02], [0.2 - back, 0.14 * size, 0.34 * size, 0.1], [-0.55 - back, 0.05, 0.1 * size, 0.04]], i % 2 ? HULL : PLATE, 0.3, z);
-      if (i % 2 === 0) k.loft([[0.98 * size - back, 0.02, 0.03, 0], [0.24 - back, 0.05, 0.12, 0], [-0.3 - back, 0.02, 0.02, 0]], TRIM, 0.3, z, 0.24 * size);
+    k.ball([0, 0, 0], [0.36, 0.3, 0.32], ENGINE, 10, 0.12);
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2 + 0.2;
+      const long = i % 2 ? 1.06 : 0.86;
+      const [cos, sin] = [Math.cos(a), Math.sin(a) * 0.8];
+      // Along the rib: how far along it is, how far out, and how wide and deep it is there.
+      const spine = ([[-0.72, 0.1, 0.09, 0.07], [-0.46, 0.5, 0.12, 0.1], [0.02, 0.66, 0.1, 0.1], [0.5 * long, 0.5, 0.06, 0.07], [0.98 * long, 0.12, 0.01, 0.01]] as const).map(([x, out, wide, deep]) => {
+        const at = (r: number, side: number): V3 => [x, sin * r + cos * side, cos * r - sin * side];
+        return [at(out + deep, 0), at(out, wide), at(out - deep, 0), at(out, -wide)] as const;
+      });
+      for (let n = 1; n < spine.length; n++) {
+        const [p, q] = [spine[n - 1]!, spine[n]!];
+        // Its inner edges are lit by what it holds.
+        k.quad(p[0], q[0], q[1], p[1], HULL).quad(p[0], q[0], q[3], p[3], PLATE).quad(p[2], q[2], q[1], p[1], n === 2 || n === 3 ? TRIM : PLATE).quad(p[2], q[2], q[3], p[3], HULL);
+      }
     }
-    k.ball([-0.25, 0, 0], [0.32, 0.16, 0.22], ENGINE);
   },
   // A cab, a long spine, and three crates slung either side of it.
   freighter: (k: Kit) => {
@@ -986,6 +995,7 @@ const FRAGMENT = /* glsl */ `
   uniform float uHit;
   uniform float uFine;
   uniform float uTime;
+  uniform float uGone;
   varying vec3 vObject;
   varying vec3 vWorld;
   flat varying float vPart;
@@ -1001,6 +1011,14 @@ const FRAGMENT = /* glsl */ `
   }
 
   void main() {
+    // Being taken apart, it goes panel by panel, and the next to go come loose first.
+    float loose = 0.0;
+    if (uGone > 0.0) {
+      vec3 bit = floor(vObject * vec3(6.0, 7.0, 6.5) + 0.37);
+      float turn = fract(sin(dot(bit, vec3(41.3, 17.9, 63.7))) * 24634.6);
+      if (turn < uGone) discard;
+      loose = 1.0 - smoothstep(0.0, 0.14, turn - uGone);
+    }
     vec3 toCamera = normalize(cameraPosition - vWorld);
     // Facets, from the slope of the surface itself.
     vec3 normal = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
@@ -1033,6 +1051,7 @@ const FRAGMENT = /* glsl */ `
       if (vPart > 5.5) color += vec3(0.25, 0.4, 0.5) * pow(max(dot(reflect(-toCamera, normal), normalize(vec3(0.3, 1.0, 0.2))), 0.0), 6.0);
     }
     color = mix(color, vec3(1.0, 0.96, 0.9), uHit * 0.75);
+    if (uGone > 0.0) color = color * (1.0 - 0.75 * uGone) + vec3(0.21, 0.67, 1.0) * loose * 0.8;
     // The far end of anything as long as this is lost in the dark.
     if (uFine > 1.5) color *= 1.0 - smoothstep(2.6, 8.0, length(vObject)) * 0.97;
     gl_FragColor = vec4(color, 1.0);
@@ -1081,6 +1100,7 @@ export function buildCraft(craft: Craft, look: Look, fins = 'none'): CraftMesh {
       uHit: { value: 0 },
       uFine: { value: craft.startsWith('relic-') ? 5 : 1 },
       uTime: { value: 0 },
+      uGone: { value: 0 },
     },
   });
   const mesh = new THREE.Mesh(shapeOf(craft, fins), material);
