@@ -41,6 +41,8 @@ Then open http://localhost:8899. The first lines the server prints name the save
 | 7 | A way to play without conquest | Hold two systems at the most; make friends of traders, scan, answer dispatches | There is always something to do, and the standings and the log say so | in parts | no | in parts | **no** |
 | 8 | A way back after a disaster | Lose the capital to the Tide with `GALAXY_TIDE=fast` | A ship, a place to begin again, and a card that says so | yes | yes | yes | **no** |
 | 9 | Phone size, refreshing, older saves | 390 × 844; refresh in the middle of everything; open a copy of an older save | Buttons are in reach; nothing is lost or paid twice | yes | yes | yes | **no: no real phone** |
+| 10 | Ruling by fear costs something | Hold four systems, appoint whoever is marked in red, keep playing | What they bring is felt at once; the anger is seen growing; a resistance is seen coming, and dismissing them turns it back | yes | random play | yes | **no** |
+| 11 | A shipyard away from home | Take a system, follow the button from "Build a city first" to "Build ships" | Never a button that does nothing, on the map or in the system | yes | no | yes | **no** |
 
 For 9, copy the save while the game is stopped and point `DB_FILE` at the copy.
 

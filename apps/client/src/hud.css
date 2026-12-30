@@ -2064,6 +2064,15 @@ body.barred :is(.guide, .standoff, .dock, .pop) {
   color: inherit;
 }
 
+/* Whoever would rule by fear. */
+.court-deeds .cruel {
+  border-color: rgba(255, 93, 93, 0.55);
+}
+
+.court-deeds .cruel b {
+  color: #ff9d8f;
+}
+
 /* --- What needs the player elsewhere, from inside a system ---------------------------- */
 
 body:not(.in-system) .elsewhere {

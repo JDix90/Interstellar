@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
-import { RAIDERS, type Plea, isBotKind, type BotKind, type AdminDeed, type GameSettings, type Hazard, TIDE_STRENGTHS, PARTS, isGreatKind, validateGalaxy, type GalaxyData, type PastSeason, type Season, type GreatWork, type Patrol, type Raid, type Hideout, type Pirate, CREEDS, DILEMMA_KINDS, GOVERNOR_STRENGTHS, isRole, type Governor, SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Rigger, type Pile, readLivery, type Livery, isDeed, type LogEntry, type Snapshot, type Tally, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Unrest, type Wild } from '@galaxy/shared';
+import { RAIDERS, type Plea, isBotKind, type BotKind, type AdminDeed, type GameSettings, type Hazard, TIDE_STRENGTHS, PARTS, isGreatKind, validateGalaxy, type GalaxyData, type PastSeason, type Season, type GreatWork, type Patrol, type Raid, type Hideout, type Pirate, CREEDS, DILEMMA_KINDS, CRUEL_STRENGTHS, GOVERNOR_STRENGTHS, isRole, type Governor, SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Rigger, type Pile, readLivery, type Livery, isDeed, type LogEntry, type Snapshot, type Tally, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Unrest, type Wild } from '@galaxy/shared';
 
 /** A saved player. */
 export interface Account {
@@ -119,6 +119,10 @@ export interface SavedUnrest extends Unrest {
   up: number;
   /** When they were last fought, or null if they have made up for that since. */
   foughtAt: number | null;
+  /** How often a resistance there has been broken. */
+  beaten?: number;
+  /** Set once an enforcer has kept a lid on it and gone, so that a resistance forms with no cruel governor there. */
+  angry?: true;
 }
 
 /** The story as the server keeps it. */
@@ -779,7 +783,7 @@ function parseStory(text: unknown): SavedStory | null {
 function parseGovernor(text: unknown): Governor | null {
   try {
     const saved = JSON.parse(String(text)) as Governor;
-    if (!GOVERNOR_STRENGTHS.includes(saved.strength) || !CREEDS.includes(saved.creed) || !Number.isFinite(saved.loyalty) || typeof saved.owner !== 'string') return null;
+    if (!([...GOVERNOR_STRENGTHS, ...CRUEL_STRENGTHS] as string[]).includes(saved.strength) || !CREEDS.includes(saved.creed) || !Number.isFinite(saved.loyalty) || typeof saved.owner !== 'string') return null;
     const governor = { ...saved, startsAt: Number.isFinite(saved.startsAt) ? saved.startsAt : 0 };
     return governor.dilemma && !DILEMMA_KINDS.includes(governor.dilemma.kind) ? { ...governor, dilemma: null } : governor;
   } catch {

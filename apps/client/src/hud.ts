@@ -7,7 +7,6 @@ import {
   RESOURCES,
   callingName,
   callingsOf,
-  cityPays,
   deedsSince,
   knownFor,
   type Calling,
@@ -137,7 +136,7 @@ export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: 
   }
   for (const { system, risesAt } of store.unrest.values()) {
     if (risesAt === null || store.holdings.get(system) !== me.id) continue;
-    alerts.push({ key: `unrest|${system}`, tone: 'danger', title: `${store.nameOfSystem(system)} is about to rise against you`, text: `In ${formatCountdown(Math.max(0, risesAt - now))}, unless something is finished there first.`, system, enter: true });
+    alerts.push({ key: `unrest|${system}`, tone: 'danger', title: `${store.nameOfSystem(system)} is about to rise against you`, text: `In ${formatCountdown(Math.max(0, risesAt - now))}, unless ${store.rulerAt(system) ? `you dismiss ${store.rulerAt(system)!.name}` : 'something is finished there first'}.`, system, enter: true, ...(store.rulerAt(system) && { governor: store.rulerAt(system)!.id, see: 'Dismiss' }) });
   }
   // What a sensor array picks up: enemies on their way to a system it watches.
   const inbound = new Map<string, Ship[]>();
@@ -157,7 +156,8 @@ export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: 
   if (me.raid) {
     const { system, here } = me.raid;
     const enter = store.myShips.some((ship) => !ship.journey && ship.at === system);
-    alerts.push({ key: `sack|${system}|${here ?? false}|${enter}`, tone: here ? 'danger' : 'warn', ...sackText(store, me.raid), system, enter });
+    const ruler = me.raid.rebels && !here ? store.rulerAt(system) : null;
+    alerts.push({ key: `sack|${system}|${here ?? false}|${enter}|${ruler?.id}`, tone: here || me.raid.rebels ? 'danger' : 'warn', ...sackText(store, me.raid), system, enter, ...(ruler && { governor: ruler.id, see: 'Dismiss' }) });
   }
   for (const freighter of store.raided()) {
     const mine = freighter.owner === me.id;
@@ -483,7 +483,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
       if (me.pirate) systems(lair ? [{ id: lair, color: me.color, title: nameOf(lair), detail: plural(store.raidersOf(lair).left, 'raider') }] : []);
       else systems(
         mine
-          .map((system) => ({ system, name: nameOf(system), capital: me.capital === system, supply: store.supplyOf(system), pays: store.populationAt(system).pays + cityPays(store.worksAt(system)) }))
+          .map((system) => ({ system, name: nameOf(system), capital: me.capital === system, supply: store.supplyOf(system), pays: store.populationAt(system).pays + store.cityPaysAt(system) }))
           .sort((a, b) => Number(b.capital) - Number(a.capital) || Number(b.supply !== 'supplied') - Number(a.supply !== 'supplied') || b.pays - a.pays || a.name.localeCompare(b.name))
           .map(({ system, name, capital, supply, pays }) => {
             const level = store.defences.get(system) ?? 0;

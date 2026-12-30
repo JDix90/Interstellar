@@ -82,8 +82,8 @@ export function dispatchesFor(store: GameStore, atlas: Atlas, friendly: Friendly
     const how = reachOf(store, atlas, raid.system, raid.until);
     const { title, text } = sackText(store, raid);
     list.push({
-      key: `raid|${raid.system}|${raid.from}`, kind: 'raid', mine, tone: raid.here && mine ? 'danger' : 'warn', system: raid.system, until,
-      title: mine ? title : title.replace('your', `${player.name}'s`), text, stake: 'Keeps it working, and every raider has a bounty.', reach: how.reach, late: how.late, lead: leadTo(raid.system, how),
+      key: `raid|${raid.system}|${raid.from}`, kind: 'raid', mine, tone: mine && (raid.here || raid.rebels) ? 'danger' : 'warn', system: raid.system, until,
+      title: mine ? title : title.replace('your', `${player.name}'s`), text, stake: raid.rebels ? 'Keeps the system from breaking away.' : 'Keeps it working, and every raider has a bounty.', reach: how.reach, late: how.late, lead: leadTo(raid.system, how),
     });
   }
 

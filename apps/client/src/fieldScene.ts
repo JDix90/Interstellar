@@ -265,7 +265,7 @@ export class FieldScene {
     if (isPatrol(unit.id)) return { craft: 'warden-sentry', look: darkLook(PATROL_COLOR), fins: 'none' };
     if (isRisen(unit.id)) return { craft: 'rising', look: darkLook(REBEL_COLOR, 0.25), fins: 'none' };
     if (isRebel(unit.id)) return { craft: 'raider', look: darkLook(REBEL_COLOR, 0.3), fins: 'none' };
-    if (unit.owner === null) return { craft: unit.craft && unit.craft !== 'raider' ? `raider-${unit.craft}` : 'raider', look: darkLook(RAIDER_COLOR), fins: 'none' };
+    if (unit.owner === null) return { craft: unit.craft && unit.craft !== 'raider' ? `raider-${unit.craft}` : 'raider', look: /^h\d+$/.test(unit.id) && store.rebelsAt(this.system) ? darkLook(REBEL_COLOR, 0.3) : darkLook(RAIDER_COLOR), fins: 'none' };
     const owner = store.players.get(unit.owner);
     const look = shipLook(owner?.livery, owner?.color ?? '#ffffff');
     if (unit.id === RING_ID) return { craft: 'great-ring', look, fins: 'none' };

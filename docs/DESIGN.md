@@ -143,7 +143,17 @@ A whole season was played on a save of its own: found, shared, published, restar
 - C's log carries the news of D and E; D's pleas need the trust and raids that were there before. Nothing in A or B needs anything later.
 - D1 and D2 can be turned off together with `GALAXY_DISPATCHES=off`. E1 and E2 are off unless `GALAXY_PROTOTYPES=on`. E1 is listed by D1's dispatches, and is in the Tide panel without them.
 - Saves gain two tables and two columns by themselves the first time they are opened (`logs`, `pleas`, `accounts.tally`, `wild.survivors`). A save that has been opened by this version should not be opened by an older one.
-- `PROTOCOL_VERSION` is 49, so pages that are open reload.
+- `PROTOCOL_VERSION` is 50, so pages that are open reload.
+
+## Afterwards: ruling by fear, and finding the shipyard
+
+Two notes from play testing, built on top of this stage.
+
+- **Problem.** Every governor was purely good, so appointing one was no decision. And a shipyard could be built anywhere with a spaceport, but nothing on the way there said so.
+- **Cruel governors** trade something large now for trouble later: twice the resources, free Cutters, or a conquered system that stays quiet. They bring resources and ships, not credits, since credits are to come from exploring and fighting. They do nothing for whoever is away, or the best move would be to appoint one and leave.
+- **The resistance** reuses what is there: its ships are a raid (`Raid.rebels`), so they are seen coming, fought by hand or left to fight, and answered by ships on Relieve, as raiders are. Losing to it is the rising there was before.
+- **Left for later.** Other pilots helping a resistance.
+- **To watch.** Whether 15 minutes before the first resistance is long enough to be worth the price, and whether beating it again and again is a plan rather than a chore. The numbers are first guesses (`CRUEL_GROWS`, `RESISTANCE_FROM`, `RESISTANCE_BROKEN`, `helpersFor`).
 
 ## Risks that remain
 
@@ -168,4 +178,5 @@ A whole season was played on a save of its own: found, shared, published, restar
 | E1 | Prototype built, tested, played at desktop and phone size. Off by default |
 | E2 | Prototype built, tested, seen on screen. Off by default. Never built by two people |
 | E3 | Audited on a save of its own; one fault fixed. Stays off |
+| Cruel governors, the resistance, the way to a shipyard | Built, tested, played at desktop and phone size |
 | Playing by people, on a real phone, at real length | **Not done** |

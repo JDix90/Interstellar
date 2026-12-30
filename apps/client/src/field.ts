@@ -364,6 +364,8 @@ export class FieldLayer {
       ctx.globalAlpha = 1;
     }
 
+    // Whether those after the city are its own people's friends rather than raiders.
+    const rebels = store.rebelsAt(system);
     // What this player's ships have been told to go for.
     const targets = new Set(mine.map((unit) => unit.target));
     for (const enemy of this.prey) {
@@ -417,7 +419,7 @@ export class FieldLayer {
       const freighter = isFreighter(unit.id) ? store.freighters.get(unit.id) ?? null : null;
       const wonder = unit.id === GREAT_ID ? store.greats.get(system) : undefined;
       const what = isRigger(unit.id) ? 'rigger' : isGreat(unit.id) ? unit.id : depot ? depot.kind : freighter ? unit.id : battery ? 'battery' : guard ? 'guard' : 'ship';
-      const color = isBreaker(unit.id) ? TIDE_COLOR : isPatrol(unit.id) ? PATROL_COLOR : unit.id.startsWith('w') ? wardenColor : isRebel(unit.id) || isRisen(unit.id) ? REBEL_COLOR : /^[rh]\d+$/.test(unit.id) ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
+      const color = isBreaker(unit.id) ? TIDE_COLOR : isPatrol(unit.id) ? PATROL_COLOR : unit.id.startsWith('w') ? wardenColor : isRebel(unit.id) || isRisen(unit.id) || (rebels && /^h\d+$/.test(unit.id)) ? REBEL_COLOR : /^[rh]\d+$/.test(unit.id) ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
       const r = solid.reach(unit.id);
       if (depot && (unit.owner === store.you || store.relation(unit.owner!) === 'ally')) this.built.push({ ...depot, x: at.x, y: at.y, r });
       if (this.box ? boxed.has(unit.id) : this.chosen.has(unit.id) && this.chosen.size < mine.length) this.drawChosen(at.x, at.y, Math.max(15, r * 0.95));
@@ -433,14 +435,16 @@ export class FieldLayer {
         ctx.fillText('Patrol', at.x, at.y - Math.max(16, r * 0.9 + 6));
       }
       // Raiders who are more than plain ones are worth telling apart.
-      if (unit.craft && !named.has(unit.craft)) {
-        named.add(unit.craft);
+      const rebel = rebels && /^h\d+$/.test(unit.id);
+      const called = rebel ? 'Rebel' : unit.craft ? RAIDERS[unit.craft].name : '';
+      if (called && !named.has(called)) {
+        named.add(called);
         ctx.font = `500 11px ${FONT_FAMILY}`;
         ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
-        ctx.strokeText(RAIDERS[unit.craft].name, at.x, at.y - Math.max(16, r * 0.9 + 6));
-        ctx.fillStyle = RAIDER_COLOR;
-        ctx.fillText(RAIDERS[unit.craft].name, at.x, at.y - Math.max(16, r * 0.9 + 6));
+        ctx.strokeText(called, at.x, at.y - Math.max(16, r * 0.9 + 6));
+        ctx.fillStyle = rebel ? REBEL_COLOR : RAIDER_COLOR;
+        ctx.fillText(called, at.x, at.y - Math.max(16, r * 0.9 + 6));
       }
       if (unit.owner === null || named.has(`${unit.owner}|${what}`)) continue;
       // From far off, depots and stations crowd together, and so would their names.

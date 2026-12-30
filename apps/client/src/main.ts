@@ -4,7 +4,6 @@ import {
   FLAGSHIP_CREDITS,
   hasStation,
   risenId,
-  unrestWord,
   workPost,
   RIGGER_CREDITS,
   rigBerth,
@@ -40,7 +39,6 @@ import {
   beltOf,
   canSettle,
   FIT_STOCK,
-  cityPays,
   priceText,
   resourcesAt,
   FIELD_RADIUS,
@@ -100,7 +98,7 @@ import {
 } from '@galaxy/shared';
 import { greatNote, greatPanel, letsMeThrough, myGate } from './greatworks.ts';
 import { OrbitRig } from './camera.ts';
-import { friendsNote, patrolText, reachNote, shipUpkeepText } from './dangers.ts';
+import { feeling, friendsNote, patrolText, reachNote, shipUpkeepText } from './dangers.ts';
 import { HEART_COLOR, RAIDER_COLOR, REBEL_COLOR, RELIC_COLOR, SIGNAL_COLOR } from './glyphs.ts';
 import { callState, openHeart, setupStory } from './story.ts';
 import { placeOf, signalMission, signalName } from './signals.ts';
@@ -131,7 +129,7 @@ import { setupCoach } from './coach.ts';
 import { dispatchesFor, pleaText, setupDispatches, type Dispatch } from './dispatches.ts';
 import { waysOn, type Lead } from './guide.ts';
 import { fitIcon, markMore, setupChronicle, setupLayers, setupPanel, setupSearch, setupSystemPanel, type Stat, type Tag } from './ui.ts';
-import { courtFull, mood, setupCourt } from './court.ts';
+import { governorText, courtFull, mood, setupCourt } from './court.ts';
 import { setupHomecoming } from './homecoming.ts';
 import { setupPrologue } from './prologue.ts';
 import { setupTidePanel } from './tidePanel.ts';
@@ -448,7 +446,7 @@ function start(data: GalaxyData): void {
     const works = store.worksAt(selected);
     const kind = wardenKindOf(data.systems[state.selected]!);
     const short = (perSecond: number) => formatRate(perSecond / store.pace);
-    const stats: Stat[] = store.lairAt(selected) === me?.id ? [] : [{ label: 'Pays', value: supply === 'dark' ? 'Nothing' : short(pays + (holder ? cityPays(works) : 0)), note: supply === 'dark' ? 'gone dark' : 'to its holder' }];
+    const stats: Stat[] = store.lairAt(selected) === me?.id ? [] : [{ label: 'Pays', value: supply === 'dark' ? 'Nothing' : short(pays + (holder ? store.cityPaysAt(selected) : 0)), note: supply === 'dark' ? 'gone dark' : 'to its holder' }];
     if (holder) {
       const posts = store.guardsAt(selected);
       const enemy = holder.id !== me.id && !friendly(holder.id, selected);
@@ -483,7 +481,7 @@ function start(data: GalaxyData): void {
     const wild = store.wild.get(selected);
     const unrest = store.unrest.get(selected);
     if (unrest?.worlds) tags.push({ text: 'has risen: its worlds must be besieged', tone: 'danger' });
-    else if (unrest && holder?.id === me.id) tags.push({ text: unrest.risesAt !== null ? `rises against you in ${formatCountdown(Math.max(0, unrest.risesAt - store.now()))}` : `${unrestWord(unrest.level).toLowerCase()}: build here to win its people over`, tone: unrest.risesAt !== null ? 'danger' : 'warn' });
+    else if (unrest && holder?.id === me.id) tags.push(feeling(store, selected)!);
     const wildness = wild ? wildNote(wild) : null;
     if (wildness) tags.push({ text: wildness, tone: 'warn' });
     if (store.raided(selected).length > 0) tags.push({ text: 'raiders have stopped a freighter here', tone: 'danger' });
@@ -494,7 +492,7 @@ function start(data: GalaxyData): void {
     if (reach && holder?.id !== me.id) tags.push({ text: reach.text, tone: reach.far ? 'danger' : 'warn' });
     const friends = people && people.stance !== 'ally' ? friendsNote(store, routeGraph, selected) : null;
     if (friends) tags.push({ text: friends });
-    if (me.raid?.system === selected) tags.push({ text: me.raid.here ? 'raiders are breaking in' : `raiders in ${formatCountdown(Math.max(0, me.raid.comesAt - store.now()))}`, tone: 'danger' });
+    if (me.raid?.system === selected) tags.push({ text: me.raid.here ? (me.raid.rebels ? 'rebels are fighting to free it' : 'raiders are breaking in') : `${me.raid.rebels ? 'rebels' : 'raiders'} in ${formatCountdown(Math.max(0, me.raid.comesAt - store.now()))}`, tone: 'danger' });
     if (me.patrol?.system === selected) tags.push({ text: me.patrol.fighting ? 'you are fighting a patrol here' : 'a patrol holds your ships here', tone: 'danger' });
     panel.setCall(callState(store, selected));
     panel.setAbandon(holder?.id === me.id && me.capital !== selected ? { enabled: !store.contested(selected) && me.raid?.system !== selected, why: store.contested(selected) ? 'Not while enemies are here' : 'Its people have it back, and bear you no grudge. What you built stays behind.' } : null);
@@ -636,7 +634,7 @@ function start(data: GalaxyData): void {
     const served = store.governorAt(system);
     const city = works.some((work) => work.kind === 'city' && work.level > 0);
     const could = city && (courtFull(store) === null || store.myGovernors.length > 0);
-    const governor = served ? { label: served.name, text: `${STRENGTH_INFO[served.strength].name}, ${mood(served.loyalty)}. ${STRENGTH_INFO[served.strength].text}` } : could ? { label: 'Appoint a governor', text: '' } : null;
+    const governor = served ? { label: served.name, text: `${STRENGTH_INFO[served.strength].name}, ${mood(served.loyalty)}. ${governorText(served.strength)}` } : could ? { label: 'Appoint a governor', text: '' } : null;
     const roles = capital ? [] : rolesAt(data.seed, data.systems[indexById.get(system)!]!);
     const role = store.works.get(system)?.role ?? null;
     return governor || roles.length > 0 ? { governor, roles, role, plan: role && planOf(store, data.seed, data.systems[indexById.get(system)!]!, role) } : null;
@@ -1103,7 +1101,7 @@ function start(data: GalaxyData): void {
     if (!store.raidersAtPeace(system) && (store.raidersHold(system) || lair !== null)) parts.push(`${lair !== null ? `${store.players.get(lair)?.name ?? 'another pilot'}'s ` : ''}${fleetText(store.raiderForce(system))}`);
     const sack = store.me?.raid;
     if (sack?.here && sack.system === system) {
-      parts.push(fleetText(bandOf(sack)));
+      parts.push(sack.rebels ? `${sack.left} ${sack.left === 1 ? 'ship' : 'ships'} come to free it` : fleetText(bandOf(sack)));
       ids.push(`raid${sack.comesAt}`);
     }
     return parts.length === 0 ? null : { text: inWords(parts), ids, batteries, guards, fort: fort || warlords };

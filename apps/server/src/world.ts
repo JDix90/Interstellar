@@ -149,6 +149,16 @@ import {
   START_LOYALTY,
   MAX_LOYALTY,
   WAVERING,
+  CRUEL_STEPS,
+  CRUEL_TRUST,
+  DRIVEN_HUNGER,
+  DRIVEN_YIELD,
+  PRESSED_PAY,
+  PRESS_TURNS,
+  isCruel,
+  tyrantAt,
+  type Candidate,
+  type CruelStrength,
   REWARD_COST,
   REWARD_LOYALTY,
   RANSOM,
@@ -262,7 +272,16 @@ import {
   RESTLESS_FROM,
   RISEN_HULL,
   RISEN_SETTLEMENT,
+  CRUEL_CALMS,
+  CRUEL_GROWS,
+  GOVERNOR_GONE,
+  RESISTANCE_BROKEN,
+  RESISTANCE_FROM,
+  RESISTANCE_WARNING_MS,
   RISING_MS,
+  UNREST_EASES,
+  helpersFor,
+  hushOf,
   UNREST_BESIEGED,
   UNREST_EVERY_MS,
   UNREST_GROWS,
@@ -709,6 +728,8 @@ export class World {
   /** Systems that are restless or have risen, or have been besieged into peace and are still free, and when the restless are next looked over. */
   private readonly unrest = new Map<string, SavedUnrest>();
   private unrestDue = 0;
+  /** The systems a cruel governor runs, and whether they are of use there just now, as far as has been reckoned with. */
+  private ruled = new Map<string, string>();
   /** Pilots who have lost a ship to the breakers now at a system. */
   private readonly fallen = new Map<string, Set<string>>();
   /** What the map seeds in the outskirts of each system asked about so far. */
@@ -2148,6 +2169,14 @@ export class World {
       const from = account.capital;
       account.capital = at;
       this.settleDown(at);
+      // A capital is not for ruling by fear.
+      const tyrant = this.governorAt(at);
+      if (tyrant && isCruel(tyrant.strength)) {
+        tyrant.at = tyrant.dilemma = null;
+        this.changedGovernor(tyrant);
+        this.tell(playerId, `Your capital would never stand for ${tyrant.name}, who waits for another post.`);
+      }
+      if (account.troubles.raid?.rebels && account.troubles.raid.system === at) this.endRaid(account);
       // The shipyard that comes with it does too.
       for (const place of [from, at]) if (place !== null) for (const owner of new Set([...this.builds.values()].filter((build) => build.at === place).map((build) => build.owner))) this.reflow(owner, place, now);
       // Its pilot runs a capital themselves.
@@ -3205,7 +3234,7 @@ export class World {
 
   /** Who destroyed something of a system's: the first pilot listed, or whoever fights there for nobody. */
   private culprit(system: string, by: readonly (string | null)[]): string {
-    return by[0] ? this.nameOf(by[0]) : this.live.has(system) ? 'The Tide' : 'Raiders';
+    return by[0] ? this.nameOf(by[0]) : this.live.has(system) ? 'The Tide' : this.sackAt(system)?.troubles.raid!.rebels ? 'Rebels' : 'Raiders';
   }
 
   /** What still defends a system, by itself, after a loss. */
@@ -3293,7 +3322,7 @@ export class World {
           works: works.map((work) => ({ ...work, ...(built.includes(work) && { level: work.level + 1, doneAt: null, site: undefined }), ...(mended.includes(work) && { hurt: false, mendsAt: null }) })),
         }, now);
         this.reprice(holder, now);
-        if (built.length > 0) this.calm(system, WORK_CALMS * built.length);
+        if (built.length > 0) this.calm(system, WORK_CALMS * built.length * (this.rulerAt(system) ? CRUEL_CALMS : 1));
         // One with a role gets on with it by itself.
         this.count(holder, 'work', built.length);
         if (!this.works.get(system)!.role) for (const work of built) this.tell(holder, `${upperFirst(this.workName(system, work))} ${work.level === 0 ? 'is finished' : `has reached level ${work.level + 1}`}.`, { system, tone: 'good', log: true });
@@ -3395,6 +3424,7 @@ export class World {
     if (!workKindsAt(this.seed, system, body).includes(kind)) return fail('no-work', kind === 'city' ? 'Nobody could live on that world.' : body === ORBIT ? `A ${name.toLowerCase()} stands on a world, not in orbit.` : `A ${name.toLowerCase()} cannot be built there.`);
     const works = this.worksAt(at);
     const work = works.find((other) => other.body === body && other.kind === kind);
+    if (kind === 'city' && this.rulerAt(at) === 'pressganger') return fail('no-work', `No city can grow there while ${this.governorAt(at)!.name} presses its people into service.`);
     if (kind === 'shipyard' && !work && this.accounts.get(playerId)!.capital === at) return fail('no-work', 'Your capital has a shipyard already.');
     if (kind === 'shipyard' && !hasPort(detail, works)) return fail('no-work', 'A shipyard needs a city on the main world first.');
     if (!work && isPart(kind)) {
@@ -3657,7 +3687,7 @@ export class World {
 
   /** A great work, or a gate's far ring, has been destroyed in a system's field. */
   private greatFell(system: string, id: string, by: string | null, t: number): void {
-    const doer = by === null ? 'Raiders' : this.nameOf(by);
+    const doer = this.culprit(system, [by]);
     if (by !== null) this.earn(by, RAID_GREAT, t);
     if (id === RING_ID) {
       for (const gate of [...this.greats.values()]) {
@@ -3854,7 +3884,44 @@ export class World {
   /** Whether a system has the use of a strength: a governor with it runs it, and it has not gone dark. */
   private runs(system: string, strength: GovernorStrength): boolean {
     const governor = this.governorAt(system);
-    return governor?.strength === strength && governor.startsAt <= this.clock && !this.dark.has(system);
+    // Those who rule by fear do nothing for a pilot who is not there to see it.
+    return governor?.strength === strength && governor.startsAt <= this.clock && !this.dark.has(system) && (!isCruel(strength) || this.isHere(governor.owner));
+  }
+
+  /** How a system is ruled by fear, if it is. Its people feel it whether their pilot is there or not. */
+  private rulerAt(system: string): CruelStrength | null {
+    const governor = this.governorAt(system);
+    return governor && isCruel(governor.strength) && governor.startsAt <= this.clock ? governor.strength : null;
+  }
+
+  /** Has what cruel governors bring begin and end with them, and with their pilot being there. */
+  private reckonRulers(t: number): void {
+    const now = new Map<string, string>();
+    for (const { at, strength } of this.governors.values()) if (at !== null && isCruel(strength) && this.rulerAt(at)) now.set(at, `${strength}|${this.runs(at, strength)}`);
+    for (const system of new Set([...this.ruled.keys(), ...now.keys()])) {
+      if (this.ruled.get(system) === now.get(system)) continue;
+      const holder = this.holdings.get(system);
+      if (holder !== undefined) this.reprice(holder, t);
+      this.touched.unrest.add(system);
+    }
+    this.ruled = now;
+  }
+
+  /** Free peoples near a system hear how it is to be ruled. None of them becomes an enemy for it, and allies stay allies. */
+  private wordSpreads(playerId: string, system: string, name: string, t: number): void {
+    let near = [system];
+    const seen = new Set(near);
+    for (let step = 0; step < CRUEL_STEPS; step++) {
+      near = near.flatMap((from) => this.graph.edges[this.graph.index.get(from)!]!.map(({ to }) => this.graph.ids[to]!)).filter((to) => !seen.has(to) && seen.add(to));
+      for (const other of near) {
+        const people = this.peopleAt(other);
+        if (!people) continue;
+        const trust = this.trustOf(playerId, other, people);
+        const least = trust >= ALLY_TRUST ? ALLY_TRUST : 0;
+        if (trust > least) this.setTrust(playerId, other, Math.max(least, trust - CRUEL_TRUST), t);
+      }
+    }
+    this.tell(playerId, `Word of how ${name} is to rule ${this.placeName(system)} spreads. Free peoples nearby trust you a little less.`, { system, tone: 'bad' });
   }
 
   /** Whether anyone with a strength runs a system for a player. */
@@ -3934,8 +4001,9 @@ export class World {
   }
 
   private unrestOf(system: string): Unrest {
-    const { level = 0, risesAt = null, worlds = null } = this.unrest.get(system) ?? {};
-    return { system, level, risesAt, worlds: worlds && worlds.map((world) => ({ ...world })) };
+    const { level = 0, risesAt = null, worlds = null, eases } = this.unrest.get(system) ?? {};
+    if (!worlds && this.rulerAt(system) === 'enforcer') return { system, level: 0, risesAt: null, worlds: null, hushed: hushOf(level) };
+    return { system, level, risesAt, worlds: worlds && worlds.map((world) => ({ ...world })), ...(eases && { eases }) };
   }
 
   private changeUnrest(unrest: SavedUnrest): void {
@@ -3951,12 +4019,12 @@ export class World {
     this.touched.unrest.add(system);
   }
 
-  /** The settled worlds of a system rise. Nobody holds or guards it by now. */
-  private rise(system: string, t: number): void {
+  /** The settled worlds of a system rise, with so many ships that have joined them. Nobody holds or guards it by now. */
+  private rise(system: string, t: number, joined = 0): void {
     const { bodies } = systemDetail(this.seed, this.systems.get(system)!);
     const main = Math.max(0, bodies.findIndex((body) => body.main));
     const worlds = settledWorlds(main, this.worksAt(system)).filter((body) => bodies[body]).map((body) => ({ body, hull: body === main ? RISEN_HULL : RISEN_SETTLEMENT, max: body === main ? RISEN_HULL : RISEN_SETTLEMENT }));
-    this.changeUnrest({ system, level: 0, risesAt: null, worlds, hands: denCrew(this.random), up: 0, foughtAt: t });
+    this.changeUnrest({ system, level: 0, risesAt: null, worlds, hands: denCrew(this.random) + joined, up: 0, foughtAt: t });
     this.claimsStale = this.supplyStale = true;
     for (const ship of this.dockedAt(system)) {
       if (!ship.claim) continue;
@@ -4017,12 +4085,16 @@ export class World {
     if (!this.raidersHold(system)) this.openClaims(system, t, by);
   }
 
-  /** Something has been finished in a restless system. */
+  /** Something has been finished in a restless system, or whoever its people hated has gone. */
   private calm(system: string, by: number): void {
     const unrest = this.unrest.get(system);
     const holder = this.holdings.get(system);
     if (!unrest || holder === undefined) return;
     const level = unrest.level - by;
+    const coming = this.accounts.get(holder)!.troubles.raid;
+    if (level < RESISTANCE_FROM && coming?.rebels && !coming.here && coming.system === system) this.turnBack(this.accounts.get(holder)!, `The resistance at ${this.placeName(system)} has lost heart.`);
+    // Nobody is won over for good while they are ruled by fear.
+    if (this.rulerAt(system)) return this.changeUnrest({ ...unrest, level: Math.max(0, level), risesAt: null });
     if (level > 0) {
       if (unrest.risesAt !== null) this.tell(holder, `The people of ${this.placeName(system)} have thought better of rising, for now.`);
       return this.changeUnrest({ ...unrest, level, risesAt: null });
@@ -4031,39 +4103,150 @@ export class World {
     this.tell(holder, `The people of ${this.placeName(system)} have settled down. They are with you now.`, { system, tone: 'good', log: true });
   }
 
-  /** Has restless systems where nothing is being built get worse, and in the end rise. While their holder is away they wait. */
+  /** Has restless systems where nothing is being built get worse, and those ruled by fear, and in the end rise. While their holder is away they wait. */
   private tendUnrest(now: number): void {
     const due = now >= this.unrestDue;
-    if (due) this.unrestDue = now + paced(UNREST_EVERY_MS, this.pace);
+    if (due) {
+      this.unrestDue = now + paced(UNREST_EVERY_MS, this.pace);
+      for (const governor of this.governors.values()) if (governor.at !== null && isCruel(governor.strength) && this.connections.has(governor.owner)) this.oppress(governor, now);
+    }
     for (const unrest of [...this.unrest.values()]) {
       const { system, level, risesAt, worlds } = unrest;
       const holder = this.holdings.get(system);
       if (worlds || holder === undefined) continue;
+      const ruler = this.rulerAt(system);
+      const { raid } = this.accounts.get(holder)!.troubles;
+      const helped = raid?.rebels && raid.system === system;
       if (!this.connections.has(holder)) {
         if (risesAt !== null) this.changeUnrest({ ...unrest, risesAt: null });
+        if (helped && !raid.here) this.endRaid(this.accounts.get(holder)!);
+        continue;
+      }
+      if (risesAt !== null && ruler === 'enforcer') {
+        this.changeUnrest({ ...unrest, risesAt: null });
         continue;
       }
       if (risesAt !== null) {
         if (now >= risesAt && !this.live.has(system)) this.revolt(system, now);
         continue;
       }
-      if (!due || this.live.has(system) || this.enemiesAt(holder, system, now) || this.worksAt(system).some(isRising)) continue;
-      const worse = Math.min(MOST_UNREST, level + UNREST_GROWS);
-      const rises = risesNow(level, this.random);
+      if (!due || helped || this.live.has(system) || this.enemiesAt(holder, system, now)) continue;
+      const building = this.worksAt(system).some(isRising);
+      const resists = (ruler ? ruler !== 'enforcer' : unrest.angry === true) && level >= RESISTANCE_FROM;
+      if (resists && this.resist(system, now)) continue;
+      if (!ruler && unrest.eases) {
+        this.calm(system, UNREST_EASES);
+        continue;
+      }
+      if (!ruler && building) continue;
+      const worse = Math.min(MOST_UNREST, level + (ruler ? CRUEL_GROWS : 0) + (unrest.eases || building ? 0 : UNREST_GROWS));
+      const rises = ruler !== 'enforcer' && !unrest.eases && !building && risesNow(level, this.random);
       this.changeUnrest({ ...unrest, level: worse, risesAt: rises ? now + paced(RISING_MS, this.pace) : null });
       if (rises) this.tell(holder, `${this.placeName(system)} is about to rise against you. Finish building something there to stop it.`, { system, tone: 'bad', log: true });
     }
   }
 
-  /** A system breaks away from its holder, and its worlds rise. What is built there stays, out of action. */
-  private revolt(system: string, t: number): void {
+  // Cruel governors, and the resistance to them.
+
+  /** What a cruel governor does each time unrest is reckoned: their people have more to hate, and a press-ganger is nearer to another crew. */
+  private oppress(governor: Governor, t: number): void {
+    const { owner, strength } = governor;
+    const at = governor.at!;
+    if (!this.rulerAt(at)) return;
+    if (this.dangers && !this.unrest.has(at)) this.changeUnrest({ system: at, level: 0, risesAt: null, worlds: null, eases: true, hands: 0, up: 0, foughtAt: null });
+    if (strength !== 'pressganger' || !this.runs(at, strength) || this.contested(owner, at, t)) return;
+    governor.pressed = Math.min(PRESS_TURNS, (governor.pressed ?? 0) + 1);
+    if (governor.pressed === PRESS_TURNS && this.fleetWorth(owner) < this.fleetLimitOf(owner)) {
+      governor.pressed = 0;
+      this.crew(owner, at, t);
+      this.tell(owner, `${governor.name} has pressed another crew into service. A Cutter joins your fleet at ${this.placeName(at)}.`, { topic: 'pressed', system: at, tone: 'good' });
+    }
+    this.changedGovernor(governor);
+  }
+
+  /** Whoever ruled a system by fear has gone from it, and it is still held. */
+  private lifted(system: string, strength: GovernorStrength, t: number): void {
+    const unrest = this.unrest.get(system);
+    const holder = this.holdings.get(system);
+    if (!isCruel(strength) || !unrest || holder === undefined || unrest.worlds) return;
+    if (strength !== 'enforcer') {
+      const coming = this.accounts.get(holder)!.troubles.raid;
+      if (coming?.rebels && !coming.here && coming.system === system) this.turnBack(this.accounts.get(holder)!, `The people of ${this.placeName(system)} are rid of their governor.`);
+      return this.calm(system, GOVERNOR_GONE);
+    }
+    this.changeUnrest({ ...unrest, angry: true });
+    if (unrest.level < RESISTANCE_FROM || !this.resist(system, t)) this.tell(holder, `Nobody holds the people of ${this.placeName(system)} down any more, and they have not forgotten.`, { system, tone: 'bad', log: true });
+  }
+
+  /**
+   * The people of a system have had enough: they form a resistance, and ask the
+   * free peoples next door for help. With nobody to ask they rise by
+   * themselves. Returns whether anything came of it: only one band is ever
+   * after what a player has, so this may have to wait for another.
+   */
+  private resist(system: string, t: number): boolean {
+    const holder = this.holdings.get(system)!;
+    const account = this.accounts.get(holder)!;
+    const { troubles } = account;
+    const unrest = this.unrest.get(system)!;
+    if (troubles.raid) return false;
+    const place = this.placeName(system);
+    const governor = this.rulerAt(system) ? this.governorAt(system)! : null;
+    const works = this.worksAt(system);
+    const city = works.filter((work) => work.kind === 'city' && inAction(work)).sort((a, b) => b.level - a.level)[0];
+    const target = city ? depotId(city) : prizeOf(works);
+    const friends = friendsOf(this.graph, system).filter((friend) => this.peopleAt(friend) && this.stance(holder, friend) !== 'ally');
+    if (friends.length === 0 || target === null) {
+      this.changeUnrest({ ...unrest, risesAt: t + paced(RISING_MS, this.pace) });
+      this.tell(holder, `${place} is about to rise against you. ${governor ? `Dismiss ${governor.name}` : 'Finish building something there'} to stop it.`, { system, tone: 'bad', log: true });
+      return true;
+    }
+    const left = helpersFor(friends.length, this.reachOf(holder, this.systems.get(system)!), unrest.beaten ?? 0);
+    const band = Array.from({ length: left }, (): RaiderKind => (this.random() < 0.3 ? 'darter' : 'raider'));
+    const comesAt = t + paced(RESISTANCE_WARNING_MS, this.pace);
+    troubles.raid = { system, from: friends[0]!, target, left, band, comesAt, until: comesAt + paced(SACK_MS, this.pace), rebels: true };
+    this.changedTroubles(account);
+    this.reliefStale = true;
+    // Whoever is here has an alert that says so for as long as it lasts.
+    this.keepNews(holder, `A resistance has formed at ${place}. ${left} ships are coming to help it from ${inWords(friends.map((friend) => this.placeName(friend)))}. ${governor ? `Dismiss ${governor.name} before they get there and they turn back, or fight them.` : 'Fight them, or lose the system.'}`, { topic: 'raid', system, tone: 'bad', log: true });
+    return true;
+  }
+
+  /** Those who were coming to help a resistance go home. */
+  private turnBack(account: Account, why: string): void {
+    const { system } = account.troubles.raid!;
+    this.endRaid(account);
+    this.tell(account.id, `${why} The ships that were coming to help have turned back.`, { topic: 'raid', system, tone: 'good', log: true });
+  }
+
+  /** The ships that came to help a resistance are beaten, and it is broken for a time. The next will be larger. */
+  private broken(account: Account, by: string, cost: ReadonlyMap<string, string>): void {
+    const { system } = account.troubles.raid!;
+    this.endRaid(account);
+    const unrest = this.unrest.get(system);
+    if (unrest && !unrest.worlds) this.changeUnrest({ ...unrest, level: Math.max(0, unrest.level - RESISTANCE_BROKEN), beaten: (unrest.beaten ?? 0) + 1 });
+    const again = this.rulerAt(system) ? ' While they are ruled like this, there will be another.' : '';
+    this.tell(account.id, `The resistance at ${this.placeName(system)} is broken${by === account.id ? '' : `, thanks to ${this.nameOf(by)}`}.${again}${cost.get(account.id) ?? ''}`, { topic: 'raid', system, tone: 'good', log: true });
+    for (const ally of new Set([by, ...cost.keys()])) if (ally !== account.id) this.tell(ally, `Your ships broke the resistance at ${this.nameOf(account.id)}'s ${this.placeName(system)}.${cost.get(ally) ?? ''}`, { system, tone: 'good', log: true });
+  }
+
+  /** Nobody stopped the ships that came to help a resistance. The system rises, and what is left of them stays to fight for it. */
+  private liberated(account: Account, cost: ReadonlyMap<string, string>, t: number): void {
+    const { system, left } = account.troubles.raid!;
+    this.endRaid(account);
+    for (const [player, theirs] of cost) this.tell(player, `The ships that came to help ${this.placeName(system)} won.${theirs}`, { system, tone: 'bad', log: true });
+    this.revolt(system, t, left);
+  }
+
+  /** A system breaks away from its holder, and its worlds rise, with so many ships that have joined them. What is built there stays, out of action. */
+  private revolt(system: string, t: number, joined = 0): void {
     const owner = this.holdings.get(system)!;
     const strike = this.tide.strikes.find((one) => one.system === system && one.outcome === null && one.breakers !== null);
     this.free(system, t);
     if (strike) this.endStrike(strike, 'passed', t);
     this.setTrust(owner, system, GRUDGE_TRUST, t);
     this.setWardens(system, 0);
-    this.rise(system, t);
+    this.rise(system, t, joined);
     this.reprice(owner, t);
     this.ruined(this.accounts.get(owner)!, system);
     this.relaunch(t, owner);
@@ -4173,11 +4356,12 @@ export class World {
   }
 
   /** Why nobody can be sent to run a system, or null if someone can. */
-  private noPost(playerId: string, at: string): Outcome | null {
+  private noPost(playerId: string, at: string, strength?: GovernorStrength): Outcome | null {
     if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before appointing anyone.');
     if (!this.natives || this.holdings.get(at) !== playerId) return fail('not-yours', 'A governor can only run a system you hold.');
     if (!this.worksAt(at).some((work) => work.kind === 'city' && work.level > 0)) return fail('no-work', 'A governor needs a city to live in. Build one there first.');
     if (this.governorAt(at)) return fail('no-governor', 'That system has a governor already.');
+    if (strength && isCruel(strength) && this.accounts.get(playerId)!.capital === at) return fail('no-governor', 'Your capital would never stand for them.');
     return null;
   }
 
@@ -4200,12 +4384,15 @@ export class World {
       if (!this.roomAtCourt(playerId)) return fail('no-governor', 'You can have one governor for every three systems you hold, and five at most.');
       // Whoever was on offer when the player looked still is, if that was not long ago.
       const turn = courtTurn(now, this.pace);
-      const who = [turn, turn - 1].flatMap((n) => candidatesAt(this.seed, playerId, at, n)).find((candidate) => candidate.name === name);
+      const who = [turn, turn - 1].flatMap((n): Candidate[] => [...candidatesAt(this.seed, playerId, at, n), tyrantAt(this.seed, playerId, at, n, false), tyrantAt(this.seed, playerId, at, n, true)]).find((candidate) => candidate.name === name);
       if (!who) return fail('no-governor', 'They are not on offer any more. Someone else is.');
+      const barred = this.noPost(playerId, at, who.strength);
+      if (barred) return barred;
       if (!this.pay(this.accounts.get(playerId)!, APPOINT_COST, now)) return fail('too-poor', `Appointing a governor costs ${APPOINT_COST} credits.`);
       const governor: Governor = { id: newId('g'), ...who, owner: playerId, at, loyalty: START_LOYALTY, captor: null, dilemma: null, leavesAt: null, startsAt: now };
       this.governors.set(governor.id, governor);
       this.changedGovernor(governor);
+      if (isCruel(governor.strength)) this.wordSpreads(playerId, at, governor.name, now);
       return { ok: true };
     })();
     this.finish(now);
@@ -4220,13 +4407,17 @@ export class World {
       const governor = this.servant(playerId, id);
       if (!governor) return fail('no-governor', 'You have no such governor to send.');
       if (governor.at === at) return { ok: true };
-      const refused = this.noPost(playerId, at);
+      const refused = this.noPost(playerId, at, governor.strength);
       if (refused) return refused;
       if (governor.dilemma) return fail('no-governor', `${governor.name} is waiting for an answer first.`);
       if (governor.leavesAt !== null) return fail('no-governor', `${governor.name} has made up their mind to leave. Win back some loyalty first.`);
+      const from = governor.at !== null && governor.startsAt <= now ? governor.at : null;
       governor.at = at;
       governor.startsAt = now + paced(POSTING_MS, this.pace);
+      governor.pressed = undefined;
       this.changedGovernor(governor);
+      if (from !== null) this.lifted(from, governor.strength, now);
+      if (isCruel(governor.strength)) this.wordSpreads(playerId, at, governor.name, now);
       return { ok: true };
     })();
     this.finish(now);
@@ -4263,6 +4454,13 @@ export class World {
     return outcome;
   }
 
+  /** A Cutter joins a player's fleet at a system, for nothing. */
+  private crew(owner: string, at: string, t: number): void {
+    const ship: Ship = { id: newShipId(t), owner, at, journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' };
+    this.ships.set(ship.id, ship);
+    this.changed(ship);
+  }
+
   /** Plays out what a choice does besides paying or costing, and says how it went. */
   private comesOf({ upshot }: Choice, at: string, playerId: string, t: number): string {
     const idle = (of: (work: Work) => boolean): string => {
@@ -4279,9 +4477,7 @@ export class World {
         return idle((work) => work.kind === 'city');
       case 'cutter': {
         if (this.fleetWorth(playerId) >= this.fleetLimitOf(playerId)) return 'Your fleet has no room for their ship, so they sell it and settle down.';
-        const ship: Ship = { id: newShipId(t), owner: playerId, at, journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' };
-        this.ships.set(ship.id, ship);
-        this.changed(ship);
+        this.crew(playerId, at, t);
         return `A Cutter joins your fleet at ${this.placeName(at)}.`;
       }
       case 'battery': {
@@ -4324,6 +4520,7 @@ export class World {
           if (governor.leavesAt !== null) return fail('no-governor', `It is too late for that: ${name} has made up their mind. Win back some loyalty first.`);
           if (captor !== null) this.tell(captor, `${this.nameOf(playerId)} has given up on ${name}, who goes free.`);
           this.resign(governor);
+          if (governor.at !== null && governor.startsAt <= now) this.lifted(governor.at, governor.strength, now);
           return { ok: true };
         case 'ransom':
           if (captor === null) return fail('no-governor', `${name} is with you.`);
@@ -4375,7 +4572,9 @@ export class World {
       if (!work) continue;
       const raided = by === null && !this.live.has(system) ? this.sackAt(system) : null;
       if (raided?.troubles.raid!.target === id) {
-        this.sacked(raided, new Map(), t);
+        // With the city in the hands of those who came to help it the whole system is, as soon as this is over.
+        if (raided.troubles.raid!.rebels) Object.assign(raided.troubles.raid!, { won: true, until: t });
+        else this.sacked(raided, new Map(), t);
         continue;
       }
       this.changeWorks(system, { works: this.worksAt(system).map((other) => (other === work ? { ...work, hurt: true, mendsAt: t + this.mendMs(system) } : other)) }, t);
@@ -4386,7 +4585,7 @@ export class World {
       this.sway(this.governorAt(system), LOYALTY.damaged, t);
       const what = isStation(work.kind) ? this.workName(system, work) : `the ${WORK_INFO[work.kind].depot} of ${this.workName(system, work)}`;
       const rest = isFortress(id) ? ` ${this.standsText(system).replace(/^None is left/, 'Nothing else guards it')}` : '';
-      this.tell(holder, `${by !== null ? this.nameOf(by) : this.live.has(system) ? 'The Tide' : 'Raiders'} destroyed ${what}. It is out of action until it mends.${rest}`, { system, tone: 'bad', log: true });
+      this.tell(holder, `${this.culprit(system, [by])} destroyed ${what}. It is out of action until it mends.${rest}`, { system, tone: 'bad', log: true });
       if (by === null) continue;
       if (isStation(work.kind)) {
         this.earn(by, RAID_STATION, t);
@@ -5870,6 +6069,7 @@ export class World {
     if (this.freightStale) this.settleFreight(t);
     if (this.rigsStale) this.settleRiggers(t);
     while (this.supplyStale) this.resupply(t);
+    this.reckonRulers(t);
     this.settleUpkeep(t);
     // Nobody is left to ask for help where somebody has taken the system.
     for (const { system } of [...this.pleas.values()]) if (!this.peopleAt(system)) this.endPlea(system);
@@ -7014,7 +7214,8 @@ export class World {
 
   /** What a system makes each second at pace 1, given what its holder is short of. */
   private yieldsAt(owner: string, system: string): Stock {
-    return yieldsOf(this.population.get(system)!, this.worksAt(system), (kind) => paceWhen(this.shortOf(owner), kind));
+    const driven = this.runs(system, 'taskmaster') ? DRIVEN_YIELD : 1;
+    return yieldsOf(this.population.get(system)!, this.worksAt(system), (kind) => paceWhen(this.shortOf(owner), kind) * driven);
   }
 
   /** The resources a player has run out of. */
@@ -7030,7 +7231,7 @@ export class World {
     for (const [system, holder] of this.holdings) {
       if (holder !== owner || this.dark.has(system)) continue;
       lit++;
-      all.push(upkeepAt(this.worksAt(system), this.defences.get(system)?.length ?? 0, this.shortOf(owner)));
+      all.push(upkeepAt(this.worksAt(system), this.defences.get(system)?.length ?? 0, this.shortOf(owner), this.runs(system, 'taskmaster') ? DRIVEN_HUNGER : 1));
     }
     all.push(empireUpkeep(lit));
     for (const great of this.greats.values()) if (greatInAction(great) && this.holdings.get(great.system) === owner && !this.dark.has(great.system)) all.push(GREAT_USES);
@@ -7088,7 +7289,7 @@ export class World {
   private earningsOf(owner: string): number {
     let total = 0;
     for (const [system, holder] of this.holdings) {
-      if (holder === owner && !this.dark.has(system)) total += this.yieldOf(system) + (cityPays(this.worksAt(system)) * paceWhen(this.shortOf(owner), 'city')) / this.pace;
+      if (holder === owner && !this.dark.has(system)) total += this.yieldOf(system) + (cityPays(this.worksAt(system)) * paceWhen(this.shortOf(owner), 'city') * (this.runs(system, 'pressganger') ? PRESSED_PAY : 1)) / this.pace;
     }
     for (const system of this.alliedPeoples(owner)) {
       if (this.peopleAt(system)?.craft === 'traders') total += this.yieldOf(system) * TRADE_SHARE;
@@ -7323,8 +7524,9 @@ export class World {
       if (raid.target === '' || this.live.has(system) || this.raidAt(system)) return this.endRaid(account);
       raid.here = true;
       this.changedTroubles(account);
-      return this.keepNews(id, `Raiders are at ${this.placeName(system)}, after ${this.workName(system, readDepot(raid.target)!)}.`, { topic: 'raid', system, tone: 'bad' });
+      return this.keepNews(id, raid.rebels ? `The ships that came to help the resistance are at ${this.placeName(system)}, fighting for ${this.workName(system, readDepot(raid.target)!)}.` : `Raiders are at ${this.placeName(system)}, after ${this.workName(system, readDepot(raid.target)!)}.`, { topic: 'raid', system, tone: 'bad' });
     }
+    if (raid.won) return this.liberated(account, new Map(), t);
     if (this.guardsAt(id, system, t) > 0 && this.attended(system, t) && t < raid.comesAt + paced(SACK_MS, this.pace) + LANDFALL_LIMIT_MS) {
       raid.until = t + 1000;
       return this.changedTroubles(account);
@@ -7340,8 +7542,9 @@ export class World {
   /** Works out at once how whatever is at a system does against the raiders there. If they are not beaten, they have what they came for. */
   private settleSack(account: Account, t: number): void {
     const raid = account.troubles.raid!;
-    const { left, beaten, by, cost, bounty } = this.repel(account.id, raid.system, bandOf(raid), t);
+    const { left, beaten, by, cost, bounty } = this.repel(account.id, raid.system, bandOf(raid), t, !raid.rebels);
     Object.assign(raid, { left: left.length, band: left });
+    if (raid.rebels) return beaten ? this.broken(account, by, cost) : this.liberated(account, cost, t);
     if (beaten) this.raidBeaten(account, by, bounty, cost);
     else {
       // With nobody to stop them they have whatever is building there too.
@@ -8297,8 +8500,9 @@ export class World {
    * against so many raiders who have come there for something of theirs.
    * Returns which are left and who destroyed the others, what that brought, in
    * words, whether the rest were driven off, and what it cost whom, in words.
+   * Nobody is `paid` for those who are no raiders.
    */
-  private repel(owner: string, at: string, band: readonly RaiderKind[], t: number): { left: RaiderKind[]; beaten: boolean; by: string; bounty: string; cost: Map<string, string> } {
+  private repel(owner: string, at: string, band: readonly RaiderKind[], t: number, paid = true): { left: RaiderKind[]; beaten: boolean; by: string; bounty: string; cost: Map<string, string> } {
     const field = this.fields.get(at);
     const holder = this.holdings.get(at);
     const ships = this.dockedAt(at).filter((ship) => !this.hostile(ship.owner, owner, at, t) && !this.roaming(ship));
@@ -8341,7 +8545,7 @@ export class World {
     field?.settle('robbers', left);
     const downed = raiders.filter(({ id }) => !left.has(id)).map(({ craft }) => craft);
     const by = ships[0]?.owner ?? owner;
-    const credits = bandBounty(downed);
+    const credits = paid ? bandBounty(downed) : 0;
     if (credits > 0) this.earn(by, credits, t);
     this.relaunch(t, ...new Set(ships.map((ship) => ship.owner)));
     return { left: raiders.filter(({ id }) => left.has(id)).map(({ craft }) => craft), beaten: a.fled || downed.length === band.length, by, bounty: credits > 0 ? ` ${credits} credits for ${downed.length === 1 ? 'the raider' : `${downed.length} raiders`} destroyed.` : '', cost };
@@ -8384,19 +8588,21 @@ export class World {
   private robbersFell(system: string, lost: FieldEvents['lostRobbers'], t: number): void {
     const by = lost.map((robber) => robber.by);
     const left = this.fields.get(system)!.waylaying.map(({ craft }) => craft);
+    const ransacked = this.sackAt(system);
     for (const player of new Set(by)) {
-      if (player === null) continue;
+      if (player === null || ransacked?.troubles.raid!.rebels) continue;
       const theirs = lost.filter((robber) => robber.by === player).map(({ craft }) => craft);
       this.earn(player, bandBounty(theirs), t);
       if (this.isHere(player)) this.count(player, 'raider', theirs.length);
     }
     const freighter = this.raidAt(system);
-    const ransacked = this.sackAt(system);
     if (ransacked) {
       const raid = ransacked.troubles.raid!;
       Object.assign(raid, { left: left.length, band: left });
       this.changedTroubles(ransacked);
-      if (raid.left === 0) this.raidBeaten(ransacked, by.at(-1) ?? ransacked.id, '', new Map());
+      if (raid.left > 0) return;
+      if (raid.rebels) this.broken(ransacked, by.at(-1) ?? ransacked.id, new Map());
+      else this.raidBeaten(ransacked, by.at(-1) ?? ransacked.id, '', new Map());
       return;
     }
     const plea = this.pleaHere(system);

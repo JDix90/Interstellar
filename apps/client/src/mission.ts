@@ -1,4 +1,4 @@
-import { risenId, systemDetail, unrestWord, GREAT_INFO, PARTS, isFinished, starvers, isStation, isLaden, stockWords, inAction, CRAFT_GIFT, WARDENS, fleetText, inWords, wardenKindOf, wardenNames, type StarSystem } from '@galaxy/shared';
+import { HUSH_WORDS, risenId, systemDetail, unrestWord, GREAT_INFO, PARTS, isFinished, starvers, isStation, isLaden, stockWords, inAction, CRAFT_GIFT, WARDENS, fleetText, inWords, wardenKindOf, wardenNames, type StarSystem } from '@galaxy/shared';
 import { openingSteps, spareGoals } from './building.ts';
 import { patrolText, sackText } from './dangers.ts';
 import { formatCountdown } from './format.ts';
@@ -93,8 +93,8 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
   if (sack?.system === id && enemies.length === 0) {
     const { title, text } = sackText(store, sack);
     // In view they shoot until it breaks, so there is no saying when they are done.
-    const line = sack.here ? 'They fire on it until it breaks. Destroy them first.' : `${text}${mine.length === 0 ? ' Send ships here from the galaxy map.' : ''}`;
-    return { title, line, tone: 'danger', goals: [{ text: sack.here ? 'Destroy the raiders' : 'Be ready for them', value: `${sack.left} ${sack.here ? 'left' : 'coming'}`, state: 'now' }] };
+    const line = sack.here ? (sack.rebels ? 'They fire on the city until it falls, and the system with it.' : 'They fire on it until it breaks. Destroy them first.') : `${text}${mine.length === 0 ? ' Send ships here from the galaxy map.' : ''}`;
+    return { title, line, tone: 'danger', goals: [{ text: sack.here ? (sack.rebels ? 'Beat the rebels' : 'Destroy the raiders') : 'Be ready for them', value: `${sack.left} ${sack.here ? 'left' : 'coming'}`, state: 'now' }] };
   }
 
   // A friend's freighter that raiders have stopped here, unless there is a worse fight to be had.
@@ -142,8 +142,10 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
   /** A system of this player's with nobody in it to fight: what to build. */
   const own = (line: string): Mission => {
     const unrest = store.unrest.get(id);
-    if (unrest?.risesAt != null) return { title: 'Its people are about to rise', line: 'Finish building something here in time and they will not.', tone: 'danger', goals: [{ text: 'Finish building something', value: formatCountdown(Math.max(0, unrest.risesAt - store.now())), state: 'now' }, ...extras] };
-    if (unrest) extras.unshift({ text: 'Win its people over: build here', value: unrestWord(unrest.level).toLowerCase(), state: 'extra' });
+    const ruler = store.rulerAt(id);
+    if (unrest?.risesAt != null) return { title: 'Its people are about to rise', line: ruler ? `Dismiss ${ruler.name} in time and they will not.` : 'Finish building something here in time and they will not.', tone: 'danger', goals: [{ text: ruler ? 'Dismiss their governor' : 'Finish building something', value: formatCountdown(Math.max(0, unrest.risesAt - store.now())), state: 'now' }, ...extras] };
+    if (unrest?.hushed !== undefined) extras.unshift({ text: 'Its people, held down', value: HUSH_WORDS[unrest.hushed]!.toLowerCase(), state: 'extra' });
+    else if (unrest) extras.unshift({ text: ruler ? 'Its people hate their governor' : unrest.eases ? 'Its people are calming down' : 'Win its people over: build here', value: unrestWord(unrest.level).toLowerCase(), state: 'extra' });
     const steps = openingSteps(store, seed, system);
     if (steps.length > 0) return { title: 'Build up your home', line: 'Choose a world to build on it.', tone: 'good', goals: [...inOrder(steps), ...extras] };
     return { title: holder?.capital === id ? 'Your capital' : 'Your system', line, tone: 'good', goals: [...spareGoals(store, seed, system).map((goal): Goal => ({ ...goal, state: 'extra' })), ...extras] };

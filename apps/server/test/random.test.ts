@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   ROLES,
+  DRIVEN_HUNGER,
+  DRIVEN_YIELD,
+  PRESSED_PAY,
   candidatesAt,
+  tyrantAt,
   courtTurn,
   type Governor,
   FIT_IDS,
@@ -153,8 +157,9 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
   const signals = new Map<string, Signal>();
   const pleas = new Map<string, Plea>();
   const pleaRng = createRng(seed + 7000);
-  const counts = { stranded: 0, fetched: 0, foresaw: 0, pleas: 0, thanked: 0, letDown: 0, sentGoods: 0, manned: 0, waited: 0, scrapped: 0, published: 0, given: 0, backed: 0, ended: 0, begun: 0, opened: 0, finished: 0, downed: 0, crossed: 0, flagships: 0, stopped: 0, ransacked: 0, turned: 0, settledDown: 0, sorties: 0, sacked: 0, rehoused: 0, unseen: 0, appointed: 0, answered: 0, taken: 0, broke: 0, roles: 0, signals: 0, sent: 0, there: 0, rewarded: 0, joined: 0, starved: 0, forts: 0, stations: 0, abreast: 0, carried: 0, waylaid: 0, saved: 0, robbed: 0, robbing: 0, escorted: 0, raised: 0, grown: 0, struck: 0, mended: 0, levied: 0, avenged: 0, built: 0, unfinished: 0, queued: 0, cancelled: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0, rose: 0, restless: 0, quelled: 0 };
+  const counts = { stranded: 0, fetched: 0, foresaw: 0, pleas: 0, thanked: 0, letDown: 0, sentGoods: 0, manned: 0, waited: 0, scrapped: 0, published: 0, given: 0, backed: 0, ended: 0, begun: 0, opened: 0, finished: 0, downed: 0, crossed: 0, flagships: 0, stopped: 0, ransacked: 0, turned: 0, settledDown: 0, sorties: 0, sacked: 0, rehoused: 0, unseen: 0, appointed: 0, tyrants: 0, pressed: 0, resisted: 0, answered: 0, taken: 0, broke: 0, roles: 0, signals: 0, sent: 0, there: 0, rewarded: 0, joined: 0, starved: 0, forts: 0, stations: 0, abreast: 0, carried: 0, waylaid: 0, saved: 0, robbed: 0, robbing: 0, escorted: 0, raised: 0, grown: 0, struck: 0, mended: 0, levied: 0, avenged: 0, built: 0, unfinished: 0, queued: 0, cancelled: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0, rose: 0, restless: 0, quelled: 0 };
   world.onNews = (_to, text) => {
+    counts.pressed += Number(/ has pressed another crew into service\./.test(text));
     counts.fetched += Number(/^Everyone who got away from .* is safe/.test(text));
     counts.thanked += Number(/^The raiders are gone from .* trust you more/.test(text) || /^The raiders are gone from .* now your allies/.test(text));
     counts.letDown += Number(/trust you less/.test(text));
@@ -173,6 +178,7 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
       season = structuredClone(delta.season);
     }
     for (const player of delta.players ?? []) {
+      counts.resisted += Number(player.raid?.rebels === true && !seen.players.get(player.id)?.raid?.rebels);
       if (seen.players.get(player.id)?.capital && !player.capital) counts.exiles++;
       seen.players.set(player.id, structuredClone(player));
     }
@@ -510,7 +516,11 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
       if (posts.length > 0) {
         const post = courtRng.pick(posts);
         const [first] = candidatesAt(galaxy.seed, me, post, courtTurn(clock.now, 1));
-        counts.appointed += Number(world.appoint(me, post, first!.name).ok);
+        // One in three rules by fear.
+        const cruel = step % 3 === 0;
+        const done = Number(world.appoint(me, post, cruel ? tyrantAt(galaxy.seed, me, post, courtTurn(clock.now, 1), step % 2 === 0).name : first!.name).ok);
+        counts.appointed += done;
+        if (cruel) counts.tyrants += done;
         if (courtRng.next() < 0.1) counts.roles += Number(world.setRole(me, post, courtRng.pick([...ROLES, null])).ok);
         for (const governor of world.snapshot().governors) {
           if (courtRng.next() < 0.5) continue;
@@ -820,11 +830,13 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
     const { goods } = supplyLine(new Set(tree.keys()), (system) => economies.get(system)!, (system) => holder.get(system) === p.id || allies.has(system));
     counts.trade = Math.max(counts.trade, tradeShare(goods));
     const short = p.short ?? [];
-    const used = natives && !p.pirate ? sumCosts([empireUpkeep(mine.filter((h) => !isDark(h, now)).length), fleetUpkeep(shipsWorth(fleet)), ...mine.filter((h) => !isDark(h, now) && greats.has(h.system) && greatInAction(greats.get(h.system)!)).map(() => GREAT_USES), ...mine.filter((h) => !isDark(h, now)).map((h) => upkeepAt(built.get(h.system)?.works ?? [], h.defence, short))]) : noCosts();
-    expect(p.income).toBeCloseTo((mine.filter((h) => !isDark(h, now)).reduce((sum, h) => sum + size.get(h.system)!.pays + cityPays(built.get(h.system)?.works ?? []) * paceWhen(short, 'city'), 0) + trade) * tradeShare(goods) - used.credits, 9);
+    // Whoever rules by fear gets more out of some, and less out of others.
+    const ruler = (system: string) => world.snapshot().governors.find((governor) => governor.at === system && governor.startsAt <= now)?.strength;
+    const used = natives && !p.pirate ? sumCosts([empireUpkeep(mine.filter((h) => !isDark(h, now)).length), fleetUpkeep(shipsWorth(fleet)), ...mine.filter((h) => !isDark(h, now) && greats.has(h.system) && greatInAction(greats.get(h.system)!)).map(() => GREAT_USES), ...mine.filter((h) => !isDark(h, now)).map((h) => upkeepAt(built.get(h.system)?.works ?? [], h.defence, short, ruler(h.system) === 'taskmaster' ? DRIVEN_HUNGER : 1))]) : noCosts();
+    expect(p.income).toBeCloseTo((mine.filter((h) => !isDark(h, now)).reduce((sum, h) => sum + size.get(h.system)!.pays + cityPays(built.get(h.system)?.works ?? []) * paceWhen(short, 'city') * (ruler(h.system) === 'pressganger' ? PRESSED_PAY : 1), 0) + trade) * tradeShare(goods) - used.credits, 9);
     // What is made at the capital comes straight in. The rest waits where it was made.
     for (const h of mine) {
-      const yields = isDark(h, now) ? noStock() : yieldsOf(size.get(h.system)!, built.get(h.system)?.works ?? [], (kind) => paceWhen(short, kind));
+      const yields = isDark(h, now) ? noStock() : yieldsOf(size.get(h.system)!, built.get(h.system)?.works ?? [], (kind) => paceWhen(short, kind) * (ruler(h.system) === 'taskmaster' ? DRIVEN_YIELD : 1));
       const waiting = h.system === p.capital ? p : piles.get(h.system);
       for (const resource of RESOURCES) expect(waiting?.output[resource] ?? 0).toBeCloseTo(yields[resource] - (h.system === p.capital ? used[resource] : 0), 9);
     }
@@ -1072,7 +1084,7 @@ describe('World: random play', () => {
     expect(world.snapshot().season!.over!.ending).not.toBeNull();
   }, 60_000);
 
-  it.each([[40, 'abreast finished opened crossed'], [17, 'abreast finished opened flagships']])('does so with freighters flying between what everyone holds (seed %i)', (seed, rare) => {
+  it.each([[10, 'abreast finished opened crossed resisted'], [14, 'abreast finished opened flagships']])('does so with freighters flying between what everyone holds (seed %i)', (seed, rare) => {
     const { counts } = play(seed, 700, true, false, false, true);
     expect(counts.carried).toBeGreaterThan(100);
     // Several Riggers at one thing, and things that waited for one.

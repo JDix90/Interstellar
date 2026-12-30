@@ -1,9 +1,19 @@
 import {
+  CRUEL_COST,
+  PRESS_TURNS,
+  UNREST_EVERY_MS,
+  isCruel,
+  paced,
+  shipsWorth,
+  tyrantAt,
+  type Candidate,
+  type GovernorStrength,
   APPOINT_COST, CREED_INFO, DILEMMAS, LOYALTY, MAX_LOYALTY, MOST_GOVERNORS, RANSOM, REWARD_COST, REWARD_LOYALTY, STRENGTH_INFO, SYSTEMS_EACH, WAVERING,
   candidatesAt, courtTurn, governorsFor, moodAfter, priceText, shortOf,
   type Choice, type Creed, type Governor, type GovernorAct, type Price,
 } from '@galaxy/shared';
-import { formatCountdown } from './format.ts';
+import { feeling } from './dangers.ts';
+import { formatCountdown, formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
 
 // The people who run systems for this player: what there is to say about them
@@ -55,6 +65,31 @@ export function courtFull(store: GameStore): string | null {
   return most >= MOST_GOVERNORS ? `You have all ${MOST_GOVERNORS} governors you can have.` : `You can have one governor for every ${SYSTEMS_EACH} systems you hold. The next takes ${(store.myGovernors.length + 1) * SYSTEMS_EACH}.`;
 }
 
+/** What someone does for a system, and what those who rule by fear cost. */
+export const governorText = (strength: GovernorStrength): string => `${STRENGTH_INFO[strength].text}${isCruel(strength) ? ` ${CRUEL_COST[strength]}` : ''}`;
+
+/** Who offers to run a system: three who would serve, and one who would rule it by fear, unless it is a capital. */
+export function offersAt(store: GameStore, at: string): Candidate[] {
+  const turn = courtTurn(store.now(), store.pace);
+  const those = candidatesAt(store.seed, store.you!, at, turn);
+  return store.me?.capital === at ? those : [...those, tyrantAt(store.seed, store.you!, at, turn, (store.unrest.get(at)?.level ?? 0) > 0)];
+}
+
+/** What there is to say of how someone who rules by fear is getting on, a line each. */
+export function ruleLines(store: GameStore, governor: Governor): string[] {
+  const { at, strength, pressed = 0 } = governor;
+  if (at === null || store.rulerAt(at) !== governor) return [];
+  const mood = feeling(store, at);
+  const full = shipsWorth(store.myShips) + store.myBuilds.length >= store.fleetCapOf(store.you!);
+  return [
+    ...(strength !== 'pressganger' ? [] : [pressed >= PRESS_TURNS || (full && pressed === PRESS_TURNS - 1) ? 'Your fleet has no room for another crew.' : `Another Cutter in about ${formatSpan(paced((PRESS_TURNS - pressed) * UNREST_EVERY_MS, store.pace))}.`]),
+    ...(mood ? [`Its people are ${mood.text}.`] : []),
+  ];
+}
+
+/** What the button for someone says: who they are, and at once if they are cruel. */
+const labelOf = ({ name, strength }: Candidate): string => (isCruel(strength) ? `${name} · ${STRENGTH_INFO[strength].name}` : name);
+
 export interface CourtHandlers {
   onAppoint(at: string, name: string): void;
   onPost(governor: string, at: string): void;
@@ -76,6 +111,8 @@ interface Deed {
   sure?: boolean;
   /** Leaves the card open afterwards. */
   stay?: boolean;
+  /** Whether it is someone who rules by fear. */
+  cruel?: boolean;
 }
 
 interface Sheet {
@@ -103,8 +140,8 @@ export function setupCourt(store: GameStore, handlers: CourtHandlers): { offer(a
       title: `Who should run ${store.nameOfSystem(at)}? · ${APPOINT_COST} credits`,
       lines: full && others.length > 0 ? [full] : [],
       deeds: [
-        ...others.map((g): Deed => ({ label: g.name, note: `${STRENGTH_INFO[g.strength].text} ${CREED_INFO[g.creed].name}. ${g.at === null ? 'Waiting for a post' : `Now at ${store.nameOfSystem(g.at)}`}, so free.`, bar: g.dilemma ? 'Waiting for an answer first.' : null, press: () => handlers.onPost(g.id, at) })),
-        ...(full && others.length > 0 ? [] : candidatesAt(store.seed, store.you!, at, courtTurn(store.now(), store.pace)).map((c): Deed => ({ label: c.name, note: `${STRENGTH_INFO[c.strength].text} ${CREED_INFO[c.creed].name}.`, bar: full ?? poor, press: () => handlers.onAppoint(at, c.name) }))),
+        ...others.map((g): Deed => ({ label: labelOf(g), cruel: isCruel(g.strength), note: `${governorText(g.strength)} ${CREED_INFO[g.creed].name}. ${g.at === null ? 'Waiting for a post' : `Now at ${store.nameOfSystem(g.at)}`}, so free.`, bar: g.dilemma ? 'Waiting for an answer first.' : isCruel(g.strength) && store.me?.capital === at ? 'Your capital would never stand for them.' : null, press: () => handlers.onPost(g.id, at) })),
+        ...(full && others.length > 0 ? [] : offersAt(store, at).map((c): Deed => ({ label: labelOf(c), cruel: isCruel(c.strength), note: isCruel(c.strength) ? `${governorText(c.strength)} Free peoples nearby will trust you less.` : `${governorText(c.strength)} ${CREED_INFO[c.creed].name}.`, bar: full ?? poor, press: () => handlers.onAppoint(at, c.name) }))),
       ],
     };
   };
@@ -159,14 +196,15 @@ export function setupCourt(store: GameStore, handlers: CourtHandlers): { offer(a
       title: g.name,
       lines: [
         `${g.at === null ? 'Waits for a post: select a system of yours with a city to give them one.' : g.startsAt > store.now() ? `On their way to ${store.nameOfSystem(g.at)}: of use there in ${formatCountdown(g.startsAt - store.now())}.` : `Runs ${store.nameOfSystem(g.at)}.`}`,
-        `${STRENGTH_INFO[g.strength].name}: ${STRENGTH_INFO[g.strength].text}`,
+        `${STRENGTH_INFO[g.strength].name}: ${governorText(g.strength)}`,
+        ...ruleLines(store, g),
         `${CREED_INFO[g.creed].name}: ${CREED_INFO[g.creed].text}`,
       ],
       clock: leaving,
       loyalty: g.loyalty,
       deeds: [
         reward,
-        act('dismiss', 'Dismiss them', 'They leave quietly, and the system stays yours.', { sure: true, bar: g.leavesAt === null ? null : 'Too late: win back some loyalty first.' }),
+        act('dismiss', 'Dismiss them', g.strength === 'enforcer' ? 'What they held down may break out at once.' : isCruel(g.strength) ? (g.at !== null && store.unrest.get(g.at)?.eases ? 'Their people will calm down in time.' : 'Their people will be a little less angry.') : 'They leave quietly, and the system stays yours.', { sure: true, bar: g.leavesAt === null ? null : 'Too late: win back some loyalty first.' }),
       ],
     };
   };
@@ -200,7 +238,7 @@ export function setupCourt(store: GameStore, handlers: CourtHandlers): { offer(a
           const item = document.createElement('li');
           const button = document.createElement('button');
           button.type = 'button';
-          button.className = deed.primary ? 'primary' : '';
+          button.className = deed.primary ? 'primary' : deed.cruel ? 'cruel' : '';
           const sure = deed.sure && asked === deed.label;
           button.append(Object.assign(document.createElement('b'), { textContent: sure ? 'Press again to do it' : deed.label }), document.createElement('small'));
           button.addEventListener('click', () => {

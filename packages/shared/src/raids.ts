@@ -24,6 +24,10 @@ export interface Raid {
   /** When they get there, and when they have what they came for if nobody has stopped them. */
   comesAt: number;
   until: number;
+  /** Set if they are no raiders, but ships of a free people come to help a resistance: see unrest.ts. `from` is then the system they are from. */
+  rebels?: true;
+  /** Set once those have the city they came for. */
+  won?: true;
 }
 
 /** How long they are seen coming, and how long they then need. Warned by sensors or a watch post, a system's holder has twice as long. */

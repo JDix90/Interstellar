@@ -1,4 +1,4 @@
-import { RESOURCES, fleetText, bandOf, FREE_SHIPS, NEEDS, REACHES, SHIP_USES, SHORT_MEANS, friendsOf, inWords, paced, priceText, readDepot, runningCost, usesOf, usesText, WORK_INFO, type Costs, type Player, type Raid, type Resource, type RouteGraph, type WorkKind } from '@galaxy/shared';
+import { HUSH_WORDS, RESISTANCE_FROM, unrestWord, RESOURCES, fleetText, bandOf, FREE_SHIPS, NEEDS, REACHES, SHIP_USES, SHORT_MEANS, friendsOf, inWords, paced, priceText, readDepot, runningCost, usesOf, usesText, WORK_INFO, type Costs, type Player, type Raid, type Resource, type RouteGraph, type WorkKind } from '@galaxy/shared';
 import { formatCountdown, formatRate, formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -28,11 +28,29 @@ const nameOfTarget = (target: string): string => {
   return depot ? WORK_INFO[depot.kind].name.toLowerCase() : 'works';
 };
 
-/** Raiders on their way to something this player has built, or breaking into it. */
+/** How the people of a system this player holds feel about it, in a few words, or null if there is nothing to say. */
+export function feeling(store: GameStore, system: string): { text: string; tone: 'danger' | 'warn' } | null {
+  const unrest = store.unrest.get(system);
+  if (!unrest || unrest.worlds) return null;
+  if (unrest.hushed !== undefined) return { text: `held down by their governor: ${HUSH_WORDS[unrest.hushed]!.toLowerCase()}`, tone: 'warn' };
+  const word = unrestWord(unrest.level).toLowerCase();
+  if (unrest.risesAt !== null) return { text: `rises against you in ${formatCountdown(Math.max(0, unrest.risesAt - store.now()))}`, tone: 'danger' };
+  if (store.rulerAt(system)) return { text: `${word}: they hate their governor`, tone: unrest.level >= RESISTANCE_FROM / 2 ? 'danger' : 'warn' };
+  return { text: unrest.eases ? `${word}, but calming down` : `${word}: build here to win its people over`, tone: 'warn' };
+}
+
+/** Raiders on their way to something this player has built, or breaking into it, or ships come to help its people against them. */
 export function sackText(store: GameStore, raid: Raid): { title: string; text: string } {
   const what = nameOfTarget(raid.target);
   const now = store.now();
   const place = store.nameOfSystem(raid.system);
+  if (raid.rebels) {
+    const ships = `${raid.left} ${raid.left === 1 ? 'ship' : 'ships'}`;
+    const ruler = store.rulerAt(raid.system);
+    const way = ruler ? (ruler.owner === store.you ? `Dismiss ${ruler.name} before then and they turn back.` : '') : 'Beat them, or the system breaks away.';
+    if (!raid.here) return { title: `A resistance has formed at ${place}`, text: `${ships} from ${store.nameOfSystem(raid.from)} ${raid.left === 1 ? 'comes' : 'come'} to help it in ${formatCountdown(Math.max(0, raid.comesAt - now))}. ${way}`.trim() };
+    return { title: `They are fighting to free ${place}`, text: `${ships} ${raid.left === 1 ? 'fires' : 'fire'} on the city. If it falls, the system breaks away.` };
+  }
   if (!raid.here) return { title: `Raiders are coming for your ${what}`, text: `${fleetText(bandOf(raid))} ${raid.left === 1 ? 'reaches' : 'reach'} ${place} in ${formatCountdown(Math.max(0, raid.comesAt - now))}. Ships and batteries there fight them off.` };
   return { title: `Raiders are breaking into your ${what}`, text: `${fleetText(bandOf(raid))} at ${place}. ${raid.until - now > 1500 ? `They are done in ${formatCountdown(raid.until - now)} unless something stops them.` : 'Destroy them to save it.'}` };
 }

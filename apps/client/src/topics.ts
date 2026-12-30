@@ -1,4 +1,4 @@
-import {
+import { RESISTANCE_WARNING_MS,
   BASE_FLEET, DILEMMA_MS, FRAGMENTS, FREE_SHIPS, FREE_SYSTEMS, GIFT_COST, GREAT_CITY, HAVEN_RADIUS, MAX_DEFENCE, MOST_FLEET, PARTS, PART_MS, POPULATIONS, PUBLISH_RENOWN, MOST_CREW, MOST_RIGGERS, RIGGER_CREDITS, RAID_WARNING_MS, PLEA_WARNING_MS, RELICS, RELOCATE_COST,
   SIGNAL_MS, SPARE, STOCKPILE_MS, SYSTEMS_EACH, WATCH_CYCLE_MS, WATCH_WINDOW_MS, hasGreatCity, RESOURCES, type Ending,
 } from '@galaxy/shared';
@@ -196,6 +196,13 @@ export const TOPICS: readonly Topic[] = [
     text: (pace) => `Select a system other than your capital and give it a role, under "Who runs it": it then builds mines, farms, skimmers or batteries by itself, once you have ${SPARE.credits} credits and ${SPARE.ore} of each resource to spare. For every ${SYSTEMS_EACH} systems you hold you can also appoint a governor to one with a city. Each has a strength that only they bring, and now and then one asks you to decide something. Answer within ${formatSpan(DILEMMA_MS * pace)}: choices they agree with make them loyal, and one with no loyalty left takes the system with them.`,
     view: 'map',
     met: ({ store }) => own(store).length >= SYSTEMS_EACH,
+  },
+  {
+    id: 'tyrants', group: 'Your empire', title: 'Ruling by fear',
+    card: 'This governor rules by fear. The system does more for you, but its people grow to hate you. Dismiss them before it goes too far.',
+    text: (pace) => `One of those who offer to run a system would rule it by fear. A taskmaster doubles what it makes, and its cities eat twice as much. A press-ganger brings you a free Cutter every so often, while its cities cannot grow and pay half. Under both its people grow angrier, whatever you build. In the end they form a resistance, and free neighbours send ships to help it. You see them coming for ${formatSpan(RESISTANCE_WARNING_MS * pace)}. Dismiss the governor in time and they turn back. Beat them and it is quiet for a while, until more come. Lose, and the system breaks away. An enforcer keeps a restless system from ever rising, but you cannot see how angry it is, and it all comes out when they leave. None of them does anything for you while you are away, or would do for a capital.`,
+    view: 'map',
+    met: ({ store }) => own(store).some((system) => store.rulerAt(system) !== null),
   },
   {
     id: 'orbit', group: 'Your empire', title: 'Stations in orbit',

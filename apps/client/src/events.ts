@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { LIGHT_RANGE, PARTS, greatInAction, isFinished, PATROL_MS, RAID_WARNING_MS, REACHES, SACK_MS, gridToWorld, paced, type RouteGraph } from '@galaxy/shared';
+import { RESISTANCE_WARNING_MS, LIGHT_RANGE, PARTS, greatInAction, isFinished, PATROL_MS, RAID_WARNING_MS, REACHES, SACK_MS, gridToWorld, paced, type RouteGraph } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 import { clearBelow, type Placed } from './place.ts';
-import { PATROL_COLOR, RAIDER_COLOR, drawGreat } from './glyphs.ts';
+import { PATROL_COLOR, REBEL_COLOR, RAIDER_COLOR, drawGreat } from './glyphs.ts';
 import { GREAT_COLOR, works } from './greatworks.ts';
 import type { RouteHop } from './overlays.ts';
 import type { GameStore } from './store.ts';
@@ -397,7 +397,7 @@ export class EventLayer {
     const { patrol, raid } = store.me ?? {};
     const marks = [
       ...(patrol ? [{ at: patrol.system, color: PATROL_COLOR, share: patrol.fighting ? 1 : (patrol.until - now) / paced(PATROL_MS, store.pace), text: patrol.fighting ? 'Fighting a patrol' : `Patrol · ${formatCountdown(Math.max(0, patrol.until - now))}` }] : []),
-      ...(raid ? [{ at: raid.system, color: RAIDER_COLOR, share: ((raid.here ? raid.until : raid.comesAt) - now) / paced(raid.here ? SACK_MS : RAID_WARNING_MS, store.pace), text: raid.here ? 'Raiders are here' : `Raiders in ${formatCountdown(Math.max(0, raid.comesAt - now))}` }] : []),
+      ...(raid ? [{ at: raid.system, color: raid.rebels ? REBEL_COLOR : RAIDER_COLOR, share: ((raid.here ? raid.until : raid.comesAt) - now) / paced(raid.here ? SACK_MS : raid.rebels ? RESISTANCE_WARNING_MS : RAID_WARNING_MS, store.pace), text: `${raid.rebels ? 'Rebels' : 'Raiders'} ${raid.here ? 'are here' : `in ${formatCountdown(Math.max(0, raid.comesAt - now))}`}` }] : []),
     ];
     const { ctx } = this;
     for (const { at, color, share, text } of marks) {

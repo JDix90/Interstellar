@@ -1,4 +1,4 @@
-import { chronicleFor, type Plea, type Odds, type Reader, type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type LogEntry, type Snapshot, type Tally, withEntry, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, FIT_PART, type Fit, addStock, isLaden, pileAt, type Freighter, type Rigger, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, empireUpkeep, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
+import { isCruel, cityPays, PRESSED_PAY, DRIVEN_HUNGER, chronicleFor, type Plea, type Odds, type Reader, type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type LogEntry, type Snapshot, type Tally, withEntry, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, FIT_PART, type Fit, addStock, isLaden, pileAt, type Freighter, type Rigger, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, empireUpkeep, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -244,7 +244,7 @@ export class GameStore {
   get myUpkeep(): Costs {
     if (!this.natives || !this.me || this.me.pirate) return noCosts();
     const held = [...this.holdings].filter(([system, owner]) => owner === this.you && this.supplyOf(system) !== 'dark');
-    return sumCosts([empireUpkeep(held.length), fleetUpkeep(shipsWorth(this.myShips)), ...[...this.greats.values()].filter((great) => greatInAction(great) && this.holdings.get(great.system) === this.you && this.supplyOf(great.system) !== 'dark').map(() => GREAT_USES), ...held.map(([system]) => upkeepAt(this.worksAt(system), this.defences.get(system) ?? 0, this.me!.short))]);
+    return sumCosts([empireUpkeep(held.length), fleetUpkeep(shipsWorth(this.myShips)), ...[...this.greats.values()].filter((great) => greatInAction(great) && this.holdings.get(great.system) === this.you && this.supplyOf(great.system) !== 'dark').map(() => GREAT_USES), ...held.map(([system]) => upkeepAt(this.worksAt(system), this.defences.get(system) ?? 0, this.me!.short, this.runs(system, 'taskmaster') ? DRIVEN_HUNGER : 1))]);
   }
 
   /** What waits in a system to be carried off right now. */
@@ -406,6 +406,23 @@ export class GameStore {
   runs(system: string, strength: GovernorStrength): boolean {
     const governor = this.governorAt(system);
     return governor?.strength === strength && governor.startsAt <= this.now() && this.supplyOf(system) !== 'dark';
+  }
+
+  /** Who rules a system by fear, if someone does. Its people feel it from the day they get there. */
+  rulerAt(system: string): Governor | null {
+    const governor = this.governorAt(system);
+    return governor && isCruel(governor.strength) && governor.startsAt <= this.now() ? governor : null;
+  }
+
+  /** What the cities of a system pay a second at pace 1, given who runs it. */
+  cityPaysAt(system: string): number {
+    return cityPays(this.worksAt(system)) * (this.runs(system, 'pressganger') ? PRESSED_PAY : 1);
+  }
+
+  /** Whether those after something in a system are no raiders, but have come to help its people against whoever holds it. */
+  rebelsAt(system: string | null): boolean {
+    const raid = this.players.get(this.holdings.get(system ?? '') ?? '')?.raid;
+    return raid?.system === system && raid?.rebels === true && raid.here === true;
   }
 
   /** Whether a system is a watch post that is working. */
@@ -993,7 +1010,7 @@ export class GameStore {
 
   /** Takes note of how things stand in a system that is restless, or no longer is. */
   private stir(unrest: Unrest): void {
-    if (unrest.level === 0 && unrest.worlds === null) this.unrest.delete(unrest.system);
+    if (unrest.level === 0 && unrest.worlds === null && unrest.hushed === undefined) this.unrest.delete(unrest.system);
     else this.unrest.set(unrest.system, unrest);
   }
 
