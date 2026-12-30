@@ -20,6 +20,7 @@ import {
   workKindsAt,
   workMs,
   drawnBy,
+  isRaider,
   upkeepAt,
   workPrice,
   YIELD,
@@ -1367,7 +1368,11 @@ describe('World: wardens and flying a system by hand', () => {
       expect(world.raise(ada, at, fit[0]!, 'city')).toEqual({ ok: false, code: 'too-poor', message: 'You still need 30 food.' });
       rich();
       put(built(farm, 'farm', 3), built(skimmer, 'skimmer', 3));
-      expect(why(placeFor(at, 'mine', [farm, skimmer]), 'mine')).toBe('no-workers');
+      const dig = placeFor(at, 'mine', [farm, skimmer]);
+      // Nothing new goes up on a world nobody has been over.
+      expect(why(dig, 'mine')).toBe('not-scanned');
+      scan(dig);
+      expect(why(dig, 'mine')).toBe('no-workers');
       expect(why(farm, 'farm')).toBe('no-work');
       put(built(main, 'city', 3), built(farm, 'farm', 1, { hurt: true, mendsAt: null }));
       expect(why(farm, 'farm')).toBe('no-work');
@@ -2539,7 +2544,7 @@ describe('World: wardens and flying a system by hand', () => {
       expect(rovers()).toBe(0);
       expect(world.snapshot().raiders).toContainEqual({ system: target, left: 0, den: true });
       expect(holder(target)).toBeUndefined();
-      expect(news.some((item) => /^Raider destroyed: 14 credits\. The raiders' den still stands between you and /.test(item.text))).toBe(true);
+      expect(news.some((item) => /^(Level \d )?(Raider|Darter|Sniper|Brute) destroyed: \d+ credits\. The raiders' den still stands between you and /.test(item.text))).toBe(true);
       // Its guns fire first, and the first hit on it brings out who is inside.
       // Named from the main world, out of sight, they go all the way to it.
       expect(world.target(ada, target, `d${den}`)).toEqual({ ok: true });
@@ -2594,7 +2599,8 @@ describe('World: wardens and flying a system by hand', () => {
       expect(world.autofight(ada, target)).toEqual({ ok: true });
       const battles = deltas.flatMap((d) => d.battles ?? []);
       expect(battles.map((battle) => battle.by)).toEqual(['wardens', 'raiders', 'raiders']);
-      expect(battles[1]!.forces!.defender.ships).toEqual(Array(raiders + drawnBy(10)).fill('raider'));
+      expect(battles[1]!.forces!.defender.ships).toHaveLength(raiders + drawnBy(10));
+      expect(battles[1]!.forces!.defender.ships.every(isRaider)).toBe(true);
       expect(battles[2]!.forces!.defender.ships[0]).toBe('den');
       expect(battles[2]!.forces!.defender.lost).toEqual(battles[2]!.forces!.defender.ships);
       expect(holder(target)).toBe(ada);
@@ -2610,10 +2616,11 @@ describe('World: wardens and flying a system by hand', () => {
       expect(world.autofight(ada, target)).toEqual({ ok: true });
       const battles = deltas.flatMap((d) => d.battles ?? []);
       expect(battles.map((battle) => battle.by)).toEqual(['wardens', 'raiders']);
-      expect(battles[1]!.forces!.defender.ships).toEqual(Array(raiders).fill('raider'));
+      expect(battles[1]!.forces!.defender.ships).toHaveLength(raiders);
+      expect(battles[1]!.forces!.defender.ships.every(isRaider)).toBe(true);
       expect(ships(ada).filter((ship) => ship.at === target)).toEqual([]);
       expect(holder(target)).toBeUndefined();
-      expect(world.snapshot().chronicle.at(-1)!.text).toMatch(/^Ada's 1 Cutter attacked the \d Raiders at .+\. Ada lost it; The raiders lost /);
+      expect(world.snapshot().chronicle.at(-1)!.text).toMatch(/^Ada's 1 Cutter attacked the .*\d (Raider|Darter|Sniper)s?.* at .+\. Ada lost it; The raiders lost /);
     });
 
     it('makes up the losses of raiders who hold a system, but only after a while', () => {
@@ -3438,15 +3445,15 @@ describe('World: relics', () => {
     expect(holder(site)).toBe(ada);
     deltas.length = 0;
     expect(world.moveRelic(ada, ship(ada).id, 'load')).toEqual({ ok: true });
-    expect(deltas.at(-1)!.relics).toEqual([{ id: 'anvil', at: site, carrier: ship(ada).id }]);
+    expect(deltas.at(-1)!.relics).toMatchObject([{ id: 'anvil', at: site, carrier: ship(ada).id }]);
     expect(world.moveRelic(ada, ship(ada).id, 'load')).toMatchObject({ ok: false, code: 'no-relic' });
     world.move(ada, ship(ada).id, home);
     expect(world.moveRelic(ada, ship(ada).id, 'unload')).toMatchObject({ ok: false, code: 'no-relic' });
     // A restart in mid-flight keeps it aboard.
-    expect(new World(galaxy, store, () => 1_000_000, () => 0, 1, false).snapshot().relics.find((r) => r.id === 'anvil')).toEqual({ id: 'anvil', at: site, carrier: ship(ada).id });
+    expect(new World(galaxy, store, () => 1_000_000, () => 0, 1, false).snapshot().relics.find((r) => r.id === 'anvil')).toMatchObject({ id: 'anvil', at: site, carrier: ship(ada).id });
     fly(ada, home);
     expect(world.moveRelic(ada, ship(ada).id, 'unload')).toEqual({ ok: true });
-    expect(relic(world, 'anvil')).toEqual({ id: 'anvil', at: home, carrier: null });
+    expect(relic(world, 'anvil')).toMatchObject({ id: 'anvil', at: home, carrier: null });
   });
 
   it('falls where the ship carrying it is lost, to whoever holds that system', () => {
@@ -3461,7 +3468,7 @@ describe('World: relics', () => {
     const bobHome = ship(bob).at;
     fly(ada, bobHome);
     // Both ships are lost, and the Crown lies at Bob's home.
-    expect(relic(world, 'crown')).toEqual({ id: 'crown', at: bobHome, carrier: null });
+    expect(relic(world, 'crown')).toMatchObject({ id: 'crown', at: bobHome, carrier: null });
   });
 
   it('the Anvil lets its wielder build more ships, while they hold it', () => {

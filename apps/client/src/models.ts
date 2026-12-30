@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DEFAULT_LIVERY, HULL_PAINTS, MARKS, TRIM_PAINTS, type Fit, type RaiderKind, type GreatKind, type Livery, type RelicPower, type SiteKind, type WorkKind, type WardenKind } from '@galaxy/shared';
+import { DEFAULT_LIVERY, HULL_PAINTS, MARKS, RAIDERS, TRIM_PAINTS, type Fit, type RaiderCraft, type RaiderKind, type GreatKind, type Livery, type RelicPower, type SiteKind, type WorkKind, type WardenKind } from '@galaxy/shared';
 
 // Everything that flies or stands in a system, built from simple solids:
 // matte hulls with lit trim, in the manner of Pyxis. Shapes are made in code
@@ -630,86 +630,281 @@ const GREAT: Record<GreatKind, (kit: Kit, parts: number) => void> = {
   },
 };
 
-/** A hoop of square bars about the middle of something, tipped by `tilt` and then turned by `turn`. */
-function tipped(k: Kit, y: number, r: number, thick: number, part: Part, tilt: number, turn: number, steps = 28): void {
-  const at = (i: number, out: number, up: number): V3 => {
-    const a = (i / steps) * Math.PI * 2;
-    const [x, z] = [Math.cos(a) * (r + out * thick), Math.sin(a) * (r + out * thick)];
-    const [ty, tz] = [up * thick * Math.cos(tilt) - z * Math.sin(tilt), up * thick * Math.sin(tilt) + z * Math.cos(tilt)];
-    return [x * Math.cos(turn) - tz * Math.sin(turn), y + ty, x * Math.sin(turn) + tz * Math.cos(turn)];
+/** A bar between two points, so thick. */
+function strut(k: Kit, a: V3, b: V3, thick: number, part: Part, sides = 5): void {
+  const [dx, dy, dz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const length = Math.hypot(dx, dy, dz) || 1;
+  const along: V3 = [dx / length, dy / length, dz / length];
+  // Any two directions across it will do.
+  const flat = Math.hypot(along[0], along[2]);
+  const u: V3 = flat < 0.01 ? [1, 0, 0] : [-along[2] / flat, 0, along[0] / flat];
+  const w: V3 = [along[1] * u[2] - along[2] * u[1], along[2] * u[0] - along[0] * u[2], along[0] * u[1] - along[1] * u[0]];
+  const at = (end: V3, i: number): V3 => {
+    const [c, s] = [Math.cos((i / sides) * Math.PI * 2) * thick, Math.sin((i / sides) * Math.PI * 2) * thick];
+    return [end[0] + u[0] * c + w[0] * s, end[1] + u[1] * c + w[1] * s, end[2] + u[2] * c + w[2] * s];
   };
-  const square = [[-1, -1], [-1, 1], [1, 1], [1, -1]] as const;
-  for (let i = 0; i < steps; i++) square.forEach(([out, up], j) => {
-    const [out2, up2] = square[(j + 1) % 4]!;
-    k.quad(at(i, out, up), at(i + 1, out, up), at(i + 1, out2, up2), at(i, out2, up2), part);
-  });
+  for (let i = 0; i < sides; i++) k.quad(at(a, i), at(b, i), at(b, i + 1), at(a, i + 1), part);
 }
 
-/** The relics: each a thing no yard could build. */
-const RELIC: Record<RelicPower, (kit: Kit) => void> = {
-  // A small star in a cage, hung between two spires.
-  lantern: (k) => {
-    k.ball([0, 0, 0], [0.46, 0.46, 0.46], TRIM, 12).ring([0, 0, 0], 1.02, 0.07, HULL, 24).ring([0, 0.1, 0], 1.02, 0.03, TRIM, 24);
-    for (let i = 0; i < 4; i++) tipped(k, 0, 0.9, 0.035, PLATE, Math.PI / 2, (i / 4) * Math.PI, 24);
-    for (const up of [1, -1]) k.tube([0, up * 1.02, 0], 0.26, up > 0 ? 0.34 : 0.12, up > 0 ? 0.12 : 0.34, HULL, true, 8).tube([0, up * 1.42, 0], 0.6, up > 0 ? 0.09 : 0.02, up > 0 ? 0.02 : 0.09, HULL, true, 6);
-    spokes(4, (a) => k.box([Math.cos(a) * 1.24, 0, Math.sin(a) * 1.24], [0.4, 0.1, 0.1], PLATE, a).box([Math.cos(a) * 1.46, 0, Math.sin(a) * 1.46], [0.08, 0.22, 0.16], TRIM, a));
-  },
-  // A horned block, white-hot along the top, under a hammer that hangs from nothing much.
-  anvil: (k) => {
-    k.loft([[1.62, 0.04, 0.02, 0.04], [0.95, 0.3, 0.12, 0.2], [0.7, 0.46, 0.16, 0.26], [-0.9, 0.46, 0.16, 0.26]], HULL, 0.8, 0, 0).box([-0.1, 0.17, 0], [1.5, 0.05, 0.5], TRIM);
-    k.box([-0.1, -0.44, 0], [0.7, 0.42, 0.56], PLATE).box([-0.1, -0.76, 0], [1.5, 0.26, 1.1], HULL).box([-0.1, -0.62, 0], [1.2, 0.03, 0.9], TRIM);
-    k.box([-0.1, 0.86, 0], [0.56, 0.5, 0.76], METAL).box([-0.1, 0.6, 0], [0.5, 0.05, 0.7], TRIM).box([-0.1, 1.2, 0], [0.3, 0.24, 0.4], HULL);
-    k.pair([-0.1, 0.3, 0.86], [0.2, 2, 0.14], HULL).pair([-0.1, 0.3, 0.78], [0.08, 1.7, 0.03], TRIM).box([-0.1, 1.36, 0], [0.34, 0.16, 1.9], PLATE);
-    spokes(5, (a) => k.box([Math.cos(a + 0.6) * 1.2 - 0.1, -0.9 + Math.sin(a * 2) * 0.1, Math.sin(a + 0.6) * 1.1], [0.16, 0.1, 0.12], METAL, a));
-  },
-  // Spires in a ring, no two alike, round a seat that nobody has.
-  crown: (k) => {
-    k.ring([0, -0.3, 0], 1.16, 0.13, HULL, 27).ring([0, -0.12, 0], 1.16, 0.05, TRIM, 27).ring([0, -0.5, 0], 1.06, 0.07, PLATE, 27);
-    const heights = [1.5, 0.8, 1.15, 0.7, 1.35, 0.9, 1.05, 0.75, 1.25];
-    spokes(9, (a) => {
-      const h = heights[Math.round((a / (Math.PI * 2)) * 9)]!;
-      const [x, z] = [Math.cos(a) * 1.16, Math.sin(a) * 1.16];
-      k.tube([x, -0.2 + h / 2, z], h, 0.13, 0.03, HULL, true, 5).ball([x, -0.14 + h, z], [0.07, 0.1, 0.07], TRIM, 6);
-      const b = a + Math.PI / 9;
-      k.box([Math.cos(b) * 1.18, 0.02, Math.sin(b) * 1.18], [0.06, 0.26, 0.12], TRIM, b);
-    });
-    k.tube([0, -0.36, 0], 0.16, 0.44, 0.36, PLATE, true, 9).box([-0.04, -0.14, 0], [0.34, 0.28, 0.34], HULL).box([-0.2, 0.16, 0], [0.08, 0.7, 0.34], HULL).box([-0.15, 0.36, 0], [0.03, 0.2, 0.12], TRIM);
-    spokes(3, (a) => k.box([Math.cos(a) * 0.72, -0.4, Math.sin(a) * 0.72], [0.8, 0.07, 0.09], METAL, a));
-  },
-  // Three rings, one inside another and each tipped its own way, round a needle.
-  compass: (k) => {
-    tipped(k, 0, 1.6, 0.075, HULL, 0.32, 0, 36);
-    tipped(k, 0, 1.45, 0.025, TRIM, 0.32, 0, 36);
-    tipped(k, 0, 1.18, 0.065, PLATE, 1.05, 1.1, 30);
-    tipped(k, 0, 1.07, 0.022, TRIM, 1.05, 1.1, 30);
-    tipped(k, 0, 0.78, 0.055, HULL, 1.9, 2.4, 24);
-    k.ball([0, 0, 0], [0.2, 0.2, 0.2], TRIM, 10).loft([[0.66, 0.01, 0.01, 0.01], [0.16, 0.12, 0.08, 0.08]], TRIM, 0.4).loft([[-0.16, 0.12, 0.08, 0.08], [-0.66, 0.01, 0.01, 0.01]], METAL, 0.4);
-  },
-  // An anchor's weight at the end of a chain, whose links thin out into nothing.
-  anchor: (k) => {
-    k.tube([0, -0.5, 0], 1.3, 0.2, 0.13, HULL, true, 6).box([0, -0.02, 0], [0.16, 0.14, 1.24], PLATE).pair([0, -0.02, 0.66], [0.2, 0.2, 0.12], TRIM);
-    // Two arms curving up from the foot, with a fluke on each.
-    for (const side of [1, -1]) {
-      for (let i = 0; i < 7; i++) {
-        const [a, b] = [(i / 7) * 1.25, ((i + 1) / 7) * 1.25];
-        const m = (a + b) / 2;
-        k.box([0, -0.2 - Math.cos(m) * 0.95, side * Math.sin(m) * 0.95], [0.24 - i * 0.015, 0.2 - i * 0.012, 0.2], HULL, 0, -side * m);
-      }
-      k.loft([[0.3, 0.02, 0.02, 0.02], [0, 0.17, 0.14, 0.14], [-0.3, 0.02, 0.02, 0.02]], PLATE, 0.4, side * 1.0, -0.44).box([0, -0.4, side * 1.12], [0.08, 0.2, 0.04], TRIM);
-    }
-    k.ball([0, -1.2, 0], [0.3, 0.24, 0.34], HULL, 8).box([0, -0.5, 0], [0.3, 0.05, 0.3], TRIM).box([0, -0.7, 0], [0.33, 0.05, 0.33], TRIM);
-    let y = 0.3;
-    for (let i = 0; i < 6; i++) {
-      const r = 0.2 - i * 0.018;
-      tipped(k, y, r, 0.045 - i * 0.005, i > 3 ? TRIM : METAL, Math.PI / 2, (i % 2) * (Math.PI / 2), 12);
-      y += r * 1.55;
-    }
-  },
+/** Always the same number from 0 to 1 for the same place in a row, for things of which no two are alike. */
+const odd = (i: number, salt = 0): number => {
+  const v = Math.sin(i * 127.1 + salt * 311.7) * 43758.5453;
+  return v - Math.floor(v);
 };
+
+/**
+ * The relics: each a thing no yard could build, and so large that ships fly
+ * through it. The first shape of each is what stands still, and the others are
+ * parts that move by themselves: see RELIC_MOVES in fieldScene.ts. Ships fly
+ * level with y = 0. What is written on them is at the marks in the shared rules.
+ */
+const RELIC: Record<RelicPower, readonly ((kit: Kit) => void)[]> = {
+  // A star in a cage that is open on one side, hung between two spires.
+  lantern: [
+    (k) => {
+      k.ball([0, 0, 0], [0.4, 0.4, 0.4], TRIM, 22);
+      // The bars of the cage. There are none on the side that it shines out of.
+      for (let i = 2; i <= 16; i++) {
+        const yaw = Math.PI + (i / 18) * Math.PI * 2;
+        const bar = (n: number): V3 => {
+          const up = ((n / 14) * 0.92 + 0.04) * Math.PI;
+          return [Math.cos(yaw) * Math.sin(up) * 1.02, Math.cos(up) * 1.12, Math.sin(yaw) * Math.sin(up) * 1.02];
+        };
+        for (let n = 0; n < 14; n++) strut(k, bar(n), bar(n + 1), i % 4 === 2 ? 0.034 : 0.018, i % 4 === 2 ? HULL : PLATE, 4);
+        if (i % 4 === 2) for (const n of [4, 10]) k.ball(bar(n), [0.05, 0.05, 0.05], TRIM, 6);
+      }
+      // Two rings round it, with room for ships between them.
+      for (const up of [0.17, -0.17]) k.ring([0, up, 0], 1.16, 0.055, HULL, 60).ring([0, up * 1.35, 0], 1.16, 0.016, TRIM, 60);
+      spokes(20, (a) => {
+        if (Math.cos(a) < -0.9) return;
+        k.box([Math.cos(a) * 1.16, 0, Math.sin(a) * 1.16], [0.035, 0.36, 0.05], PLATE, a);
+      });
+      // Where those who looked after it lived.
+      for (let i = 0; i < 26; i++) {
+        const a = -2.5 + i * 0.2;
+        const h = 0.05 + odd(i) * 0.16;
+        k.box([Math.cos(a) * 1.23, 0.17 + h / 2, Math.sin(a) * 1.23], [0.05 + odd(i, 1) * 0.05, h, 0.06], i % 3 ? HULL : PLATE, a);
+        if (i % 4 === 0) k.box([Math.cos(a) * 1.27, 0.17 + h * 0.7, Math.sin(a) * 1.27], [0.02, 0.02, 0.03], TRIM, a);
+      }
+      for (const up of [1, -1]) {
+        k.tube([0, up * 1.16, 0], 0.12, 0.3, 0.3, HULL, true, 12).ring([0, up * 1.1, 0], 0.34, 0.03, TRIM, 24);
+        for (let n = 0; n < 5; n++) k.tube([0, up * (1.28 + n * 0.17), 0], 0.15, 0.17 - n * 0.032, 0.17 - n * 0.032, n % 2 ? PLATE : HULL, true, 8);
+        strut(k, [0, up * 2.05, 0], [0, up * 2.5, 0], 0.012, METAL);
+        k.ball([0, up * 2.5, 0], [0.03, 0.03, 0.03], TRIM, 6);
+        spokes(4, (a) => strut(k, [Math.cos(a + 0.4) * 0.3, up * 1.2, Math.sin(a + 0.4) * 0.3], [Math.cos(a + 0.4) * 0.05, up * 1.85, Math.sin(a + 0.4) * 0.05], 0.015, METAL, 4));
+      }
+      // The frame that has the rule cut into it.
+      k.box([1.3, 0, 0], [0.05, 0.5, 0.42], HULL).box([1.268, 0.1, 0], [0.012, 0.03, 0.32], TRIM).box([1.268, 0.02, 0], [0.012, 0.03, 0.26], TRIM).box([1.268, -0.1, 0.05], [0.012, 0.015, 0.1], METAL);
+    },
+    // Two shutters that go round the light for ever.
+    (k) => {
+      for (const from of [0, Math.PI]) {
+        for (const up of [0.2, 0, -0.2]) k.ring([0, up, 0], 0.62, 0.05, PLATE, 10, from, from + 0.8);
+        for (let i = 0; i <= 4; i++) k.box([Math.cos(from + i * 0.2) * 0.62, 0, Math.sin(from + i * 0.2) * 0.62], [0.02, 0.56, 0.05], METAL, from + i * 0.2);
+      }
+      k.ring([0, -0.3, 0], 0.62, 0.015, HULL, 40).ring([0, 0.3, 0], 0.62, 0.015, HULL, 40);
+    },
+  ],
+  // A slip as long as a city is wide, under a hammer between two towers.
+  anvil: [
+    (k) => {
+      k.loft([[1.7, 0.1, 0.02, 0.1], [1.2, 0.42, 0.06, 0.24], [-1.2, 0.5, 0.06, 0.3], [-1.55, 0.3, 0.04, 0.2]], HULL, 0.8, 0, -0.5);
+      k.box([-0.05, -0.435, 0], [2.3, 0.016, 0.16], TRIM).box([-0.1, -0.86, 0], [1.9, 0.2, 0.62], PLATE).box([-0.1, -1.02, 0], [1.3, 0.12, 0.9], HULL);
+      for (let i = 0; i < 9; i++) k.box([-0.9 + i * 0.22, -0.8, 0], [0.05, 0.3, 0.72], i % 2 ? HULL : METAL);
+      // The cradle: ribs worn to the shape of one kind of hull.
+      for (let i = 0; i < 13; i++) {
+        const x = -1.15 + i * 0.19;
+        const wide = 0.42 + 0.12 * Math.sin((i / 12) * Math.PI);
+        for (const side of [1, -1]) {
+          const rib = (n: number): V3 => [x, -0.46 + 0.42 * (n / 5) ** 1.6, side * (0.2 + wide * Math.sin((n / 5) * 1.35))];
+          for (let n = 0; n < 5; n++) strut(k, rib(n), rib(n + 1), 0.028 - n * 0.003, i % 3 ? PLATE : HULL, 4);
+          if (i % 3 === 0) k.box(rib(5), [0.03, 0.03, 0.03], TRIM);
+        }
+      }
+      // The two towers, and what the hammer hangs from.
+      for (const side of [1, -1]) {
+        for (const x of [-0.24, 0.24]) strut(k, [x, -0.9, side * 0.95], [x * 0.55, 1.75, side * 0.84], 0.06, HULL, 6);
+        for (let n = 0; n < 9; n++) {
+          const [y, w] = [-0.7 + n * 0.28, 0.24 - n * 0.013];
+          const z = side * (0.94 - n * 0.012);
+          strut(k, [-w, y, z], [w, y + 0.28, z], 0.018, METAL, 4);
+          strut(k, [w, y, z], [-w, y + 0.28, z], 0.018, METAL, 4);
+          k.box([0, y, z], [w * 2.1, 0.03, 0.07], PLATE);
+          if (n % 3 === 1) k.box([0, y + 0.04, z + side * 0.05], [0.05, 0.02, 0.02], TRIM);
+        }
+        k.box([0, 1.78, side * 0.84], [0.5, 0.16, 0.26], HULL).box([0, -0.98, side * 0.96], [0.74, 0.2, 0.34], HULL);
+        // Arms that once held what was being mended.
+        for (const x of [-0.75, 0.75]) {
+          k.box([x, -0.42, side * 0.86], [0.16, 0.3, 0.16], PLATE);
+          strut(k, [x, -0.28, side * 0.86], [x + side * 0.12, 0.42, side * 0.98], 0.03, HULL, 5);
+          strut(k, [x + side * 0.12, 0.42, side * 0.98], [x + 0.3 * side, 0.3, side * 0.6], 0.022, PLATE, 5);
+          k.box([x + 0.3 * side, 0.27, side * 0.6], [0.06, 0.05, 0.06], TRIM);
+        }
+      }
+      k.box([0, 1.88, 0], [0.34, 0.12, 1.9], PLATE).box([0, 1.96, 0], [0.12, 0.06, 1.5], METAL);
+      for (let i = 0; i < 7; i++) k.box([0, 1.98 + odd(i, 3) * 0.1, -0.6 + i * 0.2], [0.1 + odd(i) * 0.12, 0.1 + odd(i, 3) * 0.2, 0.1], i % 2 ? HULL : PLATE);
+      for (const z of [0.2, -0.2]) strut(k, [0, 0.6, z], [0, 1.86, z], 0.022, METAL);
+      // The slate, still lit.
+      strut(k, [-0.75, -0.3, 0.86], [-0.75, 0.06, 0.8], 0.02, METAL, 4);
+      k.box([-0.75, 0.12, 0.8], [0.24, 0.16, 0.02], METAL).box([-0.75, 0.12, 0.785], [0.2, 0.12, 0.012], TRIM);
+    },
+    // The hammer.
+    (k) => {
+      k.box([0, 0.3, 0], [0.46, 0.34, 0.6], METAL).box([0, 0.12, 0], [0.42, 0.05, 0.56], TRIM).box([0, 0.52, 0], [0.34, 0.12, 0.5], HULL).box([0, 0.64, 0], [0.2, 0.14, 0.52], PLATE);
+      for (const side of [1, -1]) k.box([0, 0.3, side * 0.32], [0.3, 0.2, 0.04], HULL).box([0, 0.3, side * 0.35], [0.2, 0.03, 0.012], TRIM);
+    },
+  ],
+  // Spires in a ring, no two alike, round a seat that nobody has.
+  crown: [
+    (k) => {
+      k.ring([0, -0.34, 0], 1.16, 0.12, HULL, 54).ring([0, -0.24, 0], 1.16, 0.03, TRIM, 54).ring([0, -0.5, 0], 1.08, 0.08, PLATE, 54).ring([0, -0.62, 0], 0.98, 0.05, METAL, 54);
+      for (let i = 0; i < 13; i++) {
+        const a = (i / 13) * Math.PI * 2;
+        const [c, n] = [Math.cos(a), Math.sin(a)];
+        // The first is the oldest, and its gold has come away from the bottom of it.
+        const h = i === 0 ? 1.95 : 0.65 + odd(i, 5) * 0.95;
+        const at = (y: number, r = 1.16): V3 => [c * r, y, n * r];
+        const lean = i === 0 ? 0 : (odd(i, 7) - 0.4) * 0.22;
+        const steps = 4 + (i % 3);
+        for (let q = 0; q < steps; q++) {
+          const [lo, hi] = [-0.28 + (q / steps) * h, -0.28 + ((q + 1) / steps) * h];
+          strut(k, at(lo, 1.16 + lean * (q / steps)), at(hi, 1.16 + lean * ((q + 1) / steps)), (0.12 - q * 0.02) * (i === 0 ? 1.25 : 0.7 + odd(i) * 0.5), i === 0 && q < 2 ? METAL : (q + i) % 2 ? PLATE : HULL, 4 + (i % 4));
+          if (i % 2 === q % 2) k.box(at(lo, 1.16 + lean * (q / steps)), [0.2 - q * 0.03, 0.025, 0.2 - q * 0.03], TRIM, -a);
+        }
+        const top = at(-0.28 + h + 0.05, 1.16 + lean);
+        if (i % 4 === 1) for (const w of [-0.07, 0.07]) strut(k, top, [top[0] - n * w, top[1] + 0.22, top[2] + c * w], 0.016, HULL, 4);
+        if (i % 4 === 3) k.ring([top[0], top[1] + 0.06, top[2]], 0.08, 0.016, TRIM, 12);
+        else k.ball(top, [0.045, 0.07, 0.045], TRIM, 6);
+        // Halls at the foot of each, and between them.
+        for (let b = 0; b < 3; b++) {
+          const beside = a + 0.12 + b * 0.09;
+          const tall = 0.08 + odd(i * 3 + b, 9) * 0.2;
+          k.box([Math.cos(beside) * 1.2, -0.26 + tall / 2, Math.sin(beside) * 1.2], [0.08, tall, 0.07], b % 2 ? PLATE : HULL, -beside);
+          if (b === 1) k.box([Math.cos(beside) * 1.25, -0.26 + tall * 0.6, Math.sin(beside) * 1.25], [0.015, 0.02, 0.04], TRIM, -beside);
+        }
+      }
+      // The seat, on a stem, joined to the ring by five walks. It faces outwards.
+      k.tube([0, -0.5, 0], 0.12, 0.46, 0.4, PLATE, true, 15).tube([0, -0.41, 0], 0.06, 0.34, 0.32, HULL, true, 15).ring([0, -0.43, 0], 0.4, 0.014, TRIM, 40).tube([0, -0.9, 0], 0.7, 0.05, 0.16, METAL, true, 8);
+      spokes(5, (a) => {
+        strut(k, [Math.cos(a + 0.6) * 0.38, -0.46, Math.sin(a + 0.6) * 0.38], [Math.cos(a + 0.6) * 1.08, -0.4, Math.sin(a + 0.6) * 1.08], 0.025, METAL, 4);
+        strut(k, [0, -1.2, 0], [Math.cos(a + 0.6) * 0.98, -0.6, Math.sin(a + 0.6) * 0.98], 0.016, METAL, 4);
+      });
+      k.box([0, -0.27, 0], [0.24, 0.22, 0.26], HULL).box([-0.11, 0.06, 0], [0.05, 0.56, 0.26], HULL).box([-0.08, 0.2, 0], [0.012, 0.14, 0.12], TRIM);
+      for (const side of [1, -1]) k.box([0.02, -0.12, side * 0.15], [0.22, 0.06, 0.05], PLATE);
+      for (let i = 0; i < 6; i++) k.box([-0.05 + i * 0.03, -0.085, 0.15], [0.014, 0.012, 0.03], i === 5 ? TRIM : METAL);
+    },
+    // A band of lights over it, that goes the other way.
+    (k) => {
+      spokes(40, (a) => k.box([Math.cos(a) * 0.62, 0.62 + 0.04 * Math.sin(a * 5), Math.sin(a) * 0.62], [0.03, 0.02, 0.012], TRIM, -a));
+      k.ring([0, 0.62, 0], 0.66, 0.008, METAL, 48);
+    },
+  ],
+  // Three rings, one inside another, each turning on an axis of its own, round a needle.
+  compass: [
+    (k) => {
+      // What the outer ring turns between, where its names begin.
+      for (const side of [1, -1]) {
+        k.tube([side * 1.72, 0, 0], 0.16, 0.13, 0.13, HULL, false, 10).tube([side * 1.84, 0, 0], 0.1, 0.09, 0.05, PLATE, false, 8).box([side * 1.72, 0.17, 0], [0.12, 0.1, 0.1], HULL).box([side * 1.72, 0.23, 0], [0.05, 0.02, 0.04], TRIM);
+        for (const up of [1, -1]) strut(k, [side * 1.8, up * 0.08, 0], [side * 1.95, up * 0.42, 0], 0.014, METAL, 4);
+      }
+      k.ball([0, 0, 0], [0.13, 0.13, 0.13], TRIM, 14).ring([0, 0, 0], 0.2, 0.018, HULL, 24);
+    },
+    // The outer ring, with a lamp by each name. One of them is not quite out.
+    (k) => {
+      k.ring([0, 0, 0], 1.62, 0.05, HULL, 96).ring([0, 0.045, 0], 1.585, 0.01, TRIM, 96).ring([0, -0.045, 0], 1.655, 0.01, PLATE, 96);
+      for (let i = 0; i < 90; i++) {
+        const a = ((i + 0.5) / 90) * Math.PI * 2;
+        k.box([Math.cos(a) * 1.7, 0, Math.sin(a) * 1.7], [0.035, 0.02 + odd(i) * 0.03, 0.05], i === 84 ? TRIM : METAL, -a);
+      }
+      spokes(8, (a) => k.box([Math.cos(a + 0.39) * 1.62, 0, Math.sin(a + 0.39) * 1.62], [0.14, 0.13, 0.2], PLATE, -a - 0.39));
+    },
+    (k) => {
+      k.ring([0, 0, 0], 1.2, 0.045, PLATE, 72).ring([0, 0, 0], 1.14, 0.012, TRIM, 72);
+      spokes(24, (a) => k.box([Math.cos(a) * 1.2, 0, Math.sin(a) * 1.2], [0.05, 0.115, 0.02], HULL, -a));
+      for (const side of [1, -1]) k.tube([0, 0, side * 1.25], 0.12, 0.1, 0.1, HULL, true, 10).box([0, 0.08, side * 1.25], [0.04, 0.02, 0.04], TRIM);
+    },
+    // The inner ring, cut with courses that all end at the same point.
+    (k) => {
+      k.ring([0, 0, 0], 0.78, 0.04, HULL, 56);
+      for (let i = 0; i < 28; i++) {
+        const a = (i / 28) * Math.PI * 2;
+        k.box([Math.cos(a) * 0.72, 0, Math.sin(a) * 0.72], [0.05 + odd(i) * 0.05, 0.012, 0.012], TRIM, -a);
+      }
+      spokes(4, (a) => k.box([Math.cos(a) * 0.78, 0, Math.sin(a) * 0.78], [0.1, 0.11, 0.12], PLATE, -a));
+    },
+    // The needle.
+    (k) => {
+      k.loft([[0.66, 0.006, 0.006, 0.006], [0.1, 0.055, 0.03, 0.03]], TRIM, 0.4).loft([[-0.1, 0.055, 0.03, 0.03], [-0.6, 0.006, 0.006, 0.006]], METAL, 0.4);
+    },
+  ],
+  // An anchor's weight, at the end of a chain that goes off into the dark.
+  anchor: [
+    (k) => {
+      for (let n = 0; n < 8; n++) k.tube([0, 0.42 - n * 0.24, 0], 0.22, 0.115 + n * 0.009, 0.124 + n * 0.009, n % 2 ? PLATE : HULL, true, 10);
+      for (const y of [0.3, -0.18, -0.66, -1.1]) k.ring([0, y, 0], 0.17, 0.014, TRIM, 20);
+      // The bar across the top of it.
+      k.loft([[0.1, 0.1, 0.08, 0.08], [-0.1, 0.1, 0.08, 0.08]], HULL, 0.6, 0, 0.44);
+      for (const side of [1, -1]) {
+        for (let n = 0; n < 6; n++) k.box([0, 0.44, side * (0.14 + n * 0.13)], [0.13 - n * 0.008, 0.12 - n * 0.008, 0.115], n % 2 ? PLATE : HULL);
+        k.ball([0, 0.44, side * 0.94], [0.1, 0.1, 0.1], HULL, 10).ring([0, 0.44, side * 0.94], 0.12, 0.012, TRIM, 16);
+        // Two arms curving up from the foot, with a fluke on each.
+        const arm = (t: number): V3 => [0, -0.32 - Math.cos(t * 1.32) * 1.12, side * Math.sin(t * 1.32) * 1.12];
+        for (let n = 0; n < 12; n++) strut(k, arm(n / 12), arm((n + 1) / 12), 0.15 - n * 0.006, n % 3 === 1 ? PLATE : HULL, 7);
+        for (let n = 1; n < 12; n += 2) k.box([0.13 - n * 0.004, arm(n / 12)[1], arm(n / 12)[2]], [0.03, 0.03, 0.05], TRIM);
+        k.loft([[0.34, 0.02, 0.02, 0.02], [0.1, 0.12, 0.3, 0.2], [-0.1, 0.12, 0.3, 0.2], [-0.34, 0.02, 0.02, 0.02]], PLATE, 0.4, side * 1.1, -0.5);
+        strut(k, [0, -0.3, side * 1.12], [0, -0.02, side * 1.24], 0.05, HULL, 5);
+        k.ball([0, 0, side * 1.25], [0.04, 0.05, 0.04], TRIM, 6);
+      }
+      k.ball([0, -1.44, 0], [0.24, 0.2, 0.32], HULL, 14);
+      // The plate, and the lever under it.
+      k.box([0.02, 0.44, 0.52], [0.2, 0.26, 0.26], HULL).box([0.128, 0.48, 0.52], [0.012, 0.1, 0.2], TRIM).box([0.15, 0.36, 0.52], [0.09, 0.025, 0.05], METAL);
+      // Somebody's scaffolding, half way up it.
+      for (let n = 0; n < 5; n++) {
+        const y = -0.62 + n * 0.17;
+        k.box([0.02, y, -0.27], [0.24, 0.012, 0.22], METAL);
+        for (const x of [-0.09, 0.13]) strut(k, [x, y, -0.37], [x, y + 0.17, -0.37], 0.008, METAL, 4);
+        strut(k, [n % 2 ? -0.09 : 0.13, y, -0.37], [n % 2 ? 0.13 : -0.09, y + 0.17, -0.37], 0.006, METAL, 4);
+      }
+    },
+    // The chain. Each link is newer than the one before.
+    (k) => {
+      let [x, y, z] = [0, 0.62, 0];
+      for (let i = 0; i < 26; i++) {
+        const r = 0.17;
+        const roll = (i % 2) * (Math.PI / 2);
+        const bend = (n: number): V3 => {
+          const a = (n / 12) * Math.PI * 2;
+          const [along, out] = [Math.sin(a) * r * 1.25, Math.cos(a) * r * 0.72];
+          return [x + along * 0.42 + out * Math.sin(roll) * 0.9, y + along * 0.9 - out * Math.sin(roll) * 0.42, z + out * Math.cos(roll) + along * 0.1];
+        };
+        for (let n = 0; n < 12; n++) strut(k, bend(n), bend(n + 1), 0.036, i % 7 === 5 ? TRIM : i < 9 ? METAL : HULL, 4);
+        x += r * 1.95 * 0.42; y += r * 1.95 * 0.9; z += r * 0.2;
+      }
+    },
+  ],
+};
+/** How many shapes each relic is made of, with the one that stands still. */
+export const relicShapes = (power: RelicPower): number => RELIC[power].length;
+
+/** Where a raider's marks go: how high its back is, how far forward they begin, and how wide it is. */
+const BACK: Record<RaiderKind, readonly [y: number, x: number, z: number]> = { raider: [0.2, 0.3, 0.5], darter: [0.17, 0.2, 0.3], sniper: [0.24, 0.05, 0.42], brute: [0.42, 0.4, 0.8], captain: [0.3, 0.35, 0.5] };
+
+/** What a raider wears for each level above the first: a lit bar across its back, spikes from the third on, and at the fifth a crest. */
+function addRank(kit: Kit, kind: RaiderKind, level: number): void {
+  const [y, x, z] = BACK[kind];
+  for (let i = 1; i < level; i++) kit.box([x - i * 0.24, y, 0], [0.09, 0.08, z * 1.15], TRIM);
+  if (level < 3) return;
+  const reach = 0.3 + 0.16 * (level - 3);
+  for (const side of [1, -1]) {
+    kit.loft([[0.5 + reach, 0.015, 0.015, 0.015], [0.1, 0.07, 0.07, 0.07], [-0.5, 0.05, 0.05, 0.05]], PLATE, 0.5, side * z * 1.15, 0.02);
+    if (level >= 4) kit.loft([[-0.35, 0.05, 0.05, 0.05], [-0.95 - reach * 0.6, 0.012, 0.012, 0.012]], TRIM, 0.5, side * z * 0.8, y * 0.8);
+  }
+  if (level >= 5) kit.loft([[0.45, 0.02, 0.02, 0.02], [-0.25, 0.05, 0.42, 0.05], [-0.95, 0.02, 0.6, 0.05]], TRIM, 0.4, 0, y * 0.7);
+}
 
 // --- Geometry and paint --------------------------------------------------------
 
-export type Craft = Fit | 'freighter' | 'raider' | `raider-${Exclude<RaiderKind, 'raider'>}` | 'breaker' | 'battery' | 'rising' | `relic-${RelicPower}` | `warden-${WardenKind}` | `site-${SiteKind}` | `depot-${WorkKind}` | `great-${GreatKind}-${number}` | 'great-ring';
+export type Craft = Fit | 'freighter' | 'raider' | `raider-${RaiderCraft}` | 'breaker' | 'battery' | 'rising' | `relic-${RelicPower}` | `relic-${RelicPower}-${number}` | `warden-${WardenKind}` | `site-${SiteKind}` | `depot-${WorkKind}` | `great-${GreatKind}-${number}` | 'great-ring';
 
 const made = new Map<string, THREE.BufferGeometry>();
 
@@ -728,7 +923,14 @@ export function shapeOf(craft: Craft, fins = 'none'): THREE.BufferGeometry {
     else if (craft.startsWith('great-')) {
       const [, kind, parts] = craft.split('-');
       GREAT[kind as GreatKind](kit, Number(parts));
-    } else if (craft.startsWith('relic-')) RELIC[craft.slice(6) as RelicPower](kit);
+    } else if (craft.startsWith('raider')) {
+      const { kind, level } = RAIDERS[craft.slice(7) as RaiderCraft] ?? RAIDERS.raider;
+      OTHERS[(kind === 'raider' ? 'raider' : `raider-${kind}`) as keyof typeof OTHERS](kit);
+      addRank(kit, kind, level);
+    } else if (craft.startsWith('relic-')) {
+      const [, power, part] = craft.split('-') as [string, RelicPower, string?];
+      RELIC[power][Number(part ?? 0)]!(kit);
+    }
     else if (craft.startsWith('depot-')) DEPOT[craft.slice(6) as WorkKind](kit);
     else OTHERS[craft as keyof typeof OTHERS](kit);
     made.set(key, (geometry = kit.done()));
@@ -760,6 +962,8 @@ const FRAGMENT = /* glsl */ `
   uniform float uLit;
   uniform float uBurn;
   uniform float uHit;
+  uniform float uFine;
+  uniform float uTime;
   varying vec3 vObject;
   varying vec3 vWorld;
   flat varying float vPart;
@@ -788,15 +992,27 @@ const FRAGMENT = /* glsl */ `
       vec3 paint = vPart < 0.5 ? uHull : vPart < 1.5 ? uHull * 0.42 : vPart < 5.5 ? vec3(0.07, 0.08, 0.1) : vec3(0.02, 0.05, 0.09);
       if (vPart < 0.5 && marked(vObject)) paint = uTrim * 0.7;
       // Plating: panels that take the light a little differently.
-      vec3 panel = floor(vObject * vec3(5.0, 9.0, 6.0) + 0.01);
+      vec3 panel = floor(vObject * vec3(5.0, 9.0, 6.0) * uFine + 0.01);
       paint *= 0.94 + 0.12 * fract(sin(dot(panel, vec3(12.9, 78.2, 37.7))) * 43758.5);
       float sun = max(dot(normal, normalize(uSun - vWorld)), 0.0);
       float rim = pow(1.0 - max(dot(normal, toCamera), 0.0), 3.0);
       // Lit by the sun, and a little from where it is seen, so that no side of it is lost against space.
       color = paint * (0.2 + 0.42 * max(normal.y, 0.0) + 0.22 * max(dot(normal, toCamera), 0.0) + 1.25 * sun * uSunColor) + uPilot * rim * 0.3;
+      // Something so large has windows. Most are dark, and now and then one goes out, or comes on.
+      if (uFine > 1.5 && vPart < 1.5) {
+        vec3 cell = floor(vObject * 58.0);
+        float lamp = fract(sin(dot(cell, vec3(12.9, 78.2, 37.7))) * 43758.5);
+        vec3 inside = abs(fract(vObject * 58.0) - 0.5);
+        float gate = step(max(max(inside.x, inside.y), inside.z), 0.44);
+        // From far off they are smaller than the screen can show, and would only flicker.
+        float near = 1.0 - smoothstep(0.25, 0.7, length(fwidth(vObject)) * 58.0);
+        color += uTrim * near * gate * step(0.978, lamp) * (0.35 + 0.3 * step(0.0, sin(uTime * (0.05 + lamp * 0.2) + lamp * 900.0))) * min(1.0, uLit);
+      }
       if (vPart > 5.5) color += vec3(0.25, 0.4, 0.5) * pow(max(dot(reflect(-toCamera, normal), normalize(vec3(0.3, 1.0, 0.2))), 0.0), 6.0);
     }
     color = mix(color, vec3(1.0, 0.96, 0.9), uHit * 0.75);
+    // The far end of anything as long as this is lost in the dark.
+    if (uFine > 1.5) color *= 1.0 - smoothstep(2.6, 8.0, length(vObject)) * 0.97;
     gl_FragColor = vec4(color, 1.0);
     #include <colorspace_fragment>
   }
@@ -841,6 +1057,8 @@ export function buildCraft(craft: Craft, look: Look, fins = 'none'): CraftMesh {
       uLit: { value: 1 },
       uBurn: { value: 0 },
       uHit: { value: 0 },
+      uFine: { value: craft.startsWith('relic-') ? 5 : 1 },
+      uTime: { value: 0 },
     },
   });
   const mesh = new THREE.Mesh(shapeOf(craft, fins), material);

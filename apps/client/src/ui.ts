@@ -200,6 +200,8 @@ export interface Panel {
   setFits(state: { chosen: Fit; rigger: boolean; flagship: boolean; keep: string; possible(fit: Fit): boolean; need: string | null; source: string | null } | null): void;
   /** The button that changes the selected ship's fit to the one chosen. */
   setRefit(state: { label: string; enabled: boolean } | null): void;
+  /** Sets the button that has a Cutter scan the worlds here, or hides it with null. */
+  setScan(state: { label: string; enabled: boolean } | null): void;
   /** Sets the "add defences" button, or hides it with null where this player cannot fortify. */
   setFortify(state: { label: string; enabled: boolean } | null): void;
   /** The button that mends damaged defences. */
@@ -239,6 +241,7 @@ export function setupPanel(
     onSource(): void;
     onFortify(system: StarSystem): void;
     onRepair(system: StarSystem): void;
+    onScan(system: StarSystem): void;
     onCapital(system: StarSystem): void;
     onAbandon(system: StarSystem): void;
   /** Calls the Tide to a system. */
@@ -283,6 +286,8 @@ export function setupPanel(
   fortify.addEventListener('click', () => current && handlers.onFortify(current));
   const repair = el<HTMLButtonElement>('pRepair');
   repair.addEventListener('click', () => current && handlers.onRepair(current));
+  const scan = el<HTMLButtonElement>('pScan');
+  scan.addEventListener('click', () => current && handlers.onScan(current));
   const capital = el<HTMLButtonElement>('pCapital');
   capital.addEventListener('click', () => current && handlers.onCapital(current));
   const call = el<HTMLButtonElement>('pCallAct');
@@ -341,7 +346,7 @@ export function setupPanel(
   /** Shows a part of the panel only while there is something in it. */
   const tidy = () => {
     el('pYard').hidden = fits.hidden && build.hidden && refit.hidden && queue.hidden;
-    el('pWorks').hidden = [repair, fortify, capital, relicMove].every((button) => button.hidden);
+    el('pWorks').hidden = [scan, repair, fortify, capital, relicMove].every((button) => button.hidden);
   };
   let told = '';
   copy.addEventListener('click', () => current && copyLink(copy, handlers.linkFor(current)));
@@ -467,6 +472,10 @@ export function setupPanel(
     },
     setRepair(state) {
       setButton(repair, state);
+      tidy();
+    },
+    setScan(state) {
+      setButton(scan, state);
       tidy();
     },
     setCapital(state) {

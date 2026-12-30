@@ -95,7 +95,12 @@ import {
   gatherBand,
   bandOf,
   bandBounty,
-  kindOfRaider,
+  craftOfRaider,
+  isRaider,
+  levelsUp,
+  raiderName,
+  raised,
+  DRAWN_RAIDERS,
   boldness,
   hazardOf,
   ambushFor,
@@ -126,7 +131,7 @@ import {
   HAZARD_PRIZE,
   HAZARD_TEXT,
   type Hazard,
-  type RaiderKind,
+  type RaiderCraft,
   tollFor,
   trustOf,
   type Patrol,
@@ -233,6 +238,13 @@ import {
   STOCK_CAP,
   WORK_INFO,
   WORK_YIELDS,
+  cacheOn,
+  findOn,
+  hiding,
+  isKnown,
+  richAt,
+  unscanned,
+  RAIDERS_EASE,
   cityGuards,
   cityLevels,
   cityPays,
@@ -244,11 +256,11 @@ import {
   RAID_STATION,
   RELAY_TIME,
   SENSOR_RAID,
-  SHIPYARD_SHIPS,
   hasStation,
   isFortress,
   isStation,
   mostLevels,
+  sameYard,
   yardFree,
   type StationKind,
   fleetLimit,
@@ -419,6 +431,25 @@ import {
   type Force,
   type Journey,
   relicKind,
+  ECHO,
+  ECHO_CHANCE,
+  type EchoSource,
+  CROSSING_MS,
+  KEEPERS_KEPT,
+  LANTERN_STEPS,
+  LORE_PARTS,
+  LORE_RENOWN,
+  LORE_TRIM,
+  type Lore,
+  RELIC_AWAKE_MS,
+  RELIC_REST_MS,
+  STUDY_MS,
+  echoOf,
+  isAwake,
+  knowsAll,
+  loreOf,
+  readableAt,
+  relicPost,
   relicSites,
   relicWielder,
   riftReachesAt,
@@ -692,6 +723,8 @@ export class World {
   onPiracy: (playerId: string, piracy: Piracy) => void = () => {};
   /** Called when what a player's cutters know of a system's worlds has changed, or a scan has begun or stopped. */
   onScans: (playerId: string, scans: Scans) => void = () => {};
+  /** What a player knows of a relic's story has changed, or what they are reading of it. */
+  onLore: (playerId: string, lore: Lore) => void = () => {};
   /** How much slower than the quick game this one runs; see the shared rules. */
   readonly pace: number;
   /** Whether free systems are guarded by wardens and ships are flown by hand round them. */
@@ -786,7 +819,13 @@ export class World {
   private freightStale = false;
   /** The worlds each player has scanned, as `player|system`, and the scan each has under way. */
   private readonly surveys = new Map<string, number[]>();
-  private readonly scanning = new Map<string, { system: string; body: number; doneAt: number | null; ship: string }>();
+  /** Which parts of a relic's story each player knows, by the two together. */
+  private readonly lore = new Map<string, number[]>();
+  /** What players are reading on a relic, by the two together. */
+  private readonly studying = new Map<string, { part: number; doneAt: number }>();
+  /** Who has each relic, as far as its list of keepers goes. */
+  private readonly keeping = new Map<RelicPower, string | null>();
+  private readonly scanning = new Map<string, { system: string; body: number; doneAt: number | null; ship: string; on: boolean }>();
   /** Players who were last sent what they see of systems they are watching, and which those are. */
   private readonly sighted = new Map<string, Set<string>>();
   /** The system each player is watching, on each device they have open. */
@@ -977,6 +1016,7 @@ export class World {
     for (const pile of saved.piles) if (this.systems.has(pile.system)) this.piles.set(pile.system, pile);
     for (const { player, entries, count, left } of saved.logs) this.logs.set(player, { entries, count, left });
     for (const { player, system, bodies } of saved.surveys) this.surveys.set(`${player}|${system}`, bodies);
+    for (const { player, relic, parts } of saved.lore) this.lore.set(`${player}|${relic}`, parts);
     for (const { player, system, found } of saved.charts) this.charts.set(`${player}|${system}`, found);
     for (const { player, system, trust } of saved.trust) {
       if (this.tierOf.has(system)) this.trustsOf(player).set(system, trust);
@@ -1115,8 +1155,10 @@ export class World {
         // With no Tide there is nothing for these two to do.
         if (this.after === 'break' && (power === 'anchor' || power === 'crown')) return;
         const kept = savedRelics.get(power);
-        const relic: Relic = kept && this.tierOf.has(kept.at) ? { id: power, at: kept.at, carrier: kept.carrier !== null && this.ships.has(kept.carrier) ? kept.carrier : null } : { id: power, at: site, carrier: null };
+        const relic: Relic = kept && this.tierOf.has(kept.at) ? { ...kept, carrier: kept.carrier !== null && this.ships.has(kept.carrier) ? kept.carrier : null } : { id: power, at: site, carrier: null, keepers: [], awake: null, restsUntil: 0 };
         this.relics.set(power, relic);
+        // Saves from before there was only ever one to a system can have more.
+        if (relic.carrier === null) relic.at = this.roomFor(relic, relic.at);
         if (!kept || kept.at !== relic.at || kept.carrier !== relic.carrier) this.store.saveRelic(relic);
       });
     }
@@ -1271,6 +1313,8 @@ export class World {
     if (!this.accounts.has(playerId)) return fail('unknown-player', 'There is no such pilot.');
     this.logins.forget(playerId);
     this.expel(this.accounts.get(playerId)!, now, 'was removed from');
+    // What their ships were in the way of goes on.
+    this.advance(now);
     this.finish(now);
     return { ok: true };
   }
@@ -1316,6 +1360,7 @@ export class World {
     for (const key of [...this.charts.keys()]) if (key.startsWith(`${id}|`)) this.charts.delete(key);
     for (const [system, { owner }] of this.starving) if (owner === id) this.relent(system);
     for (const key of [...this.surveys.keys()]) if (key.startsWith(`${id}|`)) this.surveys.delete(key);
+    for (const known of [this.lore, this.studying]) for (const key of [...known.keys()]) if (key.startsWith(`${id}|`)) known.delete(key);
     for (const fallen of this.fallen.values()) fallen.delete(id);
     for (const [system, { rescuer }] of this.outskirts) if (rescuer === id) this.changeOutskirts(system, { rescuer: null });
     this.logs.delete(id);
@@ -1512,12 +1557,14 @@ export class World {
         batteries: this.gunsAt(system).map(({ hull }) => hull),
         asks: holder === null && this.population.has(system) ? joinPrice(this.population.get(system)!, this.outskirts.get(system)?.rescuer === playerId, this.serves(playerId, 'envoy')) : 0,
         restless: this.unrest.get(system)?.level ?? 0,
+        scanned: this.surveys.get(`${playerId}|${system}`) ?? [],
         // Only what they have come across themselves.
         known: this.planOf(system).sites.filter(({ id }) => (this.charts.get(`${playerId}|${system}`) ?? []).includes(id) && !this.outskirts.get(system)?.gone.includes(id)),
       };
     };
     return {
       now, pace: this.pace, me, at,
+      scanning: this.scanning.get(playerId)?.system ?? null,
       credits: this.creditsOf(me, now),
       income: this.income.get(playerId) ?? 0,
       stock: this.stockOf(me, now),
@@ -1560,10 +1607,13 @@ export class World {
       const guards = this.wardensAt(system);
       const friends = wild || !this.peopleAt(system) ? 0 : friendsOf(this.graph, system).filter((friend) => this.peopleAt(friend) && this.stance(playerId, friend) !== 'ally').length;
       if (!only && guards > 0) foes.push(hardened(several(this.wardenKind.get(system)!, guards + helpFor(shipsWorth(ships), friends, reach)), reach));
-      const rovers = this.raidersAt(system);
-      if (!only && rovers > 0) foes.push(hardened(several('raider', rovers + (this.roused.has(system) ? 0 : drawnBy(shipsWorth(ships)))), reach));
+      const { pack } = this.planOf(system);
+      const flown = (first: number, count: number): Fighter[] => Array.from({ length: count }, (_, i) => craftOfRaider(first + i, pack)).map((fit, i) => ({ id: `r${first + i}`, fit, hull: hullOf(fit) }));
+      const up = this.levelsOf(playerId, reach);
+      const rovers = this.packAt(system);
+      if (!only && rovers.length > 0) foes.push(hardened([...rovers.map((n) => flown(n, 1)[0]!), ...(this.roused.has(system) ? [] : flown(DRAWN_RAIDERS, drawnBy(shipsWorth(ships))))], reach, up));
       // About half of those a den may hold will come out of it, unless it has been stirred before, which shows how many are left.
-      if (this.denAt(system) !== null) foes.push(hardened([...several('den', 1), ...several('raider', this.outskirts.get(system)?.crew ?? (DEN_CREW.least + DEN_CREW.most) / 2)], reach));
+      if (this.denAt(system) !== null) foes.push(hardened([...several('den', 1), ...flown(DEN_RAIDERS, this.outskirts.get(system)?.crew ?? (DEN_CREW.least + DEN_CREW.most) / 2)], reach, up));
     }
     const risen = this.unrest.get(system)?.worlds;
     if (risen && !only) foes.push(hardened([...several('world', risen.length), ...several('rebel', 2 + risen.length)], reach));
@@ -1695,9 +1745,17 @@ export class World {
       }
       const leaving = [...groups.values()].filter(([lead]) => lead!.journey || lead!.at !== to);
       if (leaving.length === 0) return fail('already-there', ships.length === 1 ? 'That ship is already there.' : 'Those ships are already there.');
+      // With the Compass awake, those who have a way to go are there in a moment, all of them together.
+      const waiting = leaving.filter(([lead]) => !lead!.journey);
+      const crosses = waiting.length > 0 && this.hasAwake(playerId, 'compass') && waiting.some((group) => this.isLong(group, to, now));
+      if (crosses) {
+        this.changeRelic(this.relics.get('compass')!, { awake: null });
+        this.tell(playerId, `The Compass has opened a way to ${this.placeName(to)}.`, { system: to, tone: 'good' });
+      }
       for (const group of leaving) {
         const journey = group[0]!.journey;
-        if (!journey) this.depart(group, to, now);
+        if (!journey && crosses) this.setOut(group, { stops: [{ id: group[0]!.at, at: now, lane: null }, { id: to, at: now + CROSSING_MS, lane: GATE_LANE }], passed: 0 }, now);
+        else if (!journey) this.depart(group, to, now);
         else if (journey.stops.at(-1)!.id !== to || signalAhead(journey, now)) {
           const redirected = redirectJourney(this.graphOf(playerId), journey, to, now, this.blockadesAgainst(playerId), this.paceOf(group, to));
           if (!redirected) return fail('unknown-system', 'No route leads there.');
@@ -1757,7 +1815,7 @@ export class World {
   /** Whether a player has a sensor array at a system or next to it. An ally's covers the system it is at. */
   private senses(playerId: string, system: string, t: number): boolean {
     const near = this.graph.edges[this.graph.index.get(system)!]!.map((edge) => this.graph.ids[edge.to]!);
-    return this.hasUse(playerId, system, 'sensors', t) || near.some((other) => this.holdings.get(other) === playerId && this.stationAt(other, 'sensors'));
+    return this.hasAwake(playerId, 'lantern') || this.hasUse(playerId, system, 'sensors', t) || near.some((other) => this.holdings.get(other) === playerId && this.stationAt(other, 'sensors'));
   }
 
   /** The fortress of a system, as a fighter, with the hull it has now. */
@@ -1789,6 +1847,12 @@ export class World {
     const from = ships[0]!.at;
     const journey = planJourney(this.graphOf(ships[0]!.owner), from, to, t, this.blockadesAgainst(ships[0]!.owner), this.paceOf(ships, to) * this.relayAt(ships[0]!.owner, from, t));
     if (journey) this.setOut(ships, journey, t);
+  }
+
+  /** Whether a journey is long enough for the Compass to be worth it. */
+  private isLong(ships: Ship[], to: string, t: number): boolean {
+    const journey = planJourney(this.graphOf(ships[0]!.owner), ships[0]!.at, to, t, this.blockadesAgainst(ships[0]!.owner), this.paceOf(ships, to));
+    return !journey || journey.stops.at(-1)!.at - t > 2 * CROSSING_MS;
   }
 
   /** Has ships docked together leave on a journey. */
@@ -1965,9 +2029,9 @@ export class World {
       const cost = fit === 'flagship' ? FLAGSHIP_CREDITS : fit === 'rigger' ? RIGGER_CREDITS : shipPrice(fleet, yard.builders?.craft ?? null, yard.goods, fit);
       const missing = this.spend(account, { credits: cost, ...this.stockFor(fit) }, now);
       if (missing.length > 0) return fail('too-poor', `You still need ${inWords(missing)} for a ${FITS[fit].name}.`);
-      // A yard works on one ship of each pilot's at a time, or two where there is a shipyard: this one starts when those of theirs before it are done.
+      // A yard works on one ship of each pilot's at a time: this one starts when those of theirs before it are done.
       const queue = this.queueOf(playerId, at);
-      const startedAt = yardFree(now, queue.map((build) => build.doneAt), this.slipsAt(playerId, at, now));
+      const startedAt = yardFree(now, queue.filter((other) => sameYard(other, { fit })).map((build) => build.doneAt));
       const build: Build = { id: newShipId(now), owner: playerId, at, fit, paid: cost, locked: queue.some((other) => other.locked), startedAt, doneAt: startedAt + paced(fit === 'flagship' ? FLAGSHIP_MS : this.lairs.get(at) === playerId ? DEN_BUILD_MS : this.population.get(at)!.buildMs, this.paceFor(playerId, now)) };
       this.builds.set(build.id, build);
       this.store.saveBuild(build);
@@ -2166,7 +2230,6 @@ export class World {
         if (this.dark.has(at)) return fail('cut-off', 'That system has gone dark. Link it to your capital first.');
         if (!this.pay(account, RELOCATE_COST, now)) return fail('too-poor', `Moving your capital costs ${RELOCATE_COST} credits.`);
       }
-      const from = account.capital;
       account.capital = at;
       this.settleDown(at);
       // A capital is not for ruling by fear.
@@ -2177,8 +2240,6 @@ export class World {
         this.tell(playerId, `Your capital would never stand for ${tyrant.name}, who waits for another post.`);
       }
       if (account.troubles.raid?.rebels && account.troubles.raid.system === at) this.endRaid(account);
-      // The shipyard that comes with it does too.
-      for (const place of [from, at]) if (place !== null) for (const owner of new Set([...this.builds.values()].filter((build) => build.at === place).map((build) => build.owner))) this.reflow(owner, place, now);
       // Its pilot runs a capital themselves.
       if (this.works.get(at)?.role) this.changeWorks(at, { role: undefined }, now);
       this.store.saveAccount(account);
@@ -2206,6 +2267,8 @@ export class World {
       const carried = this.cargoOf(ship.id);
       if (action === 'unload') {
         if (!carried) return fail('no-relic', 'That ship is not carrying a relic.');
+        const there = this.restingAt(ship.at);
+        if (there) return fail('no-relic', `${relicKind(there.id).name} rests here already. There is room for one.`);
         this.setRelic(carried, ship.at, null);
         this.record('relic', `${this.nameOf(playerId)} set ${relicKind(carried.id).name} down at ${this.placeName(ship.at)}.`, ship.at, playerId);
         return { ok: true };
@@ -2232,7 +2295,7 @@ export class World {
 
   /** Puts a relic somewhere: at rest at a system, or aboard a ship there. */
   private setRelic(relic: Relic, at: string, carrier: string | null): void {
-    relic.at = at;
+    relic.at = carrier === null ? this.roomFor(relic, at) : at;
     relic.carrier = carrier;
     this.store.saveRelic(relic);
     this.touched.relics.add(relic.id);
@@ -2240,10 +2303,200 @@ export class World {
     this.supplyStale = true;
   }
 
+  private restingAt(system: string): Relic | undefined {
+    return [...this.relics.values()].find((relic) => relic.carrier === null && relic.at === system);
+  }
+
+  /** Where a relic comes to rest that is let go of at a system: there, or if another has the room, at the nearest system without one, and one of the same pilot's if they have any. */
+  private roomFor(relic: Relic, at: string): string {
+    const taken = (system: string) => (this.restingAt(system) ?? relic) !== relic;
+    if (!taken(at)) return at;
+    const holder = this.holdings.get(at);
+    const near = [at];
+    for (const system of near) for (const { to } of this.graph.edges[this.graph.index.get(system)!]!) if (!near.includes(this.graph.ids[to]!)) near.push(this.graph.ids[to]!);
+    const free = near.filter((system) => !taken(system));
+    return (holder === undefined ? undefined : free.find((system) => this.holdings.get(system) === holder)) ?? free[0] ?? at;
+  }
+
   /** Whether a player wields a relic: holds the system it rests at, supplied. */
   private wields(playerId: string, power: RelicPower): boolean {
     const relic = this.relics.get(power);
     return relic !== undefined && relicWielder(relic, (system) => this.holdings.get(system), (system) => this.dark.has(system)) === playerId;
+  }
+
+  // What there is to learn of the relics, who has had them, and what they do
+  // when they are woken: see lore.ts.
+
+  /** What a player knows of every relic, for those they know anything of. */
+  loreFor(playerId: string): Lore[] {
+    return [...this.relics.keys()].map((relic) => this.loreAt(playerId, relic)).filter(({ parts, reading }) => parts.length > 0 || reading !== null);
+  }
+
+  private loreAt(playerId: string, relic: RelicPower): Lore {
+    const key = `${playerId}|${relic}`;
+    return { relic, parts: [...(this.lore.get(key) ?? [])], reading: this.studying.get(key) ?? null };
+  }
+
+  private sendLore(playerId: string, relic: RelicPower): void {
+    this.afterwards(() => this.onLore(playerId, this.loreAt(playerId, relic)));
+  }
+
+  /** Whether a player may read what is written on a relic: one that nobody holds, or that they or an ally do. */
+  private mayStudy(playerId: string, relic: Relic): boolean {
+    const holder = this.holdings.get(relic.at);
+    return holder === undefined || holder === playerId || this.accounts.get(playerId)!.allies.includes(holder);
+  }
+
+  /** A player learns a part of a relic's story. Knowing all of it earns them Renown, and all there is of all five a trim. */
+  private learnLore(playerId: string, power: RelicPower, part: number): void {
+    const key = `${playerId}|${power}`;
+    const parts = [...new Set([...(this.lore.get(key) ?? []), part])].sort((a, b) => a - b);
+    this.lore.set(key, parts);
+    this.store.saveLore({ player: playerId, relic: power, parts });
+    this.sendLore(playerId, power);
+    const { name } = relicKind(power);
+    const { title } = loreOf(this.seed, power)[part]!;
+    const relic = this.relics.get(power)!;
+    if (!knowsAll(parts)) {
+      // Whoever reads it sees it for themselves. What is heard elsewhere says where to look for the rest.
+      if (part === ECHO) this.tell(playerId, `You have heard something of ${lowerFirst(name)}${relic.carrier === null ? `, which rests at ${this.placeName(relic.at)}` : ''}: “${title}”.`, { log: true, system: relic.at });
+      return;
+    }
+    const account = this.accounts.get(playerId)!;
+    account.renown += LORE_RENOWN;
+    const all = this.relics.size === RELICS.length && RELICS.every((kind) => knowsAll(this.lore.get(`${playerId}|${kind.power}`) ?? []));
+    if (all && !account.trims.includes(LORE_TRIM)) account.trims = [...account.trims, LORE_TRIM];
+    this.store.saveAccount(account);
+    this.touched.players.add(playerId);
+    this.tell(playerId, `You know the whole story of ${lowerFirst(name)}, which earns you ${LORE_RENOWN} Renown. Whoever holds it and knows that much can wake it.${all ? ' That is all five. Look at them together.' : ''}`, { tone: 'good', log: true });
+    this.record('relic', `${account.name} learnt the whole story of ${lowerFirst(name)}.`, relic.carrier === null ? relic.at : null, playerId);
+  }
+
+  /** What is told of relics away from them: there may be something of one in what a player has just found. */
+  private overhear(playerId: string, source: EchoSource): void {
+    if (!this.accounts.has(playerId) || this.accounts.get(playerId)!.bot) return;
+    const could = [...this.relics.keys()].filter((power) => echoOf(power) === source && !(this.lore.get(`${playerId}|${power}`) ?? []).includes(ECHO));
+    for (const power of could) {
+      const seen = (this.lore.get(`${playerId}|${power}`) ?? []).length > 0;
+      if (this.random() >= ECHO_CHANCE[source][Number(seen)]!) continue;
+      return this.learnLore(playerId, power, ECHO);
+    }
+  }
+
+  /** Has pilots see and read the relics their ships are beside, notes who has each, and lets those that have been awake for long enough go back to sleep. */
+  private tendRelics(now: number): void {
+    const resting = new Map([...this.relics.values()].filter((relic) => relic.carrier === null).map((relic) => [relic.at, relic]));
+    const there = new Map<string, Set<number>>();
+    for (const ship of this.ships.values()) {
+      const relic = ship.journey ? undefined : resting.get(ship.at);
+      if (!relic || this.accounts.get(ship.owner)?.bot !== null) continue;
+      const key = `${ship.owner}|${relic.id}`;
+      const known = this.lore.get(key) ?? [];
+      if (!known.includes(0)) this.learnLore(ship.owner, relic.id, 0);
+      if (known.length >= LORE_PARTS || !this.mayStudy(ship.owner, relic)) continue;
+      const at = this.fields.get(ship.at)?.placeOf(ship.id);
+      const part = at && readableAt(relic.id, relicPost(this.seed, this.systems.get(ship.at)!), known, at);
+      if (part != null) there.set(key, (there.get(key) ?? new Set()).add(part));
+    }
+    for (const [key, reading] of [...this.studying]) {
+      const [player, power] = key.split('|') as [string, RelicPower];
+      if (there.get(key)?.has(reading.part) && now < reading.doneAt) continue;
+      this.studying.delete(key);
+      if (there.get(key)?.has(reading.part)) this.learnLore(player, power, reading.part);
+      else this.sendLore(player, power);
+    }
+    for (const [key, parts] of there) {
+      const [player, power] = key.split('|') as [string, RelicPower];
+      const part = [...parts].find((part) => !this.lore.get(key)?.includes(part));
+      if (part === undefined || this.studying.has(key)) continue;
+      this.studying.set(key, { part, doneAt: now + STUDY_MS });
+      this.sendLore(player, power);
+    }
+    for (const relic of this.relics.values()) {
+      this.noteKeeper(relic, now);
+      if (relic.awake && (!isAwake(relic, now) || !this.wields(relic.awake.by, relic.id) || (relic.awake.tide !== undefined && relic.awake.tide < this.tide.n))) this.changeRelic(relic, { awake: null });
+    }
+  }
+
+  private changeRelic(relic: Relic, change: Partial<Relic>): void {
+    Object.assign(relic, change);
+    this.store.saveRelic(relic);
+    this.touched.relics.add(relic.id);
+  }
+
+  /** Brings the list of those who have had a relic up to date. Whoever has it aboard a ship of theirs has it still. */
+  private noteKeeper(relic: Relic, now: number): void {
+    const keeper = (relic.carrier === null ? this.holdings.get(relic.at) : this.ships.get(relic.carrier)?.owner) ?? null;
+    const before = this.keeping.get(relic.id);
+    if (keeper === before) return;
+    this.keeping.set(relic.id, keeper);
+    const last = relic.keepers.at(-1);
+    // After a restart it is still whoever had it, by the name they had.
+    if (before === undefined && (last?.until === null) === (keeper !== null)) return;
+    const lost = keeper !== null ? `${this.nameOf(keeper)} ${relic.carrier === null ? 'took' : 'carried'} it${relic.carrier === null ? '' : ' off'}` : this.wild.has(relic.at) ? 'the Tide came' : this.hasRisen(relic.at) ? 'the people there rose' : 'they lost it';
+    const keepers = relic.keepers.map((had) => (had.until === null ? { ...had, until: Math.round(now), end: lost } : had));
+    if (keeper !== null) keepers.push({ name: this.nameOf(keeper), since: Math.round(now), until: null, end: null });
+    this.changeRelic(relic, { keepers: keepers.slice(-KEEPERS_KEPT) });
+  }
+
+  /** Whether a player has woken a relic, and it has yet to do what it does. */
+  private hasAwake(playerId: string, power: RelicPower): boolean {
+    const relic = this.relics.get(power);
+    return relic?.awake?.by === playerId && isAwake(relic, this.clock) && this.wields(playerId, power);
+  }
+
+  /** Wakes a relic a player wields and knows all about. Then it has to rest for a good while, whoever has it by then. */
+  wake(playerId: string, power: RelicPower, at?: string): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before waking anything.');
+      const relic = this.relics.get(power);
+      if (!relic) return fail('no-relic', 'There is no such relic in this galaxy.');
+      const { name } = relicKind(power);
+      if (!this.wields(playerId, power)) return fail('no-relic', `Only whoever wields ${lowerFirst(name)} can wake it.`);
+      if (!knowsAll(this.lore.get(`${playerId}|${power}`) ?? [])) return fail('no-relic', `Learn the whole story of ${lowerFirst(name)} first.`);
+      if (relic.awake) return fail('no-relic', 'It is awake already.');
+      if (relic.restsUntil > now) return fail('no-relic', 'It is still resting.');
+      const until = now + paced(RELIC_AWAKE_MS, this.pace);
+      if (power === 'anvil') {
+        const builds = this.buildsOf(playerId);
+        if (builds.length === 0) return fail('no-relic', 'You have no ships being built for it to finish.');
+        for (const build of builds) {
+          build.startedAt = Math.min(build.startedAt, now);
+          build.doneAt = now;
+          this.store.saveBuild(build);
+          this.touched.builds.add(build.id);
+        }
+        // They are there at once, unless something holds one up.
+        this.advance(now);
+      } else if (power === 'anchor') {
+        if (at === undefined || this.holdings.get(at) !== playerId) return fail('not-yours', 'Choose a system of yours for it to hold fast.');
+        if (this.tideOff) return fail('no-relic', 'There is no Tide for it to hold against.');
+        const strike = strikeOn(this.tide, at);
+        if (strike && strike.breakers !== null) return fail('no-relic', 'The Tide is there already.');
+        relic.awake = { by: playerId, until: null, at, tide: this.tide.n };
+      } else {
+        relic.awake = { by: playerId, until };
+        if (power === 'lantern') this.lightUp(playerId);
+      }
+      this.changeRelic(relic, { restsUntil: now + paced(RELIC_REST_MS, this.pace) });
+      this.record('relic', `${this.nameOf(playerId)} woke ${lowerFirst(name)} at ${this.placeName(relic.at)}. It was heard a long way off.`, relic.at, playerId);
+      return { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  /** The Lantern shows a player what is hidden near their systems, and what every signal is. */
+  private lightUp(playerId: string): void {
+    const steps = new Map([...this.holdings].filter(([, holder]) => holder === playerId).map(([system]) => [system, 0]));
+    for (const [system, step] of steps) {
+      this.chart(playerId, system, this.planOf(system).sites.map((site) => site.id));
+      if (step >= LANTERN_STEPS) continue;
+      for (const { to } of this.graph.edges[this.graph.index.get(system)!]!) if (!steps.has(this.graph.ids[to]!)) steps.set(this.graph.ids[to]!, step + 1);
+    }
+    for (const signal of this.signals.values()) this.learn(signal, playerId);
   }
 
   /** The pace a ship travels at to a system: the game's, or quicker for a quick fit, for whoever wields the Compass, and for a new pilot who is not on their way to another's. */
@@ -2414,6 +2667,7 @@ export class World {
       this.advance(now);
     }
     if (this.natives) this.tendWorks(now);
+    if (this.relics.size > 0) this.tendRelics(now);
     if (this.natives) this.tendGreats(now);
     if (this.pirates.size > 0) this.tendPirates();
     if (this.natives) this.tendGovernors(now);
@@ -2539,9 +2793,12 @@ export class World {
       if (this.raidersAt(at) > 0 || this.denAt(at) !== null) return fail('no-presence', `They will join nobody while ${this.raidersText(at)} ${this.raidersAt(at) + Number(this.denAt(at) !== null) === 1 ? 'is' : 'are'} in their outskirts.`);
       if (this.contested(playerId, at, now)) return fail('contested', 'Enemy ships are docked there.');
       const rescued = this.outskirts.get(at)?.rescuer === playerId;
-      const price = joinPrice(this.population.get(at)!, rescued, this.serves(playerId, 'envoy'));
+      // Nobody says no to whoever has woken the Crown.
+      const crowned = this.hasAwake(playerId, 'crown');
+      const price = crowned ? 0 : joinPrice(this.population.get(at)!, rescued, this.serves(playerId, 'envoy'));
       if (!this.pay(this.accounts.get(playerId)!, price, now)) return fail('too-poor', `They ask ${price} credits to join you.`);
-      if (this.restless(playerId) && this.random() < (rescued ? REFUSES_RESCUER : REFUSES)) {
+      if (crowned) this.changeRelic(this.relics.get('crown')!, { awake: null });
+      else if (this.restless(playerId) && this.random() < (rescued ? REFUSES_RESCUER : REFUSES)) {
         this.accounts.get(playerId)!.credits += price;
         this.refuse(playerId, at, now);
         return { ok: true };
@@ -2686,6 +2943,11 @@ export class World {
     return this.shelters(playerId, system) ? 0 : this.reachOf(playerId, this.systems.get(system)!);
   }
 
+  /** How many levels up raiders are for a player that far from home. */
+  private levelsOf(playerId: string, reach: number): number {
+    return levelsUp(reach, this.countOf(playerId));
+  }
+
   /** Whether a player's ships mend at a system as they should. */
   private refuge(playerId: string, system: string): boolean {
     return !this.natives || this.reachOf(playerId, this.systems.get(system)!) === 0 || this.shelters(playerId, system);
@@ -2726,6 +2988,7 @@ export class World {
       this.record('alliance', `${this.nameOf(playerId)} and the ${people.craft} of ${this.placeName(system)} became partners.`, system, playerId);
       return ` ${who} are now your partners: they send a freighter of their own to your capital, with what you have least of.`;
     }
+    if (after !== 'enemy') this.overhear(playerId, 'people');
     if (after === 'ally' && before !== 'ally') {
       this.count(playerId, 'friend');
       this.record('alliance', `${this.nameOf(playerId)} and the ${people.craft} of ${this.placeName(system)} became allies.`, system, playerId);
@@ -2782,6 +3045,13 @@ export class World {
     return this.natives ? raidersIn(this.planOf(system), changed?.downed ?? []) + (changed?.out.length ?? 0) : 0;
   }
 
+  /** The numbers of those raiders, by which it is known what they fly. */
+  private packAt(system: string): number[] {
+    if (!this.natives) return [];
+    const changed = this.outskirts.get(system);
+    return [...this.planOf(system).raiders.keys()].filter((n) => !changed?.downed.includes(n)).concat(changed?.out ?? []);
+  }
+
   /** The number of a system's raider den, if it has one that still stands. */
   private denAt(system: string): number | null {
     if (!this.natives) return null;
@@ -2791,7 +3061,8 @@ export class World {
 
   private raidersOf(system: string): Raiders {
     const { loot, rescuer } = this.outskirts.get(system) ?? {};
-    return { system, left: this.raidersAt(system), den: this.denAt(system) !== null, ...(loot && { loot }), ...(rescuer && { rescuer }) };
+    const who = this.packAt(system);
+    return { system, left: this.raidersAt(system), den: this.denAt(system) !== null, ...(who.some((n, i) => n !== i) && { who }), ...(loot && { loot }), ...(rescuer && { rescuer }) };
   }
 
   /** What raiders have at a system, in words. */
@@ -2881,6 +3152,7 @@ export class World {
         if (changed) field.man(changed.crew, changed.out);
         field.truce = this.pirates;
         field.reach = (player) => this.dangerOf(player, system);
+        field.levels = (player) => this.levelsOf(player, this.dangerOf(player, system));
         field.refuge = (player) => this.refuge(player, system);
         field.belt = beltOf(systemDetail(this.seed, this.systems.get(system)!));
         this.fields.set(system, field);
@@ -3133,21 +3405,21 @@ export class World {
     for (const player of new Set(ships.map((ship) => ship.owner))) this.tell(player, `So many ships at ${this.placeName(system)} have not gone unnoticed: a pack of ${more} more raiders is coming in.`);
   }
 
-  /** Raiders have been destroyed, by number, and by whose ships. With none left at a system they had, it is there to be claimed. */
-  private raidersFell(system: string, lost: readonly { n: number; by: string | null }[], t: number): void {
+  /** Raiders have been destroyed, by number, what they flew, and by whose ships. With none left at a system they had, it is there to be claimed. */
+  private raidersFell(system: string, lost: FieldEvents['lostRaiders'], t: number): void {
     if (lost.length === 0) return;
     const held = this.raidersHold(system);
     // Those from inside a den are not missed until it is manned again.
     this.changeOutskirts(system, { downed: [...(this.outskirts.get(system)?.downed ?? []), ...lost.map(({ n }) => n).filter((n) => n < DEN_RAIDERS)], out: this.fields.get(system)?.sorties ?? [], downedAt: t });
     for (const by of new Set(lost.map((raider) => raider.by))) {
       if (by === null) continue;
-      const theirs = lost.filter((raider) => raider.by === by).map(({ n }) => kindOfRaider(n));
+      const theirs = lost.filter((raider) => raider.by === by).map(({ craft }) => craft);
       const n = theirs.length;
       this.earn(by, bandBounty(theirs), t);
       if (this.isHere(by)) this.count(by, 'raider', n);
       const more = this.raidersHold(system);
       const one = this.raidersAt(system) + Number(this.denAt(system) !== null) === 1;
-      this.tell(by, `${n === 1 ? 'Raider' : `${n} raiders`} destroyed: ${bandBounty(theirs)} credits.${more ? ` ${upperFirst(this.raidersText(system))} still ${one ? 'stands' : 'stand'} between you and ${this.placeName(system)}.` : this.addTrust(by, system, RAIDER_TRUST * n, t)}`);
+      this.tell(by, `${n === 1 ? raiderName(theirs[0]!) : `${n} raiders`} destroyed: ${bandBounty(theirs)} credits.${more ? ` ${upperFirst(this.raidersText(system))} still ${one ? 'stands' : 'stand'} between you and ${this.placeName(system)}.` : this.addTrust(by, system, RAIDER_TRUST * n, t)}`);
     }
     const last = lost.at(-1)!.by;
     // Where they never had a den, whoever destroys the last of them has freed the people there.
@@ -3271,7 +3543,6 @@ export class World {
     // Whether there are any at all decides what enemies there can do.
     const changes = (kind: StationKind) => hasStation(before.works, kind) !== hasStation(after.works, kind);
     if (before.guards > 0 !== after.guards > 0 || changes('fortress')) this.supplyStale = this.claimsStale = this.reliefStale = true;
-    if (changes('shipyard')) for (const owner of new Set([...this.builds.values()].filter((build) => build.at === system).map((build) => build.owner))) this.reflow(owner, system, t);
   }
 
   /** Wardens of a system's cities have been destroyed in its field, by the players listed. */
@@ -3288,7 +3559,7 @@ export class World {
       this.rigsDue = now + RIGS_EVERY_MS;
       this.rigsStale = true;
     }
-    for (const [player, scan] of this.scanning) {
+    for (const [player, scan] of [...this.scanning]) {
       const { system, body, doneAt, ship: id } = scan;
       const ship = this.ships.get(id);
       const cutter = ship !== undefined && !ship.journey && ship.at === system && ship.fit === 'cutter';
@@ -3303,9 +3574,13 @@ export class World {
       this.scanning.delete(player);
       if (near) {
         this.discover(player, 'world', now);
+        this.overhear(player, 'world');
+        const first = ![...this.surveys].some(([key, bodies]) => key.endsWith(`|${system}`) && bodies.includes(body));
         const bodies = [...(this.surveys.get(`${player}|${system}`) ?? []), body].sort((a, b) => a - b);
         this.surveys.set(`${player}|${system}`, bodies);
         this.store.saveSurvey({ player, system, bodies });
+        const sprung = this.turnUp(player, system, body, id, first, now);
+        if (scan.on && !sprung) this.scanNext(player, system, now, id);
       } else this.tell(player, `The scan at ${this.placeName(system)} was broken off: ${cutter ? 'the Cutter flew too far from the world' : 'the Cutter is not there any more'}.`);
       this.afterwards(() => this.onScans(player, this.scansAt(player, system)));
     }
@@ -3333,13 +3608,37 @@ export class World {
     }
   }
 
+  /** Tells a player what else a scan has turned up on a world, and gives it to them. The first to scan a world has what was hidden there, for good or ill. Says whether raiders have come out. */
+  private turnUp(player: string, system: string, body: number, ship: string, first: boolean, now: number): boolean {
+    const place = this.systems.get(system)!;
+    const find = this.natives ? findOn(this.seed, place, body) : null;
+    const { name } = systemDetail(this.seed, place).bodies[body]!;
+    if (find === 'rich') {
+      const made = workKindsAt(this.seed, place, body).flatMap((kind) => WORK_YIELDS[kind] ?? []);
+      this.tell(player, `${name} is rich in ${inWords(made)}. Whatever is made there is doubled.`, { system, tone: 'good', log: true });
+    }
+    if (find === null || find === 'rich' || !first) return false;
+    if (find === 'cache') {
+      const { credits, resource, amount } = cacheOn(this.seed, place, body);
+      this.earn(player, credits, now);
+      this.gatherStock(player, { [resource]: amount }, now);
+      this.tell(player, `Somebody hid a cache on ${name}, and never came back for it: ${credits} credits and ${amount} ${resource}.`, { system, tone: 'good', log: true });
+      return false;
+    }
+    // They lie low for a beginner, at anyone's capital, and for a Cutter with nobody there to fly it.
+    const field = this.fields.get(system);
+    const at = field?.placeOf(ship);
+    if (!field?.attends(player, this.fieldClock) || !at || this.countOf(player) < RAIDERS_EASE || [...this.accounts.values()].some(({ capital }) => capital === system)) return false;
+    const count = hiding(this.dangerOf(player, system));
+    field.spring(count, Math.max(AMBUSH_RAIDERS, ...field.sorties) + 1, at);
+    this.changeOutskirts(system, { out: field.sorties, downedAt: now });
+    this.tell(player, `Raiders were hiding on ${name}, and the scan has found them: ${count} ships.`, { system, tone: 'bad', log: true });
+    return true;
+  }
+
   /** Whether a ship docked at a system is near enough to one of its worlds to scan it. With nobody there to fly it, it is wherever it needs to be. */
   private nearWorld(shipId: string, system: string, body: number): boolean {
-    const at = this.fields.get(system)?.placeOf(shipId);
-    if (!at) return true;
-    const detail = systemDetail(this.seed, this.systems.get(system)!);
-    const world = worldPost(detail, body);
-    return Math.hypot(at.x - world.x, at.y - world.y) <= scanReach(detail.bodies[body]!);
+    return this.offWorld(shipId, system, body) <= scanReach(systemDetail(this.seed, this.systems.get(system)!).bodies[body]!);
   }
 
   private endScan(playerId: string): void {
@@ -3349,7 +3648,7 @@ export class World {
 
   private scansAt(playerId: string, system: string): Scans {
     const under = this.scanning.get(playerId);
-    return { system, bodies: [...(this.surveys.get(`${playerId}|${system}`) ?? [])], scanning: under?.system === system ? { body: under.body, doneAt: under.doneAt } : null };
+    return { system, bodies: [...(this.surveys.get(`${playerId}|${system}`) ?? [])], scanning: under?.system === system ? { body: under.body, doneAt: under.doneAt, ...(under.on && { on: true }) } : null };
   }
 
   /** Everything a player's cutters have found out, for when they join. */
@@ -3365,37 +3664,87 @@ export class World {
     const now = this.now();
     this.advance(now);
     const outcome = ((): Outcome => {
-      if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before scanning.');
       const system = this.systems.get(at);
-      if (!system) return fail('unknown-system', 'That system is not on the map.');
-      const detail = systemDetail(this.seed, system);
-      if (!detail.bodies[body]) return fail('no-world', 'There is no such world there.');
-      const cutters = this.dockedAt(at).filter((ship) => ship.owner === playerId && ship.fit === 'cutter');
-      if (cutters.length === 0) return fail('no-cutter', 'Only a Cutter can scan a world, and you have none there.');
+      if (system && !systemDetail(this.seed, system).bodies[body]) return fail('no-world', 'There is no such world there.');
+      const { refused, cutters } = this.cuttersAt(playerId, at);
+      if (refused) return refused;
       if (this.surveys.get(`${playerId}|${at}`)?.includes(body)) return { ok: true };
       const under = this.scanning.get(playerId);
       if (under?.system === at && under.body === body) return { ok: true };
       if (this.natives) this.syncFields(now);
-      const field = this.fields.get(at);
-      const world = worldPost(detail, body);
-      const off = ({ id }: Ship) => {
-        const place = field?.placeOf(id) ?? world;
-        return Math.hypot(place.x - world.x, place.y - world.y);
-      };
-      const cutter = cutters.reduce((best, ship) => (off(ship) < off(best) ? ship : best));
-      const near = this.nearWorld(cutter.id, at, body);
-      if (!near) {
-        const from = field!.placeOf(cutter.id)!;
-        const k = scanBerth(detail.bodies[body]!) / off(cutter);
-        field!.steer(playerId, world.x + (from.x - world.x) * k, world.y + (from.y - world.y) * k, [cutter.id]);
-      }
-      this.scanning.set(playerId, { system: at, body, doneAt: near ? now + SCAN_MS : null, ship: cutter.id });
-      if (under && under.system !== at) this.afterwards(() => this.onScans(playerId, this.scansAt(playerId, under.system)));
-      this.afterwards(() => this.onScans(playerId, this.scansAt(playerId, at)));
+      const [cutter] = this.byDistance(at, body, cutters);
+      this.beginScan(playerId, at, body, cutter!.id, false, now);
       return { ok: true };
     })();
     this.finish(now);
     return outcome;
+  }
+
+  /** Has a cutter of a player's go round every world of the system it is at that has to be scanned before anything can be built on it. */
+  survey(playerId: string, at: string): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      const { refused } = this.cuttersAt(playerId, at);
+      if (refused) return refused;
+      const under = this.scanning.get(playerId);
+      if (under?.system === at && under.on) return { ok: true };
+      if (this.natives) this.syncFields(now);
+      return this.scanNext(playerId, at, now) ? { ok: true } : fail('no-world', 'Every world there has been scanned already.');
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  /** The cutters a player has at a system to scan with, or why there is no scanning there. */
+  private cuttersAt(playerId: string, at: string): { refused: Outcome | null; cutters: Ship[] } {
+    const cutters = this.dockedAt(at).filter((ship) => ship.owner === playerId && ship.fit === 'cutter');
+    const refused = !this.accounts.has(playerId) ? fail('not-joined', 'Join before scanning.')
+      : !this.systems.has(at) ? fail('unknown-system', 'That system is not on the map.')
+      : cutters.length === 0 ? fail('no-cutter', 'Only a Cutter can scan a world, and you have none there.')
+      : null;
+    return { refused, cutters };
+  }
+
+  /** Has a cutter go on to the nearest world that is still to be scanned: the one that has just scanned another, or whichever is nearest to any. Says whether there was one. */
+  private scanNext(playerId: string, at: string, now: number, by?: string): boolean {
+    const detail = systemDetail(this.seed, this.systems.get(at)!);
+    const cutters = this.dockedAt(at).filter((ship) => ship.owner === playerId && ship.fit === 'cutter' && (by === undefined || ship.id === by));
+    const [next] = unscanned(detail, this.surveys.get(`${playerId}|${at}`))
+      .flatMap((body) => this.byDistance(at, body, cutters).slice(0, 1).map((ship) => ({ body, ship, off: this.offWorld(ship.id, at, body) })))
+      .sort((a, b) => a.off - b.off || a.body - b.body);
+    if (!next) return false;
+    this.beginScan(playerId, at, next.body, next.ship.id, true, now);
+    return true;
+  }
+
+  /** How far a ship docked at a system is from one of its worlds. With nobody there to fly it, it is wherever it needs to be. */
+  private offWorld(shipId: string, system: string, body: number): number {
+    const field = this.fields.get(system);
+    const at = field?.attends(this.ships.get(shipId)!.owner, this.fieldClock) ? field.placeOf(shipId) : undefined;
+    const world = worldPost(systemDetail(this.seed, this.systems.get(system)!), body);
+    return at ? Math.hypot(at.x - world.x, at.y - world.y) : 0;
+  }
+
+  private byDistance(system: string, body: number, ships: readonly Ship[]): Ship[] {
+    return [...ships].sort((a, b) => this.offWorld(a.id, system, body) - this.offWorld(b.id, system, body));
+  }
+
+  /** Sets a cutter to scan a world, or sends it there first. With `on` it goes on to the others after it. */
+  private beginScan(playerId: string, at: string, body: number, ship: string, on: boolean, now: number): void {
+    const detail = systemDetail(this.seed, this.systems.get(at)!);
+    const near = this.nearWorld(ship, at, body);
+    if (!near) {
+      const field = this.fields.get(at)!;
+      const world = worldPost(detail, body);
+      const from = field.placeOf(ship)!;
+      const k = scanBerth(detail.bodies[body]!) / this.offWorld(ship, at, body);
+      field.steer(playerId, world.x + (from.x - world.x) * k, world.y + (from.y - world.y) * k, [ship]);
+    }
+    const under = this.scanning.get(playerId);
+    this.scanning.set(playerId, { system: at, body, doneAt: near ? now + SCAN_MS : null, ship, on });
+    if (under && under.system !== at) this.afterwards(() => this.onScans(playerId, this.scansAt(playerId, under.system)));
+    this.afterwards(() => this.onScans(playerId, this.scansAt(playerId, at)));
   }
 
   /**
@@ -3438,8 +3787,8 @@ export class World {
     const busy = speed === null ? undefined : peopleBusy(detail, works, body, kind);
     if (busy) return fail('busy', `The people there are building something already: ${oneOf(busy.kind)}.`);
     if (work && work.level >= mostLevels(kind)) return fail('no-work', 'It is as large as it can be.');
+    if (!work && !isKnown(detail, body, this.surveys.get(`${playerId}|${at}`))) return fail('not-scanned', 'Have a Cutter scan that world first.');
     if (!work && kind === 'city' && !detail.bodies[body]!.main) {
-      if (!this.surveys.get(`${playerId}|${at}`)?.includes(body)) return fail('not-scanned', 'Have a Cutter scan that world first.');
       if (!hasSettlers(system, works)) return fail('no-work', 'Too few people live there to settle another world. It takes millions, or a city of level 2.');
     }
     if (WORK_YIELDS[kind] !== null && workersUsed(works) >= workersOf(this.population.get(at)!, works)) return fail('no-workers', 'There are no workers to spare there. A larger city would bring more.');
@@ -3870,6 +4219,8 @@ export class World {
         }
         continue;
       }
+      // A Cutter with nobody there to fly it looks over the worlds that nothing can be built on yet.
+      if (!this.scanning.has(account.id) && !this.fields.has(at)) this.scanNext(account.id, at, now);
       if (works.some((work) => work.doneAt !== null)) continue;
       const next = nextForRole(this.seed, this.systems.get(at)!, this.population.get(at)!, works, role, this.surveys.get(`${account.id}|${at}`));
       if (next && canSpare(workPrice(next.kind, next.level), credits, stock)) this.raiseAt(account.id, at, next.body, next.kind, now, false);
@@ -4202,7 +4553,7 @@ export class World {
       return true;
     }
     const left = helpersFor(friends.length, this.reachOf(holder, this.systems.get(system)!), unrest.beaten ?? 0);
-    const band = Array.from({ length: left }, (): RaiderKind => (this.random() < 0.3 ? 'darter' : 'raider'));
+    const band = Array.from({ length: left }, (): RaiderCraft => (this.random() < 0.3 ? 'darter' : 'raider'));
     const comesAt = t + paced(RESISTANCE_WARNING_MS, this.pace);
     troubles.raid = { system, from: friends[0]!, target, left, band, comesAt, until: comesAt + paced(SACK_MS, this.pace), rebels: true };
     this.changedTroubles(account);
@@ -5378,6 +5729,7 @@ export class World {
         camp.strays = true;
         if (signal.kind === 'heart') camp.vigil = heart;
         camp.reach = (player) => this.reachOf(player, signal);
+        camp.levels = (player) => this.levelsOf(player, this.reachOf(player, signal));
         camp.refuge = (player) => this.reachOf(player, signal) === 0;
         this.camps.set(id, camp);
       }
@@ -5427,9 +5779,9 @@ export class World {
       let changed = sprung || events.stirred !== null || events.sortied > 0;
       for (const by of new Set(events.lostRaiders.map((raider) => raider.by))) {
         if (by === null) continue;
-        const theirs = events.lostRaiders.filter((raider) => raider.by === by).map(({ n }) => kindOfRaider(n));
+        const theirs = events.lostRaiders.filter((raider) => raider.by === by).map(({ craft }) => craft);
         this.earn(by, bandBounty(theirs), t);
-        this.tell(by, `${theirs.length === 1 ? RAIDERS[theirs[0]!].name : `${theirs.length} raiders`} destroyed: ${bandBounty(theirs)} credits.`);
+        this.tell(by, `${theirs.length === 1 ? raiderName(theirs[0]!) : `${theirs.length} raiders`} destroyed: ${bandBounty(theirs)} credits.`);
       }
       if (events.lostRaiders.length > 0) {
         signal.downed.push(...events.lostRaiders.map(({ n }) => n).filter((n) => n < DEN_RAIDERS));
@@ -5819,6 +6171,7 @@ export class World {
     const near = this.placeName(signal.base);
     this.count(by, 'signal');
     this.discover(by, signal.kind === 'graves' ? 'derelict' : signal.kind === 'remnant' ? 'wreck' : 'signal', t);
+    if (signal.kind !== 'heart') this.overhear(by, 'signal');
     switch (signal.kind) {
       case 'heart':
         return;
@@ -5916,7 +6269,7 @@ export class World {
       wardens: this.natives ? [...new Set([...this.wardensLeft.keys(), ...this.starving.keys()])].map((system) => this.wardensOf(system)) : [],
       raiders: this.natives ? [...this.outskirts.keys()].map((system) => this.raidersOf(system)) : [],
       unrest: [...this.unrest.keys()].map((system) => this.unrestOf(system)),
-      relics: [...this.relics.values()].map((relic) => ({ ...relic })),
+      relics: [...this.relics.values()].map((relic) => structuredClone(relic)),
       chronicle: this.chronicle.slice(-CHRONICLE_SENT),
       tide: this.openTide(),
       rifts: [...this.rifts.values()].map(publicRift),
@@ -5966,7 +6319,7 @@ export class World {
         // One that has had to wait is finished the moment nothing stops it.
         const at = Math.max(build.doneAt, this.clock);
         // Those queued behind it come after it, however late it is.
-        if (this.queueOf(build.owner, build.at)[0] !== build) continue;
+        if (this.queueOf(build.owner, build.at).find((other) => sameYard(other, build)) !== build) continue;
         if (at > now || at >= dueAt || this.dark.has(build.at) || this.contested(build.owner, build.at) || (build.fit === 'flagship' && !this.yardWorks(build.at))) continue;
         dueAt = at;
         run = () => this.completeBuild(build);
@@ -6096,27 +6449,18 @@ export class World {
     if (fit === 'flagship') this.record('great', `${this.nameOf(owner)} launched a flagship at ${this.placeName(at)}.`, at, owner);
   }
 
-  /** How many ships of a player's are built at once at a system. */
-  private slipsAt(playerId: string, system: string, t: number): number {
-    const holder = this.holdings.get(system);
-    const capital = this.natives && holder !== undefined && this.accounts.get(holder)?.capital === system && !this.dark.has(system) && !this.hostile(playerId, holder, system, t);
-    return capital || this.hasUse(playerId, system, 'shipyard', t) ? SHIPYARD_SHIPS : 1;
-  }
-
   /**
    * Has the ships a player has queued at a system start as soon as they can,
-   * after `gone` has left the queue or how many are built at once has changed.
-   * Those under way go on as they are.
+   * after `gone` has left the queue. Whatever is under way goes on as it is.
    */
-  private reflow(owner: string, at: string, t: number, gone?: Build): void {
-    const queue = this.queueOf(owner, at);
-    const all = gone ? [...queue, gone] : queue;
+  private reflow(owner: string, at: string, t: number, gone: Build): void {
+    const queue = this.queueOf(owner, at).filter((build) => sameYard(build, gone));
     // One held up by enemies is not done when it was to be, and whatever was to follow it has not begun.
-    const waits = (build: Build) => build.startedAt > t || all.some((other) => other !== build && other.doneAt <= build.startedAt);
+    const waits = (build: Build) => build.startedAt > t || [...queue, gone].some((other) => other !== build && other.doneAt <= build.startedAt);
     const waiting = queue.filter(waits);
     const done = queue.filter((build) => !waiting.includes(build)).map((build) => Math.max(t, build.doneAt));
     for (const build of waiting) {
-      const startedAt = yardFree(t, done, this.slipsAt(owner, at, t));
+      const startedAt = yardFree(t, done);
       const late = startedAt - build.startedAt;
       if (late !== 0) {
         build.startedAt += late;
@@ -6430,6 +6774,7 @@ export class World {
     // The Anchor turns the Tide away from the system it rests at, while that is supplied, and thins it elsewhere.
     const anchored = this.wields(holder, 'anchor');
     if (anchored && this.relics.get('anchor')!.at === system) return this.endStrike(strike, 'passed', t);
+    if (this.hasAwake(holder, 'anchor') && this.relics.get('anchor')!.awake!.at === system) return this.endStrike(strike, 'passed', t);
     strike.breakers = breakersFor([...this.holdings.values()].filter((owner) => owner === holder).length, anchored, this.after === 'leave', this.tideStrength);
     this.fallen.delete(system);
     // Any that stayed behind from an earlier Tide are among them.
@@ -6504,7 +6849,7 @@ export class World {
     if (!chosen) return;
     const { system, dens } = chosen;
     const comesAt = t + paced(PLEA_WARNING_MS, this.pace);
-    const band = gatherBand(pleaStrength(this.wardensAt(system), this.reachOf(id, this.systems.get(system)!), this.random), this.countOf(id), this.random);
+    const band = gatherBand(pleaStrength(this.wardensAt(system), this.reachOf(id, this.systems.get(system)!), this.random), this.countOf(id), this.random, { further: this.reachOf(id, this.systems.get(system)!) });
     this.changedPlea({ system, from: dens[Math.floor(this.random() * dens.length)]!, band, comesAt, until: comesAt + paced(PLEA_MS, this.pace) });
   }
 
@@ -6824,7 +7169,6 @@ export class World {
     this.dark.add(system);
     // Its batteries are down, so they no longer hold anyone off.
     if (this.natives || this.defences.has(system)) this.supplyStale = this.claimsStale = true;
-    for (const owner of new Set([...this.builds.values()].filter((build) => build.at === system).map((build) => build.owner))) this.reflow(owner, system, t);
     this.reprice(this.holdings.get(system)!, t);
     this.sway(this.governorAt(system), LOYALTY.dark, t);
     // An ally may have had nothing left but a ship being built here.
@@ -6913,9 +7257,10 @@ export class World {
     }
     const strangers = garrison === 'wardens' || garrison === 'raiders' || garrison === 'den' || garrison === 'patrol' || garrison === 'rebels';
     const reach = strangers ? this.dangerOf(us, at) : 0;
+    const up = strangers ? this.levelsOf(us, reach) : 0;
     const posted = garrison === 'patrol' ? this.fields.get(at)!.halting : garrison === 'fort' ? this.fortAt(at) : garrison === 'batteries' ? [...this.fortAt(at), ...(this.dark.has(at) ? [] : this.gunsAt(at)), ...this.levyAt(at)] : garrison === 'wardens' ? this.fields.get(at)!.guards : garrison === 'raiders' ? this.fields.get(at)!.rovers : garrison === 'den' ? this.fields.get(at)!.siege() : garrison === 'rebels' ? this.fields.get(at)!.revolt() : [];
     const kind: Combatant = garrison === 'wardens' ? this.wardenKind.get(at)! : garrison === 'raiders' ? 'raider' : garrison === 'patrol' ? 'patrol' : 'battery';
-    const { left, a, b } = settleBattle(fighters(attackers), [...fighters(defenders), ...hardened(posted.map((gun) => ({ fit: kind, ...gun, wild: garrison === 'wardens' && this.isWild(at), ...(joining.has(gun.id) && { joins: { after: joining.get(gun.id)! } }) })), reach)], how.stand);
+    const { left, a, b } = settleBattle(fighters(attackers), [...fighters(defenders), ...hardened(posted.map((gun) => ({ fit: kind, ...gun, wild: garrison === 'wardens' && this.isWild(at), ...(joining.has(gun.id) && { joins: { after: joining.get(gun.id)! } }) })), reach, up)], how.stand);
     const forces = { attacker: a, defender: b };
     const them = defenders[0]?.owner ?? (garrison === 'batteries' ? this.holdings.get(at)! : '');
     this.touched.battles.push({ at, attacker: us, defender: them, by: garrison === 'den' ? 'raiders' : garrison === 'wardens' || garrison === 'raiders' || garrison === 'patrol' || garrison === 'rebels' ? garrison : 'ship', passing: how.passing, ...(how.between && { between: how.between }), forces });
@@ -6954,14 +7299,14 @@ export class World {
     }
     if (garrison === 'wardens' && b.lost.length > 0) this.wardensFell(at, posted.length - b.lost.length, [us], t);
     if (garrison === 'patrol') this.patrolFought(at, b.lost.map(() => us), t);
-    if (garrison === 'raiders') this.raidersFell(at, posted.filter((raider) => !left.has(raider.id)).map((raider) => ({ n: Number(raider.id.slice(1)), by: us })), t);
+    if (garrison === 'raiders') this.raidersFell(at, posted.filter((raider) => !left.has(raider.id)).map((raider) => ({ n: Number(raider.id.slice(1)), craft: raised(craftOfRaider(Number(raider.id.slice(1)), this.planOf(at).pack), up), by: us })), t);
     if (garrison === 'rebels') this.rebelsFought(at, this.fields.get(at)!.settleRevolt(left).map((body) => ({ body, by: us })), t);
     if (garrison === 'den') {
       const field = this.fields.get(at)!;
       const inside = posted.length - 1 - (b.ships.length - 1);
       field.settleSiege(left);
       this.changeOutskirts(at, { crew: field.crew, downedAt: t });
-      this.raidersFell(at, b.lost.filter((lost) => lost === 'raider').map(() => ({ n: DEN_RAIDERS, by: us })), t);
+      this.raidersFell(at, b.lost.filter(isRaider).map((craft) => ({ n: DEN_RAIDERS, craft, by: us })), t);
       const den = posted[0]!.id;
       if (!left.has(den)) this.denFell(at, { site: Number(den.slice(1)), by: us, inside }, t);
     }
@@ -7113,7 +7458,6 @@ export class World {
           this.keepNews(owner, `${this.placeName(system)} is linked to your capital again.`, { topic: `supply|${system}`, system, tone: 'good' });
           if (this.dark.delete(system)) {
             relit = true;
-            for (const builder of new Set([...this.builds.values()].filter((build) => build.at === system).map((build) => build.owner))) this.reflow(builder, system, t);
             // Its batteries are up again, and enemies there may no longer be in the way of supply.
             if (this.natives && (this.defences.has(system) || hasStation(this.worksAt(system), 'fortress'))) this.supplyStale = this.claimsStale = true;
           }
@@ -7160,7 +7504,8 @@ export class World {
       feeds.push(supplyTree(this.graphOf(owner), lantern.at, friendly, blockaded));
     }
     this.feeds.set(owner, feeds);
-    this.hubs.set(owner, feeds.flatMap((feed) => [...feed].filter(([, next]) => next === null).map(([system]) => system)));
+    // Once each, even with the Lantern at the capital: what is made there is not made twice.
+    this.hubs.set(owner, [...new Set(feeds.flatMap((feed) => [...feed].filter(([, next]) => next === null).map(([system]) => system)))]);
     return new Set(feeds.flatMap((feed) => [...feed.keys()]));
   }
 
@@ -7215,7 +7560,7 @@ export class World {
   /** What a system makes each second at pace 1, given what its holder is short of. */
   private yieldsAt(owner: string, system: string): Stock {
     const driven = this.runs(system, 'taskmaster') ? DRIVEN_YIELD : 1;
-    return yieldsOf(this.population.get(system)!, this.worksAt(system), (kind) => paceWhen(this.shortOf(owner), kind) * driven);
+    return yieldsOf(this.population.get(system)!, this.worksAt(system), (kind) => paceWhen(this.shortOf(owner), kind) * driven, richAt(this.seed, this.systems.get(system)!));
   }
 
   /** The resources a player has run out of. */
@@ -7279,10 +7624,6 @@ export class World {
     const now = short ? [...this.shortOf(account.id), resource] : this.shortOf(account.id).filter((other) => other !== resource);
     this.short.set(account.id, RESOURCES.filter((other) => now.includes(other)));
     this.reprice(account.id, t);
-    // Yards that stop or start again change when what is ordered there is done.
-    if (resource === 'fuel') for (const [system, holder] of this.holdings) {
-      if (holder === account.id && this.works.has(system) && this.worksAt(system).some((work) => work.kind === 'shipyard')) for (const builder of new Set([...this.builds.values()].filter((build) => build.at === system).map((build) => build.owner))) this.reflow(builder, system, t);
-    }
   }
 
   /** Credits per second from the systems a player holds that are not dark, and from traders who are their allies, with what the trade on their supply line adds. */
@@ -7866,10 +8207,12 @@ export class World {
     return open.sort((a, b) => hard(a) - hard(b));
   }
 
-  /** Leaves this many raiders at most in a system's outskirts, and no den. */
+  /** Leaves this many raiders at most in a system's outskirts, the weakest, and no den. */
   private pacify(system: string, left: number): void {
     const den = this.denAt(system);
-    const all = this.planOf(system).raiders.map((_, n) => n);
+    const { raiders, pack } = this.planOf(system);
+    const worth = (n: number) => RAIDERS[craftOfRaider(n, pack)].worth;
+    const all = raiders.map((_, n) => n).sort((a, b) => worth(b) - worth(a) || a - b);
     const downed = new Set([...(this.outskirts.get(system)?.downed ?? []), ...all.slice(0, Math.max(0, all.length - left))]);
     this.changeOutskirts(system, { ...(den !== null && { gone: den }), downed: [...downed], crew: null, out: [], loot: null });
   }
@@ -7929,7 +8272,7 @@ export class World {
     const cargo = this.cargoOf(ship.id);
     if (cargo) {
       this.setRelic(cargo, at, null);
-      this.record('relic', `${relicKind(cargo.id).name} fell at ${this.placeName(at)} when ${this.nameOf(ship.owner)}'s ship was lost.`, at, this.holdings.get(at) ?? null);
+      this.record('relic', `${relicKind(cargo.id).name} fell at ${this.placeName(cargo.at)} when ${this.nameOf(ship.owner)}'s ship was lost.`, cargo.at, this.holdings.get(cargo.at) ?? null);
     }
     if (ship.fit === 'flagship') this.record('battle', `${this.nameOf(ship.owner)}'s flagship was destroyed ${this.lairs.has(at) ? `in ${this.partOf(at)}` : `at ${this.placeName(at)}`}.`, this.lairs.has(at) ? null : at, null);
     this.supplyStale = true;
@@ -8454,7 +8797,7 @@ export class World {
     const systems = this.countOf(freighter.owner);
     const strength = raidersFor(freighter.cargo);
     // A pirate has only the plain ones.
-    const band: RaiderKind[] = pirate ? Array<RaiderKind>(strength).fill('raider') : gatherBand(strength + boldness(systems), systems, this.random, true);
+    const band: RaiderCraft[] = pirate ? Array<RaiderCraft>(strength).fill('raider') : gatherBand(strength + boldness(systems), systems, this.random, { quick: true });
     const left = band.length;
     Object.assign(freighter, { journey: null, raid: { from, left, band, ...(pirate && { by: pirate.id }) }, since: t, until: t + this.raidMs(freighter.owner, at, t) });
     this.changedFreighter(freighter);
@@ -8502,7 +8845,7 @@ export class World {
    * words, whether the rest were driven off, and what it cost whom, in words.
    * Nobody is `paid` for those who are no raiders.
    */
-  private repel(owner: string, at: string, band: readonly RaiderKind[], t: number, paid = true): { left: RaiderKind[]; beaten: boolean; by: string; bounty: string; cost: Map<string, string> } {
+  private repel(owner: string, at: string, band: readonly RaiderCraft[], t: number, paid = true): { left: RaiderCraft[]; beaten: boolean; by: string; bounty: string; cost: Map<string, string> } {
     const field = this.fields.get(at);
     const holder = this.holdings.get(at);
     const ships = this.dockedAt(at).filter((ship) => !this.hostile(ship.owner, owner, at, t) && !this.roaming(ship));
@@ -8955,7 +9298,7 @@ export class World {
     if (battles.length) delta.battles = battles;
     if (rifts.length) delta.rifts = rifts;
     if (healed.length) delta.healed = healed;
-    if (relics.size) delta.relics = [...relics].map((power) => ({ ...this.relics.get(power)! }));
+    if (relics.size) delta.relics = [...relics].map((power) => structuredClone(this.relics.get(power)!));
     if (chronicle.length) delta.chronicle = chronicle;
     const stillWild = [...wild].filter((system) => this.wild.has(system));
     const tamed = [...wild].filter((system) => !this.wild.has(system));

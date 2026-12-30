@@ -23,6 +23,7 @@ import {
 } from '@galaxy/shared';
 import { formatAgo, formatCountdown, formatSpan } from './format.ts';
 import type { Alert } from './hud.ts';
+import { setupRelicPage } from './relics.ts';
 import type { GameStore } from './store.ts';
 
 // The story of the season on the page: the second half of the chronicle, the
@@ -93,7 +94,8 @@ export function callState(store: GameStore, system: string): { label: string; en
   return { label: 'Call the Tide here', enabled: tide !== null && tide.origin === null && wait <= 0, why };
 }
 
-export type Page = 'news' | 'story';
+export type Page = 'news' | 'relics' | 'story';
+const PAGES: readonly Page[] = ['news', 'relics', 'story'];
 
 export interface StoryHandlers {
   onPublish(fragment: number): void;
@@ -103,6 +105,8 @@ export interface StoryHandlers {
   onPast(season: number): void;
   /** Shows the Heart on the map. */
   onShow(signal: string): void;
+  /** Shows the system a relic rests at. */
+  onRelic(system: string): void;
 }
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -148,8 +152,9 @@ function standingsList(standings: readonly Standing[], you: string | null): HTML
 
 export function setupStory(store: GameStore, data: GalaxyData, handlers: StoryHandlers): { open(what: 'heart' | 'season'): void; news(): void } {
   const panel = el('chronicle');
-  const pages: Record<Page, HTMLElement> = { news: el('chronicleNews'), story: el('storyPage') };
-  const tabs: Record<Page, HTMLButtonElement> = { news: el('chronicleTab'), story: el('storyTab') };
+  const pages: Record<Page, HTMLElement> = { news: el('chronicleNews'), relics: el('relicPage'), story: el('storyPage') };
+  const tabs: Record<Page, HTMLButtonElement> = { news: el('chronicleTab'), relics: el('relicTab'), story: el('storyTab') };
+  const relics = setupRelicPage(store, data.seed, handlers.onRelic);
   let page: Page = 'news';
   /** The chapter that is open. */
   let chapter: number | null = null;
@@ -164,7 +169,7 @@ export function setupStory(store: GameStore, data: GalaxyData, handlers: StoryHa
 
   const turnTo = (next: Page) => {
     page = next;
-    for (const name of ['news', 'story'] as const) {
+    for (const name of PAGES) {
       pages[name].hidden = name !== page;
       tabs[name].setAttribute('aria-selected', String(name === page));
       tabs[name].tabIndex = name === page ? 0 : -1;
@@ -172,11 +177,12 @@ export function setupStory(store: GameStore, data: GalaxyData, handlers: StoryHa
     panel.scrollTop = 0;
     render();
   };
-  for (const name of ['news', 'story'] as const) {
+  for (const name of PAGES) {
     tabs[name].addEventListener('click', () => turnTo(name));
     tabs[name].addEventListener('keydown', (event) => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-      const other = name === 'news' ? 'story' : 'news';
+      const there = PAGES.filter((other) => !tabs[other].hidden);
+      const other = there[(there.indexOf(name) + (event.key === 'ArrowRight' ? 1 : there.length - 1)) % there.length]!;
       turnTo(other);
       tabs[other].focus();
     });
@@ -219,8 +225,11 @@ export function setupStory(store: GameStore, data: GalaxyData, handlers: StoryHa
   let fresh = false;
   const render = () => {
     const season = store.link === 'online' ? store.season : null;
-    tabs.news.parentElement!.hidden = season === null;
-    if (!season && page === 'story') return turnTo('news');
+    tabs.story.hidden = season === null;
+    tabs.relics.hidden = store.relics.size === 0;
+    tabs.news.parentElement!.hidden = tabs.story.hidden && tabs.relics.hidden;
+    if (tabs[page].hidden && page !== 'news') return turnTo('news');
+    if (!panel.hidden && page === 'relics') relics.render();
     if (store.freshFind !== null) {
       fresh = true;
       chapter = Math.floor(store.freshFind / CHAPTER_LENGTH);

@@ -85,6 +85,8 @@ export const MAX_LEVEL = 3;
 export const STOCK_CAP = 1000;
 /** What each level of a farm, mine or skimmer brings in each second. */
 export const YIELD = 0.15;
+/** How many times as much is made on rich ground: see finds.ts. */
+export const RICH_YIELD = 2;
 /** How long a level takes to build, by the level. */
 const BUILD_MS = [20_000, 45_000, 90_000];
 /** How long a station takes. A shipyard, which every system needs before ships can be built there, is up sooner. */
@@ -168,15 +170,15 @@ export const workersOf = (population: Population, works: readonly Work[]): numbe
 /** Workers taken up: one for each level of a farm, mine or skimmer, counting the level being built. Stations need none. */
 export const workersUsed = (works: readonly Work[]): number => works.reduce((sum, work) => sum + (WORK_YIELDS[work.kind] === null ? 0 : work.level + (work.doneAt === null ? 0 : 1)), 0);
 
-/** What a system brings in each second. With too few workers everything in it goes slower by as much, and `pace` says how fast each kind can work besides. */
-export function yieldsOf(population: Population, works: readonly Work[], pace: (kind: WorkKind) => number = () => 1): Stock {
+/** What a system brings in each second. With too few workers everything in it goes slower by as much, `pace` says how fast each kind can work besides, and `rich` lists the worlds that give twice as much: see finds.ts. */
+export function yieldsOf(population: Population, works: readonly Work[], pace: (kind: WorkKind) => number = () => 1, rich: readonly number[] = []): Stock {
   const stock = noStock();
   const needed = works.reduce((sum, work) => sum + (WORK_YIELDS[work.kind] !== null && inAction(work) ? work.level : 0), 0);
   if (needed === 0) return stock;
   const share = Math.min(1, workersOf(population, works) / needed);
   for (const work of works) {
     const resource = WORK_YIELDS[work.kind];
-    if (resource && inAction(work)) stock[resource] += work.level * YIELD * share * pace(work.kind);
+    if (resource && inAction(work)) stock[resource] += work.level * YIELD * share * pace(work.kind) * (rich.includes(work.body) ? RICH_YIELD : 1);
   }
   return stock;
 }
@@ -313,7 +315,7 @@ export const WORK_INFO: Record<WorkKind, { name: string; depot: string; text: st
   farm: { name: 'Farm', depot: 'granary', text: 'Food, which cities need to grow.' },
   mine: { name: 'Mine', depot: 'ore depot', text: 'Ore, for building and for tougher ships.' },
   skimmer: { name: 'Fuel skimmer', depot: 'fuel depot', text: 'Fuel, for faster and sharper ships.' },
-  shipyard: { name: 'Shipyard', depot: 'shipyard', text: 'Builds ships here, two at a time. Your capital always has one.' },
+  shipyard: { name: 'Shipyard', depot: 'shipyard', text: 'Builds ships here, one at a time. Your capital always has one.' },
   relay: { name: 'Relay', depot: 'relay', text: 'Ships and freighters that set out from here take half as long.' },
   fortress: { name: 'Fortress', depot: 'fortress', text: 'A great gun platform. Nobody can besiege this system while it stands.' },
   sensors: { name: 'Sensor array', depot: 'sensor array', text: 'Warns you of enemies on their way here and next door, shows the outskirts, and gives you twice as long to answer raiders.' },

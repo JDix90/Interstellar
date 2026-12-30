@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import { type WorkKind, onPort, isRebel, isRisen, risenBody, type RelicPower, FITS, GREAT_ID, PARTS, RING_ID, type GreatKind, type GreatWork, isPatrol, isFreighter, isRigger, RIGGER_HULL, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
+import { RELIC_SPAN, STUDY_REACH, RAIDERS, type WorkKind, onPort, isRebel, isRisen, risenBody, type RelicPower, FITS, GREAT_ID, PARTS, RING_ID, type GreatKind, type GreatWork, isPatrol, isFreighter, isRigger, RIGGER_HULL, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
 import { Effects, tint } from './effects.ts';
 import { TIDE_COLOR } from './events.ts';
 import { PATROL_COLOR, RAIDER_COLOR, REBEL_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
 import { RENDER_DELAY_MS } from './field.ts';
 import { GREAT_COLOR } from './greatworks.ts';
-import { buildCraft, darkLook, repaint, shipLook, type Craft, type CraftMesh, type Look } from './models.ts';
+import { buildCraft, darkLook, relicShapes, repaint, shipLook, type Craft, type CraftMesh, type Look } from './models.ts';
 import type { Ear, Playing } from './sound.ts';
 import { heardFrom, type SoundName } from './sounds.ts';
 import type { Rising } from './building.ts';
@@ -20,10 +20,13 @@ const TRAIL_S = 1.3;
 const MISSING_MS = 900;
 
 /** How large each thing is drawn: half its length, in map units. */
-const SIZE: Partial<Record<Craft, number>> = { 'site-heart': 2.6, flagship: 2.1, bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, 'raider-darter': 0.9, 'raider-sniper': 1.15, 'raider-brute': 1.35, 'raider-captain': 1.7, freighter: 2, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'depot-city': 1.7, 'depot-farm': 1.6, 'depot-mine': 1.6, 'depot-skimmer': 1.6, 'depot-shipyard': 2.7, 'depot-armory': 1.8, 'depot-foundry': 1.8, 'depot-workshop': 1.8, 'depot-relay': 2.4, 'depot-fortress': 2.9, 'depot-sensors': 2.3, 'depot-drydock': 2.5, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9, 'site-survivors': 2.2 };
+const SIZE: Partial<Record<Craft, number>> = { 'site-heart': 2.6, flagship: 2.1, bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, 'raider-raider': 1, 'raider-darter': 0.9, 'raider-sniper': 1.15, 'raider-brute': 1.35, 'raider-captain': 1.7, freighter: 2, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'depot-city': 1.7, 'depot-farm': 1.6, 'depot-mine': 1.6, 'depot-skimmer': 1.6, 'depot-shipyard': 2.7, 'depot-armory': 1.8, 'depot-foundry': 1.8, 'depot-workshop': 1.8, 'depot-relay': 2.4, 'depot-fortress': 2.9, 'depot-sensors': 2.3, 'depot-drydock': 2.5, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9, 'site-survivors': 2.2 };
 const GREAT_SIZE: Record<string, number> = { gate: 5.2, lighthouse: 5, yard: 4.6, observatory: 5, ring: 3.8 };
-const RELIC_SIZE = 4.6;
-const sizeOf = (craft: Craft) => (craft.startsWith('relic-') ? RELIC_SIZE : craft.startsWith('great-') ? GREAT_SIZE[craft.split('-')[1]!]! : SIZE[craft] ?? 1);
+export const RELIC_SIZE = RELIC_SPAN;
+/** What a raider flies, whatever its level, and how high that is. */
+const plainOf = (craft: Craft): Craft => (craft.startsWith('raider-') ? craft.replace(/-\d$/, '') as Craft : craft);
+const levelOf = (craft: Craft): number => (craft.startsWith('raider-') ? Number(/-(\d)$/.exec(craft)?.[1] ?? 1) : 1);
+const sizeOf = (craft: Craft) => (craft.startsWith('relic-') ? RELIC_SIZE : craft.startsWith('great-') ? GREAT_SIZE[craft.split('-')[1]!]! : (SIZE[plainOf(craft)] ?? 1) * (1 + 0.13 * (levelOf(craft) - 1)));
 
 /** What something fires, for show: the damage is the server's business, dealt steadily while it has a target. */
 interface Gun {
@@ -44,6 +47,7 @@ const GUNS: Partial<Record<Craft, Gun>> = {
   tender: { shot: 'bolt', every: 0.8, width: 0.08, ahead: 1.2, aside: 0.2 },
   flagship: { shot: 'bolt', every: 0.2, width: 0.2, ahead: 0.5, aside: 0.7 },
   raider: { shot: 'bolt', every: 0.28, width: 0.1, ahead: 0.9, aside: 0.2 },
+  'raider-raider': { shot: 'bolt', every: 0.28, width: 0.1, ahead: 0.9, aside: 0.2 },
   'raider-darter': { shot: 'bolt', every: 0.18, width: 0.08, ahead: 0.9, aside: 0.4 },
   'raider-sniper': { shot: 'beam', every: 1.3, width: 0.16, ahead: 1.6, aside: 0 },
   'raider-brute': { shot: 'bolt', every: 0.6, width: 0.2, ahead: 1, aside: 0.5 },
@@ -60,6 +64,8 @@ const GUNS: Partial<Record<Craft, Gun>> = {
   'warden-lurker': { shot: 'arc', every: 0.4, width: 0.1, ahead: 1, aside: 0.5 },
 };
 
+/** The light of what is written on a relic and has not been read. */
+const MARK_LIGHT = tint('#fff1c2');
 /** What each relic is made of, and what light it gives. */
 const RELIC_LOOK: Record<RelicPower, Look> = {
   lantern: { hull: '#6f5b48', trim: '#ffd98a', pilot: '#ffd98a' },
@@ -68,6 +74,33 @@ const RELIC_LOOK: Record<RelicPower, Look> = {
   compass: { hull: '#5c7f86', trim: '#8fe9e0', pilot: '#8fe9e0' },
   anchor: { hull: '#5a6473', trim: '#9ccfff', pilot: '#9ccfff' },
 };
+
+/** How the parts of each relic move, by their number, a time in seconds: how each is turned about its three axes, and how far it is raised. */
+const RELIC_MOVES: Record<RelicPower, (part: number, t: number) => readonly [rx: number, ry: number, rz: number, up: number]> = {
+  lantern: (_, t) => [0, -t * 0.16, 0, 0],
+  anvil: (_, t) => [0, 0, 0, hammerAt(t)],
+  crown: (_, t) => [0, -t * 0.09, 0, 0.03 * Math.sin(t * 0.3)],
+  compass: (part, t) => {
+    if (part === 1) return [0.5 + t * 0.075, 0, 0, 0];
+    if (part === 2) return [0, 0, 0.9 - t * 0.11, 0];
+    if (part === 3) return [t * 0.17, 0.8, 0.3, 0];
+    // The needle follows something that is a long way off, and moves.
+    return [0, 1.1 + 0.5 * Math.sin(t * 0.05) + 0.12 * Math.sin(t * 0.31), 0.22 * Math.sin(t * 0.037), 0];
+  },
+  // The chain is tight, and gives only a little.
+  anchor: (_, t) => [0.004 * Math.sin(t * 0.7), 0, 0.006 * Math.sin(t * 0.43), 0],
+};
+/** How long the hammer takes from one stroke to the next, in seconds, and how high it is lifted. */
+const STROKE_S = 7;
+/** Where the hammer is: up slowly, a wait, and down all at once. */
+function hammerAt(t: number): number {
+  const p = (t / STROKE_S) % 1;
+  if (p > 0.95) return 0.98 * (1 - ((p - 0.95) / 0.05) ** 2);
+  const rise = Math.min(1, p / 0.75);
+  return 0.98 * rise * rise * (3 - 2 * rise);
+}
+/** How many small lights are still at work on a relic, whoever has it. */
+const CARETAKERS = 6;
 
 /** What each kind of shot sounds like. The bigger the gun, the lower. */
 const voice = ({ shot, every }: Gun): { gain: number; rate: number } => (shot === 'bolt' ? { gain: 0.3 + every * 0.35, rate: 1.35 / (0.75 + every) } : { gain: 0.75, rate: 1 });
@@ -147,7 +180,7 @@ export interface Setting {
   /** The same for the spaceport it is fixed to, where the capital has no city that would have one. */
   port: { owner: string; x: number; y: number } | null;
   /** The relic resting here, where it stands, and whether anyone wields it. */
-  relic: { power: RelicPower; wielded: boolean; x: number; y: number } | null;
+  relic: { power: RelicPower; wielded: boolean; awake: boolean; x: number; y: number; heading: number; marks: readonly RelicMark[] } | null;
   /** Riggers here with nothing to do, where each waits, and which way it faces. */
   waiting: readonly { id: string; owner: string; x: number; y: number; facing: number }[];
   /** What is being built here. */
@@ -156,6 +189,15 @@ export interface Setting {
   worldRadius(body: number): number;
   /** How far something flying over a place must rise to clear the world or sun there. */
   clearance(x: number, z: number): number;
+}
+
+/** Something written on a relic: whether it has been read, and how far along its reading is, from 0 to 1, or null. */
+export interface RelicMark {
+  part: number;
+  x: number;
+  y: number;
+  read: boolean;
+  share: number | null;
 }
 
 /** Everything in the space round a system's main world, as solid things in the scene: see models.ts and effects.ts. */
@@ -252,7 +294,7 @@ export class FieldScene {
     const actor = this.actors.get(id);
     if (!actor) return;
     // Shapes are shared; only the paint is this one's own.
-    actor.mesh.material.dispose();
+    for (const part of [actor.mesh, ...actor.mesh.children] as CraftMesh[]) part.material.dispose();
     actor.ring?.material.dispose();
     this.group.remove(actor.mesh);
     if (actor.ring) this.group.remove(actor.ring);
@@ -265,7 +307,7 @@ export class FieldScene {
     if (isPatrol(unit.id)) return { craft: 'warden-sentry', look: darkLook(PATROL_COLOR), fins: 'none' };
     if (isRisen(unit.id)) return { craft: 'rising', look: darkLook(REBEL_COLOR, 0.25), fins: 'none' };
     if (isRebel(unit.id)) return { craft: 'raider', look: darkLook(REBEL_COLOR, 0.3), fins: 'none' };
-    if (unit.owner === null) return { craft: unit.craft && unit.craft !== 'raider' ? `raider-${unit.craft}` : 'raider', look: /^h\d+$/.test(unit.id) && store.rebelsAt(this.system) ? darkLook(REBEL_COLOR, 0.3) : darkLook(RAIDER_COLOR), fins: 'none' };
+    if (unit.owner === null) return { craft: unit.craft && unit.craft !== 'raider' ? `raider-${unit.craft}` : 'raider', look: /^h\d+$/.test(unit.id) && store.rebelsAt(this.system) ? darkLook(REBEL_COLOR, 0.3) : darkLook(RAIDER_COLOR, 0.13 + 0.09 * ((unit.craft ? RAIDERS[unit.craft].level : 1) - 1)), fins: 'none' };
     const owner = store.players.get(unit.owner);
     const look = shipLook(owner?.livery, owner?.color ?? '#ffffff');
     if (unit.id === RING_ID) return { craft: 'great-ring', look, fins: 'none' };
@@ -353,11 +395,11 @@ export class FieldScene {
     }
     for (const site of setting.rising) this.raise(site, setting, time, dt);
     if (setting.relic) {
-      const { power, wielded, x, y } = setting.relic;
-      const turn = this.moving ? time * (power === 'compass' ? 0.22 : power === 'anchor' ? 0.02 : 0.05) : 0;
-      this.stand(RELIC_ID, `relic-${power}`, RELIC_LOOK[power], { x, y, heading: turn, lit: (wielded ? 1.15 : 0.8) * (this.moving ? 0.9 + 0.1 * Math.sin(time * 1.3) : 1) }, seen, setting, camera, pxPerUnit);
-      const relic = this.actors.get(RELIC_ID)!;
-      effects.glow(relic.x, relic.y, relic.z, relic.scale * (power === 'lantern' ? 2 : 1.5), tint(RELIC_LOOK[power].trim), wielded ? 0.34 : 0.18);
+      const { power, wielded, awake, x, y, heading } = setting.relic;
+      const lit = (awake ? 1.7 : wielded ? 1.15 : 0.75) * (this.moving ? 0.9 + 0.1 * Math.sin(time * (awake ? 4 : 1.3)) : 1);
+      // Ships fly through it, so it stands level with them wherever it is.
+      this.stand(RELIC_ID, `relic-${power}`, RELIC_LOOK[power], { x, y, heading, lit, level: true }, seen, setting, camera, pxPerUnit);
+      this.relic(this.actors.get(RELIC_ID)!, setting.relic, lit, setting, time);
     }
 
     if (units) {
@@ -523,14 +565,14 @@ export class FieldScene {
   }
 
   /** Something that stands here without being in the field, as nobody can fire on it: a great work out of action, dark and askew, a capital's shipyard, or a relic. */
-  private stand(id: string, craft: Craft, look: Look, { x, y, heading, lit, tipped = false }: { x: number; y: number; heading: number; lit: number; tipped?: boolean }, seen: Set<string>, setting: Setting, camera: THREE.PerspectiveCamera, pxPerUnit: number): void {
+  private stand(id: string, craft: Craft, look: Look, { x, y, heading, lit, tipped = false, level = false }: { x: number; y: number; heading: number; lit: number; tipped?: boolean; level?: boolean }, seen: Set<string>, setting: Setting, camera: THREE.PerspectiveCamera, pxPerUnit: number): void {
     seen.add(id);
     const unit: FieldUnit = { id, owner: null, x, y, hull: 1, max: 1, aim: null, heading, burn: false, mends: null, special: false, wait: 0, target: null };
     const actor = this.actor(id, unit, craft, look, 'none', false);
     actor.unit = unit;
     actor.x = x * FIELD_SCALE;
     actor.z = y * FIELD_SCALE;
-    actor.y = setting.clearance(actor.x + setting.main.x, actor.z + setting.main.z);
+    actor.y = level ? 0 : setting.clearance(actor.x + setting.main.x, actor.z + setting.main.z);
     this.scaleFor(actor, setting, camera, pxPerUnit);
     actor.mesh.position.set(actor.x, actor.y, actor.z);
     actor.mesh.scale.setScalar(actor.scale);
@@ -538,6 +580,102 @@ export class FieldScene {
     this.light(actor.mesh, setting);
     actor.mesh.material.uniforms.uLit!.value = lit;
   }
+
+  /** The parts of a relic that move, the light it gives, whatever is still at work on it, and what is written there. */
+  private relic(actor: Actor, { power, awake, marks }: NonNullable<Setting['relic']>, lit: number, setting: Setting, time: number): void {
+    const { effects } = this;
+    const { mesh, x, z, scale } = actor;
+    const t = this.moving ? time : 0;
+    const look = RELIC_LOOK[power];
+    const light = tint(look.trim);
+    for (let part = mesh.children.length + 1; part < relicShapes(power); part++) mesh.add(buildCraft(`relic-${power}-${part}`, look));
+    mesh.material.uniforms.uTime!.value = t;
+    (mesh.children as CraftMesh[]).forEach((child, i) => {
+      const [rx, ry, rz, up] = RELIC_MOVES[power](i + 1, t);
+      child.rotation.set(rx, ry, rz, 'YXZ');
+      child.position.y = up;
+      this.light(child, setting);
+      child.material.uniforms.uLit!.value = lit;
+      child.material.uniforms.uTime!.value = t;
+    });
+    /** A place on it, by where that is on its shape. */
+    const [c, s] = [Math.cos(-mesh.rotation.y), Math.sin(-mesh.rotation.y)];
+    const on = (along: number, up: number, across: number) => ({ x: x + (along * c - across * s) * scale, y: up * scale, z: z + (along * s + across * c) * scale });
+    const glow = (along: number, up: number, across: number, size: number, alpha: number) => {
+      const at = on(along, up, across);
+      effects.glow(at.x, at.y, at.z, size * scale, light, alpha);
+    };
+    switch (power) {
+      case 'lantern': {
+        glow(0, 0, 0, 1.7, 0.34 * lit);
+        glow(0, 0, 0, 0.8, 0.5 * lit);
+        // It shines out of the open side of its cage, at nothing.
+        for (const [spread, alpha] of [[0.9, 0.05], [0.45, 0.07], [0.16, 0.1]] as const) {
+          const [a, b] = [on(-0.3, 0, 0), on(-9, 0, 0)];
+          effects.streak(a.x, a.y, a.z, b.x, b.y, b.z, 0.22 * scale, light, alpha * lit, 0, 0, spread * 3 * scale);
+        }
+        break;
+      }
+      case 'anvil': {
+        const beat = (t / STROKE_S) % 1;
+        const since = beat * STROKE_S;
+        glow(0, -0.4, 0, 0.9, 0.12 * lit + 0.7 * Math.exp(-since * 2.2));
+        glow(0, hammerAt(t) + 0.1, 0, 0.5, 0.2 * lit);
+        if (this.moving && beat < this.struck) {
+          const at = on(0, -0.35, 0);
+          effects.shockwave(at, look.trim, scale * 1.1, 1.6);
+          effects.burst(at, look.trim, 26, 7, 0.22, 1.3);
+          this.sound('hit', at, 0.9, { rate: 0.16 });
+        }
+        this.struck = beat;
+        break;
+      }
+      case 'crown':
+        glow(0, -0.2, 0, 0.8, 0.16 * lit);
+        glow(0, 0.62, 0, 1.5, 0.07 * lit);
+        break;
+      case 'compass':
+        glow(0, 0, 0, 0.7, 0.4 * lit);
+        glow(0, 0, 0, 2.4, 0.07 * lit);
+        break;
+      case 'anchor':
+        glow(0, 0.44, 0, 1, 0.1 * lit);
+        glow(0, -1.2, 0, 1.2, 0.1 * lit);
+        break;
+    }
+    if (awake) glow(0, 0, 0, 3.4 + 0.3 * Math.sin(t * 2), 0.16);
+    // Something is still at work on it: small lights that go a little way, stop at whatever they do there, and go on.
+    for (let i = 0; i < CARETAKERS; i++) {
+      const pace = t * (0.05 + 0.013 * i) + i * 2.4;
+      const leg = Math.floor(pace);
+      const go = Math.min(1, (pace - leg) * 2.2);
+      const place = (n: number) => {
+        const a = n * 2.399 + i;
+        return [Math.cos(a) * (0.55 + 0.35 * Math.abs(Math.sin(n * 1.7 + i))), 0.35 * Math.sin(n * 2.9 + i * 1.3), Math.sin(a) * (0.55 + 0.35 * Math.abs(Math.sin(n * 1.7 + i)))] as const;
+      };
+      const [from, to] = [place(leg), place(leg + 1)];
+      const k = go * go * (3 - 2 * go);
+      const at = on(from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k, from[2] + (to[2] - from[2]) * k);
+      effects.glow(at.x, at.y, at.z, 0.55, tint('#ffffff'), 0.9);
+      effects.glow(at.x, at.y, at.z, 1.9, light, go >= 1 && this.moving ? 0.35 + 0.3 * Math.abs(Math.sin(t * 9 + i)) : 0.3);
+    }
+    for (const mark of marks) {
+      const at = { x: mark.x * FIELD_SCALE, y: 0.1, z: mark.y * FIELD_SCALE };
+      if (mark.read) {
+        effects.glow(at.x, at.y, at.z, 1.1, light, 0.35);
+        continue;
+      }
+      const beat = this.moving ? 0.5 + 0.5 * Math.sin(time * 2.4 + mark.part) : 0.7;
+      const reach = STUDY_REACH * FIELD_SCALE;
+      effects.glow(at.x, at.y, at.z, 2.4 + beat, MARK_LIGHT, 0.75);
+      effects.streak(at.x, 0, at.z, at.x, 7, at.z, 0.35, MARK_LIGHT, 0.55 + 0.25 * beat, 0, 0.5);
+      effects.hoop(at, reach, 0.07, MARK_LIGHT, 0.3 + 0.3 * beat);
+      // It closes in as it is read.
+      if (mark.share !== null) effects.hoop(at, reach * (1 - 0.85 * mark.share), 0.16, MARK_LIGHT, 0.95, 0.6);
+    }
+  }
+  /** How far the Anvil's hammer was through its stroke in the frame before. */
+  private struck = 0;
 
   /** A Rigger as it is on its way to where it should be. One that comes into sight does so from the shipyard's side if it is off to wait, and from further out if it came to work. */
   private flown(unit: FieldUnit, waits: boolean, settled: boolean, dt: number): FieldUnit {
@@ -658,7 +796,7 @@ export class FieldScene {
   }
 
   private fire(actor: Actor, targetId: string, target: Actor): void {
-    const gun = GUNS[actor.craft];
+    const gun = GUNS[plainOf(actor.craft)];
     if (!gun) return;
     const charged = actor.unit.special && actor.craft === 'cutter';
     actor.nextShot = gun.every * (0.85 + Math.random() * 0.3) * (charged ? 0.5 : 1);

@@ -791,7 +791,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
         // Of those waiting their turn, the shape is enough.
         say(ghost.querySelector('small')!, queued ? '' : held ? 'held' : formatCountdown(left));
         ghost.classList.toggle('queued', queued);
-        ghost.title = queued ? `${FITS[build.fit].name} queued, ready in ${formatCountdown(left)}` : `${FITS[build.fit].name} being built${held === 'dark' ? ': finished, but held until this system is supplied' : held === 'enemy' ? ': finished, but held while enemies are here' : ''}`;
+        ghost.title = queued ? `${FITS[build.fit].name}, waiting for the one before it` : `${FITS[build.fit].name} being built${held === 'dark' ? ': finished, but held until this system is supplied' : held === 'enemy' ? ': finished, but held while enemies are here' : ''}`;
       });
     });
 

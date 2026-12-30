@@ -217,6 +217,13 @@ export class OrbitRig {
     this.apply();
   }
 
+  /** Starts from further off than the goal, to close in on it at a rate of its own. */
+  pullIn(factor: number, haste: number): void {
+    this.view.dist = this.goal.dist * factor;
+    this.haste = haste;
+    this.apply();
+  }
+
   update(dt: number): void {
     const k = this.instant ? 1 : 1 - Math.exp(-dt * this.haste);
     this.view.target.lerp(this.goal.target, k);

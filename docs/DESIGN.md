@@ -143,7 +143,7 @@ A whole season was played on a save of its own: found, shared, published, restar
 - C's log carries the news of D and E; D's pleas need the trust and raids that were there before. Nothing in A or B needs anything later.
 - D1 and D2 can be turned off together with `GALAXY_DISPATCHES=off`. E1 and E2 are off unless `GALAXY_PROTOTYPES=on`. E1 is listed by D1's dispatches, and is in the Tide panel without them.
 - Saves gain two tables and two columns by themselves the first time they are opened (`logs`, `pleas`, `accounts.tally`, `wild.survivors`). A save that has been opened by this version should not be opened by an older one.
-- `PROTOCOL_VERSION` is 50, so pages that are open reload.
+- `PROTOCOL_VERSION` is 51, so pages that are open reload.
 
 ## Afterwards: ruling by fear, and finding the shipyard
 
@@ -154,6 +154,38 @@ Two notes from play testing, built on top of this stage.
 - **The resistance** reuses what is there: its ships are a raid (`Raid.rebels`), so they are seen coming, fought by hand or left to fight, and answered by ships on Relieve, as raiders are. Losing to it is the rising there was before.
 - **Left for later.** Other pilots helping a resistance.
 - **To watch.** Whether 15 minutes before the first resistance is long enough to be worth the price, and whether beating it again and again is a plan rather than a chore. The numbers are first guesses (`CRUEL_GROWS`, `RESISTANCE_FROM`, `RESISTANCE_BROKEN`, `helpersFor`).
+
+## Afterwards: a queue, scans that matter, raiders of five levels, and an entrance
+
+Four more notes from play testing.
+
+- **A queue is a queue.** A yard builds one ship at a time, Riggers included, and the rest wait, marked so. A flagship has a slip of its own.
+- **Scanning comes before building.** It was something to do once for a little Renown. Now a world has to be scanned before anything new goes up on it, and a scan can turn up rich ground, a cache, or raiders who were hiding there (`finds.ts`). One press does all of a system, so that it is a decision and a small risk, not a chore. The main world needs none, so a system just taken by force can still be put to use at once.
+- **Raiders of five levels.** Five or six Cutters beat eleven raiders because every raider was much the same. There are now five levels of each of the five kinds, seen in their size, spikes and lit bars, and all kinds fly from the start. A large squadron draws in fewer of them than it did, but better ones, and their levels go up with the distance from home and the size of the empire.
+- **An entrance, now and then.** A rush of stars for the first three systems, each signal, and the first sight of each relic. Everything else keeps the short fade, since what is seen every time is soon only a delay.
+
+Fighting by hand, by a script that keeps its ships together and uses their specials: the share of systems cleared of their raiders, 40 fights each.
+
+| Ships | | Near home | Frontier | Deep | Far |
+|---|---|---|---|---|---|
+| 5 Cutters | before | 95% | 88% | 73% | 13% |
+| | now | 73% | 43% | 8% | 3% |
+| 6 Cutters | before | 90% | 70% | 35% | 13% |
+| | now | 80% | 55% | 35% | 8% |
+| 8 of mixed kinds | now | 100% | 100% | 90% | 78% |
+
+A person flies better than the script, so the figures are for comparing. What they show is that five Cutters no longer go everywhere, and that a fleet of different ships does.
+
+## Afterwards: the relics, and what is told of them
+
+Asked for: structures far larger and more impressive, a depth of story to discover, and allies able to study each other's. The branch is its own, on top of the one before.
+
+- **Size and place.** They were a third the size and stood at the edge of the haven. They now stand in open space where ships can fly through them: between the Compass's rings, under the Anvil's hammer. Each has parts that move, lights that go about on it, and windows.
+- **Five parts to each story**, found in different ways on purpose: seeing it, flying to what is written on it, one part that is told elsewhere, and the names of its keepers, which grow with this galaxy's own history. Reading takes a few seconds each and nothing has to be repeated.
+- **What it is for.** Knowing a whole story lets whoever wields the relic wake it, for something nothing else can do. The power to go for one by force is what it was. The story is a second reason, open to someone who explores and never fights.
+- **Allies.** Whoever holds the system decides who reads by whom they ally with. That is the gain from a neighbour with a relic.
+- **The hint.** The five are the fittings of one harbour. None of the parts says so, or names the Tide. The line that does is only for whoever knows all five. It fits the story that is off by default, and gives away none of it.
+- **What was left out:** that waking one should draw the Tide. It would have been the best of all for the mood, but it would fall on neighbours who had no say.
 
 ## Risks that remain
 
@@ -179,4 +211,6 @@ Two notes from play testing, built on top of this stage.
 | E2 | Prototype built, tested, seen on screen. Off by default. Never built by two people |
 | E3 | Audited on a save of its own; one fault fixed. Stays off |
 | Cruel governors, the resistance, the way to a shipyard | Built, tested, played at desktop and phone size |
+| The ship queue, scans before building, raiders of five levels, entrances | Built, tested, seen at desktop and phone size |
+| Relics: size, stories, waking | Built, tested, read and woken at desktop and phone size |
 | Playing by people, on a real phone, at real length | **Not done** |

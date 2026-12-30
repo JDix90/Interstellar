@@ -6,7 +6,7 @@ const SOUND_KEY = 'atlas.sound';
 const VOLUME = 0.6;
 
 /** Things that go on under everything else are let through only while there is room. */
-const MATTERS: ReadonlySet<SoundName> = new Set(['blast', 'boom', 'incoming', 'warn', 'lost', 'target', 'overcharge', 'surge', 'pierce', 'brace', 'restore']);
+const MATTERS: ReadonlySet<SoundName> = new Set(['blast', 'boom', 'incoming', 'warn', 'lost', 'target', 'overcharge', 'surge', 'pierce', 'brace', 'restore', 'arrive', 'relic']);
 
 export interface Playing extends Partial<Heard> {
   /** How fast it is played: above 1 it is higher and shorter. */

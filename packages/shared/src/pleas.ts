@@ -1,4 +1,4 @@
-import type { RaiderKind } from './raiders.ts';
+import type { RaiderCraft } from './raiders.ts';
 import type { Craft } from './natives.ts';
 
 // Pleas: raiders do not only go for what players have built. The peoples of
@@ -15,7 +15,7 @@ export interface Plea {
   system: string;
   from: string;
   /** Who is left of the band. */
-  band: RaiderKind[];
+  band: RaiderCraft[];
   /** Set once they are there. */
   here?: boolean;
   /** When they get there, and when they have what they came for if nobody has stopped them. */

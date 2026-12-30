@@ -341,7 +341,7 @@ describe('GameStore', () => {
 
   it('follows relics: who wields them, what a ship carries, and what they change', () => {
     const store = new GameStore((id) => id.toUpperCase());
-    store.apply({ ...welcome, relics: [{ id: 'anvil', at: 'alpha', carrier: null }, { id: 'crown', at: 'beta', carrier: null }] }, 0);
+    store.apply({ ...welcome, relics: [{ id: 'anvil', at: 'alpha', carrier: null, keepers: [], awake: null, restsUntil: 0 }, { id: 'crown', at: 'beta', carrier: null, keepers: [], awake: null, restsUntil: 0 }] }, 0);
     expect(store.relicAt('alpha')?.id).toBe('anvil');
     expect(store.relicsOf('p1').map((r) => r.id)).toEqual(['anvil']);
     expect(store.fleetCapOf('p1')).toBe(13);
@@ -350,7 +350,7 @@ describe('GameStore', () => {
     expect(store.wielderOf(store.relics.get('crown')!)).toBeNull();
 
     // Taken aboard, it does nothing.
-    store.apply({ type: 'delta', now: 0, relics: [{ id: 'anvil', at: 'alpha', carrier: 's1' }] }, 0);
+    store.apply({ type: 'delta', now: 0, relics: [{ id: 'anvil', at: 'alpha', carrier: 's1', keepers: [], awake: null, restsUntil: 0 }] }, 0);
     expect(store.notice).toContain('The Anvil is aboard your ship');
     expect(store.cargoOf('s1')?.id).toBe('anvil');
     expect(store.relicAt('alpha')).toBeNull();
@@ -358,7 +358,7 @@ describe('GameStore', () => {
 
     // The ship is lost at Bob's system, and the relic falls there.
     store.apply({ type: 'delta', now: 0, holdings: [{ system: 'beta', owner: 'p2', defence: 0, darkAt: null }] }, 0);
-    store.apply({ type: 'delta', now: 0, gone: ['s1'], relics: [{ id: 'anvil', at: 'beta', carrier: null }] }, 0);
+    store.apply({ type: 'delta', now: 0, gone: ['s1'], relics: [{ id: 'anvil', at: 'beta', carrier: null, keepers: [], awake: null, restsUntil: 0 }] }, 0);
     expect(store.notice).toBe('The Anvil has fallen at BETA, which Bob holds.');
     expect(store.fleetCapOf('p2')).toBe(13);
     expect(store.relicsOf('p2').map((r) => r.id).sort()).toEqual(['anvil', 'crown']);

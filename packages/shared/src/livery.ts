@@ -44,6 +44,7 @@ export const TRIM_PAINTS: readonly Paint[] = [
   { id: 'violet', name: 'Violet', color: '#b380ff' },
   { id: 'white', name: 'White hot', color: '#fff7e6' },
   { id: 'tideglass', name: 'Tideglass', color: '#8ff5ff', earned: 'Hold a system against the Tide' },
+  { id: 'lamplight', name: 'Lamplight', color: '#ffe6b0', earned: 'Learn the whole story of all five relics' },
   { id: 'storyteller', name: 'Storyteller', color: '#ff9ee0', earned: 'Publish part of a season’s story, and see that season out' },
   { id: 'ashlight', name: 'Ashlight', color: '#ff7f5c', earned: 'Back breaking the Heart when a season ends' },
   { id: 'keeper', name: 'Keeper’s green', color: '#4dffb0', earned: 'Back harnessing the Heart when a season ends' },

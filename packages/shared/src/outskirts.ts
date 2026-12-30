@@ -38,12 +38,12 @@ export const DEN_CREW = { least: 2, most: 10, atOnce: 3, soonestMs: 5000, latest
 export const DEN_RAIDERS = 100;
 /**
  * And from here on, those who came from elsewhere: word gets round when a large
- * force goes for a system, and three more raiders turn up for each ship of it
- * beyond the first three.
+ * force goes for a system, and a few more raiders turn up for the ships of it
+ * beyond the first three. They are good ones, and better the more of them come.
  */
 export const DRAWN_RAIDERS = 200;
 export const MOST_DRAWN = 15;
-export const drawnBy = (ships: number): number => Math.min(MOST_DRAWN, 3 * Math.max(0, ships - 3));
+export const drawnBy = (ships: number): number => Math.min(MOST_DRAWN, Math.round(1.25 * Math.max(0, ships - 3)));
 /** Credits for destroying a den, and for each raider. */
 export const DEN_BOUNTY = 120;
 export const RAIDER_BOUNTY = 14;
@@ -98,9 +98,13 @@ export interface Outskirts {
   sites: SitePlan[];
   /** Each raider's beat: the points it flies between, over and over. */
   raiders: Point[][];
+  /** What tells its raiders from those of another place: see craftOfRaider(). Without it they are all plain ones. */
+  pack?: number;
   /** Whether an echo is heard from any distance: so at a signal, where there is no haven to search from and little time. */
   carries?: boolean;
 }
+
+export const packOf = (seed: number, place: string): number => (hashString(`pack|${place}`) ^ seed) >>> 0;
 
 const ring = (centre: Point, radius: number, from: number, count: number, way: 1 | -1): Point[] =>
   Array.from({ length: count }, (_, i) => {
@@ -136,7 +140,7 @@ export function outskirtsOf(seed: number, systemId: string): Outskirts {
   }
   // Two or three more rove right round the system. Their beats are chords of a circle that keep well outside the haven.
   for (let i = 2 + rng.int(2); i > 0; i--) raiders.push(ring({ x: 0, y: 0 }, rng.range(130, 200), rng.range(0, Math.PI * 2), 10, way()));
-  return { sites, raiders };
+  return { sites, raiders, pack: packOf(seed, systemId) };
 }
 
 /** A structure as sent to a player who has found it. */

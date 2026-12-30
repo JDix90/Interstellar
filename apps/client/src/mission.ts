@@ -4,6 +4,7 @@ import { patrolText, sackText } from './dangers.ts';
 import { formatCountdown } from './format.ts';
 import { whoseFreighter } from './freight.ts';
 import { pirateMission } from './pirates.ts';
+import { relicGoal } from './relics.ts';
 import type { GameStore } from './store.ts';
 import { breakersText, defendersText, threatTo, type Friendly } from './tide.ts';
 
@@ -57,6 +58,9 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
   if (worth > 0) extras.push({ text: 'Recover the tidewreck', value: `${worth} credits`, state: 'extra' });
   if (store.wild.get(id)?.survivors) extras.push({ text: 'Fetch the survivors', value: 'for a city of yours', state: 'extra' });
 
+  const story = relicGoal(store, id);
+  if (story && mine.length > 0) extras.push({ ...story, state: 'extra' });
+
   const great = store.greats.get(id);
   if (great && holder && !great.hurt) {
     const name = GREAT_INFO[great.kind].name.toLowerCase();
@@ -95,6 +99,12 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
     // In view they shoot until it breaks, so there is no saying when they are done.
     const line = sack.here ? (sack.rebels ? 'They fire on the city until it falls, and the system with it.' : 'They fire on it until it breaks. Destroy them first.') : `${text}${mine.length === 0 ? ' Send ships here from the galaxy map.' : ''}`;
     return { title, line, tone: 'danger', goals: [{ text: sack.here ? (sack.rebels ? 'Beat the rebels' : 'Destroy the raiders') : 'Be ready for them', value: `${sack.left} ${sack.here ? 'left' : 'coming'}`, state: 'now' }] };
+  }
+
+  // Raiders who were hiding on a world, and are after whoever found them.
+  const woken = store.wokenAt(id);
+  if (woken > 0 && enemies.length === 0) {
+    return { title: 'Raiders were hiding here', line: 'Your scan has woken them, and they come for your ships wherever they are.', tone: 'danger', goals: [{ text: 'Destroy them', value: `${woken} left`, state: 'now' }, ...extras] };
   }
 
   // A friend's freighter that raiders have stopped here, unless there is a worse fight to be had.

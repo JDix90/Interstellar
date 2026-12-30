@@ -1,4 +1,4 @@
-import type { RaiderKind } from './raiders.ts';
+import type { RaiderCraft } from './raiders.ts';
 import { REACHES } from './reach.ts';
 import { WORK_YIELDS, depotId, inAction, isPart, isStation, noStock, type Stock, type Work } from './works.ts';
 
@@ -18,7 +18,7 @@ export interface Raid {
   target: string;
   /** How many of them are left, and what they fly: see bandOf(). */
   left: number;
-  band?: RaiderKind[];
+  band?: RaiderCraft[];
   /** Set once they are there. */
   here?: boolean;
   /** When they get there, and when they have what they came for if nobody has stopped them. */

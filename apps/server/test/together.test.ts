@@ -333,7 +333,7 @@ describe('peoples and the rest', () => {
     const at = galaxy.systems.find(({ id }) => outskirtsOf(galaxy.seed, id).sites.every(({ kind }) => kind !== 'den') && free(id))!.id;
     place(ada, at);
     deep.setTrust(ada, at, 8, clock.now);
-    deep.raidersFell(at, outskirtsOf(galaxy.seed, at).raiders.map((_, n) => ({ n, by: ada })), clock.now);
+    deep.raidersFell(at, outskirtsOf(galaxy.seed, at).raiders.map((_, n) => ({ n, craft: 'raider' as const, by: ada })), clock.now);
     rich();
     const before = credits();
     expect(world.invite(ada, at)).toEqual({ ok: true });

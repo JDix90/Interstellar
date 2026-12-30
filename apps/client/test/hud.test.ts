@@ -83,12 +83,12 @@ describe('alerts', () => {
     expect(seen(1)[0]!.text).toMatch(/^Your sensors see Bob's 1 Cutter and 1 Lance, there in 0:(30|29)\.$/);
   });
 
-  it('counts down two ships at once where a shipyard builds both', () => {
+  it('counts down the ship being built, and has those behind it wait', () => {
     const now = Date.now();
     const build = (id: string, startedAt: number, doneAt: number) => ({ id, owner: 'p1', at: 'alpha', fit: 'cutter' as const, paid: 50, locked: false, startedAt: now + startedAt, doneAt: now + doneAt });
-    const store = storeOf({ builds: [build('b1', 0, 8000), build('b2', 0, 8000), build('b3', 8000, 16_000)] });
+    const store = storeOf({ builds: [build('b1', 0, 8000), build('b2', 8000, 16_000)] });
     store.now = () => now + 1000;
-    expect(store.queueOf('p1', 'alpha').map((b) => [b.id, Math.round(store.buildState(b).left / 1000), store.buildState(b).queued])).toEqual([['b1', 7, false], ['b2', 7, false], ['b3', 15, true]]);
+    expect(store.queueOf('p1', 'alpha').map((b) => [b.id, Math.round(store.buildState(b).left / 1000), store.buildState(b).queued])).toEqual([['b1', 7, false], ['b2', 15, true]]);
   });
 
   it('says when there is no capital, and when the server cannot be reached', () => {

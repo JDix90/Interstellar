@@ -1,8 +1,9 @@
 import {
-  DEFAULT_LIVERY, HOME_RAIDERS, buildRouteGraph, isBeginners, generateGalaxy, guardedBy, isStronghold, noStock, outskirtsOf, resourcesAt, systemDetail, workKindsAt,
+  DEFAULT_LIVERY, HOME_RAIDERS, buildRouteGraph, unscanned, isBeginners, generateGalaxy, guardedBy, isStronghold, noStock, outskirtsOf, resourcesAt, systemDetail, workKindsAt,
   type Freighter, type Player, type ServerMessage, type Ship, type StarSystem, type Work, type WorkKind,
 } from '@galaxy/shared';
 import { describe, expect, it } from 'vitest';
+import { scanStep, spareGoals, workRows } from '../src/building.ts';
 import { readMemory } from '../src/coach.ts';
 import { STEP_IDS, actOf, advance, firstTarget, fresh, isOut, nextGoal, openWork, prizes, stepMission, stepNow, storySoFar, wayOf, waysOn, type Atlas, type Progress } from '../src/guide.ts';
 import { GameStore } from '../src/store.ts';
@@ -159,7 +160,15 @@ describe('the first steps', () => {
     expect(stepMission(fresh(), store, atlas, target.id, false)).toBeNull();
     expect(stepMission({ ...fresh(), over: true }, store, atlas, home.id, false)).toBeNull();
     const took = scene({ held: [home.id, target.id] });
-    expect(stepMission(at('fly', 'fight', 'ship', 'take'), took, atlas, target.id, false)!.goals.at(-1)!.text).toContain('Build a');
+    const work = stepMission(at('fly', 'fight', 'ship', 'take'), took, atlas, target.id, false)!;
+    expect(work.goals.at(-1)!.text).toContain('Build a');
+    // Its worlds have to be scanned before that, but for the main one.
+    expect(work.goals.map(({ state }) => state)).toEqual(['done', 'extra', 'now']);
+    const there = scene({ held: [home.id, target.id], ships: [ship('s1', target.id)] });
+    expect(stepMission(at('fly', 'fight', 'ship', 'take'), there, atlas, target.id, false)!.goals.map(({ state }) => state)).toEqual(['done', 'now', 'next']);
+    const others = unscanned(systemDetail(galaxy.seed, target));
+    const seen = scene({ held: [home.id, target.id], scans: [{ system: target.id, bodies: others, scanning: null }] });
+    expect(stepMission(at('fly', 'fight', 'ship', 'take'), seen, atlas, target.id, false)!.goals.map(({ state }) => state)).toEqual(['done', 'done', 'now']);
   });
 
   it('are over once all are done', () => {
@@ -310,5 +319,29 @@ describe('the next goal', () => {
 
   it('is nothing for a pirate, or for somebody who has lost everything', () => {
     expect(nextGoal(scene({ held: [], me: { capital: null } }), atlas)).toBeNull();
+  });
+});
+
+describe('scanning the worlds of a system', () => {
+  const wide = galaxy.systems.find((system) => system.id !== home.id && !isStronghold(galaxy.seed, system) && unscanned(systemDetail(galaxy.seed, system)).length > 3)!;
+  const others = unscanned(systemDetail(galaxy.seed, wide));
+  const looking = (bodies: number[], scanning: { body: number; doneAt: number | null; on?: true } | null = null, ships = [ship('s1', wide.id)]) =>
+    scene({ held: [home.id, wide.id], ships, scans: [{ system: wide.id, bodies, scanning }] });
+
+  it('is one press for all that are left, for as long as there is a Cutter to do it', () => {
+    expect(scanStep(looking([]), galaxy.seed, wide)).toEqual({ label: `Scan ${others.length} worlds`, enabled: true });
+    expect(scanStep(looking(others.slice(1)), galaxy.seed, wide)).toEqual({ label: 'Scan 1 world', enabled: true });
+    expect(scanStep(looking(others.slice(0, 1), { body: others[1]!, doneAt: null, on: true }), galaxy.seed, wide)).toEqual({ label: `Scanning, ${others.length - 1} left`, enabled: false });
+    expect(scanStep(looking(others), galaxy.seed, wide)).toBeNull();
+    expect(scanStep(looking([], null, [ship('s1')]), galaxy.seed, wide)).toBeNull();
+  });
+
+  it('comes before anything new is built there', () => {
+    const [body] = others.filter((i) => workKindsAt(galaxy.seed, wide, i).length > 0);
+    const why = (store: GameStore) => workRows(store, galaxy.seed, wide, body!).map(({ offer }) => offer?.why);
+    expect(new Set(why(looking([])))).toEqual(new Set(['Scan this world first.']));
+    expect(why(looking([body!]))).not.toContain('Scan this world first.');
+    expect(spareGoals(looking([]), galaxy.seed, wide)[0]).toEqual({ text: 'Scan its worlds', value: `${others.length} left` });
+    expect(spareGoals(looking(others), galaxy.seed, wide).some(({ text }) => text === 'Scan its worlds')).toBe(false);
   });
 });

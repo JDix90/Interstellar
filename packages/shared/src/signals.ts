@@ -1,6 +1,6 @@
 import { FIT_IDS, type Fit } from './fits.ts';
 import type { Point } from './field.ts';
-import type { Outskirts, SiteKind, SitePlan } from './outskirts.ts';
+import { packOf, type Outskirts, type SiteKind, type SitePlan } from './outskirts.ts';
 import { createRng, hashString } from './rng.ts';
 
 // Signals: something strange picked up from the empty space between the lanes.
@@ -83,7 +83,7 @@ export function signalHeart(seed: number, id: string): Point {
 }
 
 /** What lies at a signal: the same for everyone who goes there. Ships arrive out of sight of it, but always hear which way it is. */
-export const signalPlan = (seed: number, id: string, kind: SignalKind): Outskirts => ({ ...layOut(seed, id, kind), carries: true });
+export const signalPlan = (seed: number, id: string, kind: SignalKind): Outskirts => ({ ...layOut(seed, id, kind), carries: true, pack: packOf(seed, id) });
 
 function layOut(seed: number, id: string, kind: SignalKind): Outskirts {
   const heart = signalHeart(seed, id);
@@ -137,9 +137,9 @@ export function hazardOf(kind: SignalKind, luck: number, reach: number, systems:
 }
 
 /** How many raiders so many ships find lying in wait: enough to be a match for them, or a reason to leave. */
-export const ambushFor = (ships: number): number => Math.min(20, Math.max(4, Math.round(ships * 1.4) + 1));
+export const ambushFor = (ships: number): number => Math.min(16, Math.max(4, Math.round(ships * 1.1) + 1));
 /** How many follow them in. */
-export const followersFor = (ships: number, reach: number): number => Math.min(8, 4 + Math.floor(ships / 4) + reach);
+export const followersFor = (ships: number, reach: number): number => Math.min(7, 3 + Math.floor(ships / 4) + Math.floor(reach / 2));
 /** How soon after the first ship. Not stretched by the game's pace, like all flying by hand. */
 export const FOLLOW_MS = { soonest: 15_000, latest: 30_000 };
 /** How close to what it came for a ship has to be for a trap to close. */

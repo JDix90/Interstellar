@@ -1,4 +1,5 @@
-import { isCruel, cityPays, PRESSED_PAY, DRIVEN_HUNGER, chronicleFor, type Plea, type Odds, type Reader, type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type LogEntry, type Snapshot, type Tally, withEntry, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, FIT_PART, type Fit, addStock, isLaden, pileAt, type Freighter, type Rigger, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, empireUpkeep, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
+import {
+  type Lore,   AMBUSH_RAIDERS, craftOfRaider, levelsUp, packOf, raised, sameYard, isCruel, cityPays, PRESSED_PAY, DRIVEN_HUNGER, chronicleFor, type Plea, type Odds, type Reader, type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type LogEntry, type Snapshot, type Tally, withEntry, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, FIT_PART, type Fit, addStock, isLaden, pileAt, type Freighter, type Rigger, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, empireUpkeep, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -72,6 +73,10 @@ export class GameStore {
   readonly greats = new Map<string, GreatWork>();
   /** What this player's cutters have found out about each system's worlds. */
   readonly scans = new Map<string, Scans>();
+  /** What this player knows of each relic's story. */
+  readonly lore = new Map<RelicPower, Lore>();
+  /** Parts of those stories they have just learnt, for whoever shows them, who empties it. */
+  readonly freshLore: { relic: RelicPower; part: number }[] = [];
   /** Every freighter there is, and what waits in each system to be carried off. */
   readonly freighters = new Map<string, Freighter>();
   /** Every Rigger there is. */
@@ -580,6 +585,9 @@ export class GameStore {
         for (const pile of message.piles) this.piles.set(pile.system, pile);
         this.scans.clear();
         for (const scans of message.scans) this.scans.set(scans.system, scans);
+        this.lore.clear();
+        this.freshLore.length = 0;
+        for (const lore of message.lore ?? []) this.lore.set(lore.relic, lore);
         this.wild.clear();
         for (const wild of message.wild) this.wild.set(wild.system, wild);
         this.unrest.clear();
@@ -769,6 +777,13 @@ export class GameStore {
         this.stoppedAt = message.paused ? message.now : null;
         this.offset = message.now - receivedAt;
         break;
+      case 'lore': {
+        const { relic, parts, reading } = message;
+        const before = this.lore.get(relic)?.parts ?? [];
+        this.lore.set(relic, { relic, parts, reading });
+        this.freshLore.push(...parts.filter((part) => !before.includes(part)).map((part) => ({ relic, part })));
+        break;
+      }
       case 'scans':
         this.scans.set(message.system, { system: message.system, bodies: message.bodies, scanning: message.scanning });
         break;
@@ -971,8 +986,8 @@ export class GameStore {
 
   /** What is happening to a ship being built: `left` is the time until it is done, and `held` what it waits for once it is. */
   buildState(build: Build): { left: number; held: 'dark' | 'enemy' | null; queued: boolean } {
-    // Those it follows. With a shipyard there may be one beside it that it does not.
-    const before = this.queueOf(build.owner, build.at).filter((other) => other !== build && other.doneAt <= build.startedAt);
+    // Those it follows.
+    const before = this.queueOf(build.owner, build.at).filter((other) => other !== build && sameYard(other, build) && other.doneAt <= build.startedAt);
     const queued = before.length > 0 || build.startedAt > this.now();
     // One that is finished but held keeps those behind it waiting.
     const late = before.length > 0 ? Math.max(0, this.now() - before[0]!.doneAt) : 0;
@@ -1002,10 +1017,17 @@ export class GameStore {
     return raiders;
   }
 
-  /** What raiders have at a system. */
+  /** How many raiders are left at a system of those who were hiding on a world there until somebody scanned it. */
+  wokenAt(system: string): number {
+    return (this.raidersOf(system).who ?? []).filter((n) => n > AMBUSH_RAIDERS).length;
+  }
+
+  /** What raiders have at a system, at the level they are for whoever is playing. */
   raiderForce(system: string): Combatant[] {
-    const { left, den } = this.raidersOf(system);
-    return [...Array<Combatant>(left).fill('raider'), ...(den ? ['den' as const] : [])];
+    const { left, who = Array.from({ length: left }, (_, n) => n), den } = this.raidersOf(system);
+    const pack = packOf(this.seed, system);
+    const up = levelsUp(this.reachOf(system), this.you === null ? 0 : this.systemsOf(this.you));
+    return [...who.map((n): Combatant => raised(craftOfRaider(n, pack), up)), ...(den ? ['den' as const] : [])];
   }
 
   /** Takes note of how things stand in a system that is restless, or no longer is. */

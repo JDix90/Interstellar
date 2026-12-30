@@ -524,6 +524,10 @@ body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn, #dispa
   --story: #ff9ec7;
 }
 
+.story.relic-page {
+  --story: #f2cd7c;
+}
+
 #chronicleNews,
 .story {
   display: flex;
@@ -532,6 +536,7 @@ body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn, #dispa
 }
 
 #chronicleNews[hidden],
+.pop-tabs button[hidden],
 .story[hidden] {
   display: none;
 }
@@ -563,7 +568,7 @@ body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn, #dispa
   list-style: none;
 }
 
-#storyChapters button[data-chapter] {
+:is(#storyChapters button[data-chapter], #relicList > li > button[aria-expanded]) {
   display: flex;
   justify-content: space-between;
   align-items: center;

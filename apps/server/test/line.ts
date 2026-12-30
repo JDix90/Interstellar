@@ -1,5 +1,6 @@
 // Ada's three systems in a line, which several of these tests are played on.
 import {
+  type Build,
   FIELD_STEP_MS,
   buildRouteGraph,
   creditsAt,
@@ -43,12 +44,14 @@ export const [capital, middle, outpost] = (() => {
 })() as [string, string, string];
 
 export interface Inside {
+  builds: Map<string, Build>;
   holdings: Map<string, string>;
   ships: Map<string, Ship>;
   freighters: Map<string, Freighter>;
   riggers: Map<string, Rigger>;
   accounts: Map<string, { credits: number; stock: Stock; capital: string | null; raidDue: number; troubles: Troubles }>;
   supplyStale: boolean;
+  surveys: Map<string, number[]>;
   setWardens(system: string, left: number): void;
   setDefence(system: string, hulls: number[]): void;
   changeWorks(system: string, change: { works?: Work[]; guards?: number; returnsAt?: number }, t: number): void;
@@ -59,9 +62,9 @@ export interface Inside {
 }
 
 /** Ada with her capital at one end of the line and a mine of level 3 at the other, where her one ship is not. No raids until asked for. */
-export function line(store: Store = new MemoryStore(), roll: () => number = () => 0, signals = false, dangers = false, tides: boolean | number = false, story: boolean | number | null = false, extras: Extras = {}) {
+export function line(store: Store = new MemoryStore(), roll: () => number = () => 0, signals = false, dangers = false, tides: boolean | number = false, story: boolean | number | null = false, extras: Extras = {}, relics = false) {
   const clock = { now: 1_000_000 };
-  const world = new World(galaxy, store, () => clock.now, roll, 1, tides, false, true, signals, dangers, story, extras);
+  const world = new World(galaxy, store, () => clock.now, roll, 1, tides, relics, true, signals, dangers, story, extras);
   const inside = world as unknown as Inside;
   const deltas: Delta[] = [];
   world.onDelta = (delta) => deltas.push(structuredClone(delta));
@@ -102,6 +105,8 @@ export function line(store: Store = new MemoryStore(), roll: () => number = () =
   Object.assign(inside.accounts.get(ada)!.stock, { fuel: 450, food: 450 });
   inside.reprice(ada, clock.now);
   for (const rigger of inside.riggers.values()) Object.assign(rigger, { at: capital, journey: null });
+  // She has been over her worlds already.
+  for (const system of [capital, middle, outpost]) inside.surveys.set(`${ada}|${system}`, detail(system).bodies.map((_, i) => i));
   world.tick();
   world.tick();
   inside.accounts.get(ada)!.raidDue = Infinity;

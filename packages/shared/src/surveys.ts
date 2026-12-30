@@ -4,8 +4,8 @@ import type { StarSystem } from './schema.ts';
 import { systemDetail, type Body, type BodyKind } from './system.ts';
 
 // The worlds of a system, and what a cutter finds out by scanning one: what it
-// is like, and whether people could live on it. What can be built on them is
-// in works.ts.
+// is like, and whether people could live on it. What else may turn up is in
+// finds.ts, and what can be built on them in works.ts.
 
 /** How long a cutter takes to scan a world. In real time, whatever the game's pace. */
 export const SCAN_MS = 4000;
@@ -13,11 +13,11 @@ export const SCAN_MS = 4000;
 export const scanReach = ({ radius }: Pick<Body, 'radius'>): number => radius * WORLD_SIZE + 16;
 export const scanBerth = ({ radius }: Pick<Body, 'radius'>): number => radius * WORLD_SIZE + 8;
 
-/** What one player's cutters have found out at a system: worlds scanned, and the scan under way, with when it is done, or null while the cutter is on its way there. */
+/** What one player's cutters have found out at a system: worlds scanned, and the scan under way, with when it is done, or null while the cutter is on its way there. With `on` the cutter goes on to the next world after it, until it has been to all of them. */
 export interface Scans {
   system: string;
   bodies: number[];
-  scanning: { body: number; doneAt: number | null } | null;
+  scanning: { body: number; doneAt: number | null; on?: true } | null;
 }
 
 /** What a scan of a world finds. */

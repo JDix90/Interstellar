@@ -106,7 +106,7 @@ describe('how far from home', () => {
   });
 
   it('draws a pack of raiders for more than three ships', () => {
-    expect([1, 3, 4, 6, 50].map(drawnBy)).toEqual([0, 0, 3, 9, 15]);
+    expect([1, 3, 4, 6, 50].map(drawnBy)).toEqual([0, 0, 1, 4, 15]);
   });
 
   it('has patrols that are larger, and ask for more, for more ships and further out', () => {

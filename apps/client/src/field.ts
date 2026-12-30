@@ -51,7 +51,7 @@ import { HEART_COLOR, PATROL_COLOR, RAIDER_COLOR, REBEL_COLOR, SITE_COLOR, STANC
 import type { Box } from './camera.ts';
 import { formatCountdown } from './format.ts';
 import { TIDE_COLOR } from './events.ts';
-import { RUIN_ID, YARD_ID, RELIC_ID, type FieldScene } from './fieldScene.ts';
+import { RUIN_ID, YARD_ID, RELIC_ID, type FieldScene, type RelicMark } from './fieldScene.ts';
 import type { GameStore } from './store.ts';
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
@@ -60,6 +60,8 @@ export const RENDER_DELAY_MS = 110;
 /** The T key goes round enemies no further off than this. */
 const NEAR_ENEMY = 70;
 /** How small depots and stations look, in pixels, when they are too close together to name. */
+/** Raiders drawn smaller than this, in pixels, go without the dots that say how good they are. */
+const SMALL_PX = 9;
 const CROWDED_PX = 21;
 const DANGER = '#ff6a4d';
 
@@ -95,7 +97,7 @@ export class FieldLayer {
   /** The same for what they can be sent after, with where each is in the field. */
   private prey: { id: string; x: number; y: number; r: number; at: Point }[] = [];
   /** Where a capital's own shipyard and a relic were last drawn, by what each goes by in the scene. */
-  private marks: { id: typeof YARD_ID | typeof RELIC_ID; x: number; y: number; r: number }[] = [];
+  private marks: { id: typeof YARD_ID | typeof RELIC_ID; x: number; y: number; r: number; /** How far down its name is. */ name: number }[] = [];
   /** Where friends' stations and depots were last drawn. */
   private built: { kind: WorkKind; body: number; x: number; y: number; r: number }[] = [];
   /** Where the ships that orders go to are in the field, on average. */
@@ -136,11 +138,12 @@ export class FieldLayer {
 
   /** The capital's shipyard or the relic under a point on the screen, or null. */
   pickMark(x: number, y: number): typeof YARD_ID | typeof RELIC_ID | null {
-    return this.marks.find((at) => Math.hypot(at.x - x, at.y - y) <= Math.max(16, at.r * 0.85))?.id ?? null;
+    // A relic fills so much of the view that a press on most of it is meant for the ships: only its name and the middle of it are the relic.
+    return this.marks.find((at) => (at.id === RELIC_ID ? Math.hypot(at.x - x, at.y - y) <= Math.max(16, at.r * 0.22) || (Math.abs(x - at.x) < 50 && Math.abs(y - at.name) < 14) : Math.hypot(at.x - x, at.y - y) <= Math.max(16, at.r * 0.85)))?.id ?? null;
   }
 
   /** Names what stands here that is not in the field: a capital's shipyard, a relic, and Riggers with nothing to do. `hover` is the one being pointed at. */
-  drawMarks(solid: FieldScene, names: Partial<Record<typeof YARD_ID | typeof RELIC_ID, { text: string; color: string }>>, waiting: readonly { id: string; name: string; color: string }[], hover: string | null, project: Project, dpr: number): void {
+  drawMarks(solid: FieldScene, names: Partial<Record<typeof YARD_ID | typeof RELIC_ID, { text: string; color: string }>>, written: readonly RelicMark[], waiting: readonly { id: string; name: string; color: string }[], hover: string | null, project: Project, dpr: number): void {
     const { ctx } = this;
     this.marks = [];
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -152,8 +155,10 @@ export class FieldLayer {
       const name = names[id];
       if (!at || !name) continue;
       const [p, r] = [project(at.x, at.y, solid.height(id)), solid.reach(id)];
-      this.marks.push({ id, ...p, r });
-      if (hover === id) {
+      // The spaceport is on the near side of its shipyard as often as not, and has a name of its own below.
+      const y = id === YARD_ID ? p.y - Math.max(18, r * 1.15 + 8) : p.y + Math.max(24, r * 1.12 + 14);
+      this.marks.push({ id, ...p, r, name: y });
+      if (hover === id && id === YARD_ID) {
         ctx.strokeStyle = 'rgba(238, 243, 251, 0.7)';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
@@ -165,13 +170,23 @@ export class FieldLayer {
       ctx.font = `${id === RELIC_ID ? '600 12px' : '500 11px'} ${FONT_FAMILY}`;
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
-      // The spaceport is on the near side of its shipyard as often as not, and has a name of its own below.
-      const y = id === YARD_ID ? p.y - Math.max(18, r * 1.15 + 8) : p.y + Math.max(24, r * 1.25 + 14);
       ctx.strokeText(name.text, p.x, y);
       ctx.fillStyle = name.color;
       ctx.fillText(name.text, p.x, y);
     }
+    // What there is to read on it, until it has been read.
+    const relic = solid.reach(RELIC_ID);
     ctx.font = `500 11px ${FONT_FAMILY}`;
+    for (const mark of written) {
+      if (mark.read || relic < 60) continue;
+      const p = project(mark.x, mark.y, 7);
+      const text = mark.share === null ? 'Written here' : 'Reading';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
+      ctx.strokeText(text, p.x, p.y - 8);
+      ctx.fillStyle = '#fff1c2';
+      ctx.fillText(text, p.x, p.y - 8);
+    }
     for (const { id, name, color } of waiting) {
       const at = solid.spot(id);
       const r = solid.reach(id);
@@ -425,6 +440,7 @@ export class FieldLayer {
       if (this.box ? boxed.has(unit.id) : this.chosen.has(unit.id) && this.chosen.size < mine.length) this.drawChosen(at.x, at.y, Math.max(15, r * 0.95));
       if (isRisen(unit.id)) this.drawHull(at.x, at.y + r + 12, unit, color, 64);
       else this.drawHull(at.x, at.y + Math.max(13, r * 0.8), unit, color);
+      if (unit.craft && RAIDERS[unit.craft].level > 1 && r > SMALL_PX) this.drawLevel(at.x, at.y + Math.max(13, r * 0.8) + 9, RAIDERS[unit.craft].level, color);
       if (isPatrol(unit.id) && !named.has('patrol')) {
         named.add('patrol');
         ctx.font = `500 11px ${FONT_FAMILY}`;
@@ -593,6 +609,22 @@ export class FieldLayer {
   }
 
   /** A short bar under a unit: how much of its hull is left. Hidden while it is whole, but for a world under siege, whose bar is `wide`. */
+  /** How good a raider is, as so many dots under it. */
+  private drawLevel(x: number, y: number, level: number, color: string): void {
+    const { ctx } = this;
+    for (let i = 0; i < level; i++) {
+      const at = x + (i - (level - 1) / 2) * 6;
+      ctx.fillStyle = 'rgba(4, 6, 12, 0.85)';
+      ctx.beginPath();
+      ctx.arc(at, y, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(at, y, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   private drawHull(x: number, y: number, unit: Pick<FieldUnit, 'hull' | 'max'>, color: string, wide?: number): void {
     if (unit.hull >= unit.max && !wide) return;
     const { ctx } = this;

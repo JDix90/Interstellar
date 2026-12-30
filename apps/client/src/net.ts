@@ -1,4 +1,4 @@
-import { type Ending, type GreatKind, type GovernorAct, type Role, PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type Formation, type Livery, type Order, type ServerMessage, type WorkKind, type PatrolAct } from '@galaxy/shared';
+import { type RelicPower, type Ending, type GreatKind, type GovernorAct, type Role, PROTOCOL_VERSION, type ClientMessage, type ErrorCode, type Fit, type Formation, type Livery, type Order, type ServerMessage, type WorkKind, type PatrolAct } from '@galaxy/shared';
 import type { GameStore, Shut } from './store.ts';
 
 export type OrderKind = Order['kind'];
@@ -99,6 +99,8 @@ export interface GameLink {
   past(season: number): void;
   /** Has a Cutter of this player's scan a world of the system it is at, or builds something on one, or clears it away. */
   scan(at: string, body: number): void;
+  wake(relic: RelicPower, at?: string): void;
+  survey(at: string): void;
   raise(at: string, body: number, kind: WorkKind): void;
   /** Sends another Rigger to something being built. */
   rig(at: string, body: number, kind: WorkKind): void;
@@ -415,6 +417,8 @@ export function connectGame(store: GameStore, url: string, tokenKey: string, gui
     odds: (at) => send({ type: 'odds', at }),
     repair: (at) => send({ type: 'repair', at }),
     scan: (at, body) => send({ type: 'scan', at, body }),
+    wake: (relic, at) => send({ type: 'wake', relic, ...(at !== undefined && { at }) }),
+    survey: (at) => send({ type: 'survey', at }),
     raise: (at, body, kind) => send({ type: 'raise', at, body, kind }),
     rig: (at, body, kind) => send({ type: 'rig', at, body, kind }),
     raze: (at, body, kind) => send({ type: 'raze', at, body, kind }),

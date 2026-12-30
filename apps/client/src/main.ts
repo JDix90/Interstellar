@@ -38,6 +38,8 @@ import {
   SCAN_MS,
   beltOf,
   canSettle,
+  isKnown,
+  isRich,
   FIT_STOCK,
   priceText,
   resourcesAt,
@@ -90,21 +92,25 @@ import {
   hashString,
   isStronghold,
   joinPrice,
+  isAwake,
+  markPost,
+  relicPost,
   STRENGTH_INFO,
   rolesAt,
   type Work,
   signalAhead,
   type Signal,
+  strikeOn,
 } from '@galaxy/shared';
 import { greatNote, greatPanel, letsMeThrough, myGate } from './greatworks.ts';
-import { OrbitRig } from './camera.ts';
+import { HASTE, OrbitRig } from './camera.ts';
 import { feeling, friendsNote, patrolText, reachNote, shipUpkeepText } from './dangers.ts';
 import { HEART_COLOR, RAIDER_COLOR, REBEL_COLOR, RELIC_COLOR, SIGNAL_COLOR } from './glyphs.ts';
 import { callState, openHeart, setupStory } from './story.ts';
 import { placeOf, signalMission, signalName } from './signals.ts';
-import { lacking, orbitNote, planOf, worksNote, risingAt, yardStep, type YardStep } from './building.ts';
+import { lacking, orbitNote, planOf, worksNote, risingAt, SCAN_GOAL, scanStep, yardStep, type YardStep } from './building.ts';
 import { RELIC, YARD, setupWorldCard } from './world.ts';
-import { relicPost, wielderText } from './relics.ts';
+import { relicMarks, setupPassages, wielderText } from './relics.ts';
 import { isMoment, quarryOf, specialState, type Quarry } from './quarry.ts';
 import { EDGE_PX, EDGE_PX_COVERED, EDGE_WAIT_MS, LOOK_KEYS, edgePush } from './roam.ts';
 import { breakersText, defendersText, threatNote, threatTo, wildNote, wreckText, type Threat } from './tide.ts';
@@ -118,7 +124,7 @@ import { setupStick } from './stick.ts';
 import { GameStore } from './store.ts';
 import { buildSpaceView, buildSystemView, type SystemView } from './systemView.ts';
 import { FieldLayer, unitsNow } from './field.ts';
-import { FieldScene, RELIC_ID, YARD_ID } from './fieldScene.ts';
+import { FieldScene, RELIC_ID, RELIC_SIZE, YARD_ID } from './fieldScene.ts';
 import { SoundBoard } from './sound.ts';
 import { setupPaint } from './paint.ts';
 import { raidText, whoseFreighter } from './freight.ts';
@@ -131,6 +137,7 @@ import { waysOn, type Lead } from './guide.ts';
 import { fitIcon, markMore, setupChronicle, setupLayers, setupPanel, setupSearch, setupSystemPanel, type Stat, type Tag } from './ui.ts';
 import { governorText, courtFull, mood, setupCourt } from './court.ts';
 import { setupHomecoming } from './homecoming.ts';
+import { entranceFor, readEntered, setupEntrance, withEntered } from './entrance.ts';
 import { setupPrologue } from './prologue.ts';
 import { setupTidePanel } from './tidePanel.ts';
 import { pirateChoice, setupFallen } from './pirates.ts';
@@ -240,6 +247,7 @@ function start(data: GalaxyData): void {
     onSource: () => fitSource && select(indexById.get(fitSource)!, true),
     onFortify: (system) => game.fortify(system.id),
     onRepair: (system) => game.repair(system.id),
+    onScan: (system) => game.survey(system.id),
     onCapital: (system) => game.capital(system.id),
     onAbandon: (system) => game.abandon(system.id),
     onCall: (system) => game.call(system.id),
@@ -419,6 +427,7 @@ function start(data: GalaxyData): void {
       panel.setRefit(null);
       panel.setFortify(null);
       panel.setRepair(null);
+      panel.setScan(null);
       panel.setCapital(null);
       panel.setAbandon(null);
       panel.setCall(null);
@@ -514,7 +523,7 @@ function start(data: GalaxyData): void {
     const cargo = ship ? store.cargoOf(ship.id) : null;
     const dockedHere = ship !== undefined && !ship.journey && ship.at === selected;
     const the = (name: string) => name.replace(/^The/, 'the');
-    if (dockedHere && cargo) panel.setRelicMove({ label: `Set ${the(relicKind(cargo.id).name)} down here`, enabled: true });
+    if (dockedHere && cargo) panel.setRelicMove(resting ? { label: 'Another relic rests here', enabled: false } : { label: `Set ${the(relicKind(cargo.id).name)} down here`, enabled: true });
     else if (dockedHere && resting && !store.piracy.mine) panel.setRelicMove(holder?.id === me.id ? { label: `Take ${the(relicKind(resting.id).name)} aboard`, enabled: true } : { label: `Hold this system to take ${the(relicKind(resting.id).name)}`, enabled: false });
     else panel.setRelicMove(null);
 
@@ -583,8 +592,8 @@ function start(data: GalaxyData): void {
     // Without a shipyard here, the way to one.
     const step = yard && !builds ? yardStep(store, data.seed, data.systems[state.selected]!) : null;
     panel.setQueue(ordered.map((build) => {
-      const { left, held } = store.buildState(build);
-      return { id: build.id, fit: build.fit, refund: priceText({ ...stockRefund(FIT_STOCK[build.fit]), credits: cancelRefund(build) }), locked: build.locked, text: held === 'dark' ? 'finished, held until supplied' : held === 'enemy' ? 'finished, held while enemies are here' : `ready in ${formatCountdown(left)}` };
+      const { left, held, queued } = store.buildState(build);
+      return { id: build.id, fit: build.fit, refund: priceText({ ...stockRefund(FIT_STOCK[build.fit]), credits: cancelRefund(build) }), locked: build.locked, text: queued ? 'waiting' : held === 'dark' ? 'finished, held until supplied' : held === 'enemy' ? 'finished, held while enemies are here' : `ready in ${formatCountdown(left)}` };
     }), ordered.some((build) => build.locked) ? 'You have cancelled one ship. The rest cannot be cancelled until the enemy ships leave.' : ordered.length > 1 && store.enemiesAt(selected) ? 'Enemy ships are here, so you can cancel only one of these until they leave.' : step ? step.why || null : null);
     if (!yard) panel.setBuild(null);
     else if (!builds) panel.setBuild(step);
@@ -602,6 +611,7 @@ function start(data: GalaxyData): void {
       panel.setRefit(ifClear({ label: `Refit ${which} as a ${name} · ${cost} credits${withStuff}`, enabled: possible && missing.length === 0 && credits >= cost }));
     }
     panel.setRepair(null);
+    panel.setScan(holder?.id === me.id && !store.enemiesAt(selected) ? scanStep(store, data.seed, data.systems[state.selected]!) : null);
     panel.setRun(holder?.id === me.id && store.natives ? runOf(selected, works) : null);
     if (holder?.id !== me.id) {
       panel.setFortify(null);
@@ -794,6 +804,21 @@ function start(data: GalaxyData): void {
   };
 
   const keyed = (name: string) => (profile ? `${name}.${profile}` : name);
+  /** What this browser keeps under a name: null if there is nothing, or it keeps nothing. */
+  const kept = (key: string): string | null => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  };
+  const keep = (key: string, value: string): void => {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // Not remembered, then.
+    }
+  };
   /** Plays over the map, so it waits until there is one to play over. */
   const prologue = setupPrologue(store, rig, data.systems.map((system) => system.id), (system) => galaxy.positions[indexById.get(system) ?? -1] ?? null, keyed('atlas.prologue'), {
     onStart() {
@@ -875,6 +900,7 @@ function start(data: GalaxyData): void {
     },
     onOnward: () => game.onward(),
     onPast: (season) => game.past(season),
+    onRelic: (system) => go(system),
     onShow: (signal) => goToSignal(signal, indexById.get(store.signals.get(signal)?.base ?? '') ?? -1),
   });
   el('sysChoose').addEventListener('click', () => story.open('heart'));
@@ -1028,7 +1054,7 @@ function start(data: GalaxyData): void {
     },
     onRelic: () => {
       if (!closeUp || closeUp.signal) return;
-      lookAt(relicPost(data.seed, closeUp.place), 42);
+      lookAt(relicPost(data.seed, closeUp.place), RELIC_SIZE * 4.4);
       openWorld(RELIC);
     },
   });
@@ -1254,7 +1280,12 @@ function start(data: GalaxyData): void {
     const detail = signal ? null : systemDetail(data.seed, system);
     // Dive towards the system while the screen fades.
     rig.flyTo((signal && ships.spot(signal, signal.base, new THREE.Vector3())) ?? galaxy.positions[index]!, 8);
-    crossFade(() => {
+    // Whoever is taken there to be shown something gets to see it at once.
+    const relic = signal ? null : store.relicAt(system.id);
+    const place = { system: system.id, signal: signal?.id ?? null, relic: relic?.id ?? null };
+    const been = readEntered(kept(ENTERED_KEY));
+    const entrance = instant || then || reducedMotion || store.link !== 'online' || troubleAt(system.id) ? null : entranceFor(been, place);
+    const show = () => {
       fieldScene.group.removeFromParent();
       closeUp?.view.dispose();
       const view = detail ? buildSystemView(detail, { animate: !reducedMotion }) : buildSpaceView(hashString(system.id));
@@ -1287,13 +1318,64 @@ function start(data: GalaxyData): void {
       state.hover = -1;
       if (!signal) setParams({ system: system.id, view: 'system' });
       then?.();
-    }, instant);
+    };
+    if (!entrance) return crossFade(show, instant);
+    keep(ENTERED_KEY, JSON.stringify(withEntered(been, place)));
+    entrances.play({
+      kind: entrance,
+      name: system.name,
+      color: detail ? `#${detail.stars[0]!.color.replace('#', '')}` : '#8fd8d0',
+      sight: entrance === 'relic' ? relicKind(relic!.id).name : null,
+      swap: show,
+      onSight() {
+        if (entrance === 'relic') {
+          sound.play('relic', { gain: 0.9 });
+          return gazeAt(relicPost(data.seed, system));
+        }
+        // It opens from further off, and closes in.
+        systemRig.pullIn(2.1, 2.2);
+      },
+      onEnd() {
+        gazing = false;
+        systemRig.haste = HASTE;
+        if (entrance === 'relic' && closeUp?.place.id === system.id) resetView();
+      },
+    });
+  }
+
+  /** Whether Breakers have gathered at a system, and it is not over yet. */
+  const tideAt = (id: string): boolean => (strikeOn(store.tide, id)?.breakers ?? 0) > 0;
+
+  /** Whether anything is going on at a place that will not wait for this player to get there. */
+  function troubleAt(id: string): boolean {
+    if (store.enemiesAt(id) || store.me?.raid?.system === id || foesAt(id) !== null || tideAt(id)) return true;
+    if (store.field?.system !== id) return false;
+    const { units, shells, roused } = store.field;
+    const mine = (unit: string | null) => unit !== null && units.get(unit)?.owner === store.you;
+    return roused || shells.length > 0 || [...units.values()].some((unit) => unit.aim !== null && (mine(unit.id) || mine(unit.aim)));
+  }
+  const ENTERED_KEY = keyed('atlas.entered');
+  const entrances = setupEntrance(el('entrance'), (kind) => sound.play('arrive', kind === 'signal' ? { gain: 0.55, rate: 1.7 } : { gain: 0.8 }), () => closeUp !== null && troubleAt(closeUp.place.id));
+  /** Set while a relic is being looked at on arrival: the view goes slowly round it. */
+  let gazing = false;
+  /** Looks up at a relic from close by. */
+  function gazeAt(at: { x: number; y: number }): void {
+    if (!closeUp) return;
+    closeUp.focus = -1;
+    systemPanel.setFocus(-1);
+    gazing = true;
+    const point = fieldPlace(at);
+    systemRig.lookFrom(Math.atan2(-point.x, -point.z) + 2.4, 1.3);
+    systemRig.flyTo(point, RELIC_SIZE * 5.2);
+    systemRig.snap();
+    systemRig.pullIn(1.7, 1.1);
   }
 
   /** Back out to the galaxy map: to where the dive started, or on to somewhere else. */
   function exitSystem(then?: () => void): void {
     if (!closeUp) return;
     const { index, signal } = closeUp;
+    passages.hush();
     crossFade(() => {
       fieldScene.group.removeFromParent();
       fieldScene.clear();
@@ -1848,7 +1930,8 @@ function start(data: GalaxyData): void {
     let why = '';
     if (!invite.hidden) {
       const { left, den, rescuer } = store.raidersOf(closeUp!.place.id);
-      const price = joinPrice(store.populationAt(closeUp!.place.id), rescuer === store.you, store.myGovernors.some(({ at, strength }) => at !== null && strength === 'envoy' && store.runs(at, 'envoy')));
+      const crowned = store.relics.get('crown')?.awake?.by === store.you && isAwake(store.relics.get('crown')!, store.now());
+      const price = crowned ? 0 : joinPrice(store.populationAt(closeUp!.place.id), rescuer === store.you, store.myGovernors.some(({ at, strength }) => at !== null && strength === 'envoy' && store.runs(at, 'envoy')));
       why = left > 0 || den ? (den ? 'Destroy their raiders and the den yourself, and they join you for nothing.' : 'Destroy the raiders first, then ask them to join you.') : store.contested(closeUp!.place.id) ? 'They cannot join you while enemies are here.' : '';
       invite.textContent = why ? 'Ask them to join' : price === 0 ? 'Ask them to join, for nothing' : `Ask them to join · ${price} credits`;
       invite.disabled = left > 0 || den || store.contested(closeUp!.place.id) || store.myCredits < price;
@@ -1881,6 +1964,7 @@ function start(data: GalaxyData): void {
     if (step) takeStep(closeUp.place, step);
     else visitYard();
   });
+  el('sysScanAll').addEventListener('click', () => closeUp && !closeUp.signal && game.survey(closeUp.place.id));
   el('sysTakeDen').addEventListener('click', () => closeUp && game.den(closeUp.place.id));
   // Credits grow, and a press goes stale, without a message to say so.
   setInterval(() => {
@@ -1912,7 +1996,7 @@ function start(data: GalaxyData): void {
     el('sysHolder').querySelector('span')!.textContent = signal ? `Near ${store.nameOfSystem(signal.base)}` : 'Faded';
     updateMission(signalMission(store, signal));
     updatePeople('', null, false);
-    el('sysAuto').hidden = el('sysDen').hidden = el('sysPatrol').hidden = el('sysYard').hidden = true;
+    el('sysAuto').hidden = el('sysDen').hidden = el('sysPatrol').hidden = el('sysYard').hidden = el('sysScan').hidden = true;
     const heart = openHeart(store);
     el('sysHeart').hidden = heart?.signal.id !== id;
     el('sysChoose').classList.toggle('primary', !heart?.mine);
@@ -1983,7 +2067,16 @@ function start(data: GalaxyData): void {
     const step = store.buildsShipsAt(system.id) ? null : yardStep(store, data.seed, system);
     // Whoever is still being shown how things are done has something else to build first.
     const taught = coach.mission(system.id);
-    el('sysYard').hidden = foe !== null || (step === null ? !store.buildsShipsAt(system.id) : taught !== null);
+    const busy = foe !== null || tideAt(system.id);
+    el('sysYard').hidden = busy || (step === null ? !store.buildsShipsAt(system.id) : taught !== null);
+    const scanFirst = taught?.goals.some(({ text }) => text === SCAN_GOAL) === true;
+    const look = busy || (taught !== null && !scanFirst) ? null : scanStep(store, data.seed, system);
+    el('sysScan').hidden = look === null;
+    const scanAll = el<HTMLButtonElement>('sysScanAll');
+    if (look && scanAll.textContent !== look.label) scanAll.textContent = look.label;
+    scanAll.disabled = !look?.enabled;
+    // It is what comes first where something is to be built and nothing can be yet.
+    scanAll.classList.toggle('primary', scanFirst);
     const open = el<HTMLButtonElement>('sysYardOpen');
     if (open.textContent !== (step?.label ?? 'Build ships')) open.textContent = step?.label ?? 'Build ships';
     open.disabled = step !== null && !step.enabled;
@@ -2043,7 +2136,7 @@ function start(data: GalaxyData): void {
     own.querySelector('span')!.textContent = holder ? (holder.id === store.you ? 'Held by you' : `Held by ${holder.name}${holder.bot ? ' · Computer' : ''}`) : lair === store.you && lair !== null ? 'Your den' : lair !== null ? `${store.players.get(lair)?.name ?? 'Another pilot'}'s den` : raided ? 'Held by raiders' : risen ? 'In revolt' : 'Nobody holds it';
     updatePeople(system.name, people, mine > 0);
     // Gifts and the rest can wait until the fight for their stores is over.
-    if (plea?.here && mine > 0) el('sysPeople').hidden = el('sysYard').hidden = true;
+    if (plea?.here && mine > 0) el('sysPeople').hidden = el('sysYard').hidden = el('sysScan').hidden = true;
     // On a phone the list of worlds gives way to the ships while there are any to fly.
     document.body.classList.toggle('commanding', mine > 0);
     el('mission').hidden = false;
@@ -2101,7 +2194,17 @@ function start(data: GalaxyData): void {
 
   store.subscribe(updateField);
 
-  const worldCard = setupWorldCard(store, data.seed, { onScan: (at, body) => game.scan(at, body), onRaise: (at, body, kind) => game.raise(at, body, kind), onRig: (at, body, kind) => game.rig(at, body, kind), onRaze: (at, body, kind) => game.raze(at, body, kind), onYard: visitYard });
+  /** Sends ships to where a part of a relic's story is written, and keeps them in view. */
+  function study(system: StarSystem, part: number): void {
+    const relic = store.relicAt(system.id);
+    const mark = relic && markPost(relic.id, relicPost(data.seed, system), part);
+    if (!mark) return;
+    if (sheetsBelow()) worldCard.close();
+    lookToFly();
+    steerTo(mark.x, mark.y);
+  }
+  const passages = setupPassages(store, data.seed, (relic) => el('entrance').hidden && !(sheetsBelow() && el<HTMLDialogElement>('world').open) && (relic === null || (closeUp?.place.id === relic.at && !closeUp.signal)) && !(closeUp && troubleAt(closeUp.place.id)), () => sound.play('relic', { gain: 0.7 }));
+  const worldCard = setupWorldCard(store, data.seed, { onStudy: study, onWake: (relic, at) => game.wake(relic, at), onScan: (at, body) => game.scan(at, body), onScanAll: (at) => game.survey(at), onRaise: (at, body, kind) => game.raise(at, body, kind), onRig: (at, body, kind) => game.rig(at, body, kind), onRaze: (at, body, kind) => game.raze(at, body, kind), onYard: visitYard });
 
   /** Shows what is known of a world, and what can be done about it. */
   function openWorld(body: number): void {
@@ -2112,6 +2215,7 @@ function start(data: GalaxyData): void {
       panel.show(system);
       updateOrders();
     }
+    if (sheetsBelow()) passages.hush();
     worldCard.open(system, systemDetail(data.seed, system), body);
   }
 
@@ -2132,10 +2236,12 @@ function start(data: GalaxyData): void {
     const rests = store.relicAt(system.id);
     systemPanel.setRelic(rests && relicKind(rests.id).name);
     const scanned = store.scans.get(system.id)?.bodies ?? [];
-    const { bodies } = systemDetail(data.seed, system);
-    systemPanel.setMarks([...bodies, null].map((_, i) => {
+    const detail = systemDetail(data.seed, system);
+    systemPanel.setMarks([...detail.bodies, null].map((_, i) => {
       const built = worksNote(works, i);
       if (built) return { text: built, good: true };
+      if (!isKnown(detail, i, scanned)) return { text: 'not scanned', good: false };
+      if (isRich(data.seed, system, i)) return { text: 'rich', good: true };
       if (!scanned.includes(i)) return { text: '', good: false };
       return canSettle(data.seed, system, i) ? { text: 'can settle', good: true } : { text: 'scanned', good: false };
     }), store.natives && (store.holdings.get(system.id) === store.you || works.some((work) => work.body === ORBIT)) ? [store.players.get(store.holdings.get(system.id) ?? '')?.capital === system.id ? 'shipyard' : '', orbitNote(works, 2)].filter(Boolean).join(', ') : null);
@@ -2432,6 +2538,7 @@ function start(data: GalaxyData): void {
       const flying = followed === view.mainIndex && shipsHere().length > 0;
       if (before) systemRig.follow(before, view.bodyPosition(followed), !flying);
       moveView(dt);
+      if (gazing) systemRig.turnBy(dt * 0.14);
       systemRig.update(dt);
       const here = closeUp.place;
       // The last look at a place where every ship is lost stays only long enough to see them go.
@@ -2458,7 +2565,7 @@ function start(data: GalaxyData): void {
         yard: capital && !hasStation(store.worksAt(here.id), 'shipyard') && !store.worksAt(here.id).some((work) => work.kind === 'shipyard') ? { owner: capital.id, ...workPost(data.seed, here, { body: ORBIT, kind: 'shipyard' }) } : null,
         // And a spaceport for it, where there is no city yet to have one.
         port: capital && !store.worksAt(here.id).some((work) => work.kind === 'city' && work.body === view.mainIndex && work.level > 0) ? { owner: capital.id, ...workPost(data.seed, here, { body: view.mainIndex, kind: 'city' }) } : null,
-        relic: relic ? { power: relic.id, wielded: store.wielderOf(relic) !== null, ...relicPost(data.seed, here) } : null,
+        relic: relic ? { power: relic.id, wielded: store.wielderOf(relic) !== null, awake: isAwake(relic, store.now()), ...relicPost(data.seed, here), marks: relicMarks(store, data.seed, relic, here) } : null,
         worldRadius: (body: number) => view.bodyRadius(body),
         waiting: closeUp.signal ? [] : store.waitingRiggers(here.id).map(({ id, owner }, n) => ({ id, owner, ...rigBerth(data.seed, here, n) })),
         rising: units ? risingAt(store, data.seed, here) : [],
@@ -2484,8 +2591,8 @@ function start(data: GalaxyData): void {
       fieldLayer.drawMarks(fieldScene, {
         ...(units && setting.yard && { [YARD_ID]: { text: 'Shipyard', color: capital!.color } }),
         ...(relic && { [RELIC_ID]: { text: relicKind(relic.id).name, color: RELIC_COLOR } }),
-      }, units ? setting.waiting.map(({ id, owner }) => ({ id, name: owner === store.you ? 'Your Rigger' : `${store.players.get(owner)?.name ?? 'Someone'}'s Rigger`, color: store.players.get(owner)?.color ?? '#ffffff' })) : [], mark, project, dpr);
-      if (units && !el('radar').hidden) radar.draw(store, units, here.id, kind, fieldLayer.chosen, fieldLayer.goal, belt, systemRig.azimuth, time, dpr);
+      }, relic && units ? setting.relic!.marks : [], units ? setting.waiting.map(({ id, owner }) => ({ id, name: owner === store.you ? 'Your Rigger' : `${store.players.get(owner)?.name ?? 'Someone'}'s Rigger`, color: store.players.get(owner)?.color ?? '#ffffff' })) : [], mark, project, dpr);
+      if (units && !el('radar').hidden) radar.draw(store, units, here.id, kind, fieldLayer.chosen, fieldLayer.goal, belt, setting.relic, systemRig.azimuth, time, dpr);
       flyByHand(Date.now());
       keepInView(dt);
       if (!el('sysFlight').hidden) {

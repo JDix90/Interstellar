@@ -1,4 +1,4 @@
-import type { RaiderKind } from './raiders.ts';
+import type { RaiderCraft } from './raiders.ts';
 import type { Journey, Stop } from './game.ts';
 import { MS_PER_TRAVEL_HOUR } from './game.ts';
 import { createRng, hashString } from './rng.ts';
@@ -43,7 +43,7 @@ export interface Freighter {
   since: number;
   until: number;
   /** The raiders who have stopped it, if any have: how many are left, and the system their den is in. For those `by` a pirate, that is where they stopped it: where they come from is not said. */
-  raid: { from: string; left: number; band?: RaiderKind[]; by?: string } | null;
+  raid: { from: string; left: number; band?: RaiderCraft[]; by?: string } | null;
   /** Set if it belongs to the people of its home, who are its owner's partners: see PARTNER_TRUST. It takes what they send straight to its owner's capital. */
   gift?: true;
   /** The system of the great work it takes materials to, from its owner's stores, if that is what it is for. Its home is then where those are. */

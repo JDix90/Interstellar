@@ -1,4 +1,5 @@
 import type { Fighter } from './battle.ts';
+import { isRaider, raised, toughOf } from './raiders.ts';
 import type { RouteGraph } from './route.ts';
 
 // How far from home. The space round a player's capital is known to them, and
@@ -14,7 +15,7 @@ export interface Reach {
   name: string;
   /** How far it goes from the capital, in grid units. */
   radius: number;
-  /** How much more it takes to destroy a warden, raider or den there, and how much harder they hit. */
+  /** How much more it takes to destroy a warden or den there, and how much harder they hit. Raiders have their levels instead: see levelsUp(). */
   hull: number;
   damage: number;
   /** The share of peoples who are warm to this player to begin with, and of those who are at least wary. */
@@ -41,8 +42,14 @@ export function reachFrom(home: { gx: number; gy: number } | null | undefined, t
   return REACHES.findIndex((reach) => distance <= reach.radius);
 }
 
-/** Some of those who fight for nobody, as a player far from home finds them. */
-export const hardened = <T extends Fighter>(side: readonly T[], reach: number): T[] => side.map((fighter) => ({ ...fighter, tough: REACHES[reach]! }));
+/** How many systems a player holds before raiders take them for more than a beginner. */
+export const RAIDERS_EASE = 3;
+/** How many levels up raiders are for a player so far from home, who holds so many systems. Those met by a beginner are one down. */
+export const levelsUp = (reach: number, systems: number): number => reach - Number(systems < RAIDERS_EASE);
+
+/** Some of those who fight for nobody, as a player far from home finds them. Raiders are so many levels `up`. */
+export const hardened = <T extends Fighter>(side: readonly T[], reach: number, up = reach): T[] =>
+  side.map((fighter) => ({ ...fighter, ...(isRaider(fighter.fit) ? { tough: toughOf(fighter.fit, up), as: raised(fighter.fit, up) } : { tough: REACHES[reach]! }) }));
 
 /** The most friends a people have. */
 const MOST_FRIENDS = 3;

@@ -193,7 +193,7 @@ describe('the outskirts', () => {
     expect(at(field, 's1').hull).toBe(SHIP_HULL);
     field.steer('ada', 100, 0);
     const events = play(field, 30_000, 15_000);
-    expect(events.flatMap((e) => e.lostRaiders)).toEqual([{ n: 0, by: 'ada' }]);
+    expect(events.flatMap((e) => e.lostRaiders)).toMatchObject([{ n: 0, by: 'ada' }]);
     expect(events.flatMap((e) => e.lostShips)).toEqual([]);
     // One ship beats one raider, and is hurt doing it.
     expect(at(field, 's1').hull).toBeLessThan(SHIP_HULL);
