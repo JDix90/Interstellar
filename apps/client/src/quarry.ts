@@ -1,4 +1,4 @@
-import { DEN, FITS, RAIDERS, SPECIALS, WARDENS, WORK_INFO, isBattery, isBreaker, isFortress, isFreighter, isGreat, isGuard, isPatrol, isRebel, isRigger, isRisen, readDepot, type FieldUnit, type Fit, type Point, type WardenKind } from '@galaxy/shared';
+import { DEN, FITS, RAIDERS, SPECIALS, WARDENS, WORK_INFO, isBattery, isBreaker, isFortress, isFreighter, isGreat, isGuard, isPatrol, isRebel, isRigger, isRisen, raiderName, readDepot, type FieldUnit, type Fit, type Point, type WardenKind } from '@galaxy/shared';
 import type { GameStore } from './store.ts';
 
 // What the ships that orders go to are up against, in a line: who it is, what
@@ -24,7 +24,7 @@ export interface Quarry {
 const unitName = (store: GameStore, unit: FieldUnit, kind: WardenKind): string => {
   const { id } = unit;
   if (/^h\d+$/.test(id) && store.rebelsAt(store.field?.system ?? null)) return 'Rebel';
-  if (unit.craft) return RAIDERS[unit.craft].name;
+  if (unit.craft) return raiderName(unit.craft);
   if (/^[rh]\d+$/.test(id)) return RAIDERS.raider.name;
   if (/^w\d+$/.test(id) || isGuard(id)) return WARDENS[kind].name;
   if (isBreaker(id)) return 'Breaker';

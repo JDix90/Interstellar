@@ -143,7 +143,7 @@ A whole season was played on a save of its own: found, shared, published, restar
 - C's log carries the news of D and E; D's pleas need the trust and raids that were there before. Nothing in A or B needs anything later.
 - D1 and D2 can be turned off together with `GALAXY_DISPATCHES=off`. E1 and E2 are off unless `GALAXY_PROTOTYPES=on`. E1 is listed by D1's dispatches, and is in the Tide panel without them.
 - Saves gain two tables and two columns by themselves the first time they are opened (`logs`, `pleas`, `accounts.tally`, `wild.survivors`). A save that has been opened by this version should not be opened by an older one.
-- `PROTOCOL_VERSION` is 50, so pages that are open reload.
+- `PROTOCOL_VERSION` is 51, so pages that are open reload.
 
 ## Afterwards: ruling by fear, and finding the shipyard
 

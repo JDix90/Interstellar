@@ -95,7 +95,12 @@ import {
   gatherBand,
   bandOf,
   bandBounty,
-  kindOfRaider,
+  craftOfRaider,
+  isRaider,
+  levelsUp,
+  raiderName,
+  raised,
+  DRAWN_RAIDERS,
   boldness,
   hazardOf,
   ambushFor,
@@ -126,7 +131,7 @@ import {
   HAZARD_PRIZE,
   HAZARD_TEXT,
   type Hazard,
-  type RaiderKind,
+  type RaiderCraft,
   tollFor,
   trustOf,
   type Patrol,
@@ -1560,10 +1565,13 @@ export class World {
       const guards = this.wardensAt(system);
       const friends = wild || !this.peopleAt(system) ? 0 : friendsOf(this.graph, system).filter((friend) => this.peopleAt(friend) && this.stance(playerId, friend) !== 'ally').length;
       if (!only && guards > 0) foes.push(hardened(several(this.wardenKind.get(system)!, guards + helpFor(shipsWorth(ships), friends, reach)), reach));
-      const rovers = this.raidersAt(system);
-      if (!only && rovers > 0) foes.push(hardened(several('raider', rovers + (this.roused.has(system) ? 0 : drawnBy(shipsWorth(ships)))), reach));
+      const { pack } = this.planOf(system);
+      const flown = (first: number, count: number): Fighter[] => Array.from({ length: count }, (_, i) => craftOfRaider(first + i, pack)).map((fit, i) => ({ id: `r${first + i}`, fit, hull: hullOf(fit) }));
+      const up = this.levelsOf(playerId, reach);
+      const rovers = this.packAt(system);
+      if (!only && rovers.length > 0) foes.push(hardened([...rovers.map((n) => flown(n, 1)[0]!), ...(this.roused.has(system) ? [] : flown(DRAWN_RAIDERS, drawnBy(shipsWorth(ships))))], reach, up));
       // About half of those a den may hold will come out of it, unless it has been stirred before, which shows how many are left.
-      if (this.denAt(system) !== null) foes.push(hardened([...several('den', 1), ...several('raider', this.outskirts.get(system)?.crew ?? (DEN_CREW.least + DEN_CREW.most) / 2)], reach));
+      if (this.denAt(system) !== null) foes.push(hardened([...several('den', 1), ...flown(DEN_RAIDERS, this.outskirts.get(system)?.crew ?? (DEN_CREW.least + DEN_CREW.most) / 2)], reach, up));
     }
     const risen = this.unrest.get(system)?.worlds;
     if (risen && !only) foes.push(hardened([...several('world', risen.length), ...several('rebel', 2 + risen.length)], reach));
@@ -2683,6 +2691,11 @@ export class World {
     return this.shelters(playerId, system) ? 0 : this.reachOf(playerId, this.systems.get(system)!);
   }
 
+  /** How many levels up raiders are for a player that far from home. */
+  private levelsOf(playerId: string, reach: number): number {
+    return levelsUp(reach, this.countOf(playerId));
+  }
+
   /** Whether a player's ships mend at a system as they should. */
   private refuge(playerId: string, system: string): boolean {
     return !this.natives || this.reachOf(playerId, this.systems.get(system)!) === 0 || this.shelters(playerId, system);
@@ -2779,6 +2792,13 @@ export class World {
     return this.natives ? raidersIn(this.planOf(system), changed?.downed ?? []) + (changed?.out.length ?? 0) : 0;
   }
 
+  /** The numbers of those raiders, by which it is known what they fly. */
+  private packAt(system: string): number[] {
+    if (!this.natives) return [];
+    const changed = this.outskirts.get(system);
+    return [...this.planOf(system).raiders.keys()].filter((n) => !changed?.downed.includes(n)).concat(changed?.out ?? []);
+  }
+
   /** The number of a system's raider den, if it has one that still stands. */
   private denAt(system: string): number | null {
     if (!this.natives) return null;
@@ -2788,7 +2808,8 @@ export class World {
 
   private raidersOf(system: string): Raiders {
     const { loot, rescuer } = this.outskirts.get(system) ?? {};
-    return { system, left: this.raidersAt(system), den: this.denAt(system) !== null, ...(loot && { loot }), ...(rescuer && { rescuer }) };
+    const who = this.packAt(system);
+    return { system, left: this.raidersAt(system), den: this.denAt(system) !== null, ...(who.some((n, i) => n !== i) && { who }), ...(loot && { loot }), ...(rescuer && { rescuer }) };
   }
 
   /** What raiders have at a system, in words. */
@@ -2878,6 +2899,7 @@ export class World {
         if (changed) field.man(changed.crew, changed.out);
         field.truce = this.pirates;
         field.reach = (player) => this.dangerOf(player, system);
+        field.levels = (player) => this.levelsOf(player, this.dangerOf(player, system));
         field.refuge = (player) => this.refuge(player, system);
         field.belt = beltOf(systemDetail(this.seed, this.systems.get(system)!));
         this.fields.set(system, field);
@@ -3130,21 +3152,21 @@ export class World {
     for (const player of new Set(ships.map((ship) => ship.owner))) this.tell(player, `So many ships at ${this.placeName(system)} have not gone unnoticed: a pack of ${more} more raiders is coming in.`);
   }
 
-  /** Raiders have been destroyed, by number, and by whose ships. With none left at a system they had, it is there to be claimed. */
-  private raidersFell(system: string, lost: readonly { n: number; by: string | null }[], t: number): void {
+  /** Raiders have been destroyed, by number, what they flew, and by whose ships. With none left at a system they had, it is there to be claimed. */
+  private raidersFell(system: string, lost: FieldEvents['lostRaiders'], t: number): void {
     if (lost.length === 0) return;
     const held = this.raidersHold(system);
     // Those from inside a den are not missed until it is manned again.
     this.changeOutskirts(system, { downed: [...(this.outskirts.get(system)?.downed ?? []), ...lost.map(({ n }) => n).filter((n) => n < DEN_RAIDERS)], out: this.fields.get(system)?.sorties ?? [], downedAt: t });
     for (const by of new Set(lost.map((raider) => raider.by))) {
       if (by === null) continue;
-      const theirs = lost.filter((raider) => raider.by === by).map(({ n }) => kindOfRaider(n));
+      const theirs = lost.filter((raider) => raider.by === by).map(({ craft }) => craft);
       const n = theirs.length;
       this.earn(by, bandBounty(theirs), t);
       if (this.isHere(by)) this.count(by, 'raider', n);
       const more = this.raidersHold(system);
       const one = this.raidersAt(system) + Number(this.denAt(system) !== null) === 1;
-      this.tell(by, `${n === 1 ? 'Raider' : `${n} raiders`} destroyed: ${bandBounty(theirs)} credits.${more ? ` ${upperFirst(this.raidersText(system))} still ${one ? 'stands' : 'stand'} between you and ${this.placeName(system)}.` : this.addTrust(by, system, RAIDER_TRUST * n, t)}`);
+      this.tell(by, `${n === 1 ? raiderName(theirs[0]!) : `${n} raiders`} destroyed: ${bandBounty(theirs)} credits.${more ? ` ${upperFirst(this.raidersText(system))} still ${one ? 'stands' : 'stand'} between you and ${this.placeName(system)}.` : this.addTrust(by, system, RAIDER_TRUST * n, t)}`);
     }
     const last = lost.at(-1)!.by;
     // Where they never had a den, whoever destroys the last of them has freed the people there.
@@ -4198,7 +4220,7 @@ export class World {
       return true;
     }
     const left = helpersFor(friends.length, this.reachOf(holder, this.systems.get(system)!), unrest.beaten ?? 0);
-    const band = Array.from({ length: left }, (): RaiderKind => (this.random() < 0.3 ? 'darter' : 'raider'));
+    const band = Array.from({ length: left }, (): RaiderCraft => (this.random() < 0.3 ? 'darter' : 'raider'));
     const comesAt = t + paced(RESISTANCE_WARNING_MS, this.pace);
     troubles.raid = { system, from: friends[0]!, target, left, band, comesAt, until: comesAt + paced(SACK_MS, this.pace), rebels: true };
     this.changedTroubles(account);
@@ -5374,6 +5396,7 @@ export class World {
         camp.strays = true;
         if (signal.kind === 'heart') camp.vigil = heart;
         camp.reach = (player) => this.reachOf(player, signal);
+        camp.levels = (player) => this.levelsOf(player, this.reachOf(player, signal));
         camp.refuge = (player) => this.reachOf(player, signal) === 0;
         this.camps.set(id, camp);
       }
@@ -5423,9 +5446,9 @@ export class World {
       let changed = sprung || events.stirred !== null || events.sortied > 0;
       for (const by of new Set(events.lostRaiders.map((raider) => raider.by))) {
         if (by === null) continue;
-        const theirs = events.lostRaiders.filter((raider) => raider.by === by).map(({ n }) => kindOfRaider(n));
+        const theirs = events.lostRaiders.filter((raider) => raider.by === by).map(({ craft }) => craft);
         this.earn(by, bandBounty(theirs), t);
-        this.tell(by, `${theirs.length === 1 ? RAIDERS[theirs[0]!].name : `${theirs.length} raiders`} destroyed: ${bandBounty(theirs)} credits.`);
+        this.tell(by, `${theirs.length === 1 ? raiderName(theirs[0]!) : `${theirs.length} raiders`} destroyed: ${bandBounty(theirs)} credits.`);
       }
       if (events.lostRaiders.length > 0) {
         signal.downed.push(...events.lostRaiders.map(({ n }) => n).filter((n) => n < DEN_RAIDERS));
@@ -6491,7 +6514,7 @@ export class World {
     if (!chosen) return;
     const { system, dens } = chosen;
     const comesAt = t + paced(PLEA_WARNING_MS, this.pace);
-    const band = gatherBand(pleaStrength(this.wardensAt(system), this.reachOf(id, this.systems.get(system)!), this.random), this.countOf(id), this.random);
+    const band = gatherBand(pleaStrength(this.wardensAt(system), this.reachOf(id, this.systems.get(system)!), this.random), this.countOf(id), this.random, { further: this.reachOf(id, this.systems.get(system)!) });
     this.changedPlea({ system, from: dens[Math.floor(this.random() * dens.length)]!, band, comesAt, until: comesAt + paced(PLEA_MS, this.pace) });
   }
 
@@ -6899,9 +6922,10 @@ export class World {
     }
     const strangers = garrison === 'wardens' || garrison === 'raiders' || garrison === 'den' || garrison === 'patrol' || garrison === 'rebels';
     const reach = strangers ? this.dangerOf(us, at) : 0;
+    const up = strangers ? this.levelsOf(us, reach) : 0;
     const posted = garrison === 'patrol' ? this.fields.get(at)!.halting : garrison === 'fort' ? this.fortAt(at) : garrison === 'batteries' ? [...this.fortAt(at), ...(this.dark.has(at) ? [] : this.gunsAt(at)), ...this.levyAt(at)] : garrison === 'wardens' ? this.fields.get(at)!.guards : garrison === 'raiders' ? this.fields.get(at)!.rovers : garrison === 'den' ? this.fields.get(at)!.siege() : garrison === 'rebels' ? this.fields.get(at)!.revolt() : [];
     const kind: Combatant = garrison === 'wardens' ? this.wardenKind.get(at)! : garrison === 'raiders' ? 'raider' : garrison === 'patrol' ? 'patrol' : 'battery';
-    const { left, a, b } = settleBattle(fighters(attackers), [...fighters(defenders), ...hardened(posted.map((gun) => ({ fit: kind, ...gun, wild: garrison === 'wardens' && this.isWild(at), ...(joining.has(gun.id) && { joins: { after: joining.get(gun.id)! } }) })), reach)], how.stand);
+    const { left, a, b } = settleBattle(fighters(attackers), [...fighters(defenders), ...hardened(posted.map((gun) => ({ fit: kind, ...gun, wild: garrison === 'wardens' && this.isWild(at), ...(joining.has(gun.id) && { joins: { after: joining.get(gun.id)! } }) })), reach, up)], how.stand);
     const forces = { attacker: a, defender: b };
     const them = defenders[0]?.owner ?? (garrison === 'batteries' ? this.holdings.get(at)! : '');
     this.touched.battles.push({ at, attacker: us, defender: them, by: garrison === 'den' ? 'raiders' : garrison === 'wardens' || garrison === 'raiders' || garrison === 'patrol' || garrison === 'rebels' ? garrison : 'ship', passing: how.passing, ...(how.between && { between: how.between }), forces });
@@ -6940,14 +6964,14 @@ export class World {
     }
     if (garrison === 'wardens' && b.lost.length > 0) this.wardensFell(at, posted.length - b.lost.length, [us], t);
     if (garrison === 'patrol') this.patrolFought(at, b.lost.map(() => us), t);
-    if (garrison === 'raiders') this.raidersFell(at, posted.filter((raider) => !left.has(raider.id)).map((raider) => ({ n: Number(raider.id.slice(1)), by: us })), t);
+    if (garrison === 'raiders') this.raidersFell(at, posted.filter((raider) => !left.has(raider.id)).map((raider) => ({ n: Number(raider.id.slice(1)), craft: raised(craftOfRaider(Number(raider.id.slice(1)), this.planOf(at).pack), up), by: us })), t);
     if (garrison === 'rebels') this.rebelsFought(at, this.fields.get(at)!.settleRevolt(left).map((body) => ({ body, by: us })), t);
     if (garrison === 'den') {
       const field = this.fields.get(at)!;
       const inside = posted.length - 1 - (b.ships.length - 1);
       field.settleSiege(left);
       this.changeOutskirts(at, { crew: field.crew, downedAt: t });
-      this.raidersFell(at, b.lost.filter((lost) => lost === 'raider').map(() => ({ n: DEN_RAIDERS, by: us })), t);
+      this.raidersFell(at, b.lost.filter(isRaider).map((craft) => ({ n: DEN_RAIDERS, craft, by: us })), t);
       const den = posted[0]!.id;
       if (!left.has(den)) this.denFell(at, { site: Number(den.slice(1)), by: us, inside }, t);
     }
@@ -7847,10 +7871,12 @@ export class World {
     return open.sort((a, b) => hard(a) - hard(b));
   }
 
-  /** Leaves this many raiders at most in a system's outskirts, and no den. */
+  /** Leaves this many raiders at most in a system's outskirts, the weakest, and no den. */
   private pacify(system: string, left: number): void {
     const den = this.denAt(system);
-    const all = this.planOf(system).raiders.map((_, n) => n);
+    const { raiders, pack } = this.planOf(system);
+    const worth = (n: number) => RAIDERS[craftOfRaider(n, pack)].worth;
+    const all = raiders.map((_, n) => n).sort((a, b) => worth(b) - worth(a) || a - b);
     const downed = new Set([...(this.outskirts.get(system)?.downed ?? []), ...all.slice(0, Math.max(0, all.length - left))]);
     this.changeOutskirts(system, { ...(den !== null && { gone: den }), downed: [...downed], crew: null, out: [], loot: null });
   }
@@ -8435,7 +8461,7 @@ export class World {
     const systems = this.countOf(freighter.owner);
     const strength = raidersFor(freighter.cargo);
     // A pirate has only the plain ones.
-    const band: RaiderKind[] = pirate ? Array<RaiderKind>(strength).fill('raider') : gatherBand(strength + boldness(systems), systems, this.random, true);
+    const band: RaiderCraft[] = pirate ? Array<RaiderCraft>(strength).fill('raider') : gatherBand(strength + boldness(systems), systems, this.random, { quick: true });
     const left = band.length;
     Object.assign(freighter, { journey: null, raid: { from, left, band, ...(pirate && { by: pirate.id }) }, since: t, until: t + this.raidMs(freighter.owner, at, t) });
     this.changedFreighter(freighter);
@@ -8483,7 +8509,7 @@ export class World {
    * words, whether the rest were driven off, and what it cost whom, in words.
    * Nobody is `paid` for those who are no raiders.
    */
-  private repel(owner: string, at: string, band: readonly RaiderKind[], t: number, paid = true): { left: RaiderKind[]; beaten: boolean; by: string; bounty: string; cost: Map<string, string> } {
+  private repel(owner: string, at: string, band: readonly RaiderCraft[], t: number, paid = true): { left: RaiderCraft[]; beaten: boolean; by: string; bounty: string; cost: Map<string, string> } {
     const field = this.fields.get(at);
     const holder = this.holdings.get(at);
     const ships = this.dockedAt(at).filter((ship) => !this.hostile(ship.owner, owner, at, t) && !this.roaming(ship));

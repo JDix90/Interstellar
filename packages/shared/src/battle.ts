@@ -2,7 +2,7 @@ import { BREAKER } from './breakers.ts';
 import { BATTERY } from './defences.ts';
 import { FITS, FIT_IDS, SCREENS, SIEGE_DAMAGE, TENDER_UNDER_FIRE, isFit, mends, type Fit } from './fits.ts';
 import { DEN, RAIDER } from './outskirts.ts';
-import { RAIDERS, RAIDER_KINDS, isRaiderKind, type RaiderKind } from './raiders.ts';
+import { RAIDERS, RAIDER_KINDS, isRaider, type RaiderCraft } from './raiders.ts';
 import { PATROL } from './patrols.ts';
 import { FORTRESS } from './stations.ts';
 import { RISEN_GUNS, RISEN_HULL } from './unrest.ts';
@@ -28,9 +28,9 @@ const CLOSING = 3.2;
 const LONGEST = 300;
 
 /** What can fight a battle: ships by their fit, wardens by their kind, batteries, fortresses, raiders and their dens, the ships and worlds of a system that has risen, and the Tide's breakers. */
-export type Combatant = Fit | WardenKind | 'patrol' | 'battery' | 'fortress' | 'breaker' | RaiderKind | 'den' | 'rebel' | 'world';
+export type Combatant = Fit | WardenKind | 'patrol' | 'battery' | 'fortress' | 'breaker' | RaiderCraft | 'den' | 'rebel' | 'world';
 
-const statsOf = (kind: Combatant): { hull: number; damage: number; range: number } => (kind === 'battery' ? BATTERY : kind === 'patrol' ? PATROL : kind === 'fortress' ? FORTRESS : kind === 'breaker' ? BREAKER : isRaiderKind(kind) ? RAIDERS[kind] : kind === 'rebel' ? RAIDER : kind === 'world' ? { hull: RISEN_HULL, ...RISEN_GUNS } : kind === 'den' ? DEN : isFit(kind) ? FITS[kind] : WARDENS[kind]);
+const statsOf = (kind: Combatant): { hull: number; damage: number; range: number } => (kind === 'battery' ? BATTERY : kind === 'patrol' ? PATROL : kind === 'fortress' ? FORTRESS : kind === 'breaker' ? BREAKER : isRaider(kind) ? RAIDERS[kind] : kind === 'rebel' ? RAIDER : kind === 'world' ? { hull: RISEN_HULL, ...RISEN_GUNS } : kind === 'den' ? DEN : isFit(kind) ? FITS[kind] : WARDENS[kind]);
 /** What one has when it is whole. */
 export const hullOf = (kind: Combatant): number => statsOf(kind).hull;
 /** What one fighter deals each second: a wild system's wardens hit harder than others of their kind. */
@@ -47,6 +47,8 @@ export interface Fighter {
   wild?: boolean;
   /** How much more it takes to destroy, and how much harder it hits, for being far from the other side's home: see reach.ts. */
   tough?: { hull: number; damage: number };
+  /** What it is told of as, if that is not simply what it is: a raider so many levels up. */
+  as?: Combatant;
   /** For one that joins a battle already going on: after how many seconds, and what it is inside until then. If that is destroyed first, it never joins. */
   joins?: { after: number; from?: string };
 }
@@ -156,8 +158,8 @@ export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand
     const met = (ship: Fighter) => !waiting(ship) && !buried.has(ship);
     const [began, ended] = [before.filter((_, i) => met(after[i]!)), after.filter(met)];
     return {
-      ships: began.map((ship) => ship.fit),
-      lost: ended.filter((ship) => ship.hull <= 0).map((ship) => ship.fit),
+      ships: began.map((ship) => ship.as ?? ship.fit),
+      lost: ended.filter((ship) => ship.hull <= 0).map((ship) => ship.as ?? ship.fit),
       guns: Math.round(began.reduce((sum, ship) => sum + damageOf(ship), 0) * 10) / 10,
       hull: Math.round(began.reduce((sum, { hull }) => sum + hull, 0)),
       hullLeft: Math.round(ended.reduce((sum, { hull }) => sum + Math.max(0, hull), 0)),
@@ -211,10 +213,13 @@ export function battleReasons(winner: Force, loser: Force): string[] {
 /** Phrases as a list in words. */
 export const inWords = (parts: readonly string[]): string => (parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
 
-const nameOf = (kind: Combatant, n: number): string => (kind === 'patrol' ? (n === 1 ? 'patrol ship' : 'patrol ships') : kind === 'battery' ? (n === 1 ? 'Battery' : 'Batteries') : kind === 'fortress' ? (n === 1 ? 'Fortress' : 'Fortresses') : kind === 'breaker' ? (n === 1 ? 'Breaker' : 'Breakers') : isRaiderKind(kind) ? `${RAIDERS[kind].name}${n === 1 ? '' : 's'}` : kind === 'den' ? (n === 1 ? 'Raider den' : 'Raider dens') : kind === 'rebel' ? (n === 1 ? 'Rebel ship' : 'Rebel ships') : kind === 'world' ? (n === 1 ? 'Rebel world' : 'Rebel worlds') : isFit(kind) ? `${FITS[kind].name}${n === 1 ? '' : 's'}` : wardenNames(kind, n));
+const nameOf = (kind: Combatant, n: number): string => (kind === 'patrol' ? (n === 1 ? 'patrol ship' : 'patrol ships') : kind === 'battery' ? (n === 1 ? 'Battery' : 'Batteries') : kind === 'fortress' ? (n === 1 ? 'Fortress' : 'Fortresses') : kind === 'breaker' ? (n === 1 ? 'Breaker' : 'Breakers') : isRaider(kind) ? `${RAIDERS[kind].name}${n === 1 ? '' : 's'}` : kind === 'den' ? (n === 1 ? 'Raider den' : 'Raider dens') : kind === 'rebel' ? (n === 1 ? 'Rebel ship' : 'Rebel ships') : kind === 'world' ? (n === 1 ? 'Rebel world' : 'Rebel worlds') : isFit(kind) ? `${FITS[kind].name}${n === 1 ? '' : 's'}` : wardenNames(kind, n));
 
 /** Ships and whatever else fights in words, such as "2 Lances and 1 Bulwark". */
 export function fleetText(fits: readonly Combatant[]): string {
+  // Raiders by their kind, whatever their level, and then how high that goes.
+  const top = Math.max(1, ...fits.map((fit) => (isRaider(fit) ? RAIDERS[fit].level : 1)));
+  if (top > 1) return `${fleetText(fits.map((fit) => (isRaider(fit) ? RAIDERS[fit].kind : fit)))} (${fits.length > 1 ? 'up to ' : ''}level ${top})`;
   const kinds: Combatant[] = ['flagship', ...FIT_IDS, 'fortress', 'battery', ...WARDEN_KINDS, 'patrol', ...[...RAIDER_KINDS].reverse(), 'den', 'rebel', 'world', 'breaker'];
   const parts = kinds
     .map((fit) => ({ fit, n: fits.filter((other) => other === fit).length }))

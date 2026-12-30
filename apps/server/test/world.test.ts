@@ -20,6 +20,7 @@ import {
   workKindsAt,
   workMs,
   drawnBy,
+  isRaider,
   upkeepAt,
   workPrice,
   YIELD,
@@ -2539,7 +2540,7 @@ describe('World: wardens and flying a system by hand', () => {
       expect(rovers()).toBe(0);
       expect(world.snapshot().raiders).toContainEqual({ system: target, left: 0, den: true });
       expect(holder(target)).toBeUndefined();
-      expect(news.some((item) => /^Raider destroyed: 14 credits\. The raiders' den still stands between you and /.test(item.text))).toBe(true);
+      expect(news.some((item) => /^(Level \d )?(Raider|Darter|Sniper|Brute) destroyed: \d+ credits\. The raiders' den still stands between you and /.test(item.text))).toBe(true);
       // Its guns fire first, and the first hit on it brings out who is inside.
       // Named from the main world, out of sight, they go all the way to it.
       expect(world.target(ada, target, `d${den}`)).toEqual({ ok: true });
@@ -2594,7 +2595,8 @@ describe('World: wardens and flying a system by hand', () => {
       expect(world.autofight(ada, target)).toEqual({ ok: true });
       const battles = deltas.flatMap((d) => d.battles ?? []);
       expect(battles.map((battle) => battle.by)).toEqual(['wardens', 'raiders', 'raiders']);
-      expect(battles[1]!.forces!.defender.ships).toEqual(Array(raiders + drawnBy(10)).fill('raider'));
+      expect(battles[1]!.forces!.defender.ships).toHaveLength(raiders + drawnBy(10));
+      expect(battles[1]!.forces!.defender.ships.every(isRaider)).toBe(true);
       expect(battles[2]!.forces!.defender.ships[0]).toBe('den');
       expect(battles[2]!.forces!.defender.lost).toEqual(battles[2]!.forces!.defender.ships);
       expect(holder(target)).toBe(ada);
@@ -2610,10 +2612,11 @@ describe('World: wardens and flying a system by hand', () => {
       expect(world.autofight(ada, target)).toEqual({ ok: true });
       const battles = deltas.flatMap((d) => d.battles ?? []);
       expect(battles.map((battle) => battle.by)).toEqual(['wardens', 'raiders']);
-      expect(battles[1]!.forces!.defender.ships).toEqual(Array(raiders).fill('raider'));
+      expect(battles[1]!.forces!.defender.ships).toHaveLength(raiders);
+      expect(battles[1]!.forces!.defender.ships.every(isRaider)).toBe(true);
       expect(ships(ada).filter((ship) => ship.at === target)).toEqual([]);
       expect(holder(target)).toBeUndefined();
-      expect(world.snapshot().chronicle.at(-1)!.text).toMatch(/^Ada's 1 Cutter attacked the \d Raiders at .+\. Ada lost it; The raiders lost /);
+      expect(world.snapshot().chronicle.at(-1)!.text).toMatch(/^Ada's 1 Cutter attacked the .*\d (Raider|Darter|Sniper)s?.* at .+\. Ada lost it; The raiders lost /);
     });
 
     it('makes up the losses of raiders who hold a system, but only after a while', () => {

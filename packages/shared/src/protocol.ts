@@ -25,7 +25,7 @@ import type { Plea } from './pleas.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 50;
+export const PROTOCOL_VERSION = 51;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -178,6 +178,8 @@ export interface Wardens {
 export interface Raiders {
   system: string;
   left: number;
+  /** Which they are, by their numbers, unless they are simply the first `left` of them: see craftOfRaider(). */
+  who?: number[];
   den: boolean;
   /** What they have stolen from freighters and keep in their den, if anything. */
   loot?: Stock;

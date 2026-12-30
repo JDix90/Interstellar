@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DEFAULT_LIVERY, HULL_PAINTS, MARKS, TRIM_PAINTS, type Fit, type RaiderKind, type GreatKind, type Livery, type RelicPower, type SiteKind, type WorkKind, type WardenKind } from '@galaxy/shared';
+import { DEFAULT_LIVERY, HULL_PAINTS, MARKS, RAIDERS, TRIM_PAINTS, type Fit, type RaiderCraft, type RaiderKind, type GreatKind, type Livery, type RelicPower, type SiteKind, type WorkKind, type WardenKind } from '@galaxy/shared';
 
 // Everything that flies or stands in a system, built from simple solids:
 // matte hulls with lit trim, in the manner of Pyxis. Shapes are made in code
@@ -707,9 +707,25 @@ const RELIC: Record<RelicPower, (kit: Kit) => void> = {
   },
 };
 
+/** Where a raider's marks go: how high its back is, how far forward they begin, and how wide it is. */
+const BACK: Record<RaiderKind, readonly [y: number, x: number, z: number]> = { raider: [0.2, 0.3, 0.5], darter: [0.17, 0.2, 0.3], sniper: [0.24, 0.05, 0.42], brute: [0.42, 0.4, 0.8], captain: [0.3, 0.35, 0.5] };
+
+/** What a raider wears for each level above the first: a lit bar across its back, spikes from the third on, and at the fifth a crest. */
+function addRank(kit: Kit, kind: RaiderKind, level: number): void {
+  const [y, x, z] = BACK[kind];
+  for (let i = 1; i < level; i++) kit.box([x - i * 0.24, y, 0], [0.09, 0.08, z * 1.15], TRIM);
+  if (level < 3) return;
+  const reach = 0.3 + 0.16 * (level - 3);
+  for (const side of [1, -1]) {
+    kit.loft([[0.5 + reach, 0.015, 0.015, 0.015], [0.1, 0.07, 0.07, 0.07], [-0.5, 0.05, 0.05, 0.05]], PLATE, 0.5, side * z * 1.15, 0.02);
+    if (level >= 4) kit.loft([[-0.35, 0.05, 0.05, 0.05], [-0.95 - reach * 0.6, 0.012, 0.012, 0.012]], TRIM, 0.5, side * z * 0.8, y * 0.8);
+  }
+  if (level >= 5) kit.loft([[0.45, 0.02, 0.02, 0.02], [-0.25, 0.05, 0.42, 0.05], [-0.95, 0.02, 0.6, 0.05]], TRIM, 0.4, 0, y * 0.7);
+}
+
 // --- Geometry and paint --------------------------------------------------------
 
-export type Craft = Fit | 'freighter' | 'raider' | `raider-${Exclude<RaiderKind, 'raider'>}` | 'breaker' | 'battery' | 'rising' | `relic-${RelicPower}` | `warden-${WardenKind}` | `site-${SiteKind}` | `depot-${WorkKind}` | `great-${GreatKind}-${number}` | 'great-ring';
+export type Craft = Fit | 'freighter' | 'raider' | `raider-${RaiderCraft}` | 'breaker' | 'battery' | 'rising' | `relic-${RelicPower}` | `warden-${WardenKind}` | `site-${SiteKind}` | `depot-${WorkKind}` | `great-${GreatKind}-${number}` | 'great-ring';
 
 const made = new Map<string, THREE.BufferGeometry>();
 
@@ -728,6 +744,10 @@ export function shapeOf(craft: Craft, fins = 'none'): THREE.BufferGeometry {
     else if (craft.startsWith('great-')) {
       const [, kind, parts] = craft.split('-');
       GREAT[kind as GreatKind](kit, Number(parts));
+    } else if (craft.startsWith('raider')) {
+      const { kind, level } = RAIDERS[craft.slice(7) as RaiderCraft] ?? RAIDERS.raider;
+      OTHERS[(kind === 'raider' ? 'raider' : `raider-${kind}`) as keyof typeof OTHERS](kit);
+      addRank(kit, kind, level);
     } else if (craft.startsWith('relic-')) RELIC[craft.slice(6) as RelicPower](kit);
     else if (craft.startsWith('depot-')) DEPOT[craft.slice(6) as WorkKind](kit);
     else OTHERS[craft as keyof typeof OTHERS](kit);

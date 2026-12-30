@@ -7,7 +7,7 @@ import { FITS, SCREENS, SIEGE_DAMAGE, TENDER_RANGE, TENDER_RATE, TENDER_UNDER_FI
 import { formUp, SPACING, type Formation } from './formations.ts';
 import { ALLY_REPAIR_RATE, type Stance } from './natives.ts';
 import { PATROL, patrolPosts } from './patrols.ts';
-import { AMBUSH_RAIDERS, RAIDERS, RAIDER_HANDLING, kindOfRaider, type RaiderKind } from './raiders.ts';
+import { AMBUSH_RAIDERS, RAIDERS, RAIDER_HANDLING, craftOfRaider, raised, toughOf, type RaiderCraft } from './raiders.ts';
 import { REACHES } from './reach.ts';
 import { createRng, hashString } from './rng.ts';
 import { ARK_MS, LOST_MS, VAULT_MS } from './signals.ts';
@@ -180,7 +180,7 @@ export interface FieldUnit {
   /** A ship's id, or `w` and a number for a warden, `r` and a number for a raider, `b` and a number for a battery, `c` and a number for a city's warden, `p` and what it belongs to for a depot (see works.ts), `t` and a number for a breaker, `f_` and more for a freighter, `h` and a number for a raider who has come for one, or for a depot, `g` and a number for a ship of a patrol, `q` and a number for a world that has risen, `u` and a number for a ship from one. */
   id: string;
   /** What a raider flies, if not the plain ship. */
-  craft?: RaiderKind;
+  craft?: RaiderCraft;
   /** The player whose ship, battery, city's warden or depot it is; null for a warden, raider or breaker. */
   owner: string | null;
   x: number;
@@ -236,11 +236,11 @@ export interface FieldEvents {
   /** Riggers destroyed at their work, by id, and whose ships did it. */
   lostRiggers: { id: string; by: string | null }[];
   /** Raiders lost who had come for one, what each flew, and whose ships destroyed it. */
-  lostRobbers: { craft: RaiderKind; by: string | null }[];
+  lostRobbers: { craft: RaiderCraft; by: string | null }[];
   /** Whose ships destroyed each of the ships of a patrol lost. */
   lostPatrol: (string | null)[];
   /** Raiders destroyed, by number, and whose ships did it. */
-  lostRaiders: { n: number; by: string | null }[];
+  lostRaiders: { n: number; craft: RaiderCraft; by: string | null }[];
   /** How many breakers were destroyed. */
   lostBreakers: number;
   /** The den destroyed, and whose ships did it. */
@@ -297,11 +297,11 @@ interface Warden extends Body {
 }
 
 interface Robber extends Warden {
-  craft: RaiderKind;
+  craft: RaiderCraft;
 }
 
 interface Raider extends Body {
-  craft: RaiderKind;
+  craft: RaiderCraft;
   n: number;
   beat: Point[];
   /** Which point of its beat it is making for. */
@@ -467,6 +467,8 @@ export class Field {
   /** How far each player is from home here, as an index of REACHES, and whether that goes for breakers too. */
   reach: (player: string) => number = () => 0;
   strays = false;
+  /** How many levels up a system's or a signal's own raiders are for each player: see levelsUp(). */
+  levels: (player: string) => number = (player) => this.reach(player);
   /** What ships that nobody is watching keep by, if not the place they came in. */
   vigil: Point | null = null;
   /** Whether a player has friends here, so that their ships mend as they should. */
@@ -601,8 +603,13 @@ export class Field {
     return this.raider(n, beat, 0);
   }
 
+  /** The number of whoever comes out of the den next. */
+  private nextOut(): number {
+    return Math.max(DEN_RAIDERS - 1, ...this.raiders.map((raider) => raider.n).filter((n) => n < DRAWN_RAIDERS)) + 1;
+  }
+
   /** Sends out one raider from inside the den. It keeps to the space round it until there is something to fight. */
-  private launch(n = Math.max(DEN_RAIDERS - 1, ...this.raiders.map((raider) => raider.n).filter((other) => other < DRAWN_RAIDERS)) + 1): void {
+  private launch(n = this.nextOut()): void {
     const from = this.plan.sites.find((site) => site.kind === 'den')!;
     const angle = n * 2.4;
     const beat = Array.from({ length: 6 }, (_, i) => ({ x: from.x + Math.cos(angle + (i * Math.PI) / 3) * 14, y: from.y + Math.sin(angle + (i * Math.PI) / 3) * 14 }));
@@ -623,8 +630,12 @@ export class Field {
     const den = this.den!;
     den.crew ??= denCrew(this.random);
     const side: Fighter[] = [{ id: den.id, fit: 'den', hull: den.hull }];
+    let n = this.nextOut();
     for (let inside = den.crew, after = 0; inside > 0; after += denPause(this.random) / 1000) {
-      for (let n = denSortie(this.random, inside); n > 0; n--, inside--) side.push({ id: `${den.id}r${inside}`, fit: 'raider', hull: RAIDER.hull, joins: { after, from: den.id } });
+      for (let out = denSortie(this.random, inside); out > 0; out--, inside--) {
+        const fit = craftOfRaider(n++, this.plan.pack);
+        side.push({ id: `${den.id}r${inside}`, fit, hull: RAIDERS[fit].hull, joins: { after, from: den.id } });
+      }
     }
     return side;
   }
@@ -693,7 +704,7 @@ export class Field {
   }
 
   private raider(n: number, beat: Point[], leg: number): Raider {
-    const craft = kindOfRaider(n);
+    const craft = craftOfRaider(n, this.plan.pack);
     return { ...this.body(`r${n}`, beat[leg]!, RAIDERS[craft].hull), craft, n, beat, leg: (leg + 1) % beat.length, prey: null };
   }
 
@@ -731,7 +742,7 @@ export class Field {
   }
 
   /** The raiders there are, wherever they are, with the hull each has. */
-  get rovers(): { id: string; hull: number; fit: RaiderKind }[] {
+  get rovers(): { id: string; hull: number; fit: RaiderCraft }[] {
     return this.raiders.map(({ id, hull, craft }) => ({ id, hull, fit: craft }));
   }
 
@@ -859,7 +870,7 @@ export class Field {
   }
 
   /** Has a band of raiders here for the freighter at `at`. Those here already stay; the rest come in from beyond the haven on its side. */
-  waylay(band: readonly RaiderKind[], at: Point): void {
+  waylay(band: readonly RaiderCraft[], at: Point): void {
     this.robbers.length = Math.min(this.robbers.length, band.length);
     while (this.robbers.length < band.length) {
       const craft = band[this.robbers.length]!;
@@ -872,7 +883,7 @@ export class Field {
   }
 
   /** The raiders here for a freighter, with the hull each has. */
-  get waylaying(): { id: string; hull: number; craft: RaiderKind }[] {
+  get waylaying(): { id: string; hull: number; craft: RaiderCraft }[] {
     return this.robbers.map(({ id, hull, craft }) => ({ id, hull, craft }));
   }
 
@@ -1374,7 +1385,7 @@ export class Field {
     }
 
     // Everyone fires at the nearest enemy in range. Damage lands together, so neither side shoots first.
-    const hits: { on: Body; damage: number; to: Loss['to']; by: string | null }[] = [];
+    const hits: { on: Body; damage: number; to: Loss['to']; by: string | null; from?: Body }[] = [];
     for (const ship of ships) {
       // Depots and freighters are left alone, unless its pilot has named one.
       const inRange = enemies.get(ship.owner!)!.filter((enemy) => distance(ship, enemy) <= FITS[ship.fit].range && (enemy.id === ship.target || !(this.depots.includes(enemy) || this.haulers.includes(enemy) || this.riggers.includes(enemy))));
@@ -1406,7 +1417,7 @@ export class Field {
         if (!firing) continue;
         // Breaking into a depot takes them all together as long as it would with nobody watching.
         const most = this.prize !== null && prey.id === this.prize && this.robbers.includes(hunter as Robber) ? DEPOT_HULL / (SACK_MS / 1000) / this.robbers.length : Infinity;
-        hits.push({ on: prey, damage: Math.min(damage * (1 - (shells?.share ?? 0)), most) * dt, to, by: hunter.owner });
+        hits.push({ on: prey, damage: Math.min(damage * (1 - (shells?.share ?? 0)), most) * dt, to, by: hunter.owner, from: hunter });
         if (shells) this.shell(hunter, prey, shells, damage, to === 'tide' ? 'tide' : 'wardens', t);
       }
     }
@@ -1441,9 +1452,9 @@ export class Field {
     for (const hit of hits) {
       const { on, to, by } = hit;
       let { damage } = hit;
-      // What fights for nobody is tougher the further whoever fights it is from home.
-      if (by !== null && strangers.has(on)) damage /= REACHES[this.reach(by)]!.hull;
-      else if (by === null && 'fit' in on && (to !== 'tide' || this.strays)) damage *= REACHES[this.reach(on.owner!)]!.damage;
+      // What fights for nobody is tougher the further whoever fights it is from home. Raiders are levels up instead, and those who came for something here are who they are.
+      if (by !== null && strangers.has(on)) damage /= this.toughness(on, by).hull;
+      else if (by === null && 'fit' in on && (to !== 'tide' || this.strays)) damage *= this.toughness(hit.from, on.owner!).damage;
       on.hull -= 'fit' in on && on.fit === 'bulwark' && this.isUsing(on as ShipBody, t) ? damage * BRACE : damage;
       on.hitAt = t;
       if (!hitBy.get(on.id)?.by) hitBy.set(on.id, { to, by });
@@ -1480,7 +1491,10 @@ export class Field {
     const lostRobbers = cull(this.robbers).map(({ id, craft }) => ({ craft, by: hitBy.get(id)?.by ?? null }));
     const lostPatrol = cull(this.patrol).map((guard) => hitBy.get(guard.id)?.by ?? null);
     const wardenKillers = [...new Set(fallen.map((warden) => hitBy.get(warden.id)?.by).filter((by) => by != null))];
-    const lostRaiders = cull(this.raiders).map((raider) => ({ n: raider.n, by: hitBy.get(raider.id)?.by ?? null }));
+    const lostRaiders = cull(this.raiders).map(({ id, n, craft }) => {
+      const by = hitBy.get(id)?.by ?? null;
+      return { n, craft: by === null ? craft : raised(craft, this.levels(by)), by };
+    });
     const lostBreakers = cull(this.breakers).length;
     const lostRebels = cull(this.rebels).map((rebel) => hitBy.get(rebel.id)?.by ?? null);
     const quelled = cull(this.risen).map(({ id, body }) => ({ body, by: hitBy.get(id)?.by ?? null }));
@@ -1528,6 +1542,13 @@ export class Field {
   /** Whether something is fixed in its place, which a flagship hits harder. */
   private standsStill(body: Body): boolean {
     return body === this.den || this.risen.includes(body as Risen) || this.batteries.includes(body) || this.forts.includes(body) || this.depots.includes(body);
+  }
+
+  /** How much more it takes a player to destroy something that fights for nobody, and how much harder it hits them. */
+  private toughness(body: Body | undefined, player: string): { hull: number; damage: number } {
+    const { craft, n } = (body ?? {}) as Partial<Raider>;
+    if (craft === undefined) return REACHES[this.reach(player)]!;
+    return n === undefined ? { hull: 1, damage: 1 } : toughOf(craft, this.levels(player));
   }
 
   /** Whether a ship's special is going on. */
@@ -1621,7 +1642,7 @@ export class Field {
     const units = [...this.wardens.filter((warden) => ally || this.spots(owner, warden)), ...this.batteries, ...this.forts, ...this.militia, ...this.depots, ...this.haulers, ...this.riggers, ...this.robbers, ...this.patrol, ...this.raiders, ...this.rebels, ...this.ships.values()]
       .filter((unit) => unit.owner === owner || seen(unit))
       .concat(this.breakers, this.risen)
-      .map((body) => ({ ...this.shown(body, body.owner === owner), heading: Math.round(Math.atan2(Math.sin(body.heading), Math.cos(body.heading)) * 100) / 100 }));
+      .map((body) => ({ ...this.shown(body, body.owner === owner, this.levels(owner)), heading: Math.round(Math.atan2(Math.sin(body.heading), Math.cos(body.heading)) * 100) / 100 }));
     const shells = this.shells.filter(seen).map(({ id, x, y, at }) => ({ id, x: round(x), y: round(y), in: at - this.now }));
     const known = this.sites.filter((site) => isOpen(site) || found.includes(site.id));
     const unknown = this.plan.sites.filter((site) => !found.includes(site.id));
@@ -1653,11 +1674,15 @@ export class Field {
     return [...this.wardens, ...this.batteries, ...this.forts, ...this.militia, ...this.depots, ...this.haulers, ...this.riggers, ...this.robbers, ...this.patrol, ...this.raiders, ...this.rebels, ...this.risen, ...this.breakers, ...this.ships.values()].map((body) => this.shown(body, true));
   }
 
-  /** What clients are told of something. How its special is coming along and what it was told to go for are for its `own` pilot to know. */
-  private shown(body: Body, own: boolean): FieldUnit {
-    const { id, owner, x, y, hull, max, aim, heading, burn, mends, target, usedAt } = body;
+  /** What clients are told of something, given how many levels up raiders are for them. How its special is coming along and what it was told to go for are for its `own` pilot to know. */
+  private shown(body: Body, own: boolean, up = 0): FieldUnit {
+    const { id, owner, x, y, aim, heading, burn, mends, target, usedAt } = body;
     const ship = 'fit' in body ? (body as ShipBody) : null;
-    const { craft } = body as Partial<Robber>;
+    const raider = body as Partial<Raider>;
+    // Raiders are shown at the level they are for whoever sees them, with the hull that goes with it.
+    const craft = raider.craft !== undefined && raider.n !== undefined ? raised(raider.craft, up) : raider.craft;
+    const max = craft !== undefined ? RAIDERS[craft].hull : body.max;
+    const hull = (body.hull * max) / body.max;
     return {
       id,
       owner,

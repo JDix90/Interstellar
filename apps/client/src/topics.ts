@@ -81,8 +81,8 @@ export const TOPICS: readonly Topic[] = [
   },
   {
     id: 'far', group: 'Getting about', title: 'Far from home',
-    card: 'You are looking beyond your home space. Out there wardens and raiders are tougher, more peoples are hostile, and patrols may stop your ships.',
-    text: () => 'Faint rings on the map show how far from home you are. Near your capital there are raiders, foes and friends side by side. Further out most peoples are hostile, their wardens and raiders are tougher, and neighbours send ships to help a people you attack. Go far with a real fleet, or hold systems out there: round what you hold is home too.',
+    card: 'You are looking beyond your home space. Out there wardens are tougher, raiders are of higher levels, more peoples are hostile, and patrols may stop your ships.',
+    text: () => 'Faint rings on the map show how far from home you are. Near your capital there are raiders, foes and friends side by side. Further out most peoples are hostile, their wardens are tougher, raiders are of higher levels, and neighbours send ships to help a people you attack. Go far with a real fleet, or hold systems out there: round what you hold is home too.',
     view: 'map',
     met: ({ store, selected }) => selected !== null && store.reachOf(selected) > 0 && !store.holdings.has(selected),
   },
@@ -96,7 +96,7 @@ export const TOPICS: readonly Topic[] = [
   },
   {
     id: 'taking', group: 'Fighting', title: 'Taking a system',
-    text: () => `Most free systems have a people, guarded by wardens: ${POPULATIONS[0]!.wardens} where few live, ${POPULATIONS.at(-1)!.wardens} where most do. A hostile warden wakes when you come inside its red ring; neutral peoples leave you alone until you press "Attack them". Once the wardens are gone the raiders in the outskirts come in for the system. Destroy those too, and their den if they have one, and it is yours. If you lose or leave, the raiders keep it.`,
+    text: () => `Most free systems have a people, guarded by wardens: ${POPULATIONS[0]!.wardens} where few live, ${POPULATIONS.at(-1)!.wardens} where most do. A hostile warden wakes when you come inside its red ring; neutral peoples leave you alone until you press "Attack them". Once the wardens are gone the raiders in the outskirts come in for the system. Destroy those too, and their den if they have one, and it is yours. If you lose or leave, the raiders keep it. Raiders come in five levels, with as many dots under them: the further from home, the higher. A large squadron draws more of them in, and better ones.`,
   },
   {
     id: 'dens', group: 'Fighting', title: 'Raider dens',

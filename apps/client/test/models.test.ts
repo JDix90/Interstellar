@@ -1,14 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { FINS, FIT_IDS, RELICS, WORK_KINDS, SITE_INFO, WARDEN_KINDS, type SiteKind } from '@galaxy/shared';
+import { FINS, FIT_IDS, RAIDERS, RELICS, WORK_KINDS, SITE_INFO, WARDEN_KINDS, type RaiderCraft, type SiteKind } from '@galaxy/shared';
 import { shapeOf, type Craft } from '../src/models.ts';
 
 const everything: Craft[] = [
   ...FIT_IDS,
   'raider',
-  'raider-darter',
-  'raider-sniper',
-  'raider-brute',
-  'raider-captain',
+  ...(Object.keys(RAIDERS) as RaiderCraft[]).map((craft): Craft => `raider-${craft}`),
   'breaker',
   'battery',
   ...WARDEN_KINDS.map((kind): Craft => `warden-${kind}`),

@@ -60,6 +60,8 @@ export const RENDER_DELAY_MS = 110;
 /** The T key goes round enemies no further off than this. */
 const NEAR_ENEMY = 70;
 /** How small depots and stations look, in pixels, when they are too close together to name. */
+/** Raiders drawn smaller than this, in pixels, go without the dots that say how good they are. */
+const SMALL_PX = 9;
 const CROWDED_PX = 21;
 const DANGER = '#ff6a4d';
 
@@ -425,6 +427,7 @@ export class FieldLayer {
       if (this.box ? boxed.has(unit.id) : this.chosen.has(unit.id) && this.chosen.size < mine.length) this.drawChosen(at.x, at.y, Math.max(15, r * 0.95));
       if (isRisen(unit.id)) this.drawHull(at.x, at.y + r + 12, unit, color, 64);
       else this.drawHull(at.x, at.y + Math.max(13, r * 0.8), unit, color);
+      if (unit.craft && RAIDERS[unit.craft].level > 1 && r > SMALL_PX) this.drawLevel(at.x, at.y + Math.max(13, r * 0.8) + 9, RAIDERS[unit.craft].level, color);
       if (isPatrol(unit.id) && !named.has('patrol')) {
         named.add('patrol');
         ctx.font = `500 11px ${FONT_FAMILY}`;
@@ -593,6 +596,22 @@ export class FieldLayer {
   }
 
   /** A short bar under a unit: how much of its hull is left. Hidden while it is whole, but for a world under siege, whose bar is `wide`. */
+  /** How good a raider is, as so many dots under it. */
+  private drawLevel(x: number, y: number, level: number, color: string): void {
+    const { ctx } = this;
+    for (let i = 0; i < level; i++) {
+      const at = x + (i - (level - 1) / 2) * 6;
+      ctx.fillStyle = 'rgba(4, 6, 12, 0.85)';
+      ctx.beginPath();
+      ctx.arc(at, y, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(at, y, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   private drawHull(x: number, y: number, unit: Pick<FieldUnit, 'hull' | 'max'>, color: string, wide?: number): void {
     if (unit.hull >= unit.max && !wide) return;
     const { ctx } = this;
