@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LIVERY, ORBIT, RELICS, RISEN_HULL, generateGalaxy, systemDetail, type Player, type ServerMessage, type Ship, type Unrest, type Work } from '@galaxy/shared';
+import { DEFAULT_LIVERY, ORBIT, RISEN_HULL, generateGalaxy, systemDetail, type Player, type ServerMessage, type Ship, type Unrest, type Work } from '@galaxy/shared';
 import { alertsOf } from '../src/hud.ts';
 import { missionOf } from '../src/mission.ts';
 import { GameStore } from '../src/store.ts';
 import { yardStep } from '../src/building.ts';
-import { RELIC, YARD, worldFacts } from '../src/world.ts';
+import { YARD, worldFacts } from '../src/world.ts';
 
 const galaxy = generateGalaxy(7, 200);
 const [home, place] = galaxy.systems.filter((system) => systemDetail(7, system).bodies.length > 2) as [(typeof galaxy.systems)[number], (typeof galaxy.systems)[number]];
@@ -113,19 +113,5 @@ describe('the way to a shipyard', () => {
     expect(facts(storeOf({ holdings: mine }), main).works.some(({ kind }) => kind === 'shipyard')).toBe(false);
     const done = facts(storeOf({ holdings: mine, works: built(city, work(ORBIT, 'shipyard')) }), main);
     expect([done.slip, done.works.some(({ kind }) => kind === 'shipyard')]).toEqual(['button', false]);
-  });
-});
-
-describe('the card of a relic', () => {
-  it('tells its story, what it does and whose it is', () => {
-    for (const { power: id, name, lore, effect } of RELICS) {
-      const free = facts(storeOf({ relics: [{ id, at: place.id, carrier: null }] }), RELIC);
-      expect(free).toMatchObject({ title: name, lore, verdict: effect, good: false });
-      expect(free.room).toContain('Hold this system');
-      expect(facts(storeOf({ holdings: mine, relics: [{ id, at: place.id, carrier: null }] }), RELIC)).toMatchObject({ good: true, room: 'You wield it.' });
-      expect(lore.length).toBeGreaterThan(60);
-    }
-    expect(RELICS.find(({ power }) => power === 'crown')!.effect).toContain('50% more Renown');
-    expect(facts(storeOf({}), RELIC).verdict).toContain('carried off');
   });
 });

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DEFAULT_LIVERY, FINS, FITS, FIT_IDS, HULL_PAINTS, MARKS, TIDE_TRIM, TRIM_PAINTS, liveryBar, type Fit, type Livery, type Paint } from '@galaxy/shared';
+import { DEFAULT_LIVERY, FINS, FITS, FIT_IDS, HULL_PAINTS, LORE_TRIM, MARKS, TIDE_TRIM, TRIM_PAINTS, liveryBar, type Fit, type Livery, type Paint } from '@galaxy/shared';
 import { buildCraft, shipLook, type CraftMesh } from './models.ts';
 import type { GameStore } from './store.ts';
 
@@ -97,7 +97,7 @@ export function setupPaint(store: GameStore, onSave: (livery: Livery) => void): 
   };
 
   /** Those that seasons give out are not shown where there are none, except to someone who has them. */
-  const trims = (): readonly Paint[] => TRIM_PAINTS.filter(({ id, earned }) => !earned || id === TIDE_TRIM || store.season !== null || store.me?.trims?.includes(id));
+  const trims = (): readonly Paint[] => TRIM_PAINTS.filter(({ id, earned }) => !earned || id === TIDE_TRIM || (id === LORE_TRIM && store.relics.size > 0) || store.season !== null || store.me?.trims?.includes(id));
 
   const render = () => {
     const set = (part: keyof Livery) => (id: string) => (livery = { ...livery, [part]: id });

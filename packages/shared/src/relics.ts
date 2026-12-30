@@ -1,3 +1,4 @@
+import type { Keeper } from './lore.ts';
 import type { RouteGraph } from './route.ts';
 
 // Relics: a handful of things older than any empire, each resting at a system.
@@ -6,6 +7,8 @@ import type { RouteGraph } from './route.ts';
 // which is the only way to keep one out of reach or to bring one home; a
 // relic does nothing while it is carried, and if the ship is lost it falls to
 // the system where that happened, for whoever holds or takes it.
+//
+// What there is to learn of them, and what they do when woken, is in lore.ts.
 
 export type RelicPower = 'lantern' | 'anvil' | 'crown' | 'compass' | 'anchor';
 
@@ -14,8 +17,6 @@ export interface RelicKind {
   name: string;
   /** What it does for whoever wields it, as a sentence. */
   effect: string;
-  /** What is told of it. */
-  lore: string;
 }
 
 /** Extra ships the Anvil lets a fleet have. */
@@ -26,11 +27,11 @@ export const CROWN_RENOWN = 1.5;
 export const COMPASS_TIME = 0.75;
 
 export const RELICS: readonly RelicKind[] = [
-  { power: 'lantern', name: 'The Lantern', effect: 'The system it rests at supplies your systems as a second capital does, and never goes dark.', lore: 'A caged star, no larger than a house, lit before the first ships flew. Its keepers left no names, only a rule cut into the frame: never let it go out.' },
-  { power: 'anvil', name: 'The Anvil', effect: `Your fleet may have ${ANVIL_SHIPS} more ships.`, lore: 'A foundry that works by itself. Hulls laid across it come away without a seam, and nobody has found what drives its hammer, or who set it going.' },
-  { power: 'crown', name: 'The Crown', effect: 'You earn 50% more Renown for every system you hold, or help an ally hold, against the Tide.', lore: 'A ring of spires round an empty throne. Each people that found it added a spire of their own, and each was sure that it had been made for them.' },
-  { power: 'compass', name: 'The Compass', effect: 'Your ships make every journey in three quarters of the time.', lore: 'Three great rings, always turning, that never point the same way twice. Pilots who steer by them arrive sooner than the distance allows.' },
-  { power: 'anchor', name: 'The Anchor', effect: 'The Tide passes over the system it rests at, which then earns no Renown either, and sends one Breaker fewer, but at least one, against each of your others.', lore: 'A weight on a chain that ends in empty space. Whatever holds the other end has not let go, and the Tide will not come near it.' },
+  { power: 'lantern', name: 'The Lantern', effect: 'The system it rests at supplies your systems as a second capital does, and never goes dark.' },
+  { power: 'anvil', name: 'The Anvil', effect: `Your fleet may have ${ANVIL_SHIPS} more ships.` },
+  { power: 'crown', name: 'The Crown', effect: 'You earn 50% more Renown for every system you hold, or help an ally hold, against the Tide.' },
+  { power: 'compass', name: 'The Compass', effect: 'Your ships make every journey in three quarters of the time.' },
+  { power: 'anchor', name: 'The Anchor', effect: 'The Tide passes over the system it rests at, which then earns no Renown either, and sends one Breaker fewer, but at least one, against each of your others.' },
 ];
 
 export const relicKind = (power: RelicPower): RelicKind => RELICS.find((kind) => kind.power === power)!;
@@ -42,6 +43,12 @@ export interface Relic {
   at: string;
   /** The ship carrying it, or null while it rests. */
   carrier: string | null;
+  /** Those who have held the system it rests at, the latest last. */
+  keepers: Keeper[];
+  /** Set while it is awake: who woke it, and until when, or null for as long as it takes. For the Anchor, which system it holds fast, and against which Tide. */
+  awake: { by: string; until: number | null; at?: string; tide?: number } | null;
+  /** When it can next be woken. */
+  restsUntil: number;
 }
 
 /** Maps smaller than this have no relics; larger ones have one for each this many systems, up to all of them. */

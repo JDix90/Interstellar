@@ -97,6 +97,7 @@
           <h2>Chronicle</h2>
           <div class="pop-tabs" role="tablist" aria-label="Chronicle" hidden>
             <button id="chronicleTab" type="button" role="tab" aria-selected="true" aria-controls="chronicleNews">News</button>
+            <button id="relicTab" type="button" role="tab" aria-selected="false" aria-controls="relicPage" tabindex="-1">Relics</button>
             <button id="storyTab" type="button" role="tab" aria-selected="false" aria-controls="storyPage" tabindex="-1">Story</button>
           </div>
           <div id="chronicleNews">
@@ -106,6 +107,11 @@
             </div>
             <ol id="chronicleList"></ol>
             <p id="chronicleEmpty" hidden></p>
+          </div>
+          <div id="relicPage" class="story relic-page" hidden>
+            <p>Older than any empire. Whoever learns the whole story of one, and holds it, can wake it.</p>
+            <ol id="relicList"></ol>
+            <p id="relicEnd" class="story-rule"></p>
           </div>
           <div id="storyPage" class="story" hidden>
             <p id="storyLine"></p>
@@ -351,8 +357,13 @@
           <button id="worldClose" class="icon" type="button" aria-label="Close">&times;</button>
           <h2><i id="worldSwatch"></i><span id="worldName"></span></h2>
           <p id="worldKind" class="region"></p>
-          <p id="worldLore" class="world-lore" hidden></p>
           <p id="worldVerdict" class="world-verdict" role="status"></p>
+          <div id="worldWake" class="world-wake" hidden>
+            <p id="wakeText"></p>
+            <select id="wakeAt" aria-label="Which system it holds fast" hidden></select>
+            <button id="wakeAct" class="primary" type="button"></button>
+          </div>
+          <ol id="worldStory" class="world-story" hidden></ol>
           <div id="worldProgress" class="world-progress" hidden><i></i></div>
           <div class="world-actions">
             <button id="worldScan" class="primary" type="button">Scan</button>
@@ -554,6 +565,7 @@
     </dialog>
 
     <div id="fade" class="fade"></div>
+    <button id="passage" class="passage" type="button" aria-live="polite" hidden><small id="passageFrom"></small><b id="passageTitle"></b><span id="passageText"></span></button>
     <div id="entrance" class="entrance" aria-hidden="true" hidden><canvas></canvas><p></p></div>
     <div id="loader" class="loader"><p id="loaderText">Loading galaxy…</p></div>
 

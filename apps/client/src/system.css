@@ -509,12 +509,98 @@ kbd {
   color: var(--accent);
 }
 
-/* What is told of a relic. */
-.world-lore {
-  margin-top: 10px !important;
-  color: #cdbb94;
-  font-style: italic;
+/* What is told of a relic: what this player knows of it, and where the rest is. */
+.world-story,
+.relic-page ol ul {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.world-story[hidden] {
+  display: none;
+}
+
+.world-story li,
+.relic-page ol ul li {
+  padding-left: 10px;
+  border-left: 2px solid rgba(242, 205, 124, 0.55);
+}
+
+.world-story li.lost,
+.relic-page ol ul li.lost {
+  color: var(--muted);
+  border-left-color: rgba(140, 170, 210, 0.22);
+}
+
+.world-story b,
+.relic-page ol ul b {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.world-story p,
+.relic-page ol ul p {
+  margin: 2px 0 0;
   line-height: 1.5;
+}
+
+.world-story li:not(.lost) p,
+.relic-page ol ul li:not(.lost) p {
+  color: #d9c9a4;
+  font-style: italic;
+}
+
+.world-story button {
+  min-height: 34px;
+  margin-top: 7px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+.world-wake {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: rgba(242, 205, 124, 0.08);
+  border: 1px solid rgba(242, 205, 124, 0.28);
+  border-radius: 10px;
+}
+
+.world-wake[hidden] {
+  display: none;
+}
+
+.world-wake p {
+  flex: 1 1 100%;
+  line-height: 1.45;
+}
+
+.world-wake button {
+  min-height: 36px;
+  padding: 7px 14px;
+}
+
+.world-wake button[hidden] {
+  display: none;
+}
+
+.world-wake select {
+  flex: 1 1 150px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 4px 8px;
+  color: var(--text);
+  font: inherit;
+  background: #0d1424;
+  border: 1px solid var(--border);
+  border-radius: 8px;
 }
 
 /* Where ships are ordered: the same controls as in a system's details on the map. */

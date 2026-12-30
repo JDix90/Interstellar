@@ -16,7 +16,8 @@ import { isLivery, readLivery, type Livery } from './livery.ts';
 import type { Trust } from './natives.ts';
 import { PATROL_ACTS, type PatrolAct } from './patrols.ts';
 import type { Piracy } from './pirates.ts';
-import type { Relic } from './relics.ts';
+import { isRelicPower, type Lore } from './lore.ts';
+import type { Relic, RelicPower } from './relics.ts';
 import { isEnding, isFragment, type Ending, type PastSeason, type Season } from './story.ts';
 import type { Tide } from './tide.ts';
 import type { Unrest } from './unrest.ts';
@@ -25,7 +26,7 @@ import type { Plea } from './pleas.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 51;
+export const PROTOCOL_VERSION = 52;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -93,6 +94,8 @@ export type ClientMessage =
   | { type: 'capital'; at: string }
   /** Have one of my docked ships take aboard the relic resting where it is, or set down the one it carries. */
   | { type: 'relic'; ship: string; action: 'load' | 'unload' }
+  /** Wake a relic. The Anchor is told which system to hold fast. */
+  | { type: 'wake'; relic: RelicPower; at?: string }
   /** Start watching the space round a system I have ships at or hold, or stop watching (null). The server then sends `field` frames. */
   | { type: 'view'; system: string | null }
   /** Send my ships at a system, or those of them listed, to a point in the space round it, in the formation given. */
@@ -278,7 +281,7 @@ export interface Odds {
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; /** The name this player is saved under, or null if only browsers with a key can open them. */ login: string | null; admin: AdminStanding; now: number; /** Whether an admin has paused the game: its clock stands still. */ paused: boolean; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; /** Whether there are dispatches, and what peoples ask for help with now. */ dispatches: boolean; /** Whether what is still being tried out is there. */ prototypes: boolean; foresight: string | null; pleas: Plea[]; wardens: Wardens[]; raiders: Raiders[]; unrest: Unrest[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; riggers: Rigger[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; log: LogEntry[]; /** What this player had when they left, if they have not yet read what has happened since. */ left: Snapshot | null; piracy: Piracy; map: number; season: Season | null; found: number[] }
+  | { type: 'welcome'; you: string; token: string; /** The name this player is saved under, or null if only browsers with a key can open them. */ login: string | null; admin: AdminStanding; now: number; /** Whether an admin has paused the game: its clock stands still. */ paused: boolean; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; /** Whether there are dispatches, and what peoples ask for help with now. */ dispatches: boolean; /** Whether what is still being tried out is there. */ prototypes: boolean; foresight: string | null; pleas: Plea[]; wardens: Wardens[]; raiders: Raiders[]; unrest: Unrest[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; riggers: Rigger[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; /** What this player knows of the relics' stories. */ lore?: Lore[]; log: LogEntry[]; /** What this player had when they left, if they have not yet read what has happened since. */ left: Snapshot | null; piracy: Piracy; map: number; season: Season | null; found: number[] }
   /**
    * `map` in a welcome is the seed of the galaxy this is played in; `season` is null in a game without a story, and `found`
    * the fragments of it this player knows that have not been published.
@@ -309,6 +312,8 @@ export type ServerMessage =
   | { type: 'unseen'; system: string }
   /** What this player's cutters know of a system's worlds has changed, or a scan has begun or stopped. */
   | ({ type: 'scans' } & Scans)
+  /** This player knows more of a relic's story, or has begun to read some of it or stopped. */
+  | ({ type: 'lore' } & Lore)
   /** This player has found out what a signal is. */
   | ({ type: 'reading' } & Reading)
   /** Where an observatory sees the next Tide coming from, for those who share its view. Null once it is no secret, or they no longer do. */
@@ -406,6 +411,11 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       if (message.order === 'guard' || message.order === 'relieve') return { type: 'order', ship: message.ship, order: message.order };
       if (message.order === 'escort') return { type: 'order', ship: message.ship, order: 'escort', ...(isShortString(message.to, 80) && { to: message.to }) };
       return message.order === 'patrol' && isShortString(message.to, 80) ? { type: 'order', ship: message.ship, order: 'patrol', to: message.to } : null;
+    }
+    case 'wake': {
+      const { relic, at } = message;
+      if (!isRelicPower(relic) || (at !== undefined && !isShortString(at, 80))) return null;
+      return { type: 'wake', relic, ...(at !== undefined && { at }) };
     }
     case 'relic':
       return isShortString(message.ship, 40) && (message.action === 'load' || message.action === 'unload') ? { type: 'relic', ship: message.ship, action: message.action } : null;

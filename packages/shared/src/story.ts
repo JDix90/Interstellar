@@ -90,8 +90,8 @@ const TELLINGS: readonly Telling[] = [
   ['stronghold', 'Three ways', '“Put out the lamp. Or take the chair. Or close the door behind you, and let it keep its watch. It listens to the greater number.”'],
 ];
 
-const MAKERS = ['Ommari', 'Veshti', 'Talaqui', 'Oruen', 'Ishnal', 'Sarovai', 'Ulmek', 'Keth'];
-const FOREBEARS = ['Nine Houses', 'Lantern League', 'Grey Concord', 'Salt Republic', 'Far Assembly', 'Old Accord'];
+export const MAKERS = ['Ommari', 'Veshti', 'Talaqui', 'Oruen', 'Ishnal', 'Sarovai', 'Ulmek', 'Keth'];
+export const FOREBEARS = ['Nine Houses', 'Lantern League', 'Grey Concord', 'Salt Republic', 'Far Assembly', 'Old Accord'];
 
 /** What the fragments say in a galaxy, given how the season before it ended. */
 export function storyOf({ seed, systems }: Pick<GalaxyData, 'seed' | 'systems'>, after: Ending | null): Fragment[] {

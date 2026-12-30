@@ -3445,15 +3445,15 @@ describe('World: relics', () => {
     expect(holder(site)).toBe(ada);
     deltas.length = 0;
     expect(world.moveRelic(ada, ship(ada).id, 'load')).toEqual({ ok: true });
-    expect(deltas.at(-1)!.relics).toEqual([{ id: 'anvil', at: site, carrier: ship(ada).id }]);
+    expect(deltas.at(-1)!.relics).toMatchObject([{ id: 'anvil', at: site, carrier: ship(ada).id }]);
     expect(world.moveRelic(ada, ship(ada).id, 'load')).toMatchObject({ ok: false, code: 'no-relic' });
     world.move(ada, ship(ada).id, home);
     expect(world.moveRelic(ada, ship(ada).id, 'unload')).toMatchObject({ ok: false, code: 'no-relic' });
     // A restart in mid-flight keeps it aboard.
-    expect(new World(galaxy, store, () => 1_000_000, () => 0, 1, false).snapshot().relics.find((r) => r.id === 'anvil')).toEqual({ id: 'anvil', at: site, carrier: ship(ada).id });
+    expect(new World(galaxy, store, () => 1_000_000, () => 0, 1, false).snapshot().relics.find((r) => r.id === 'anvil')).toMatchObject({ id: 'anvil', at: site, carrier: ship(ada).id });
     fly(ada, home);
     expect(world.moveRelic(ada, ship(ada).id, 'unload')).toEqual({ ok: true });
-    expect(relic(world, 'anvil')).toEqual({ id: 'anvil', at: home, carrier: null });
+    expect(relic(world, 'anvil')).toMatchObject({ id: 'anvil', at: home, carrier: null });
   });
 
   it('falls where the ship carrying it is lost, to whoever holds that system', () => {

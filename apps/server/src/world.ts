@@ -431,6 +431,25 @@ import {
   type Force,
   type Journey,
   relicKind,
+  ECHO,
+  ECHO_CHANCE,
+  type EchoSource,
+  CROSSING_MS,
+  KEEPERS_KEPT,
+  LANTERN_STEPS,
+  LORE_PARTS,
+  LORE_RENOWN,
+  LORE_TRIM,
+  type Lore,
+  RELIC_AWAKE_MS,
+  RELIC_REST_MS,
+  STUDY_MS,
+  echoOf,
+  isAwake,
+  knowsAll,
+  loreOf,
+  readableAt,
+  relicPost,
   relicSites,
   relicWielder,
   riftReachesAt,
@@ -704,6 +723,8 @@ export class World {
   onPiracy: (playerId: string, piracy: Piracy) => void = () => {};
   /** Called when what a player's cutters know of a system's worlds has changed, or a scan has begun or stopped. */
   onScans: (playerId: string, scans: Scans) => void = () => {};
+  /** What a player knows of a relic's story has changed, or what they are reading of it. */
+  onLore: (playerId: string, lore: Lore) => void = () => {};
   /** How much slower than the quick game this one runs; see the shared rules. */
   readonly pace: number;
   /** Whether free systems are guarded by wardens and ships are flown by hand round them. */
@@ -798,6 +819,12 @@ export class World {
   private freightStale = false;
   /** The worlds each player has scanned, as `player|system`, and the scan each has under way. */
   private readonly surveys = new Map<string, number[]>();
+  /** Which parts of a relic's story each player knows, by the two together. */
+  private readonly lore = new Map<string, number[]>();
+  /** What players are reading on a relic, by the two together. */
+  private readonly studying = new Map<string, { part: number; doneAt: number }>();
+  /** Who has each relic, as far as its list of keepers goes. */
+  private readonly keeping = new Map<RelicPower, string | null>();
   private readonly scanning = new Map<string, { system: string; body: number; doneAt: number | null; ship: string; on: boolean }>();
   /** Players who were last sent what they see of systems they are watching, and which those are. */
   private readonly sighted = new Map<string, Set<string>>();
@@ -989,6 +1016,7 @@ export class World {
     for (const pile of saved.piles) if (this.systems.has(pile.system)) this.piles.set(pile.system, pile);
     for (const { player, entries, count, left } of saved.logs) this.logs.set(player, { entries, count, left });
     for (const { player, system, bodies } of saved.surveys) this.surveys.set(`${player}|${system}`, bodies);
+    for (const { player, relic, parts } of saved.lore) this.lore.set(`${player}|${relic}`, parts);
     for (const { player, system, found } of saved.charts) this.charts.set(`${player}|${system}`, found);
     for (const { player, system, trust } of saved.trust) {
       if (this.tierOf.has(system)) this.trustsOf(player).set(system, trust);
@@ -1127,7 +1155,7 @@ export class World {
         // With no Tide there is nothing for these two to do.
         if (this.after === 'break' && (power === 'anchor' || power === 'crown')) return;
         const kept = savedRelics.get(power);
-        const relic: Relic = kept && this.tierOf.has(kept.at) ? { id: power, at: kept.at, carrier: kept.carrier !== null && this.ships.has(kept.carrier) ? kept.carrier : null } : { id: power, at: site, carrier: null };
+        const relic: Relic = kept && this.tierOf.has(kept.at) ? { ...kept, carrier: kept.carrier !== null && this.ships.has(kept.carrier) ? kept.carrier : null } : { id: power, at: site, carrier: null, keepers: [], awake: null, restsUntil: 0 };
         this.relics.set(power, relic);
         if (!kept || kept.at !== relic.at || kept.carrier !== relic.carrier) this.store.saveRelic(relic);
       });
@@ -1328,6 +1356,7 @@ export class World {
     for (const key of [...this.charts.keys()]) if (key.startsWith(`${id}|`)) this.charts.delete(key);
     for (const [system, { owner }] of this.starving) if (owner === id) this.relent(system);
     for (const key of [...this.surveys.keys()]) if (key.startsWith(`${id}|`)) this.surveys.delete(key);
+    for (const known of [this.lore, this.studying]) for (const key of [...known.keys()]) if (key.startsWith(`${id}|`)) known.delete(key);
     for (const fallen of this.fallen.values()) fallen.delete(id);
     for (const [system, { rescuer }] of this.outskirts) if (rescuer === id) this.changeOutskirts(system, { rescuer: null });
     this.logs.delete(id);
@@ -1712,9 +1741,17 @@ export class World {
       }
       const leaving = [...groups.values()].filter(([lead]) => lead!.journey || lead!.at !== to);
       if (leaving.length === 0) return fail('already-there', ships.length === 1 ? 'That ship is already there.' : 'Those ships are already there.');
+      // With the Compass awake, those who have a way to go are there in a moment, all of them together.
+      const waiting = leaving.filter(([lead]) => !lead!.journey);
+      const crosses = waiting.length > 0 && this.hasAwake(playerId, 'compass') && waiting.some((group) => this.isLong(group, to, now));
+      if (crosses) {
+        this.changeRelic(this.relics.get('compass')!, { awake: null });
+        this.tell(playerId, `The Compass has opened a way to ${this.placeName(to)}.`, { system: to, tone: 'good' });
+      }
       for (const group of leaving) {
         const journey = group[0]!.journey;
-        if (!journey) this.depart(group, to, now);
+        if (!journey && crosses) this.setOut(group, { stops: [{ id: group[0]!.at, at: now, lane: null }, { id: to, at: now + CROSSING_MS, lane: GATE_LANE }], passed: 0 }, now);
+        else if (!journey) this.depart(group, to, now);
         else if (journey.stops.at(-1)!.id !== to || signalAhead(journey, now)) {
           const redirected = redirectJourney(this.graphOf(playerId), journey, to, now, this.blockadesAgainst(playerId), this.paceOf(group, to));
           if (!redirected) return fail('unknown-system', 'No route leads there.');
@@ -1774,7 +1811,7 @@ export class World {
   /** Whether a player has a sensor array at a system or next to it. An ally's covers the system it is at. */
   private senses(playerId: string, system: string, t: number): boolean {
     const near = this.graph.edges[this.graph.index.get(system)!]!.map((edge) => this.graph.ids[edge.to]!);
-    return this.hasUse(playerId, system, 'sensors', t) || near.some((other) => this.holdings.get(other) === playerId && this.stationAt(other, 'sensors'));
+    return this.hasAwake(playerId, 'lantern') || this.hasUse(playerId, system, 'sensors', t) || near.some((other) => this.holdings.get(other) === playerId && this.stationAt(other, 'sensors'));
   }
 
   /** The fortress of a system, as a fighter, with the hull it has now. */
@@ -1806,6 +1843,12 @@ export class World {
     const from = ships[0]!.at;
     const journey = planJourney(this.graphOf(ships[0]!.owner), from, to, t, this.blockadesAgainst(ships[0]!.owner), this.paceOf(ships, to) * this.relayAt(ships[0]!.owner, from, t));
     if (journey) this.setOut(ships, journey, t);
+  }
+
+  /** Whether a journey is long enough for the Compass to be worth it. */
+  private isLong(ships: Ship[], to: string, t: number): boolean {
+    const journey = planJourney(this.graphOf(ships[0]!.owner), ships[0]!.at, to, t, this.blockadesAgainst(ships[0]!.owner), this.paceOf(ships, to));
+    return !journey || journey.stops.at(-1)!.at - t > 2 * CROSSING_MS;
   }
 
   /** Has ships docked together leave on a journey. */
@@ -2260,6 +2303,179 @@ export class World {
     return relic !== undefined && relicWielder(relic, (system) => this.holdings.get(system), (system) => this.dark.has(system)) === playerId;
   }
 
+  // What there is to learn of the relics, who has had them, and what they do
+  // when they are woken: see lore.ts.
+
+  /** What a player knows of every relic, for those they know anything of. */
+  loreFor(playerId: string): Lore[] {
+    return [...this.relics.keys()].map((relic) => this.loreAt(playerId, relic)).filter(({ parts, reading }) => parts.length > 0 || reading !== null);
+  }
+
+  private loreAt(playerId: string, relic: RelicPower): Lore {
+    const key = `${playerId}|${relic}`;
+    return { relic, parts: [...(this.lore.get(key) ?? [])], reading: this.studying.get(key) ?? null };
+  }
+
+  private sendLore(playerId: string, relic: RelicPower): void {
+    this.afterwards(() => this.onLore(playerId, this.loreAt(playerId, relic)));
+  }
+
+  /** Whether a player may read what is written on a relic: one that nobody holds, or that they or an ally do. */
+  private mayStudy(playerId: string, relic: Relic): boolean {
+    const holder = this.holdings.get(relic.at);
+    return holder === undefined || holder === playerId || this.accounts.get(playerId)!.allies.includes(holder);
+  }
+
+  /** A player learns a part of a relic's story. Knowing all of it earns them Renown, and all there is of all five a trim. */
+  private learnLore(playerId: string, power: RelicPower, part: number): void {
+    const key = `${playerId}|${power}`;
+    const parts = [...new Set([...(this.lore.get(key) ?? []), part])].sort((a, b) => a - b);
+    this.lore.set(key, parts);
+    this.store.saveLore({ player: playerId, relic: power, parts });
+    this.sendLore(playerId, power);
+    const { name } = relicKind(power);
+    const { title } = loreOf(this.seed, power)[part]!;
+    const relic = this.relics.get(power)!;
+    if (!knowsAll(parts)) {
+      // Whoever is there sees it for themselves; the rest is worth a line in the log.
+      if (part > 0) this.tell(playerId, `${part === ECHO ? 'You have heard something about' : 'You have read something on'} ${lowerFirst(name)}: “${title}”.`, { log: true });
+      return;
+    }
+    const account = this.accounts.get(playerId)!;
+    account.renown += LORE_RENOWN;
+    const all = this.relics.size === RELICS.length && RELICS.every((kind) => knowsAll(this.lore.get(`${playerId}|${kind.power}`) ?? []));
+    if (all && !account.trims.includes(LORE_TRIM)) account.trims = [...account.trims, LORE_TRIM];
+    this.store.saveAccount(account);
+    this.touched.players.add(playerId);
+    this.tell(playerId, `You know the whole story of ${lowerFirst(name)}, which earns you ${LORE_RENOWN} Renown. Whoever holds it and knows that much can wake it.${all ? ' That is all five. Look at them together.' : ''}`, { tone: 'good', log: true });
+    this.record('relic', `${account.name} learnt the whole story of ${lowerFirst(name)}.`, relic.carrier === null ? relic.at : null, playerId);
+  }
+
+  /** What is told of relics away from them: there may be something of one in what a player has just found. */
+  private overhear(playerId: string, source: EchoSource): void {
+    if (!this.accounts.has(playerId) || this.accounts.get(playerId)!.bot) return;
+    const could = [...this.relics.keys()].filter((power) => echoOf(power) === source && !(this.lore.get(`${playerId}|${power}`) ?? []).includes(ECHO));
+    for (const power of could) {
+      const seen = (this.lore.get(`${playerId}|${power}`) ?? []).length > 0;
+      if (this.random() >= ECHO_CHANCE[source][Number(seen)]!) continue;
+      return this.learnLore(playerId, power, ECHO);
+    }
+  }
+
+  /** Has pilots see and read the relics their ships are beside, notes who has each, and lets those that have been awake for long enough go back to sleep. */
+  private tendRelics(now: number): void {
+    const resting = new Map([...this.relics.values()].filter((relic) => relic.carrier === null).map((relic) => [relic.at, relic]));
+    const there = new Map<string, Set<number>>();
+    for (const ship of this.ships.values()) {
+      const relic = ship.journey ? undefined : resting.get(ship.at);
+      if (!relic || this.accounts.get(ship.owner)?.bot !== null) continue;
+      const key = `${ship.owner}|${relic.id}`;
+      const known = this.lore.get(key) ?? [];
+      if (!known.includes(0)) this.learnLore(ship.owner, relic.id, 0);
+      if (known.length >= LORE_PARTS || !this.mayStudy(ship.owner, relic)) continue;
+      const at = this.fields.get(ship.at)?.placeOf(ship.id);
+      const part = at && readableAt(relic.id, relicPost(this.seed, this.systems.get(ship.at)!), known, at);
+      if (part != null) there.set(key, (there.get(key) ?? new Set()).add(part));
+    }
+    for (const [key, reading] of [...this.studying]) {
+      const [player, power] = key.split('|') as [string, RelicPower];
+      if (there.get(key)?.has(reading.part) && now < reading.doneAt) continue;
+      this.studying.delete(key);
+      if (there.get(key)?.has(reading.part)) this.learnLore(player, power, reading.part);
+      else this.sendLore(player, power);
+    }
+    for (const [key, parts] of there) {
+      const [player, power] = key.split('|') as [string, RelicPower];
+      const part = [...parts].find((part) => !this.lore.get(key)?.includes(part));
+      if (part === undefined || this.studying.has(key)) continue;
+      this.studying.set(key, { part, doneAt: now + STUDY_MS });
+      this.sendLore(player, power);
+    }
+    for (const relic of this.relics.values()) {
+      this.noteKeeper(relic, now);
+      if (relic.awake && (!isAwake(relic, now) || !this.wields(relic.awake.by, relic.id) || (relic.awake.tide !== undefined && relic.awake.tide < this.tide.n))) this.changeRelic(relic, { awake: null });
+    }
+  }
+
+  private changeRelic(relic: Relic, change: Partial<Relic>): void {
+    Object.assign(relic, change);
+    this.store.saveRelic(relic);
+    this.touched.relics.add(relic.id);
+  }
+
+  /** Brings the list of those who have had a relic up to date. Whoever has it aboard a ship of theirs has it still. */
+  private noteKeeper(relic: Relic, now: number): void {
+    const keeper = (relic.carrier === null ? this.holdings.get(relic.at) : this.ships.get(relic.carrier)?.owner) ?? null;
+    const before = this.keeping.get(relic.id);
+    if (keeper === before) return;
+    this.keeping.set(relic.id, keeper);
+    const last = relic.keepers.at(-1);
+    // After a restart it is still whoever had it, by the name they had.
+    if (before === undefined && (last?.until === null) === (keeper !== null)) return;
+    const lost = keeper !== null ? `${this.nameOf(keeper)} ${relic.carrier === null ? 'took' : 'carried'} it${relic.carrier === null ? '' : ' off'}` : this.wild.has(relic.at) ? 'the Tide came' : this.hasRisen(relic.at) ? 'the people there rose' : 'they lost it';
+    const keepers = relic.keepers.map((had) => (had.until === null ? { ...had, until: Math.round(now), end: lost } : had));
+    if (keeper !== null) keepers.push({ name: this.nameOf(keeper), since: Math.round(now), until: null, end: null });
+    this.changeRelic(relic, { keepers: keepers.slice(-KEEPERS_KEPT) });
+  }
+
+  /** Whether a player has woken a relic, and it has yet to do what it does. */
+  private hasAwake(playerId: string, power: RelicPower): boolean {
+    const relic = this.relics.get(power);
+    return relic?.awake?.by === playerId && isAwake(relic, this.clock) && this.wields(playerId, power);
+  }
+
+  /** Wakes a relic a player wields and knows all about. Then it has to rest for a good while, whoever has it by then. */
+  wake(playerId: string, power: RelicPower, at?: string): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before waking anything.');
+      const relic = this.relics.get(power);
+      if (!relic) return fail('no-relic', 'There is no such relic in this galaxy.');
+      const { name } = relicKind(power);
+      if (!this.wields(playerId, power)) return fail('no-relic', `Only whoever wields ${lowerFirst(name)} can wake it.`);
+      if (!knowsAll(this.lore.get(`${playerId}|${power}`) ?? [])) return fail('no-relic', `Learn the whole story of ${lowerFirst(name)} first.`);
+      if (relic.awake) return fail('no-relic', 'It is awake already.');
+      if (relic.restsUntil > now) return fail('no-relic', 'It is still resting.');
+      const until = now + paced(RELIC_AWAKE_MS, this.pace);
+      if (power === 'anvil') {
+        const builds = this.buildsOf(playerId);
+        if (builds.length === 0) return fail('no-relic', 'You have no ships being built for it to finish.');
+        for (const build of builds) {
+          build.startedAt = Math.min(build.startedAt, now);
+          build.doneAt = now;
+          this.store.saveBuild(build);
+          this.touched.builds.add(build.id);
+        }
+      } else if (power === 'anchor') {
+        if (at === undefined || this.holdings.get(at) !== playerId) return fail('not-yours', 'Choose a system of yours for it to hold fast.');
+        if (this.tideOff) return fail('no-relic', 'There is no Tide for it to hold against.');
+        const strike = strikeOn(this.tide, at);
+        if (strike && strike.breakers !== null) return fail('no-relic', 'The Tide is there already.');
+        relic.awake = { by: playerId, until: null, at, tide: this.tide.n };
+      } else {
+        relic.awake = { by: playerId, until };
+        if (power === 'lantern') this.lightUp(playerId);
+      }
+      this.changeRelic(relic, { restsUntil: now + paced(RELIC_REST_MS, this.pace) });
+      this.record('relic', `${this.nameOf(playerId)} woke ${lowerFirst(name)} at ${this.placeName(relic.at)}. It was heard a long way off.`, relic.at, playerId);
+      return { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  /** The Lantern shows a player what is hidden near their systems, and what every signal is. */
+  private lightUp(playerId: string): void {
+    const steps = new Map([...this.holdings].filter(([, holder]) => holder === playerId).map(([system]) => [system, 0]));
+    for (const [system, step] of steps) {
+      this.chart(playerId, system, this.planOf(system).sites.map((site) => site.id));
+      if (step >= LANTERN_STEPS) continue;
+      for (const { to } of this.graph.edges[this.graph.index.get(system)!]!) if (!steps.has(this.graph.ids[to]!)) steps.set(this.graph.ids[to]!, step + 1);
+    }
+    for (const signal of this.signals.values()) this.learn(signal, playerId);
+  }
+
   /** The pace a ship travels at to a system: the game's, or quicker for a quick fit, for whoever wields the Compass, and for a new pilot who is not on their way to another's. */
   private speedOf(ship: Ship, to: string): number {
     return ((this.holdings.get(to) ?? ship.owner) === ship.owner ? this.paceFor(ship.owner, this.clock) : this.pace) * FITS[ship.fit].travel * (this.wields(ship.owner, 'compass') ? COMPASS_TIME : 1);
@@ -2428,6 +2644,7 @@ export class World {
       this.advance(now);
     }
     if (this.natives) this.tendWorks(now);
+    if (this.relics.size > 0) this.tendRelics(now);
     if (this.natives) this.tendGreats(now);
     if (this.pirates.size > 0) this.tendPirates();
     if (this.natives) this.tendGovernors(now);
@@ -2553,9 +2770,12 @@ export class World {
       if (this.raidersAt(at) > 0 || this.denAt(at) !== null) return fail('no-presence', `They will join nobody while ${this.raidersText(at)} ${this.raidersAt(at) + Number(this.denAt(at) !== null) === 1 ? 'is' : 'are'} in their outskirts.`);
       if (this.contested(playerId, at, now)) return fail('contested', 'Enemy ships are docked there.');
       const rescued = this.outskirts.get(at)?.rescuer === playerId;
-      const price = joinPrice(this.population.get(at)!, rescued, this.serves(playerId, 'envoy'));
+      // Nobody says no to whoever has woken the Crown.
+      const crowned = this.hasAwake(playerId, 'crown');
+      const price = crowned ? 0 : joinPrice(this.population.get(at)!, rescued, this.serves(playerId, 'envoy'));
       if (!this.pay(this.accounts.get(playerId)!, price, now)) return fail('too-poor', `They ask ${price} credits to join you.`);
-      if (this.restless(playerId) && this.random() < (rescued ? REFUSES_RESCUER : REFUSES)) {
+      if (crowned) this.changeRelic(this.relics.get('crown')!, { awake: null });
+      else if (this.restless(playerId) && this.random() < (rescued ? REFUSES_RESCUER : REFUSES)) {
         this.accounts.get(playerId)!.credits += price;
         this.refuse(playerId, at, now);
         return { ok: true };
@@ -2745,6 +2965,7 @@ export class World {
       this.record('alliance', `${this.nameOf(playerId)} and the ${people.craft} of ${this.placeName(system)} became partners.`, system, playerId);
       return ` ${who} are now your partners: they send a freighter of their own to your capital, with what you have least of.`;
     }
+    if (after !== 'enemy') this.overhear(playerId, 'people');
     if (after === 'ally' && before !== 'ally') {
       this.count(playerId, 'friend');
       this.record('alliance', `${this.nameOf(playerId)} and the ${people.craft} of ${this.placeName(system)} became allies.`, system, playerId);
@@ -3330,6 +3551,7 @@ export class World {
       this.scanning.delete(player);
       if (near) {
         this.discover(player, 'world', now);
+        this.overhear(player, 'world');
         const first = ![...this.surveys].some(([key, bodies]) => key.endsWith(`|${system}`) && bodies.includes(body));
         const bodies = [...(this.surveys.get(`${player}|${system}`) ?? []), body].sort((a, b) => a - b);
         this.surveys.set(`${player}|${system}`, bodies);
@@ -5926,6 +6148,7 @@ export class World {
     const near = this.placeName(signal.base);
     this.count(by, 'signal');
     this.discover(by, signal.kind === 'graves' ? 'derelict' : signal.kind === 'remnant' ? 'wreck' : 'signal', t);
+    if (signal.kind !== 'heart') this.overhear(by, 'signal');
     switch (signal.kind) {
       case 'heart':
         return;
@@ -6023,7 +6246,7 @@ export class World {
       wardens: this.natives ? [...new Set([...this.wardensLeft.keys(), ...this.starving.keys()])].map((system) => this.wardensOf(system)) : [],
       raiders: this.natives ? [...this.outskirts.keys()].map((system) => this.raidersOf(system)) : [],
       unrest: [...this.unrest.keys()].map((system) => this.unrestOf(system)),
-      relics: [...this.relics.values()].map((relic) => ({ ...relic })),
+      relics: [...this.relics.values()].map((relic) => structuredClone(relic)),
       chronicle: this.chronicle.slice(-CHRONICLE_SENT),
       tide: this.openTide(),
       rifts: [...this.rifts.values()].map(publicRift),
@@ -6528,6 +6751,7 @@ export class World {
     // The Anchor turns the Tide away from the system it rests at, while that is supplied, and thins it elsewhere.
     const anchored = this.wields(holder, 'anchor');
     if (anchored && this.relics.get('anchor')!.at === system) return this.endStrike(strike, 'passed', t);
+    if (this.hasAwake(holder, 'anchor') && this.relics.get('anchor')!.awake!.at === system) return this.endStrike(strike, 'passed', t);
     strike.breakers = breakersFor([...this.holdings.values()].filter((owner) => owner === holder).length, anchored, this.after === 'leave', this.tideStrength);
     this.fallen.delete(system);
     // Any that stayed behind from an earlier Tide are among them.
@@ -9050,7 +9274,7 @@ export class World {
     if (battles.length) delta.battles = battles;
     if (rifts.length) delta.rifts = rifts;
     if (healed.length) delta.healed = healed;
-    if (relics.size) delta.relics = [...relics].map((power) => ({ ...this.relics.get(power)! }));
+    if (relics.size) delta.relics = [...relics].map((power) => structuredClone(this.relics.get(power)!));
     if (chronicle.length) delta.chronicle = chronicle;
     const stillWild = [...wild].filter((system) => this.wild.has(system));
     const tamed = [...wild].filter((system) => !this.wild.has(system));

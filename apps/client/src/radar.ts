@@ -1,6 +1,7 @@
-import { isRebel, isRisen, RISEN_GUNS, isGreat, isPatrol, isFortress, DEN, FIELD_RADIUS, FITS, HAVEN_RADIUS, isBreaker, isDepot, isFreighter, isPost, type Belt, type FieldUnit, type WardenKind, WARDENS } from '@galaxy/shared';
+import { RELIC_RADIUS, isRebel, isRisen, RISEN_GUNS, isGreat, isPatrol, isFortress, DEN, FIELD_RADIUS, FITS, HAVEN_RADIUS, isBreaker, isDepot, isFreighter, isPost, type Belt, type FieldUnit, type WardenKind, WARDENS } from '@galaxy/shared';
 import { TIDE_COLOR } from './events.ts';
-import { PATROL_COLOR, RAIDER_COLOR, REBEL_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
+import { PATROL_COLOR, RAIDER_COLOR, RELIC_COLOR, REBEL_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
+import type { RelicMark } from './fieldScene.ts';
 import type { GameStore } from './store.ts';
 
 // A small chart of all the space round a system's main world, haven and
@@ -44,7 +45,7 @@ export class Radar {
     });
   }
 
-  draw(store: GameStore, units: readonly FieldUnit[], system: string, kind: WardenKind, chosen: ReadonlySet<string>, goal: Heading | null, belt: Belt | null, azimuth: number, time: number, dpr: number): void {
+  draw(store: GameStore, units: readonly FieldUnit[], system: string, kind: WardenKind, chosen: ReadonlySet<string>, goal: Heading | null, belt: Belt | null, relic: { x: number; y: number; marks: readonly RelicMark[] } | null, azimuth: number, time: number, dpr: number): void {
     const { canvas, ctx } = this;
     const field = store.field;
     const size = canvas.clientWidth;
@@ -126,6 +127,21 @@ export class Radar {
     circle(0, 0, 3);
     ctx.fill();
 
+    // The relic, as large as it is, with a light for each thing on it that this player has not read.
+    if (relic) {
+      ctx.strokeStyle = RELIC_COLOR;
+      ctx.globalAlpha = 0.55;
+      circle(relic.x, relic.y, RELIC_RADIUS * scale);
+      ctx.stroke();
+      ctx.fillStyle = RELIC_COLOR;
+      ctx.globalAlpha = 0.6 + 0.4 * Math.sin(time * 3);
+      for (const mark of relic.marks) {
+        if (mark.read) continue;
+        circle(mark.x, mark.y, 2.2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
     for (const site of field.sites) {
       const p = at(site.x, site.y);
       ctx.globalAlpha = site.spent ? 0.35 : 1;

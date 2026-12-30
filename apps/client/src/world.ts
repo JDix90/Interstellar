@@ -1,7 +1,7 @@
-import { isPart, onPort, BODY_LABEL, ORBIT, hasPort, mostLevels, SCAN_MS, canSettle, hasSettlers, isRich, unscanned, populationOf, surveyOf, type StarSystem, type SystemDetail, type WorkKind } from '@galaxy/shared';
+import { type RelicPower,  isPart, onPort, BODY_LABEL, ORBIT, hasPort, mostLevels, SCAN_MS, canSettle, hasSettlers, isRich, unscanned, populationOf, surveyOf, type StarSystem, type SystemDetail, type WorkKind } from '@galaxy/shared';
 import { scanStep, yardText, roomText, stockText, workRows, type Offer, type WorkRow } from './building.ts';
 import { RELIC_COLOR } from './glyphs.ts';
-import { relicFacts } from './relics.ts';
+import { relicFacts, storyItem, storyRows, wakeRow, type StoryRow, type WakeRow } from './relics.ts';
 import type { GameStore } from './store.ts';
 import { bodyColor } from './systemView.ts';
 
@@ -18,8 +18,9 @@ export const RELIC = -3;
 export interface WorldFacts {
   title: string;
   kind: string;
-  /** What is told of it. */
-  lore?: string;
+  /** What is told of a relic, and what waking it would do. */
+  story?: StoryRow[];
+  wake?: WakeRow | null;
   /** Whether ships can be ordered here: on the card itself, or by way of a button. */
   slip?: 'here' | 'button';
   rows: [string, string][];
@@ -54,8 +55,9 @@ export function worldFacts(store: GameStore, seed: number, system: StarSystem, d
   if (index === RELIC) {
     const relic = store.relicAt(system.id);
     if (!relic) return { title: 'Gone', kind: 'Relic', rows: [], verdict: 'The relic that rested here has been carried off.', good: false, scan: null, progress: null, works: [], room: '', stock: '' };
-    const { title, lore, effect, whose, mine: wielded } = relicFacts(store, relic);
-    return { title, kind: 'Relic', lore, rows: [], verdict: effect, good: wielded, scan: null, progress: null, works: [], room: whose, stock: '' };
+    const { title, effect, whose, mine: wielded } = relicFacts(store, relic);
+    const here = store.myShips.some((ship) => store.isAt(ship, system.id));
+    return { title, kind: 'Relic', story: storyRows(store, seed, relic, here), wake: wakeRow(store, relic), rows: [], verdict: effect, good: wielded, scan: null, progress: null, works: [], room: whose, stock: '' };
   }
   if (index === YARD) {
     const pilot = store.players.get(holder ?? '')?.name ?? 'Another pilot';
@@ -132,7 +134,7 @@ export interface WorldCard {
   readonly showing: boolean;
 }
 
-export function setupWorldCard(store: GameStore, seed: number, handlers: { onScan(system: string, body: number): void; onScanAll(system: string): void; onRaise(system: string, body: number, kind: WorkKind): void; onRig(system: string, body: number, kind: WorkKind): void; onRaze(system: string, body: number, kind: WorkKind): void; /** Asks for the shipyard's card. */ onYard(): void }): WorldCard {
+export function setupWorldCard(store: GameStore, seed: number, handlers: { /** Send ships to read a part of the relic here. */ onStudy(system: StarSystem, part: number): void; onWake(relic: RelicPower, at?: string): void; onScan(system: string, body: number): void; onScanAll(system: string): void; onRaise(system: string, body: number, kind: WorkKind): void; onRig(system: string, body: number, kind: WorkKind): void; onRaze(system: string, body: number, kind: WorkKind): void; /** Asks for the shipyard's card. */ onYard(): void }): WorldCard {
   const card = el<HTMLDialogElement>('world');
   let shown: { system: StarSystem; detail: SystemDetail; index: number } | null = null;
   let built = '';
@@ -206,6 +208,35 @@ export function setupWorldCard(store: GameStore, seed: number, handlers: { onSca
     });
   };
 
+  let told = '';
+  const showStory = (rows: readonly StoryRow[]) => {
+    const list = el('worldStory');
+    const key = JSON.stringify(rows);
+    if (key === told) return;
+    told = key;
+    list.hidden = rows.length === 0;
+    list.replaceChildren(...rows.map((row) => storyItem(row, 0, rows, (part) => shown && handlers.onStudy(shown.system, part))));
+  };
+  const showWake = (row: WakeRow | null) => {
+    el('worldWake').hidden = row === null;
+    if (!row) return;
+    say(el('wakeText'), row.text);
+    const [act, among] = [el<HTMLButtonElement>('wakeAct'), el<HTMLSelectElement>('wakeAt')];
+    say(act, row.label);
+    act.disabled = !row.enabled;
+    among.hidden = !row.among || !row.enabled;
+    const key = JSON.stringify(row.among);
+    if (among.dataset.key === key || document.activeElement === among) return;
+    among.dataset.key = key;
+    const chosen = among.value;
+    among.replaceChildren(...(row.among ?? []).map(({ id, name }) => new Option(name, id)));
+    if (row.among?.some(({ id }) => id === chosen)) among.value = chosen;
+  };
+  el('wakeAct').addEventListener('click', () => {
+    const relic = shown && store.relicAt(shown.system.id);
+    if (relic) handlers.onWake(relic.id, relic.id === 'anchor' ? el<HTMLSelectElement>('wakeAt').value : undefined);
+  });
+
   const update = () => {
     if (!shown) return;
     const { system, detail, index } = shown;
@@ -213,7 +244,8 @@ export function setupWorldCard(store: GameStore, seed: number, handlers: { onSca
     el('worldName').textContent = facts.title;
     el('worldKind').textContent = facts.kind;
     el('worldSwatch').style.background = detail.bodies[index] ? bodyColor(detail.bodies[index]!) : index === ORBIT || index === YARD ? '#7ff0dc' : index === RELIC ? RELIC_COLOR : '#9a8a74';
-    say(el('worldLore'), facts.lore ?? '');
+    showStory(facts.story ?? []);
+    showWake(facts.wake ?? null);
     el('worldYard').hidden = facts.slip !== 'button';
     slip(facts.slip === 'here');
     // Rows are built afresh only when what they say has changed.

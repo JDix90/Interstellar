@@ -25,6 +25,7 @@ export * from './greatworks.ts';
 export * from './breakers.ts';
 export * from './tide.ts';
 export * from './relics.ts';
+export * from './lore.ts';
 export * from './chronicle.ts';
 export * from './log.ts';
 export * from './callings.ts';

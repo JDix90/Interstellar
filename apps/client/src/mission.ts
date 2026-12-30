@@ -4,6 +4,7 @@ import { patrolText, sackText } from './dangers.ts';
 import { formatCountdown } from './format.ts';
 import { whoseFreighter } from './freight.ts';
 import { pirateMission } from './pirates.ts';
+import { relicGoal } from './relics.ts';
 import type { GameStore } from './store.ts';
 import { breakersText, defendersText, threatTo, type Friendly } from './tide.ts';
 
@@ -56,6 +57,9 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
   const extras: Goal[] = [];
   if (worth > 0) extras.push({ text: 'Recover the tidewreck', value: `${worth} credits`, state: 'extra' });
   if (store.wild.get(id)?.survivors) extras.push({ text: 'Fetch the survivors', value: 'for a city of yours', state: 'extra' });
+
+  const story = relicGoal(store, id);
+  if (story && mine.length > 0) extras.push({ ...story, state: 'extra' });
 
   const great = store.greats.get(id);
   if (great && holder && !great.hurt) {

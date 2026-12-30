@@ -62,9 +62,9 @@ export interface Inside {
 }
 
 /** Ada with her capital at one end of the line and a mine of level 3 at the other, where her one ship is not. No raids until asked for. */
-export function line(store: Store = new MemoryStore(), roll: () => number = () => 0, signals = false, dangers = false, tides: boolean | number = false, story: boolean | number | null = false, extras: Extras = {}) {
+export function line(store: Store = new MemoryStore(), roll: () => number = () => 0, signals = false, dangers = false, tides: boolean | number = false, story: boolean | number | null = false, extras: Extras = {}, relics = false) {
   const clock = { now: 1_000_000 };
-  const world = new World(galaxy, store, () => clock.now, roll, 1, tides, false, true, signals, dangers, story, extras);
+  const world = new World(galaxy, store, () => clock.now, roll, 1, tides, relics, true, signals, dangers, story, extras);
   const inside = world as unknown as Inside;
   const deltas: Delta[] = [];
   world.onDelta = (delta) => deltas.push(structuredClone(delta));

@@ -92,6 +92,9 @@ import {
   hashString,
   isStronghold,
   joinPrice,
+  isAwake,
+  markPost,
+  relicPost,
   STRENGTH_INFO,
   rolesAt,
   type Work,
@@ -106,7 +109,7 @@ import { callState, openHeart, setupStory } from './story.ts';
 import { placeOf, signalMission, signalName } from './signals.ts';
 import { lacking, orbitNote, planOf, worksNote, risingAt, SCAN_GOAL, scanStep, yardStep, type YardStep } from './building.ts';
 import { RELIC, YARD, setupWorldCard } from './world.ts';
-import { relicPost, wielderText } from './relics.ts';
+import { relicMarks, setupPassages, wielderText } from './relics.ts';
 import { isMoment, quarryOf, specialState, type Quarry } from './quarry.ts';
 import { EDGE_PX, EDGE_PX_COVERED, EDGE_WAIT_MS, LOOK_KEYS, edgePush } from './roam.ts';
 import { breakersText, defendersText, threatNote, threatTo, wildNote, wreckText, type Threat } from './tide.ts';
@@ -896,6 +899,7 @@ function start(data: GalaxyData): void {
     },
     onOnward: () => game.onward(),
     onPast: (season) => game.past(season),
+    onRelic: (system) => go(system),
     onShow: (signal) => goToSignal(signal, indexById.get(store.signals.get(signal)?.base ?? '') ?? -1),
   });
   el('sysChoose').addEventListener('click', () => story.open('heart'));
@@ -1049,7 +1053,7 @@ function start(data: GalaxyData): void {
     },
     onRelic: () => {
       if (!closeUp || closeUp.signal) return;
-      lookAt(relicPost(data.seed, closeUp.place), 42);
+      lookAt(relicPost(data.seed, closeUp.place), RELIC_SIZE * 4.4);
       openWorld(RELIC);
     },
   });
@@ -1921,7 +1925,8 @@ function start(data: GalaxyData): void {
     let why = '';
     if (!invite.hidden) {
       const { left, den, rescuer } = store.raidersOf(closeUp!.place.id);
-      const price = joinPrice(store.populationAt(closeUp!.place.id), rescuer === store.you, store.myGovernors.some(({ at, strength }) => at !== null && strength === 'envoy' && store.runs(at, 'envoy')));
+      const crowned = store.relics.get('crown')?.awake?.by === store.you && isAwake(store.relics.get('crown')!, store.now());
+      const price = crowned ? 0 : joinPrice(store.populationAt(closeUp!.place.id), rescuer === store.you, store.myGovernors.some(({ at, strength }) => at !== null && strength === 'envoy' && store.runs(at, 'envoy')));
       why = left > 0 || den ? (den ? 'Destroy their raiders and the den yourself, and they join you for nothing.' : 'Destroy the raiders first, then ask them to join you.') : store.contested(closeUp!.place.id) ? 'They cannot join you while enemies are here.' : '';
       invite.textContent = why ? 'Ask them to join' : price === 0 ? 'Ask them to join, for nothing' : `Ask them to join · ${price} credits`;
       invite.disabled = left > 0 || den || store.contested(closeUp!.place.id) || store.myCredits < price;
@@ -2183,7 +2188,17 @@ function start(data: GalaxyData): void {
 
   store.subscribe(updateField);
 
-  const worldCard = setupWorldCard(store, data.seed, { onScan: (at, body) => game.scan(at, body), onScanAll: (at) => game.survey(at), onRaise: (at, body, kind) => game.raise(at, body, kind), onRig: (at, body, kind) => game.rig(at, body, kind), onRaze: (at, body, kind) => game.raze(at, body, kind), onYard: visitYard });
+  /** Sends ships to where a part of a relic's story is written, and keeps them in view. */
+  function study(system: StarSystem, part: number): void {
+    const relic = store.relicAt(system.id);
+    const mark = relic && markPost(relic.id, relicPost(data.seed, system), part);
+    if (!mark) return;
+    if (sheetsBelow()) worldCard.close();
+    lookToFly();
+    steerTo(mark.x, mark.y);
+  }
+  setupPassages(store, data.seed, () => sound.play('relic', { gain: 0.7 }));
+  const worldCard = setupWorldCard(store, data.seed, { onStudy: study, onWake: (relic, at) => game.wake(relic, at), onScan: (at, body) => game.scan(at, body), onScanAll: (at) => game.survey(at), onRaise: (at, body, kind) => game.raise(at, body, kind), onRig: (at, body, kind) => game.rig(at, body, kind), onRaze: (at, body, kind) => game.raze(at, body, kind), onYard: visitYard });
 
   /** Shows what is known of a world, and what can be done about it. */
   function openWorld(body: number): void {
@@ -2543,7 +2558,7 @@ function start(data: GalaxyData): void {
         yard: capital && !hasStation(store.worksAt(here.id), 'shipyard') && !store.worksAt(here.id).some((work) => work.kind === 'shipyard') ? { owner: capital.id, ...workPost(data.seed, here, { body: ORBIT, kind: 'shipyard' }) } : null,
         // And a spaceport for it, where there is no city yet to have one.
         port: capital && !store.worksAt(here.id).some((work) => work.kind === 'city' && work.body === view.mainIndex && work.level > 0) ? { owner: capital.id, ...workPost(data.seed, here, { body: view.mainIndex, kind: 'city' }) } : null,
-        relic: relic ? { power: relic.id, wielded: store.wielderOf(relic) !== null, ...relicPost(data.seed, here) } : null,
+        relic: relic ? { power: relic.id, wielded: store.wielderOf(relic) !== null, awake: isAwake(relic, store.now()), ...relicPost(data.seed, here), marks: relicMarks(store, data.seed, relic, here) } : null,
         worldRadius: (body: number) => view.bodyRadius(body),
         waiting: closeUp.signal ? [] : store.waitingRiggers(here.id).map(({ id, owner }, n) => ({ id, owner, ...rigBerth(data.seed, here, n) })),
         rising: units ? risingAt(store, data.seed, here) : [],
@@ -2569,8 +2584,8 @@ function start(data: GalaxyData): void {
       fieldLayer.drawMarks(fieldScene, {
         ...(units && setting.yard && { [YARD_ID]: { text: 'Shipyard', color: capital!.color } }),
         ...(relic && { [RELIC_ID]: { text: relicKind(relic.id).name, color: RELIC_COLOR } }),
-      }, units ? setting.waiting.map(({ id, owner }) => ({ id, name: owner === store.you ? 'Your Rigger' : `${store.players.get(owner)?.name ?? 'Someone'}'s Rigger`, color: store.players.get(owner)?.color ?? '#ffffff' })) : [], mark, project, dpr);
-      if (units && !el('radar').hidden) radar.draw(store, units, here.id, kind, fieldLayer.chosen, fieldLayer.goal, belt, systemRig.azimuth, time, dpr);
+      }, relic && units ? setting.relic!.marks : [], units ? setting.waiting.map(({ id, owner }) => ({ id, name: owner === store.you ? 'Your Rigger' : `${store.players.get(owner)?.name ?? 'Someone'}'s Rigger`, color: store.players.get(owner)?.color ?? '#ffffff' })) : [], mark, project, dpr);
+      if (units && !el('radar').hidden) radar.draw(store, units, here.id, kind, fieldLayer.chosen, fieldLayer.goal, belt, setting.relic, systemRig.azimuth, time, dpr);
       flyByHand(Date.now());
       keepInView(dt);
       if (!el('sysFlight').hidden) {
