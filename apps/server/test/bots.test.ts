@@ -78,6 +78,19 @@ describe('pilots played by the computer', () => {
     }
   }, 60_000);
 
+  it('build a larger squadron rather than sit on their credits', () => {
+    const { world, inside, run, add } = game();
+    world.join(undefined, 'Ada');
+    const id = add('settler');
+    run(60_000);
+    // Rich, and with nothing to spend it on but ships.
+    for (let i = 0; i < 40; i++) {
+      inside.accounts.get(id)!.credits = 3000;
+      run(30_000);
+    }
+    expect(world.sight(id).ships.length + world.sight(id).builds.length).toBeGreaterThan(6);
+  });
+
   it('attack only those who are here, hold enough and are not new', () => {
     const { world, inside, clock, run, add, held } = game(undefined, false);
     const { playerId: ada, token } = world.join(undefined, 'Ada');

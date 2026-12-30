@@ -111,6 +111,8 @@ const SWEPT_MS = 25 * 60_000;
 
 /** With more than this it need not save for one thing at a time. */
 const PLENTY = 400;
+/** How many ships more than it would otherwise want it builds when it has credits to spare. */
+const MOST_SPARE = 6;
 
 /** What the squadron is about. */
 interface Venture {
@@ -436,8 +438,9 @@ export class Bots {
     const flying = sight.ships.length + sight.builds.filter(({ fit }) => fit !== 'rigger').length;
     const riggers = sight.riggers + sight.builds.filter(({ fit }) => fit === 'rigger').length;
     if (riggers < Math.min(rigLimit(held.length), 1 + Math.floor(held.length / 4))) world.build(id, capital, 'rigger');
-    // No more ships than it can pay the crews of.
-    const wants = temper.fleet + Math.floor(held.length / temper.each);
+    // No more ships than it can pay the crews of. One with credits to spare has found nothing it is strong enough to take, so it grows stronger.
+    const spare = Math.min(MOST_SPARE, Math.floor(Math.max(0, credits - PLENTY) / 300));
+    const wants = temper.fleet + Math.floor(held.length / temper.each) + spare;
     const more = flying < wants && sight.room > 0 && (flying < FREE_SHIPS || sight.income > 0.15) && sight.builds.length === 0;
     if (more && (flying < 2 || mind.saving === 'ship' || credits > PLENTY)) {
       // It waits until it can pay for one.
