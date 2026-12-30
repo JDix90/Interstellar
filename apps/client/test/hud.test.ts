@@ -11,7 +11,7 @@ const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', 
   piles: [],
   signals: [],
   governors: [],
-  readings: [], scans: [], log: [], left: null, piracy: { offer: null, mine: null, known: [] }, wardens: [], raiders: [], unrest: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, strikes: [], last: null } };
+  readings: [], scans: [], dispatches: false, pleas: [], log: [], left: null, piracy: { offer: null, mine: null, known: [] }, wardens: [], raiders: [], unrest: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, strikes: [], last: null } };
 const storeOf = (more: Partial<typeof welcome> = {}): GameStore => {
   const store = new GameStore();
   store.apply({ ...welcome, now: Date.now(), ...more });

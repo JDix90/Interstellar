@@ -1,4 +1,4 @@
-import { chronicleFor, type Odds, type Reader, type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type LogEntry, type Snapshot, type Tally, withEntry, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, FIT_PART, type Fit, addStock, isLaden, pileAt, type Freighter, type Rigger, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, empireUpkeep, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
+import { chronicleFor, type Plea, type Odds, type Reader, type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type LogEntry, type Snapshot, type Tally, withEntry, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, FIT_PART, type Fit, addStock, isLaden, pileAt, type Freighter, type Rigger, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, empireUpkeep, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -87,6 +87,9 @@ export class GameStore {
   readonly yields = new Map<string, number>();
   /** Signals there are now, and what each is where this player knows. */
   readonly signals = new Map<string, Signal>();
+  /** Whether this game has dispatches, and the peoples who ask for help now, by their system. */
+  dispatches = false;
+  readonly pleas = new Map<string, Plea>();
   /** Everyone who runs a system for somebody, waits to, or is held captive. */
   readonly governors = new Map<string, Governor>();
   readonly readings = new Map<string, SignalKind>();
@@ -284,7 +287,7 @@ export class GameStore {
   /** The freighter that carries for a system, if one does, or takes materials from there to a great work with `any`. */
   freighterOf(system: string, any = false): Freighter | null {
     const owner = this.holdings.get(system);
-    return [...this.freighters.values()].find((freighter) => freighter.home === system && freighter.owner === owner && (any || !freighter.to)) ?? null;
+    return [...this.freighters.values()].find((freighter) => freighter.home === system && freighter.owner === owner && !freighter.gift && (any || !freighter.to)) ?? null;
   }
 
   /** The freighters lying at a system, those with something aboard first. */
@@ -569,6 +572,9 @@ export class GameStore {
         this.yields.clear();
         this.helpComing.clear();
         for (const wardens of message.wardens) this.guard(wardens);
+        this.dispatches = message.dispatches;
+        this.pleas.clear();
+        for (const plea of message.pleas) this.pleas.set(plea.system, plea);
         this.signals.clear();
         for (const signal of message.signals) this.signals.set(signal.id, signal);
         this.governors.clear();
@@ -671,6 +677,8 @@ export class GameStore {
         this.battleLog.splice(0, Math.max(0, this.battleLog.length - 24));
         if (message.chronicle?.length) this.chronicle = chronicleFor([...this.chronicle, ...message.chronicle], this.reader);
         for (const wardens of message.wardens ?? []) this.guard(wardens);
+        for (const plea of message.pleas ?? []) this.pleas.set(plea.system, plea);
+        for (const system of message.answered ?? []) if (!message.pleas?.some((plea) => plea.system === system)) this.pleas.delete(system);
         for (const signal of message.signals ?? []) this.signals.set(signal.id, signal);
         if (message.season) this.enterSeason(message.season);
         for (const id of message.faded ?? []) {

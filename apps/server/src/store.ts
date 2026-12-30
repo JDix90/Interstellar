@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
-import { isBotKind, type BotKind, type AdminDeed, type GameSettings, type Hazard, TIDE_STRENGTHS, PARTS, isGreatKind, validateGalaxy, type GalaxyData, type PastSeason, type Season, type GreatWork, type Patrol, type Raid, type Hideout, type Pirate, CREEDS, DILEMMA_KINDS, GOVERNOR_STRENGTHS, isRole, type Governor, SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Rigger, type Pile, readLivery, type Livery, isDeed, type LogEntry, type Snapshot, type Tally, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Unrest, type Wild } from '@galaxy/shared';
+import { RAIDERS, type Plea, isBotKind, type BotKind, type AdminDeed, type GameSettings, type Hazard, TIDE_STRENGTHS, PARTS, isGreatKind, validateGalaxy, type GalaxyData, type PastSeason, type Season, type GreatWork, type Patrol, type Raid, type Hideout, type Pirate, CREEDS, DILEMMA_KINDS, GOVERNOR_STRENGTHS, isRole, type Governor, SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Rigger, type Pile, readLivery, type Livery, isDeed, type LogEntry, type Snapshot, type Tally, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Unrest, type Wild } from '@galaxy/shared';
 
 /** A saved player. */
 export interface Account {
@@ -261,6 +261,7 @@ export interface Saved {
   wardens: { system: string; left: number }[];
   wild: Wild[];
   unrest: SavedUnrest[];
+  pleas: Plea[];
   /** The latest entries of the chronicle, oldest first. */
   chronicle: ChronicleEntry[];
   story: SavedStory | null;
@@ -312,6 +313,8 @@ export interface Store {
   deleteWild(system: string): void;
   saveUnrest(unrest: SavedUnrest): void;
   deleteUnrest(system: string): void;
+  savePlea(plea: Plea): void;
+  deletePlea(system: string): void;
   saveOutskirts(outskirts: SavedOutskirts): void;
   saveChart(chart: Chart): void;
   saveWorks(works: Works): void;
@@ -354,6 +357,7 @@ export class MemoryStore implements Store {
   readonly wardens = new Map<string, number>();
   readonly wild = new Map<string, Wild>();
   readonly unrest = new Map<string, SavedUnrest>();
+  readonly pleas = new Map<string, Plea>();
   readonly outskirts = new Map<string, SavedOutskirts>();
   readonly charts = new Map<string, Chart>();
   readonly trust = new Map<string, SavedTrust>();
@@ -390,6 +394,7 @@ export class MemoryStore implements Store {
       wardens: [...this.wardens].map(([system, left]) => ({ system, left })),
       wild: [...this.wild.values()].map((wild) => ({ ...wild })),
       unrest: [...this.unrest.values()].map((unrest) => structuredClone(unrest)),
+      pleas: [...this.pleas.values()].map((plea) => structuredClone(plea)),
       outskirts: [...this.outskirts.values()].map((outskirts) => structuredClone(outskirts)),
       works: [...this.works.values()].map((works) => structuredClone(works)),
       freighters: [...this.freighters.values()].map((freighter) => structuredClone(freighter)),
@@ -544,6 +549,14 @@ export class MemoryStore implements Store {
 
   deleteUnrest(system: string): void {
     this.unrest.delete(system);
+  }
+
+  savePlea(plea: Plea): void {
+    this.pleas.set(plea.system, structuredClone(plea));
+  }
+
+  deletePlea(system: string): void {
+    this.pleas.delete(system);
   }
 
   saveOutskirts(outskirts: SavedOutskirts): void {
@@ -724,6 +737,17 @@ function parseUnrest(text: unknown): SavedUnrest | null {
   try {
     const saved = JSON.parse(String(text)) as SavedUnrest;
     const sound = typeof saved.system === 'string' && [saved.level, saved.hands, saved.up].every(Number.isFinite) && (saved.worlds === null || (Array.isArray(saved.worlds) && saved.worlds.length > 0 && saved.worlds.every((world) => Number.isInteger(world.body) && world.hull > 0 && world.max > 0)));
+    return sound ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What a people ask for help with, as it was saved, or null if that cannot be read. */
+function parsePlea(text: unknown): Plea | null {
+  try {
+    const saved = JSON.parse(String(text)) as Plea;
+    const sound = [saved.system, saved.from].every((id) => typeof id === 'string') && [saved.comesAt, saved.until].every(Number.isFinite) && Array.isArray(saved.band) && saved.band.length > 0 && saved.band.every((kind) => kind in RAIDERS);
     return sound ? saved : null;
   } catch {
     return null;
@@ -978,6 +1002,7 @@ export class SqliteStore implements Store {
     this.db.exec('CREATE TABLE IF NOT EXISTS signals (id TEXT PRIMARY KEY, state TEXT NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS greats (system TEXT PRIMARY KEY, state TEXT NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS unrest (system TEXT PRIMARY KEY, state TEXT NOT NULL);');
+    this.db.exec('CREATE TABLE IF NOT EXISTS pleas (system TEXT PRIMARY KEY, state TEXT NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS governors (id TEXT PRIMARY KEY, state TEXT NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS story (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS galaxy (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL);');
@@ -1148,6 +1173,7 @@ export class SqliteStore implements Store {
     const riggers = this.db.prepare('SELECT state FROM riggers').all().map((row) => parseRigger(row.state)).filter((rigger) => rigger !== null);
     const governors = this.db.prepare('SELECT state FROM governors').all().map((row) => parseGovernor(row.state)).filter((governor) => governor !== null);
     const unrest = this.db.prepare('SELECT state FROM unrest').all().map((row) => parseUnrest(row.state)).filter((one) => one !== null);
+    const pleas = this.db.prepare('SELECT state FROM pleas').all().map((row) => parsePlea(row.state)).filter((plea) => plea !== null);
     const signals = this.db.prepare('SELECT state FROM signals').all().map((row) => parseSignal(row.state)).filter((signal) => signal !== null);
     const piles = this.db
       .prepare('SELECT system, stock, output, as_of FROM piles')
@@ -1173,7 +1199,7 @@ export class SqliteStore implements Store {
     const deeds = this.db.prepare('SELECT at, by_whom, what FROM deeds ORDER BY n DESC LIMIT ?').all(DEEDS_KEPT).reverse().map((row) => ({ at: Number(row.at), by: String(row.by_whom), what: String(row.what) }));
     const { beforeRiggers } = this;
     this.beforeRiggers = false;
-    return { beforeRiggers, aliveAt: alive ? Number(alive.at) : null, damage, accounts, keys, logins, deeds, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, unrest, outskirts, charts, works, freighters, riggers, piles, signals, governors, greats, surveys, logs, trust, story: parseStory(this.db.prepare('SELECT state FROM story WHERE id = 1').get()?.state) };
+    return { beforeRiggers, aliveAt: alive ? Number(alive.at) : null, damage, accounts, keys, logins, deeds, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, unrest, pleas, outskirts, charts, works, freighters, riggers, piles, signals, governors, greats, surveys, logs, trust, story: parseStory(this.db.prepare('SELECT state FROM story WHERE id = 1').get()?.state) };
   }
 
   saveAccount(account: Account): void {
@@ -1359,6 +1385,14 @@ export class SqliteStore implements Store {
 
   deleteUnrest(system: string): void {
     this.write('DELETE FROM unrest WHERE system = ?', system);
+  }
+
+  savePlea(plea: Plea): void {
+    this.write('INSERT OR REPLACE INTO pleas (system, state) VALUES (?, ?)', plea.system, JSON.stringify(plea));
+  }
+
+  deletePlea(system: string): void {
+    this.write('DELETE FROM pleas WHERE system = ?', system);
   }
 
   saveOutskirts({ system, gone, downed, downedAt, crew, out, loot, rescuer }: SavedOutskirts): void {

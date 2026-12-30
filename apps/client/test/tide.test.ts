@@ -14,7 +14,7 @@ const ship = (id: string, at: string, more: Partial<Ship> = {}): Ship => ({ id, 
 const storeOf = (guns: number[], more: Partial<Extract<ServerMessage, { type: 'welcome' }>> = {}): GameStore => {
   const store = new GameStore((id) => id.toUpperCase());
   const holdings = guns.map((defence, i) => ({ system: i === 0 ? 'home' : `s${i}`, owner: 'p1', defence, darkAt: null }));
-  store.apply({ type: 'welcome', paused: false, login: null, admin: 'no', map: 0, season: null, found: [], you: 'p1', token: 't', now: T, pace: 1, players: [pilot('p1', 'Ada')], ships: [], builds: [], holdings, rifts: [], tide: calm, relics: [], chronicle: [], odds: null, log: [], left: null, natives: true, dangers: true, wardens: [], raiders: [], works: [], unrest: [], greats: [], freighters: [], riggers: [], piles: [], signals: [], scans: [], readings: [], wild: [], trust: [], governors: [], ...more } as unknown as ServerMessage, T);
+  store.apply({ type: 'welcome', paused: false, login: null, admin: 'no', map: 0, season: null, found: [], you: 'p1', token: 't', now: T, pace: 1, players: [pilot('p1', 'Ada')], ships: [], builds: [], holdings, rifts: [], tide: calm, relics: [], chronicle: [], odds: null, dispatches: false, pleas: [], log: [], left: null, natives: true, dangers: true, wardens: [], raiders: [], works: [], unrest: [], greats: [], freighters: [], riggers: [], piles: [], signals: [], scans: [], readings: [], wild: [], trust: [], governors: [], ...more } as unknown as ServerMessage, T);
   store.now = () => T;
   return store;
 };

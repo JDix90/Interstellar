@@ -107,6 +107,18 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
     };
   }
 
+  // Raiders after what a people have, which anyone they do not count as an enemy can stop.
+  const plea = store.pleas.get(id);
+  if (plea && people && people.stance !== 'enemy' && enemies.length === 0) {
+    const now = store.now();
+    return {
+      title: plea.here ? `Protect the ${people.craft}` : `The ${people.craft} ask for help`,
+      line: plea.here ? (mine.length > 0 ? 'Destroy the raiders. Their wardens fight beside you.' : `Raiders have their stores in ${formatCountdown(Math.max(0, plea.until - now))}. Send ships here from the galaxy map.`) : `Raiders get here in ${formatCountdown(Math.max(0, plea.comesAt - now))}.${mine.length === 0 ? ' Send ships here from the galaxy map.' : ''}`,
+      tone: 'danger',
+      goals: [{ text: plea.here ? 'Destroy the raiders' : 'Be ready for them', value: `${plea.band.length} ${plea.here ? 'left' : 'coming'}`, state: 'now' }, ...extras],
+    };
+  }
+
   // Worlds that have risen have to be besieged, whoever they rose against.
   const risen = store.risenAt(id);
   if (risen && enemies.length === 0) {

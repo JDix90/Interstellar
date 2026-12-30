@@ -18,6 +18,18 @@ import { createRng, hashString } from './rng.ts';
 
 /** Trust at which a people become a pilot's allies. It rises no further. */
 export const ALLY_TRUST = 10;
+/**
+ * Traders come to trust those who protect them more than any gift can buy: see
+ * pleas.ts. At this much they are partners, and send a freighter of their own.
+ */
+export const PARTNER_TRUST = 20;
+/** The most a people of a craft can come to trust anyone. */
+export const mostTrust = (craft: Craft): number => (craft === 'traders' ? PARTNER_TRUST : ALLY_TRUST);
+/** How much of one resource partners send at a time: whichever their partner has least of. */
+export const PARTNER_LOAD = 45;
+/** How long they take to gather it, stretched by the game's pace. */
+export const PARTNER_GATHER_MS = 100_000;
+
 /** Trust of a people in someone who has attacked them. */
 export const GRUDGE_TRUST = -12;
 /** Trust earned by destroying a raider in a people's outskirts, and by destroying the raiders' den. */
@@ -81,6 +93,9 @@ export function peopleOf(seed: number, systemId: string, economy: Economy | null
   const temper = rng.next();
   return { craft, temper, trust: trustOf(temper) };
 }
+
+/** Whether a people of a craft who trust somebody so much are their partners. */
+export const arePartners = (craft: Craft, trust: number): boolean => craft === 'traders' && trust >= PARTNER_TRUST;
 
 export const stanceAt = (trust: number): Stance => (trust < 0 ? 'enemy' : trust >= ALLY_TRUST ? 'ally' : 'neutral');
 

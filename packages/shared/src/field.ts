@@ -428,6 +428,9 @@ function cull<T extends Body>(bodies: T[]): T[] {
   return lost;
 }
 
+/** How close a ship comes to raiders who are after a people's stores before the people's wardens come out to fight beside it. */
+const BESIDE = 40;
+
 export class Field {
   /** What the wardens here fly. */
   private readonly warden: WardenInfo;
@@ -450,6 +453,10 @@ export class Field {
   private robbed = 0;
   /** The depot raiders have come for, if it is not a freighter they are after. */
   prize: string | null = null;
+  /** Whether raiders have come for what this system's own people have, so that their wardens fight them: see pleas.ts. */
+  beset = false;
+  /** Whose ships have come close to those raiders: their wardens keep to cover but where somebody fights beside them. */
+  readonly beside = new Set<string>();
   /** The patrol here, whose ships it has stopped, and whether they are fighting it. */
   private readonly patrol: Warden[] = [];
   private wanted: string | null = null;
@@ -1290,11 +1297,21 @@ export class Field {
       }
     }
 
+    // Those who come for a people's stores are too many for their wardens, who only take on whichever of them somebody else has come close to.
+    if (this.robbers.length === 0) this.beside.clear();
+    const helpers = this.beset ? ships.filter((ship) => !this.foes.has(ship.owner!) && !this.atPeace(ship.owner!)) : [];
+    const met = helpers.length === 0 ? [] : this.robbers.filter((robber) => {
+      const by = helpers.filter((ship) => distance(ship, robber) <= BESIDE);
+      for (const { owner } of by) this.beside.add(owner!);
+      return by.length > 0;
+    });
+
     // Wardens pick their prey, chase it, or go home.
     for (const warden of this.wardens) {
       const { aggro, leash, range, handling } = this.warden;
       const within = warden.prey !== null ? leash : aggro;
-      this.hunt(warden, this.targetOf(warden, ships.filter((ship) => this.foes.has(ship.owner!) && distance(ship, warden.post) <= within), range), warden.post, range, handling, dt);
+      const prey: Body[] = [...ships.filter((ship) => this.foes.has(ship.owner!)), ...met];
+      this.hunt(warden, this.targetOf(warden, prey.filter((enemy) => distance(enemy, warden.post) <= within), range), warden.post, range, handling, dt);
     }
     // The cities' wardens do so too, for the holder's enemies, and for breakers.
     for (const guard of this.militia) {
@@ -1405,7 +1422,7 @@ export class Field {
     }
     for (const shell of this.shells.filter((shell) => shell.at <= t)) {
       const { by } = shell;
-      const under: Body[] = shell.to === 'tide' ? [...ships, ...this.batteries, ...this.forts, ...this.militia] : by !== null ? [...ships.filter((ship) => hostile(by, ship.owner!)), ...this.robbers, ...this.breakers] : ships.filter((ship) => this.foes.has(ship.owner!));
+      const under: Body[] = shell.to === 'tide' ? [...ships, ...this.batteries, ...this.forts, ...this.militia] : by !== null ? [...ships.filter((ship) => hostile(by, ship.owner!)), ...this.robbers, ...this.breakers] : [...ships.filter((ship) => this.foes.has(ship.owner!)), ...(this.beset && shell.to === 'wardens' ? this.robbers : [])];
       for (const on of under) if (distance(on, shell) <= SHELL_RADIUS) hits.push({ on, damage: shell.damage, to: by !== null ? 'defences' : shell.to, by });
     }
     this.shells = this.shells.filter((shell) => shell.at > t);

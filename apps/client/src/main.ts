@@ -61,6 +61,8 @@ import {
   refitPrice,
   SITE_INFO,
   ALLY_TRUST,
+  PARTNER_TRUST,
+  arePartners,
   CRAFT_GIFT,
   GIFT_COST,
   shipPrice,
@@ -127,6 +129,7 @@ import { missionOf, type Mission } from './mission.ts';
 import { Radar } from './radar.ts';
 import { setupAccount, setupGate } from './account.ts';
 import { setupCoach } from './coach.ts';
+import { dispatchesFor, pleaText, setupDispatches, type Dispatch } from './dispatches.ts';
 import { waysOn, type Lead } from './guide.ts';
 import { fitIcon, markMore, setupChronicle, setupLayers, setupPanel, setupSearch, setupSystemPanel, type Stat, type Tag } from './ui.ts';
 import { courtFull, mood, setupCourt } from './court.ts';
@@ -824,11 +827,22 @@ function start(data: GalaxyData): void {
     chooseFreighter(lead.id);
     rig.flyTo(position, Math.min(rig.distance, 60));
   };
+  /** What there is to answer near the player. Working it out plans a journey for every place they have ships, so it is kept for a moment. */
+  let called: { at: number; list: Dispatch[] } = { at: -Infinity, list: [] };
+  const dispatches = (): Dispatch[] => {
+    if (Date.now() - called.at > 400) called = { at: Date.now(), list: dispatchesFor(store, atlas, friendly) };
+    return called.list;
+  };
+  const answer = (dispatch: Dispatch): void => {
+    heeded.add(dispatch.key);
+    if (dispatch.lead.kind === 'signal') heeded.add(dispatch.lead.id);
+    follow(dispatch.lead);
+  };
   const coach = setupCoach(store, atlas, keyed('atlas.guide'), keyed('atlas.tutorial'), {
     selected: () => (state.selected >= 0 ? data.systems[state.selected]!.id : null),
     inside: () => (closeUp ? closeUp.signal ?? closeUp.place.id : null),
     onLead: follow,
-    pressed: () => alertsOf(store, friendly, (signal) => heeded.has(signal)).some(({ tone }) => tone === 'danger'),
+    pressed: () => alertsOf(store, friendly, (signal) => heeded.has(signal), dispatches()).some(({ tone }) => tone === 'danger'),
     // Somebody who follows a link to a system wants to see that.
     onNewcomer: () => void (closeUp || state.selected >= 0 || prologue.offer()),
   });
@@ -838,7 +852,7 @@ function start(data: GalaxyData): void {
 
   setupHomecoming(store, {
     onGo: (system) => go(system),
-    alerts: () => alertsOf(store, friendly, (signal) => heeded.has(signal)),
+    alerts: () => alertsOf(store, friendly, (signal) => heeded.has(signal), dispatches()),
     ways: () => (coach.learning() ? [] : waysOn(store, atlas)),
     onAlert: ({ system, enter }) => (enter ? enterSystem(indexById.get(system!)!) : go(system!)),
     onWay: ({ lead }) => lead && follow(lead),
@@ -847,6 +861,7 @@ function start(data: GalaxyData): void {
       game.read();
     },
   });
+  setupDispatches(store, dispatches, () => coach.learning(), answer);
   const story = setupStory(store, data, {
     onPublish: (fragment) => game.publish(fragment),
     onShare: (fragment, to) => game.share(fragment, to),
@@ -924,6 +939,11 @@ function start(data: GalaxyData): void {
     },
     signal: () => ships.signal,
     heeded: (signal) => heeded.has(signal),
+    dispatches,
+    onDispatch(key) {
+      const dispatch = dispatches().find((one) => one.key === key);
+      if (dispatch) answer(dispatch);
+    },
     onSignal: (id) => goToSignal(id, indexById.get(store.signals.get(id)?.base ?? '') ?? -1),
     onGovernor: (id) => court.show(id),
     onEnterSignal: enterSignal,
@@ -1787,29 +1807,35 @@ function start(data: GalaxyData): void {
     el('sysPeopleText').hidden = people === null;
     if (!people) return;
     const who = `The ${people.craft} of ${name}`;
+    const trader = people.craft === 'traders';
+    const partners = arePartners(people.craft, people.trust);
     const everyAlly = 'let you build here, mend your ships, pass your supply on and fight your enemies here';
     el('sysPeopleText').textContent =
       people.stance === 'ally'
-        ? `${who} are your allies. They ${everyAlly}. ${CRAFT_GIFT[people.craft].replace(/^They/, 'They also')}`
+        ? `${who} are your ${partners ? 'partners: a freighter of theirs brings you what you have least of' : 'allies'}. They ${everyAlly}. ${CRAFT_GIFT[people.craft].replace(/^They/, 'They also')}${!partners && trader && store.dispatches ? ' Keep raiders off them, and they become partners who send you goods.' : ''}`
         : people.stance === 'enemy'
           ? `${who} are your enemies and take no gifts. Destroying raiders or a den in their outskirts may change their minds.`
           : `${who} are neutral: trust ${people.trust} of ${ALLY_TRUST}. Earn it with gifts, or by clearing raiders from their outskirts. As allies they would ${everyAlly}. ${CRAFT_GIFT[people.craft].replace(/^They/, 'They also')}`;
     const meter = el('sysTrust');
-    meter.hidden = el('sysTrustRow').hidden = people.stance !== 'neutral';
-    el('sysTrustText').textContent = `${Math.max(0, people.trust)} of ${ALLY_TRUST}`;
-    meter.setAttribute('aria-valuemax', String(ALLY_TRUST));
+    const most = people.stance === 'ally' && trader && store.dispatches ? PARTNER_TRUST : ALLY_TRUST;
+    meter.hidden = el('sysTrustRow').hidden = people.stance !== 'neutral' && most === ALLY_TRUST;
+    el('sysTrustText').textContent = `${Math.max(0, people.trust)} of ${most}`;
+    meter.setAttribute('aria-valuemax', String(most));
     meter.setAttribute('aria-valuenow', String(Math.max(0, people.trust)));
-    meter.querySelector('i')!.style.width = `${(Math.max(0, people.trust) / ALLY_TRUST) * 100}%`;
+    meter.querySelector('i')!.style.width = `${(Math.max(0, people.trust) / most) * 100}%`;
     const gift = el<HTMLButtonElement>('sysGift');
     gift.hidden = !present || people.stance !== 'neutral';
     gift.textContent = `Gift ${GIFT_COST} credits`;
     gift.disabled = store.myCredits < GIFT_COST;
     const invite = el<HTMLButtonElement>('sysInvite');
     invite.hidden = !present || people.stance !== 'ally';
+    /** Why they cannot be asked, or what attacking them costs, for as long as it is asked. */
+    let why = '';
     if (!invite.hidden) {
       const { left, den, rescuer } = store.raidersOf(closeUp!.place.id);
       const price = joinPrice(store.populationAt(closeUp!.place.id), rescuer === store.you, store.myGovernors.some(({ at, strength }) => at !== null && strength === 'envoy' && store.runs(at, 'envoy')));
-      invite.textContent = left > 0 || den ? (den ? 'Destroy their raiders and the den yourself, and they join you for nothing' : 'Destroy the raiders first, then ask them to join you') : store.contested(closeUp!.place.id) ? 'Ask them to join you · enemies are here' : price === 0 ? 'Ask them to join you, for nothing' : `Ask them to join you · ${price} credits`;
+      why = left > 0 || den ? (den ? 'Destroy their raiders and the den yourself, and they join you for nothing.' : 'Destroy the raiders first, then ask them to join you.') : store.contested(closeUp!.place.id) ? 'They cannot join you while enemies are here.' : '';
+      invite.textContent = why ? 'Ask them to join you' : price === 0 ? 'Ask them to join you, for nothing' : `Ask them to join you · ${price} credits`;
       invite.disabled = left > 0 || den || store.contested(closeUp!.place.id) || store.myCredits < price;
     }
     const attack = el<HTMLButtonElement>('sysAttack');
@@ -1820,6 +1846,9 @@ function start(data: GalaxyData): void {
     attack.hidden = !present || people.stance === 'enemy' || (pirate !== null && pirate.settling !== closeUp!.place.id);
     attack.textContent = asked ? 'Press again to attack' : 'Attack them';
     attack.classList.toggle('sure', asked);
+    if (asked) why = people.stance === 'ally' ? `You lose their trust and their help${partners ? ', their freighter too' : ''}, and everyone reads of it.` : 'It makes enemies of them.';
+    el('sysPeopleNote').hidden = why === '';
+    el('sysPeopleNote').textContent = why;
   }
   el('sysGift').addEventListener('click', () => closeUp && game.gift(closeUp.place.id));
   el('sysInvite').addEventListener('click', () => closeUp && game.invite(closeUp.place.id));
@@ -1925,11 +1954,12 @@ function start(data: GalaxyData): void {
     const foe = mine > 0 ? foesAt(system.id) : null;
     // Raiders at a friend's freighter can be left to them too.
     const raid = store.raided(system.id).find((freighter) => friendly(freighter.owner, system.id));
+    const plea = people?.stance !== 'enemy' && store.pleas.get(system.id) || null;
     const pirate = store.natives ? pirateChoice(store, system.id) : null;
     const act = pirate?.act?.kind === 'den' ? pirate.act : null;
     el('sysDen').hidden = !act?.enabled;
     el('sysLeaveBox').hidden = true;
-    el('sysAuto').hidden = foe === null && !(act && mine > 0 && store.raidersOf(system.id).left > 0) && !(raid && mine > 0);
+    el('sysAuto').hidden = foe === null && !(act && mine > 0 && store.raidersOf(system.id).left > 0) && !(raid && mine > 0) && !(plea?.here && mine > 0 && !pirate);
     el('sysYard').hidden = foe !== null || !store.buildsShipsAt(system.id);
     el('sysAutoFight').title = `Without you, ${autoText(mine)}`;
     showOdds(el('sysOdds'), el('sysAuto').hidden ? null : system.id);
@@ -1950,6 +1980,7 @@ function start(data: GalaxyData): void {
     if (pirate && pirate.act?.kind === 'settle' && !foe && raided) text = `The raiders here let you be, until you fire on them. ${pirate.text}`;
     else if (pirate && pirate.act?.kind !== 'settle' && pirate.act?.kind !== 'unsettle' && !(foe && lair === null)) text = `${pirate.title}. ${pirate.text}${lair !== null && lair !== store.you ? denText : ''}`;
     else if (raid && !struck && !foe) text = `Raiders have stopped ${whoseFreighter(store, raid)} here. ${raidText(store, raid)} ${mine > 0 ? `${tap} where ${ships} should fly. If you do not, whatever is here fights them when the time is up.` : 'Get ships here before then. What they take goes to their den, and whoever destroys that gets it back.'}`;
+    else if (plea && !foe && !pirate) text = pleaText(plea, people!, mine > 0, `${tap} where ${ships} should fly.`);
     else if (struck) text = strikeText(threat, mine, `${tap} where ${ships} should fly.`);
     else if (foe?.fort) text = `${foe.text.replace(/^./, (c) => c.toUpperCase())} ${foe.text.includes(' and ') ? 'defend' : 'defends'} this system. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly. The fortress reaches further than a battery and hits more than twice as hard: come in force, with Bulwarks in front. While it stands you cannot besiege the system.`;
     else if (foe && foe.batteries > 0) text = `${holder!.name} holds this system with ${foe.batteries} ${foe.batteries === 1 ? 'battery' : 'batteries'}${foe.guards > 0 ? `, ${foe.guards} ${foe.guards === 1 ? 'warden' : 'wardens'} of its cities` : ''}${enemies.length > 0 ? ` and ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly. A battery fires on whatever comes inside its red ring, so ${foe.batteries === 1 ? 'together you do better than alone' : 'come in from one side and take them one at a time'}. Until ${foe.batteries === 1 ? 'it is' : 'all are'} gone you cannot besiege the system.`;

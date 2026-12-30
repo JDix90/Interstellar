@@ -33,6 +33,7 @@ import { about, lasts, lowText, patrolText, runsLow, sackText, shortText, upkeep
 import { formatCountdown, formatRate } from './format.ts';
 import { greatAlerts } from './greatworks.ts';
 import { seenAs, standing } from './court.ts';
+import type { Dispatch } from './dispatches.ts';
 import { NEWS_MS, type BattleReport, type GameStore } from './store.ts';
 import { sortie } from './pirates.ts';
 import { signalCard, signalName } from './signals.ts';
@@ -107,6 +108,8 @@ export interface Alert {
   /** The governor it is about, and what the button that opens their card says. */
   governor?: string;
   see?: string;
+  /** The dispatch it stands for, which is not told again once it has been looked at. */
+  dispatch?: string;
   /** Whether it is the choice of how to go on after losing everything. */
   fallen?: boolean;
   /** What a patrol asks to let ships pass, while it waits for an answer, and whether this player has that much. */
@@ -115,7 +118,7 @@ export interface Alert {
 }
 
 /** Everything that needs this player's attention, the most pressing first. */
-export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: string) => boolean = () => false): Alert[] {
+export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: string) => boolean = () => false, dispatches: readonly Dispatch[] = []): Alert[] {
   if (store.link === 'offline') return [{ key: 'offline', tone: 'warn', title: 'Game server not reachable', text: 'Your ships and systems are safe, and will reappear when it is back. Trying again…' }];
   const me = store.me;
   if (store.link !== 'online' || !me) return [];
@@ -203,6 +206,10 @@ export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: 
     const there = store.myShips.filter((ship) => signalAt(ship.journey, now) === signal.id);
     if (there.length > 0 && !(signal.id === heart && alerts.some((alert) => alert.story === 'heart')) && !heeded(`there|${signal.id}`)) alerts.push({ key: `there|${signal.id}`, tone: 'info', title: `Your ${there.length === 1 ? 'ship has' : 'ships have'} reached the signal`, text: `Near ${store.nameOfSystem(signal.base)}. Fades in ${formatCountdown(Math.max(0, signal.until - now))}.`, signal: signal.id, enter: true });
   }
+  // Somebody else in need of help: whoever has the least time left stands for them all, until it has been looked at.
+  const calls = dispatches.filter(({ key, kind, mine, late, system, lead }) => !mine && !late && kind !== 'signal' && !alerts.some((alert) => alert.system === system) && (lead.label === 'Enter' || (!heeded(key) && !store.myShips.some((ship) => ship.journey?.stops.at(-1)!.id === system))));
+  const [call] = calls;
+  if (call) alerts.push({ key: `call|${call.key}|${call.lead.label}`, tone: call.tone === 'danger' ? 'warn' : call.tone, title: call.title, text: `${call.text}${calls.length > 1 ? ` ${calls.length - 1} more in Dispatches.` : ''}`, system: call.system, dispatch: call.key, enter: call.lead.label === 'Enter' });
   // Signals are offers, not dangers: once looked at, the map is reminder enough.
   // The nearest stands for them all.
   const fresh = [...store.signals.values()]
@@ -294,6 +301,9 @@ export interface HudHandlers {
   chosen(): ReadonlySet<string>;
   /** Shows a system: its details, and on the map. */
   onGo(system: string): void;
+  /** Everything there is to answer near the player: see dispatches.ts. */
+  dispatches(): readonly Dispatch[];
+  onDispatch(key: string): void;
   onEnter(system: string): void;
   /** A pilot in the standings was clicked. */
   onFind(playerId: string): void;
@@ -443,7 +453,10 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     el('tideHeart').hidden = openHeart(store) === null;
     el('tideBtn').classList.toggle('heart', heart !== null);
     el('tideBtn').hidden = chip === '';
-    say(el('barTide'), chip);
+    // On a phone there is only room for the word when it is not a calm one.
+    const calm = chip.startsWith('Calm · ');
+    el('barCalm').hidden = !calm;
+    say(el('barTide'), calm ? chip.slice('Calm · '.length) : chip);
     el('tideBtn').classList.toggle('near', threats.length > 0);
 
     if (!el('empire').hidden) {
@@ -521,7 +534,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
   let alertsBuilt = '';
   const renderAlerts = () => {
     // What is running low is told once there is something to be done about it.
-    const all = alertsOf(store, handlers.friendly, handlers.heeded).filter(({ key }) => key !== 'low' || !handlers.learning());
+    const all = alertsOf(store, handlers.friendly, handlers.heeded, handlers.learning() ? [] : handlers.dispatches()).filter(({ key }) => key !== 'low' || !handlers.learning());
     // Inside a system they wait behind a button in the bar, less those about where the player is.
     const place = handlers.place();
     // On the map the card that is open says it all about its signal.
@@ -539,7 +552,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     if (key !== alertsBuilt) {
       alertsBuilt = key;
       list.replaceChildren(
-        ...alerts.map(({ system, signal, from, enter, governor, see, fallen, toll, story }) => {
+        ...alerts.map(({ system, signal, from, enter, governor, see, fallen, toll, story, dispatch }) => {
           const item = document.createElement('li');
           item.append(document.createElement('b'), document.createElement('span'));
           const button = (label: string, press: () => void) => {
@@ -558,7 +571,8 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
           if (signal && enter) button('Enter', () => handlers.onEnterSignal(signal));
           if (signal) button('Show', () => handlers.onSignal(signal));
           if (system && enter) button('Enter', () => handlers.onEnter(system));
-          if (system) button('Show', () => handlers.onGo(system));
+          if (dispatch && !enter) button('Show', () => handlers.onDispatch(dispatch));
+          else if (system) button('Show', () => handlers.onGo(system));
           if (fallen) button('Choose', handlers.onFallen);
           if (governor) button(see!, () => handlers.onGovernor(governor));
           if (from) {

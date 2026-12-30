@@ -65,7 +65,7 @@ Gaps found:
 | 3 | Bounties earned by defences while away stop where income does, at half a store | Otherwise being away is the best way to earn |
 | 4 | The captain's log replaces "While you were away". It is kept by the server and stays unread until it has been read | A refresh must not lose the news, and a second device must not repeat it |
 | 5 | Deeds are counted, and known for what they are: five callings, none exclusive, that change nothing but how a pilot is known | Recognition without a grind. Renown stays what it was |
-| 6 | Dispatches are worked out from the live game each time, not stored as quests | They cannot go stale, be claimed twice or outlive what they are about |
+| 6 | Dispatches are worked out from the live game each time, by the page, from what the server already tells everyone. There are no quests, stored or otherwise, and nothing to claim: the server pays for what is done, once, as it always did | They cannot go stale, be claimed twice or outlive what they are about |
 | 7 | Peoples can be raided too, and ask for help | A real event with a loser, which gives diplomacy and protection something to do |
 | 8 | Traders you have protected can become partners: a trust that gifts cannot buy. Their own freighter then flies to your capital | One tangible step past "ally" that is not annexing them |
 | 9 | Prototypes are off unless `GALAXY_PROTOTYPES=on` | They have to earn their place |
@@ -114,6 +114,6 @@ Each can be tried by itself.
 | A | Built, tested, played through at desktop and phone size |
 | B | Built, tested, played start to finish by three scripted pilots |
 | C | Built, tested, compared over 48 hours |
-| D1 | Not started |
-| D2 | Not started |
+| D1 | Built, tested, played at desktop and phone size. Playing it by hand found that wardens won alone while a parked ship took the thanks: they now fight only beside somebody |
+| D2 | Built, tested, seen on screen from ally to partner |
 | E1, E2, E3 | Not started |

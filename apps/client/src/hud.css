@@ -109,8 +109,8 @@
   letter-spacing: 0.08em;
 }
 
-.topbar:not(.playing) :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn),
-body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn) {
+.topbar:not(.playing) :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn, #dispatchBtn),
+body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn, #dispatchBtn) {
   display: none;
 }
 
@@ -1523,7 +1523,7 @@ body:has(#guide:not([hidden])) .hint {
 
 /* --- Inside a system, and before being let in --------------------------------------- */
 
-body.in-system :is(.topbar > h1, .hud-left, .hud-middle, .panel, #dock, .search, #helpBtn, #mapBtn, #chronicleBtn, #pilotsBtn, .bar-tide),
+body.in-system :is(.topbar > h1, .hud-left, .hud-middle, .panel, #dock, .search, #helpBtn, #mapBtn, #chronicleBtn, #dispatchBtn, #pilotsBtn, .bar-tide),
 body:not(.in-system) :is(.bar-system, #worldsBtn, #keysBtn),
 body.barred :is(.guide, .standoff, .dock, .pop) {
   display: none !important;
@@ -1770,7 +1770,7 @@ body.barred :is(.guide, .standoff, .dock, .pop) {
     max-height: none;
   }
 
-  body:has(#panel:not([hidden])) #guideCount {
+  body:has(#panel:not([hidden])) :is(#guideCount, #guideWays) {
     display: none;
   }
 
@@ -1870,7 +1870,7 @@ body.barred :is(.guide, .standoff, .dock, .pop) {
     max-height: none;
   }
 
-  body:has(#panel:not([hidden])) #guideCount {
+  body:has(#panel:not([hidden])) :is(#guideCount, #guideWays) {
     display: none;
   }
 
@@ -2061,7 +2061,7 @@ body:not(.in-system) .elsewhere {
   display: none !important;
 }
 
-.elsewhere b {
+:is(.elsewhere, .tally) b {
   min-width: 18px;
   padding: 1px 5px;
   border-radius: 9px;
@@ -2071,12 +2071,92 @@ body:not(.in-system) .elsewhere {
   text-align: center;
 }
 
-.elsewhere.warn b {
+:is(.elsewhere, .tally).warn b {
   background: var(--warm);
 }
 
-.elsewhere.danger b {
+:is(.elsewhere, .tally).danger b {
   background: #ff5d5d;
+}
+
+.dispatches {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dispatches li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  background: rgb(255 255 255 / 4%);
+}
+
+.dispatches li.warn {
+  border-color: var(--warm);
+}
+
+.dispatches li.danger {
+  border-color: #ff5d5d;
+}
+
+.dispatches li.late {
+  opacity: 0.65;
+}
+
+.dispatches li > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.dispatches li p {
+  margin: 3px 0;
+}
+
+.dispatches li small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.dispatches li .reach {
+  color: inherit;
+}
+
+.dispatches li button {
+  min-width: 64px;
+  min-height: 40px;
+}
+
+.pop-lead {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.people-note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+/* How many dispatches there are, on the corner of their sign. */
+.tally {
+  position: relative;
+}
+
+.tally b {
+  position: absolute;
+  top: -5px;
+  right: -5px;
 }
 
 #elsewhereList li {
@@ -2379,6 +2459,20 @@ body.pirate .topbar span:has(> #barSystems) {
 
   .playing .search:focus-within {
     flex-basis: 100%;
+  }
+
+  .topbar.playing {
+    gap: 6px 5px;
+  }
+
+  .topbar .bar-icon {
+    flex: 1 1 36px;
+    min-width: 36px;
+    max-width: 48px;
+  }
+
+  #barCalm {
+    display: none;
   }
 
   .fallen-dens small {

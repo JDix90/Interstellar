@@ -21,6 +21,7 @@ import { isEnding, isFragment, type Ending, type PastSeason, type Season } from 
 import type { Tide } from './tide.ts';
 import type { Unrest } from './unrest.ts';
 import type { Wild } from './wild.ts';
+import type { Plea } from './pleas.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
@@ -273,7 +274,7 @@ export interface Odds {
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; /** The name this player is saved under, or null if only browsers with a key can open them. */ login: string | null; admin: AdminStanding; now: number; /** Whether an admin has paused the game: its clock stands still. */ paused: boolean; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; unrest: Unrest[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; riggers: Rigger[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; log: LogEntry[]; /** What this player had when they left, if they have not yet read what has happened since. */ left: Snapshot | null; piracy: Piracy; map: number; season: Season | null; found: number[] }
+  | { type: 'welcome'; you: string; token: string; /** The name this player is saved under, or null if only browsers with a key can open them. */ login: string | null; admin: AdminStanding; now: number; /** Whether an admin has paused the game: its clock stands still. */ paused: boolean; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; /** Whether there are dispatches, and what peoples ask for help with now. */ dispatches: boolean; pleas: Plea[]; wardens: Wardens[]; raiders: Raiders[]; unrest: Unrest[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; riggers: Rigger[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; log: LogEntry[]; /** What this player had when they left, if they have not yet read what has happened since. */ left: Snapshot | null; piracy: Piracy; map: number; season: Season | null; found: number[] }
   /**
    * `map` in a welcome is the seed of the galaxy this is played in; `season` is null in a game without a story, and `found`
    * the fragments of it this player knows that have not been published.
@@ -290,11 +291,12 @@ export type ServerMessage =
    * Each freighter listed replaces the client's copy of it; `retired` lists the ids of ones there are no more, as `scrapped` does for Riggers.
    * Each governor listed replaces the client's copy; `resigned` lists the ids of those who serve nobody any more.
    * Each signal listed replaces the client's copy of it; `faded` lists the ids of ones there are no more.
+   * Each plea listed replaces the client's copy of it; `answered` lists the systems where that is over.
    * `hidden` lists ships this player can no longer see: they are at a pirate's den, or nearly there.
    * So does each restless system listed; one at level 0 whose worlds are not fighting is restless no more.
    * Each wild system listed replaces the client's copy of it; `tamed` lists those with nothing wild left about them.
    */
-  | { type: 'delta'; now: number; season?: Season; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; unrest?: Unrest[]; wild?: Wild[]; tamed?: string[]; left?: string[]; works?: Works[]; greats?: GreatWork[]; dismantled?: string[]; freighters?: Freighter[]; riggers?: Rigger[]; scrapped?: string[]; retired?: string[]; piles?: Pile[]; signals?: Signal[]; faded?: string[]; governors?: Governor[]; resigned?: string[]; hidden?: string[] }
+  | { type: 'delta'; now: number; season?: Season; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; unrest?: Unrest[]; wild?: Wild[]; tamed?: string[]; left?: string[]; works?: Works[]; greats?: GreatWork[]; dismantled?: string[]; freighters?: Freighter[]; riggers?: Rigger[]; scrapped?: string[]; retired?: string[]; piles?: Pile[]; signals?: Signal[]; faded?: string[]; /** Peoples who ask for help, and systems where that is over. */ pleas?: Plea[]; answered?: string[]; governors?: Governor[]; resigned?: string[]; hidden?: string[] }
   /** One more entry in this player's log. */
   | { type: 'log'; entry: LogEntry }
   /** What this player sees of the space round the system they are watching, ten times a second while they watch. */

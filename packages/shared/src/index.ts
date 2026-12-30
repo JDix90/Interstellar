@@ -44,6 +44,7 @@ export * from './riggers.ts';
 export * from './bots.ts';
 export * from './natives.ts';
 export * from './pirates.ts';
+export * from './pleas.ts';
 export * from './reach.ts';
 export * from './patrols.ts';
 export * from './raids.ts';

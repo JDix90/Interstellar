@@ -1,5 +1,5 @@
 import {
-  HAVEN_RADIUS, HOME_RAIDERS, ORBIT, REACHES, RESOURCES, WORK_INFO, WORK_YIELDS, cityAt, isBeginners, roomTaken, hasGreatCity, inWords, isLaden, mostLevels, planJourney, resourcesAt, roomAt, shipCost, shortOf,
+  HAVEN_RADIUS, HOME_RAIDERS, fleetText, ORBIT, REACHES, RESOURCES, WORK_INFO, WORK_YIELDS, cityAt, isBeginners, roomTaken, hasGreatCity, inWords, isLaden, mostLevels, planJourney, resourcesAt, roomAt, shipCost, shortOf,
   systemDetail, workKindsAt, workPrice, workersOf, workersUsed, type Resource, type RouteGraph, type StarSystem, type WorkKind, isRising, rigLimit, RIGGER_CREDITS, type Work, CRAFT_GIFT, GIFT_COST, GIFT_TRUST, ALLY_TRUST, MS_PER_TRAVEL_HOUR, fortifyCost, hopHours } from '@galaxy/shared';
 import { openingSteps, workTime } from './building.ts';
 import { about, lasts, runsLow } from './dangers.ts';
@@ -50,7 +50,7 @@ export const SAVE = 'save';
 
 /** The different things there are to do with an empire. None is asked for: they are there to choose between. */
 export type Way = 'explore' | 'take' | 'befriend' | 'protect' | 'build' | 'fight';
-const WAY_OF: Record<string, Way> = { signal: 'explore', take: 'take', people: 'befriend', guard: 'protect', hunt: 'fight' };
+const WAY_OF: Record<string, Way> = { signal: 'explore', take: 'take', people: 'befriend', guard: 'protect', plea: 'protect', hunt: 'fight' };
 /** Which of them a goal belongs to. */
 export const wayOf = (id: string): Way => WAY_OF[id.split('|')[0]!] ?? 'build';
 
@@ -64,7 +64,7 @@ const heldBy = (store: GameStore): string[] => [...store.holdings].filter(([, ow
 const docked = (store: GameStore, system: string) => store.myShips.filter((ship) => !ship.journey && ship.at === system);
 
 /** How long ships take from one system to another, in a quick game, or null if there is no way. */
-function trip(atlas: Atlas, from: string, to: string): number | null {
+export function trip(atlas: Atlas, from: string, to: string): number | null {
   return planJourney(atlas.graph(), from, to, 0)?.stops.at(-1)!.at ?? null;
 }
 
@@ -386,6 +386,15 @@ function* goals(store: GameStore, atlas: Atlas): Generator<Pointer, void> {
 function* further(store: GameStore, atlas: Atlas, held: readonly string[]): Generator<Pointer, void> {
   const now = store.now();
   const from = [...new Set(store.myShips.filter((ship) => !ship.journey && !ship.claim).map((ship) => ship.at))];
+  // Somebody who asks for help will not ask for long.
+  for (const { system, band, here, comesAt, until } of store.me?.pirate ? [] : store.pleas.values()) {
+    const people = store.peopleAt(system);
+    const way = Math.min(Infinity, ...from.map((at) => (at === system ? 0 : trip(atlas, at, system) ?? Infinity)));
+    if (!people || people.stance === 'enemy' || now + way * store.myPace * 1.2 > until) continue;
+    const when = here ? 'are there now' : `get there in ${formatCountdown(Math.max(0, comesAt - now))}`;
+    yield { id: `plea|${system}`, title: `Help the ${people.craft} of ${store.nameOfSystem(system)}`, text: `Raiders ${when}: ${fleetText(band)}. Drive them off and its people trust you more.`, lead: { label: `Show ${store.nameOfSystem(system)}`, kind: 'show', system, send: docked(store, system).length === 0 } };
+    break;
+  }
   const heart = store.season?.heart?.signal;
   const signals = [...store.signals.values()].filter(({ id }) => id !== heart).sort((a, b) => store.offHome(a) - store.offHome(b));
   for (const signal of signals) {

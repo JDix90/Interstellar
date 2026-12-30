@@ -1,5 +1,5 @@
 import {
-  BASE_FLEET, DILEMMA_MS, FRAGMENTS, FREE_SHIPS, FREE_SYSTEMS, GIFT_COST, GREAT_CITY, HAVEN_RADIUS, MAX_DEFENCE, MOST_FLEET, PARTS, PART_MS, POPULATIONS, PUBLISH_RENOWN, MOST_CREW, MOST_RIGGERS, RIGGER_CREDITS, RAID_WARNING_MS, RELICS, RELOCATE_COST,
+  BASE_FLEET, DILEMMA_MS, FRAGMENTS, FREE_SHIPS, FREE_SYSTEMS, GIFT_COST, GREAT_CITY, HAVEN_RADIUS, MAX_DEFENCE, MOST_FLEET, PARTS, PART_MS, POPULATIONS, PUBLISH_RENOWN, MOST_CREW, MOST_RIGGERS, RIGGER_CREDITS, RAID_WARNING_MS, PLEA_WARNING_MS, RELICS, RELOCATE_COST,
   SIGNAL_MS, SPARE, STOCKPILE_MS, SYSTEMS_EACH, WATCH_CYCLE_MS, WATCH_WINDOW_MS, hasGreatCity, RESOURCES, type Ending,
 } from '@galaxy/shared';
 import { runsLow } from './dangers.ts';
@@ -168,6 +168,13 @@ export const TOPICS: readonly Topic[] = [
     text: (pace) => `Raiders come for farms, mines and cities now and then, where little guards them. You have ${formatSpan(RAID_WARNING_MS * pace)}' warning. Batteries or a few ships left there keep most away. The more you hold, and the more dens are near, the more of them come and the more they fly: quick Darters, Snipers that fire from afar, Brutes in heavy plate, and a Captain with a price on their head at the front of the largest. What they break into is out of action until it mends, and what they take is in their den.`,
     view: 'map', urgent: true,
     met: ({ store }) => store.me?.raid !== undefined,
+  },
+  {
+    id: 'dispatches', group: 'The galaxy', title: 'Dispatches',
+    card: 'Somebody near you needs help. Dispatches, in the bar at the top, lists all that is going on within your reach, and how long there is.',
+    text: (pace) => `Dispatches list what is really happening near you: freighters being robbed, raids, signals, and peoples who ask for help. Each ends when it ends, whoever sees to it. Raiders go for the stores of free peoples, traders most of all, and are seen ${formatSpan(PLEA_WARNING_MS * pace)} ahead. Get ships there and the wardens fight beside you. The people trust you more for it. Traders you have kept safe become partners, which no gift can buy: a freighter of theirs brings you what you have least of. Fail to come when they count on you and they trust you less.`,
+    view: 'map', spot: '#dispatchBtn', passing: true,
+    met: ({ store }) => store.dispatches && [...store.pleas.values()].some((plea) => (store.peopleAt(plea.system)?.stance ?? 'enemy') !== 'enemy' && store.offHome(store.placeOf(plea.system)!) < 300),
   },
   {
     id: 'defences', group: 'Your empire', title: 'Defences',

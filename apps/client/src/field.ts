@@ -461,7 +461,7 @@ export class FieldLayer {
         ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
       }
-      const carrier = `${unit.owner === store.you ? 'Your' : `${pilot}'s`} freighter${freighter?.raid ? ` · ${formatCountdown(freighter.until - store.now())}` : ''}`;
+      const carrier = `${freighter?.gift ? (unit.owner === store.you ? "Your partners'" : `${pilot}'s partners'`) : unit.owner === store.you ? 'Your' : `${pilot}'s`} freighter${freighter?.raid ? ` · ${formatCountdown(freighter.until - store.now())}` : ''}`;
       const great = unit.id === RING_ID ? 'Gate ring' : wonder ? `${GREAT_INFO[wonder.kind].name}${isFinished(wonder) ? '' : ` · ${wonder.parts} of ${PARTS} parts`}` : null;
       const name = great ?? (what === 'rigger' ? (unit.owner === store.you ? 'Your Rigger' : `${pilot}'s Rigger`) : freighter ? carrier : depot ? `${WORK_INFO[depot.kind].depot.replace(/^./, (c) => c.toUpperCase())}` : guard ? (unit.owner === store.you ? "Your city's warden" : `${pilot}'s city warden`) : battery ? (unit.owner === store.you ? 'Your battery' : `${pilot}'s battery`) : unit.owner === store.you ? 'You' : pilot);
       // A battery's goes below, clear of the ships that fight over it.
