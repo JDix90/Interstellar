@@ -522,7 +522,7 @@ function start(data: GalaxyData): void {
     const cargo = ship ? store.cargoOf(ship.id) : null;
     const dockedHere = ship !== undefined && !ship.journey && ship.at === selected;
     const the = (name: string) => name.replace(/^The/, 'the');
-    if (dockedHere && cargo) panel.setRelicMove({ label: `Set ${the(relicKind(cargo.id).name)} down here`, enabled: true });
+    if (dockedHere && cargo) panel.setRelicMove(resting ? { label: 'Another relic rests here', enabled: false } : { label: `Set ${the(relicKind(cargo.id).name)} down here`, enabled: true });
     else if (dockedHere && resting && !store.piracy.mine) panel.setRelicMove(holder?.id === me.id ? { label: `Take ${the(relicKind(resting.id).name)} aboard`, enabled: true } : { label: `Hold this system to take ${the(relicKind(resting.id).name)}`, enabled: false });
     else panel.setRelicMove(null);
 
@@ -1371,6 +1371,7 @@ function start(data: GalaxyData): void {
   function exitSystem(then?: () => void): void {
     if (!closeUp) return;
     const { index, signal } = closeUp;
+    passages.hush();
     crossFade(() => {
       fieldScene.group.removeFromParent();
       fieldScene.clear();
@@ -2197,7 +2198,7 @@ function start(data: GalaxyData): void {
     lookToFly();
     steerTo(mark.x, mark.y);
   }
-  setupPassages(store, data.seed, () => sound.play('relic', { gain: 0.7 }));
+  const passages = setupPassages(store, data.seed, (relic) => el('entrance').hidden && !(sheetsBelow() && el<HTMLDialogElement>('world').open) && (relic === null || (closeUp?.place.id === relic.at && !closeUp.signal)) && !(closeUp && troubleAt(closeUp.place.id)), () => sound.play('relic', { gain: 0.7 }));
   const worldCard = setupWorldCard(store, data.seed, { onStudy: study, onWake: (relic, at) => game.wake(relic, at), onScan: (at, body) => game.scan(at, body), onScanAll: (at) => game.survey(at), onRaise: (at, body, kind) => game.raise(at, body, kind), onRig: (at, body, kind) => game.rig(at, body, kind), onRaze: (at, body, kind) => game.raze(at, body, kind), onYard: visitYard });
 
   /** Shows what is known of a world, and what can be done about it. */
@@ -2209,6 +2210,7 @@ function start(data: GalaxyData): void {
       panel.show(system);
       updateOrders();
     }
+    if (sheetsBelow()) passages.hush();
     worldCard.open(system, systemDetail(data.seed, system), body);
   }
 

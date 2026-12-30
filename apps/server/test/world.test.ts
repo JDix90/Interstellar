@@ -3468,7 +3468,7 @@ describe('World: relics', () => {
     const bobHome = ship(bob).at;
     fly(ada, bobHome);
     // Both ships are lost, and the Crown lies at Bob's home.
-    expect(relic(world, 'crown')).toEqual({ id: 'crown', at: bobHome, carrier: null });
+    expect(relic(world, 'crown')).toMatchObject({ id: 'crown', at: bobHome, carrier: null });
   });
 
   it('the Anvil lets its wielder build more ships, while they hold it', () => {

@@ -861,8 +861,9 @@ const RELIC: Record<RelicPower, readonly ((kit: Kit) => void)[]> = {
       // Somebody's scaffolding, half way up it.
       for (let n = 0; n < 5; n++) {
         const y = -0.62 + n * 0.17;
-        k.box([0.27, y, -0.36 + n * 0.015], [0.2, 0.012, 0.24], METAL);
-        for (const z of [-0.47, -0.25]) strut(k, [0.35, y, z], [0.35, y + 0.17, z], 0.008, METAL, 4);
+        k.box([0.02, y, -0.27], [0.24, 0.012, 0.22], METAL);
+        for (const x of [-0.09, 0.13]) strut(k, [x, y, -0.37], [x, y + 0.17, -0.37], 0.008, METAL, 4);
+        strut(k, [n % 2 ? -0.09 : 0.13, y, -0.37], [n % 2 ? 0.13 : -0.09, y + 0.17, -0.37], 0.006, METAL, 4);
       }
     },
     // The chain. Each link is newer than the one before.

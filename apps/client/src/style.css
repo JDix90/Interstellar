@@ -239,6 +239,34 @@ button:hover {
   font-style: italic;
 }
 
+/* On a phone it takes the place of the goals for as long as it is up. */
+@media (width <= 720px), (height <= 480px) {
+  .passage {
+    top: 62px;
+    gap: 5px;
+    padding: 12px 18px 14px;
+    background: rgb(5 8 16 / 92%);
+    border-radius: 14px;
+  }
+
+  .passage:hover {
+    background: rgb(5 8 16 / 92%);
+  }
+
+  .passage b {
+    font-size: 17px;
+  }
+
+  .passage span {
+    font-size: 14px;
+    line-height: 1.45;
+  }
+
+  .telling #mission {
+    visibility: hidden;
+  }
+}
+
 .entrance {
   position: fixed;
   inset: 0;

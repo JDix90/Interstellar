@@ -46,6 +46,7 @@ Then open http://localhost:8899. The first lines the server prints name the save
 | 12 | Scanning is worth it and not a chore | Take a system, press "Scan 4 worlds", see what turns up | One press does them all; raiders in hiding stop it and are a fight, not a disaster; rich ground is where you then build | yes | random play | yes | **no** |
 | 13 | Raiders are not all alike | Clear a system next to home, then one six lanes out | The level is seen before it is felt; a mixed fleet does better than the same number of Cutters | yes | 40 fights a figure | yes | **no** |
 | 14 | The entrance does not get old | Enter five systems, two signals and a relic | The fourth system opens with the short fade; a press ends any of them | yes | no | yes | **no** |
+| 15 | A relic's story is worth following | Send a ship to a relic, read what is written on it, find the part told elsewhere, wake it | They can say afterwards what one of the relics was for; they go to a second one unasked | yes | random play | yes | **no** |
 
 For 9, copy the save while the game is stopped and point `DB_FILE` at the copy.
 

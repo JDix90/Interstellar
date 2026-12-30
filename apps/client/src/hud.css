@@ -524,6 +524,10 @@ body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn, #dispa
   --story: #ff9ec7;
 }
 
+.story.relic-page {
+  --story: #f2cd7c;
+}
+
 #chronicleNews,
 .story {
   display: flex;

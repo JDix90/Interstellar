@@ -265,7 +265,7 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'relics', group: 'The galaxy', title: 'Relics',
     card: 'A relic rests at this system. Hold the system, supplied, and its power is yours: enter the system and click it to read about it.',
-    text: () => `The gold signs on the map are relics: ${RELICS.length} of them, each resting at a system. Hold that system, supplied, and you wield the relic. A docked ship can take a relic aboard and set it down at another system. It does nothing while it is carried, and if the ship is lost it falls where that happened.`,
+    text: () => `The gold signs on the map are relics: ${RELICS.length} of them, each resting at a system. Hold that system, supplied, and you wield the relic. Each has a story in five parts: go and see it, read what is written on it, and listen for the rest elsewhere. An ally of whoever holds it can read it too. Know the whole of it, and you can wake the relic you wield: once in a while it does something nothing else can. What you have learnt is under Relics in the chronicle. A docked ship can take a relic aboard and set it down at another system. It does nothing while it is carried, and if the ship is lost it falls where that happened.`,
     view: 'map',
     met: ({ store, selected }) => selected !== null && store.relicAt(selected) !== null,
   },

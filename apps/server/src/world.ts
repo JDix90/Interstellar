@@ -1157,6 +1157,8 @@ export class World {
         const kept = savedRelics.get(power);
         const relic: Relic = kept && this.tierOf.has(kept.at) ? { ...kept, carrier: kept.carrier !== null && this.ships.has(kept.carrier) ? kept.carrier : null } : { id: power, at: site, carrier: null, keepers: [], awake: null, restsUntil: 0 };
         this.relics.set(power, relic);
+        // Saves from before there was only ever one to a system can have more.
+        if (relic.carrier === null) relic.at = this.roomFor(relic, relic.at);
         if (!kept || kept.at !== relic.at || kept.carrier !== relic.carrier) this.store.saveRelic(relic);
       });
     }
@@ -1311,6 +1313,8 @@ export class World {
     if (!this.accounts.has(playerId)) return fail('unknown-player', 'There is no such pilot.');
     this.logins.forget(playerId);
     this.expel(this.accounts.get(playerId)!, now, 'was removed from');
+    // What their ships were in the way of goes on.
+    this.advance(now);
     this.finish(now);
     return { ok: true };
   }
@@ -2263,6 +2267,8 @@ export class World {
       const carried = this.cargoOf(ship.id);
       if (action === 'unload') {
         if (!carried) return fail('no-relic', 'That ship is not carrying a relic.');
+        const there = this.restingAt(ship.at);
+        if (there) return fail('no-relic', `${relicKind(there.id).name} rests here already. There is room for one.`);
         this.setRelic(carried, ship.at, null);
         this.record('relic', `${this.nameOf(playerId)} set ${relicKind(carried.id).name} down at ${this.placeName(ship.at)}.`, ship.at, playerId);
         return { ok: true };
@@ -2289,12 +2295,27 @@ export class World {
 
   /** Puts a relic somewhere: at rest at a system, or aboard a ship there. */
   private setRelic(relic: Relic, at: string, carrier: string | null): void {
-    relic.at = at;
+    relic.at = carrier === null ? this.roomFor(relic, at) : at;
     relic.carrier = carrier;
     this.store.saveRelic(relic);
     this.touched.relics.add(relic.id);
     // The Lantern feeds supply from wherever it rests.
     this.supplyStale = true;
+  }
+
+  private restingAt(system: string): Relic | undefined {
+    return [...this.relics.values()].find((relic) => relic.carrier === null && relic.at === system);
+  }
+
+  /** Where a relic comes to rest that is let go of at a system: there, or if another has the room, at the nearest system without one, and one of the same pilot's if they have any. */
+  private roomFor(relic: Relic, at: string): string {
+    const taken = (system: string) => (this.restingAt(system) ?? relic) !== relic;
+    if (!taken(at)) return at;
+    const holder = this.holdings.get(at);
+    const near = [at];
+    for (const system of near) for (const { to } of this.graph.edges[this.graph.index.get(system)!]!) if (!near.includes(this.graph.ids[to]!)) near.push(this.graph.ids[to]!);
+    const free = near.filter((system) => !taken(system));
+    return (holder === undefined ? undefined : free.find((system) => this.holdings.get(system) === holder)) ?? free[0] ?? at;
   }
 
   /** Whether a player wields a relic: holds the system it rests at, supplied. */
@@ -2337,8 +2358,8 @@ export class World {
     const { title } = loreOf(this.seed, power)[part]!;
     const relic = this.relics.get(power)!;
     if (!knowsAll(parts)) {
-      // Whoever is there sees it for themselves; the rest is worth a line in the log.
-      if (part > 0) this.tell(playerId, `${part === ECHO ? 'You have heard something about' : 'You have read something on'} ${lowerFirst(name)}: “${title}”.`, { log: true });
+      // Whoever reads it sees it for themselves. What is heard elsewhere says where to look for the rest.
+      if (part === ECHO) this.tell(playerId, `You have heard something of ${lowerFirst(name)}${relic.carrier === null ? `, which rests at ${this.placeName(relic.at)}` : ''}: “${title}”.`, { log: true, system: relic.at });
       return;
     }
     const account = this.accounts.get(playerId)!;
@@ -2447,6 +2468,8 @@ export class World {
           this.store.saveBuild(build);
           this.touched.builds.add(build.id);
         }
+        // They are there at once, unless something holds one up.
+        this.advance(now);
       } else if (power === 'anchor') {
         if (at === undefined || this.holdings.get(at) !== playerId) return fail('not-yours', 'Choose a system of yours for it to hold fast.');
         if (this.tideOff) return fail('no-relic', 'There is no Tide for it to hold against.');
@@ -7481,7 +7504,8 @@ export class World {
       feeds.push(supplyTree(this.graphOf(owner), lantern.at, friendly, blockaded));
     }
     this.feeds.set(owner, feeds);
-    this.hubs.set(owner, feeds.flatMap((feed) => [...feed].filter(([, next]) => next === null).map(([system]) => system)));
+    // Once each, even with the Lantern at the capital: what is made there is not made twice.
+    this.hubs.set(owner, [...new Set(feeds.flatMap((feed) => [...feed].filter(([, next]) => next === null).map(([system]) => system)))]);
     return new Set(feeds.flatMap((feed) => [...feed.keys()]));
   }
 
@@ -8248,7 +8272,7 @@ export class World {
     const cargo = this.cargoOf(ship.id);
     if (cargo) {
       this.setRelic(cargo, at, null);
-      this.record('relic', `${relicKind(cargo.id).name} fell at ${this.placeName(at)} when ${this.nameOf(ship.owner)}'s ship was lost.`, at, this.holdings.get(at) ?? null);
+      this.record('relic', `${relicKind(cargo.id).name} fell at ${this.placeName(cargo.at)} when ${this.nameOf(ship.owner)}'s ship was lost.`, cargo.at, this.holdings.get(cargo.at) ?? null);
     }
     if (ship.fit === 'flagship') this.record('battle', `${this.nameOf(ship.owner)}'s flagship was destroyed ${this.lairs.has(at) ? `in ${this.partOf(at)}` : `at ${this.placeName(at)}`}.`, this.lairs.has(at) ? null : at, null);
     this.supplyStale = true;

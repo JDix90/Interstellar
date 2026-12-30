@@ -50,7 +50,8 @@ describe('the story of a relic', () => {
     expect(lore.at(-1)!.lore.reading).toBeNull();
     world.steer(ada, middle, first.x, first.y, [ship]);
     until(() => known(ada).includes(1), 120_000);
-    expect(told(news, ada, /You have read something on the Compass/)).toBe(true);
+    // It is shown to whoever reads it, and needs no news as well.
+    expect(told(news, ada, /Compass/)).toBe(false);
     // What is in the middle of it is for those who know the rest.
     const names = spot(NAMES);
     world.steer(ada, middle, names.x, names.y, [ship]);
@@ -106,7 +107,7 @@ describe('the story of a relic', () => {
 
   it('has a part that is told elsewhere: on a world, at a signal or by a people, sooner to those who have seen it', () => {
     let luck = 0;
-    const { deep, ada, known, learn, news } = withRelic('compass', undefined, () => luck);
+    const { deep, ada, known, learn, news, run } = withRelic('compass', undefined, () => luck);
     luck = 0.4;
     deep.overhear(ada, 'signal');
     expect(known(ada)).toEqual([]);
@@ -116,16 +117,17 @@ describe('the story of a relic', () => {
     expect(known(ada)).toEqual([0]);
     deep.overhear(ada, 'signal');
     expect(known(ada)).toEqual([0, ECHO]);
-    expect(told(news, ada, /You have heard something about the Compass/)).toBe(true);
+    run(200);
+    expect(told(news, ada, /You have heard something of the Compass, which rests at /)).toBe(true);
   });
 
   it('is told by a people who trust a pilot, and forgotten with the pilot', () => {
-    const { world, deep, ada, clock, inside, run } = withRelic('crown');
+    const { world, deep, ada, inside, place, run } = withRelic('crown');
     inside.accounts.get(ada)!.credits = 5000;
-    const free = galaxy.systems.map(({ id }) => id).find((id) => !inside.holdings.has(id) && world.gift(ada, id).ok)!;
+    // The first people met who take a gift are friends after it, and this is what they talk of.
+    const free = galaxy.systems.map(({ id }) => id).find((id) => !inside.holdings.has(id) && place(ada, id) && world.gift(ada, id).ok)!;
     expect(stanceAt(world.trustIn(ada).find(({ system }) => system === free)!.trust)).not.toBe('enemy');
     expect(world.loreFor(ada)).toEqual([{ relic: 'crown', parts: [ECHO], reading: null }]);
-    deep.setTrust(ada, free, 0, clock.now);
     run(100);
     world.remove(ada);
     expect(deep.lore.size).toBe(0);
@@ -155,6 +157,29 @@ describe('those who have had a relic', () => {
     run(200);
     expect(relic().keepers.map(({ name }) => name)).toEqual(['Ada', 'Bob', 'Ada']);
     expect(world.snapshot().relics).toHaveLength(5);
+  });
+});
+
+describe('two relics in one place', () => {
+  it('there is room for one: a second is not set down there, and one that falls there comes to rest nearby', () => {
+    const { world, deep, inside, ada, place } = withRelic('anvil');
+    const ship = place(ada, middle);
+    deep.setRelic(deep.relics.get('crown')!, middle, ship);
+    expect(world.moveRelic(ada, ship, 'unload')).toMatchObject({ ok: false, message: 'The Anvil rests here already. There is room for one.' });
+    inside.destroy(inside.ships.get(ship)!);
+    // At another of hers, since she holds the place it fell at.
+    expect([capital, outpost]).toContain(deep.relics.get('crown')!.at);
+  });
+
+  it('the Lantern at a capital does not count what is made there twice', () => {
+    const { deep, run, me } = withRelic('lantern');
+    deep.setRelic(deep.relics.get('lantern')!, capital, null);
+    run(400);
+    // What is made where it rested has to be carried again, and nothing else has changed.
+    const { ore, food } = me().output;
+    deep.setRelic(deep.relics.get('lantern')!, galaxy.systems.at(-1)!.id, null);
+    run(400);
+    expect([ore, food]).toEqual([me().output.ore, me().output.food]);
   });
 });
 

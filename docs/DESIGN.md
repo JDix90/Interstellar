@@ -176,6 +176,17 @@ Fighting by hand, by a script that keeps its ships together and uses their speci
 
 A person flies better than the script, so the figures are for comparing. What they show is that five Cutters no longer go everywhere, and that a fleet of different ships does.
 
+## Afterwards: the relics, and what is told of them
+
+Asked for: structures far larger and more impressive, a depth of story to discover, and allies able to study each other's. The branch is its own, on top of the one before.
+
+- **Size and place.** They were a third the size and stood at the edge of the haven. They now stand in open space where ships can fly through them: between the Compass's rings, under the Anvil's hammer. Each has parts that move, lights that go about on it, and windows.
+- **Five parts to each story**, found in different ways on purpose: seeing it, flying to what is written on it, one part that is told elsewhere, and the names of its keepers, which grow with this galaxy's own history. Reading takes a few seconds each and nothing has to be repeated.
+- **What it is for.** Knowing a whole story lets whoever wields the relic wake it, for something nothing else can do. The power to go for one by force is what it was. The story is a second reason, open to someone who explores and never fights.
+- **Allies.** Whoever holds the system decides who reads by whom they ally with. That is the gain from a neighbour with a relic.
+- **The hint.** The five are the fittings of one harbour. None of the parts says so, or names the Tide. The line that does is only for whoever knows all five. It fits the story that is off by default, and gives away none of it.
+- **What was left out:** that waking one should draw the Tide. It would have been the best of all for the mood, but it would fall on neighbours who had no say.
+
 ## Risks that remain
 
 1. **No person has played this stage.** Everything here was tried by tests, by scripts and by looking at screens. Whether it is any fun is not known.
@@ -201,4 +212,5 @@ A person flies better than the script, so the figures are for comparing. What th
 | E3 | Audited on a save of its own; one fault fixed. Stays off |
 | Cruel governors, the resistance, the way to a shipyard | Built, tested, played at desktop and phone size |
 | The ship queue, scans before building, raiders of five levels, entrances | Built, tested, seen at desktop and phone size |
+| Relics: size, stories, waking | Built, tested, read and woken at desktop and phone size |
 | Playing by people, on a real phone, at real length | **Not done** |

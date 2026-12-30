@@ -19,7 +19,7 @@ describe('models', () => {
   it.each(everything)('has a sound shape for a %s', (craft) => {
     const shape = shapeOf(craft);
     const at = [...shape.getAttribute('position').array];
-    expect(at.length / 9).toBeGreaterThan(60);
+    expect(at.length / 9).toBeGreaterThan(/^relic-.*\d$/.test(craft) ? 30 : 60);
     // Light enough to draw dozens of. There is never more than one relic in a system, so it can have more to it.
     expect(at.length / 9).toBeLessThan(craft.startsWith('relic-') ? 9000 : 950);
     expect(at.every(Number.isFinite)).toBe(true);

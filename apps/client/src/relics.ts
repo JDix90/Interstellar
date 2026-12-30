@@ -100,19 +100,31 @@ const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as
 /** How long words stay for somebody to read them, in milliseconds. */
 export const readingTime = (text: string): number => 4500 + text.length * 62;
 
-/** Shows each new part of a story as it is learnt: a few words over the view, that go by themselves or at a press. */
-export function setupPassages(store: GameStore, seed: number, onShow: (relic: RelicPower) => void): void {
+/**
+ * Shows each new part of a story as it is learnt: a few words over the view, that go by themselves or at a press.
+ * They wait for a quiet moment, and what there is to see at a relic until this player is looking at it: `inView` tells
+ * of both, and is asked about nothing in particular for the rest.
+ */
+export function setupPassages(store: GameStore, seed: number, inView: (relic: Relic | null) => boolean, onShow: () => void): { /** Takes down what is up, when the view goes somewhere else. */ hush(): void } {
   const box = el('passage');
-  const queue: { power: RelicPower | null; from: string; title: string; text: string }[] = [];
+  const queue: { power: RelicPower | null; part: number; from: string; title: string; text: string }[] = [];
   let timer = 0;
+  const ready = ({ power, part }: (typeof queue)[number]): boolean => inView(power === null || part > 0 ? null : store.relics.get(power)!);
   const next = () => {
     clearTimeout(timer);
-    const passage = queue.shift();
-    if (!passage) {
-      box.classList.remove('on');
-      timer = window.setTimeout(() => (box.hidden = true), 700);
+    const i = queue.findIndex(ready);
+    if (i < 0) {
+      if (box.classList.contains('on')) {
+        box.classList.remove('on');
+        document.body.classList.remove('telling');
+        timer = window.setTimeout(next, 700);
+        return;
+      }
+      box.hidden = true;
+      if (queue.length > 0) timer = window.setTimeout(next, 400);
       return;
     }
+    const passage = queue.splice(i, 1)[0]!;
     el('passageFrom').textContent = passage.from;
     el('passageTitle').textContent = passage.title;
     el('passageText').textContent = passage.text;
@@ -121,7 +133,8 @@ export function setupPassages(store: GameStore, seed: number, onShow: (relic: Re
     box.classList.remove('on');
     void box.offsetWidth;
     box.classList.add('on');
-    if (passage.power) onShow(passage.power);
+    document.body.classList.add('telling');
+    if (passage.power) onShow();
     timer = window.setTimeout(next, readingTime(passage.text));
   };
   box.addEventListener('click', next);
@@ -133,11 +146,20 @@ export function setupPassages(store: GameStore, seed: number, onShow: (relic: Re
       if (!relic) continue;
       const row = storyRows(store, seed, relic)[part]!;
       const { parts } = store.lore.get(power)!;
-      queue.push({ power, from: `${relicKind(power).name} · ${parts.length} of ${LORE_PARTS}`, title: row.title, text: row.text });
-      if (knowsAll(parts) && store.relics.size === RELICS.length && RELICS.every((kind) => knowsAll(store.lore.get(kind.power)?.parts ?? []))) queue.push({ power: null, from: 'The relics', ...LORE_END });
+      queue.push({ power, part, from: `${relicKind(power).name} · ${parts.length} of ${LORE_PARTS}`, title: row.title, text: row.text });
+      if (knowsAll(parts) && store.relics.size === RELICS.length && RELICS.every((kind) => knowsAll(store.lore.get(kind.power)?.parts ?? []))) queue.push({ power: null, part: LORE_PARTS, from: 'The relics', ...LORE_END });
     }
     if (idle) next();
   });
+  return {
+    hush() {
+      if (!box.classList.contains('on')) return;
+      clearTimeout(timer);
+      box.classList.remove('on');
+      document.body.classList.remove('telling');
+      timer = window.setTimeout(next, 700);
+    },
+  };
 }
 
 /** The page of the chronicle about the relics. Returns whether there is anything on it. */

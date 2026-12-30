@@ -554,6 +554,10 @@ kbd {
   font-style: italic;
 }
 
+.relic-page ol ul + button {
+  margin: 10px 0 6px;
+}
+
 .world-story button {
   min-height: 34px;
   margin-top: 7px;
