@@ -1,7 +1,7 @@
 import {
   HAVEN_RADIUS, HOME_RAIDERS, fleetText, ORBIT, REACHES, RESOURCES, WORK_INFO, WORK_YIELDS, cityAt, isBeginners, roomTaken, isKnown, unscanned, hasGreatCity, inWords, isLaden, mostLevels, planJourney, resourcesAt, roomAt, shipCost, shortOf,
   systemDetail, workKindsAt, workPrice, workersOf, workersUsed, type Resource, type RouteGraph, type StarSystem, type WorkKind, isRising, rigLimit, RIGGER_CREDITS, type Work, CRAFT_GIFT, GIFT_COST, GIFT_TRUST, ALLY_TRUST, MS_PER_TRAVEL_HOUR, fortifyCost, hopHours } from '@galaxy/shared';
-import { openingSteps, workTime } from './building.ts';
+import { openingSteps, SCAN_GOAL, workTime } from './building.ts';
 import { about, lasts, runsLow } from './dangers.ts';
 import { formatCountdown } from './format.ts';
 import { myGreat } from './greatworks.ts';
@@ -236,7 +236,7 @@ export function stepMission(progress: Progress, store: GameStore, atlas: Atlas, 
       title: 'Put it to work',
       line: blind ? 'Have your Cutter look over its worlds first. Nothing can be built on one it has not scanned, and some hide something.' : busy ? 'You can go back to the map: it goes on by itself.' : `${store.nameOfSystem(system)} is yours, and joined to your home. ${touch ? 'Tap' : 'Click'} the world, and press "Build".`,
       tone: 'good',
-      goals: [goal('Take the system', '', 'done'), goal('Scan its worlds', unseen > 0 ? `${unseen} left` : '', unseen === 0 ? 'done' : blind ? 'now' : 'extra'), goal(`Build a ${nameOf(busy?.kind ?? work!.kind)}`, busy ? workTime(store, system, busy) : work!.name, blind ? 'next' : 'now')],
+      goals: [goal('Take the system', '', 'done'), goal(SCAN_GOAL, unseen > 0 ? `${unseen} left` : '', unseen === 0 ? 'done' : blind ? 'now' : 'extra'), goal(`Build a ${nameOf(busy?.kind ?? work!.kind)}`, busy ? workTime(store, system, busy) : work!.name, blind ? 'next' : 'now')],
     };
   }
   return null;

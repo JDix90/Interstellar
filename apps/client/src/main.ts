@@ -99,12 +99,12 @@ import {
   type Signal,
 } from '@galaxy/shared';
 import { greatNote, greatPanel, letsMeThrough, myGate } from './greatworks.ts';
-import { OrbitRig } from './camera.ts';
+import { HASTE, OrbitRig } from './camera.ts';
 import { feeling, friendsNote, patrolText, reachNote, shipUpkeepText } from './dangers.ts';
 import { HEART_COLOR, RAIDER_COLOR, REBEL_COLOR, RELIC_COLOR, SIGNAL_COLOR } from './glyphs.ts';
 import { callState, openHeart, setupStory } from './story.ts';
 import { placeOf, signalMission, signalName } from './signals.ts';
-import { lacking, orbitNote, planOf, worksNote, risingAt, scanStep, yardStep, type YardStep } from './building.ts';
+import { lacking, orbitNote, planOf, worksNote, risingAt, SCAN_GOAL, scanStep, yardStep, type YardStep } from './building.ts';
 import { RELIC, YARD, setupWorldCard } from './world.ts';
 import { relicPost, wielderText } from './relics.ts';
 import { isMoment, quarryOf, specialState, type Quarry } from './quarry.ts';
@@ -120,7 +120,7 @@ import { setupStick } from './stick.ts';
 import { GameStore } from './store.ts';
 import { buildSpaceView, buildSystemView, type SystemView } from './systemView.ts';
 import { FieldLayer, unitsNow } from './field.ts';
-import { FieldScene, RELIC_ID, YARD_ID } from './fieldScene.ts';
+import { FieldScene, RELIC_ID, RELIC_SIZE, YARD_ID } from './fieldScene.ts';
 import { SoundBoard } from './sound.ts';
 import { setupPaint } from './paint.ts';
 import { raidText, whoseFreighter } from './freight.ts';
@@ -133,6 +133,7 @@ import { waysOn, type Lead } from './guide.ts';
 import { fitIcon, markMore, setupChronicle, setupLayers, setupPanel, setupSearch, setupSystemPanel, type Stat, type Tag } from './ui.ts';
 import { governorText, courtFull, mood, setupCourt } from './court.ts';
 import { setupHomecoming } from './homecoming.ts';
+import { entranceFor, readEntered, setupEntrance, withEntered } from './entrance.ts';
 import { setupPrologue } from './prologue.ts';
 import { setupTidePanel } from './tidePanel.ts';
 import { pirateChoice, setupFallen } from './pirates.ts';
@@ -799,6 +800,21 @@ function start(data: GalaxyData): void {
   };
 
   const keyed = (name: string) => (profile ? `${name}.${profile}` : name);
+  /** What this browser keeps under a name: null if there is nothing, or it keeps nothing. */
+  const kept = (key: string): string | null => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  };
+  const keep = (key: string, value: string): void => {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // Not remembered, then.
+    }
+  };
   /** Plays over the map, so it waits until there is one to play over. */
   const prologue = setupPrologue(store, rig, data.systems.map((system) => system.id), (system) => galaxy.positions[indexById.get(system) ?? -1] ?? null, keyed('atlas.prologue'), {
     onStart() {
@@ -1259,7 +1275,12 @@ function start(data: GalaxyData): void {
     const detail = signal ? null : systemDetail(data.seed, system);
     // Dive towards the system while the screen fades.
     rig.flyTo((signal && ships.spot(signal, signal.base, new THREE.Vector3())) ?? galaxy.positions[index]!, 8);
-    crossFade(() => {
+    // Whoever is taken there to be shown something gets to see it at once.
+    const relic = signal ? null : store.relicAt(system.id);
+    const place = { system: system.id, signal: signal?.id ?? null, relic: relic?.id ?? null };
+    const been = readEntered(kept(ENTERED_KEY));
+    const entrance = instant || then || reducedMotion || store.link !== 'online' || troubleAt(system.id) ? null : entranceFor(been, place);
+    const show = () => {
       fieldScene.group.removeFromParent();
       closeUp?.view.dispose();
       const view = detail ? buildSystemView(detail, { animate: !reducedMotion }) : buildSpaceView(hashString(system.id));
@@ -1292,7 +1313,54 @@ function start(data: GalaxyData): void {
       state.hover = -1;
       if (!signal) setParams({ system: system.id, view: 'system' });
       then?.();
-    }, instant);
+    };
+    if (!entrance) return crossFade(show, instant);
+    keep(ENTERED_KEY, JSON.stringify(withEntered(been, place)));
+    entrances.play({
+      kind: entrance,
+      name: system.name,
+      color: detail ? `#${detail.stars[0]!.color.replace('#', '')}` : '#8fd8d0',
+      sight: entrance === 'relic' ? relicKind(relic!.id).name : null,
+      swap: show,
+      onSight() {
+        if (entrance === 'relic') {
+          sound.play('relic', { gain: 0.9 });
+          return gazeAt(relicPost(data.seed, system));
+        }
+        // It opens from further off, and closes in.
+        systemRig.pullIn(2.1, 2.2);
+      },
+      onEnd() {
+        gazing = false;
+        systemRig.haste = HASTE;
+        if (entrance === 'relic' && closeUp?.place.id === system.id) resetView();
+      },
+    });
+  }
+
+  /** Whether anything is going on at a place that will not wait for this player to get there. */
+  function troubleAt(id: string): boolean {
+    if (store.enemiesAt(id) || store.me?.raid?.system === id || foesAt(id) !== null) return true;
+    if (store.field?.system !== id) return false;
+    const { units, shells, roused } = store.field;
+    const mine = (unit: string | null) => unit !== null && units.get(unit)?.owner === store.you;
+    return roused || shells.length > 0 || [...units.values()].some((unit) => unit.aim !== null && (mine(unit.id) || mine(unit.aim)));
+  }
+  const ENTERED_KEY = keyed('atlas.entered');
+  const entrances = setupEntrance(el('entrance'), (kind) => sound.play('arrive', kind === 'signal' ? { gain: 0.55, rate: 1.7 } : { gain: 0.8 }), () => closeUp !== null && troubleAt(closeUp.place.id));
+  /** Set while a relic is being looked at on arrival: the view goes slowly round it. */
+  let gazing = false;
+  /** Looks up at a relic from close by. */
+  function gazeAt(at: { x: number; y: number }): void {
+    if (!closeUp) return;
+    closeUp.focus = -1;
+    systemPanel.setFocus(-1);
+    gazing = true;
+    const point = fieldPlace(at);
+    systemRig.lookFrom(Math.atan2(-point.x, -point.z) + 2.4, 1.3);
+    systemRig.flyTo(point, RELIC_SIZE * 5.2);
+    systemRig.snap();
+    systemRig.pullIn(1.7, 1.1);
   }
 
   /** Back out to the galaxy map: to where the dive started, or on to somewhere else. */
@@ -1990,13 +2058,14 @@ function start(data: GalaxyData): void {
     // Whoever is still being shown how things are done has something else to build first.
     const taught = coach.mission(system.id);
     el('sysYard').hidden = foe !== null || (step === null ? !store.buildsShipsAt(system.id) : taught !== null);
-    const look = foe !== null ? null : scanStep(store, data.seed, system);
+    const scanFirst = taught?.goals.some(({ text }) => text === SCAN_GOAL) === true;
+    const look = foe !== null || (taught !== null && !scanFirst) ? null : scanStep(store, data.seed, system);
     el('sysScan').hidden = look === null;
     const scanAll = el<HTMLButtonElement>('sysScanAll');
     if (look && scanAll.textContent !== look.label) scanAll.textContent = look.label;
     scanAll.disabled = !look?.enabled;
     // It is what comes first where something is to be built and nothing can be yet.
-    scanAll.classList.toggle('primary', taught !== null);
+    scanAll.classList.toggle('primary', scanFirst);
     const open = el<HTMLButtonElement>('sysYardOpen');
     if (open.textContent !== (step?.label ?? 'Build ships')) open.textContent = step?.label ?? 'Build ships';
     open.disabled = step !== null && !step.enabled;
@@ -2447,6 +2516,7 @@ function start(data: GalaxyData): void {
       const flying = followed === view.mainIndex && shipsHere().length > 0;
       if (before) systemRig.follow(before, view.bodyPosition(followed), !flying);
       moveView(dt);
+      if (gazing) systemRig.turnBy(dt * 0.14);
       systemRig.update(dt);
       const here = closeUp.place;
       // The last look at a place where every ship is lost stays only long enough to see them go.

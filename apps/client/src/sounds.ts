@@ -125,6 +125,17 @@ const RECIPES = {
   overcharge: () => finish(shape(mix([dull(tone(0.8, slide(170, 760, 0.5), saw), slide(700, 5000, 0.5)), 0.5], [tone(0.8, slide(342, 1525, 0.5)), 0.5]), (t) => Math.min(1, t / 0.06) * (t < 0.5 ? 0.4 + 1.2 * t : Math.exp((0.5 - t) / 0.08))), 0.5),
   /** Surge: a rush of air going past. */
   surge: () => finish(shape(mix([thin(dull(noise(0.95, 11), (t) => 500 + 4200 * Math.sin(Math.min(1, t / 0.7) * Math.PI)), 260), 1], [tone(0.95, slide(110, 260, 0.4)), 0.4]), (t) => Math.min(1, t / 0.1) * (t < 0.3 ? 1 : Math.exp((0.3 - t) / 0.17))), 0.55),
+  /** Coming in from between the stars: a rush that rises, falls away and lands softly. */
+  arrive: () => {
+    const rise = (t: number) => Math.sin(Math.min(1, t / 1.9) * Math.PI) ** 1.4;
+    return finish(mix(
+      [shape(thin(dull(noise(2.3, 15), (t) => 180 + 3600 * rise(t)), 120), (t) => rise(t)), 1],
+      [shape(tone(2.3, (t) => 70 + 120 * rise(t)), (t) => rise(t) * 0.8), 0.6],
+      [later(shape(tone(0.65, slide(74, 38, 0.4)), struck(0.02, 0.18)), 1.62), 1],
+    ), 0.5);
+  },
+  /** Something very old and very large comes into view: low notes that do not quite agree. */
+  relic: () => finish(shape(mix([tone(2.38, () => 65.4), 1], [tone(2.38, () => 98.3), 0.7], [tone(2.38, () => 154.6), 0.4], [tone(2.38, () => 156.4), 0.4], [tone(2.38, () => 233.4), 0.16]), (t) => Math.min(1, t / 0.7) ** 2 * Math.exp(-Math.max(0, t - 0.9) / 0.5)), 0.5),
   /** Pierce: a beam held on, and heavy with it. */
   pierce: () => finish(warm(shape(mix([tone(1, (t) => 118 + 5 * sine(t * 23), saw), 0.5], [tone(1, slide(1450, 610, 0.7), saw), 0.25], [thin(dull(noise(1, 12), slide(9000, 2200, 0.7)), 900), 0.4]), (t) => Math.min(1, t / 0.008) * (t < 0.58 ? 1 : Math.exp((0.58 - t) / 0.09))), 1.5), 0.62),
   /** Brace: plates closing, and a ring from them. */

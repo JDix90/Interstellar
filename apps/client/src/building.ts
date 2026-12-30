@@ -288,6 +288,9 @@ export function roomText(store: GameStore, seed: number, system: StarSystem, ind
   return `Room for ${room} here. ${used > workers ? `This system needs ${used} workers and has ${workers}, so everything goes slower.` : `${used} of ${workers} workers in this system are busy.`}`;
 }
 
+/** What there is to do, where worlds are left to scan. */
+export const SCAN_GOAL = 'Scan its worlds';
+
 /** The way to have a Cutter go round every world of a system that nothing can be built on before it is scanned, as one button. Null where there is none left, or no Cutter to do it. */
 export function scanStep(store: GameStore, seed: number, system: StarSystem): { label: string; enabled: boolean } | null {
   if (!store.natives || store.you === null) return null;
@@ -432,7 +435,7 @@ export function spareGoals(store: GameStore, seed: number, system: StarSystem): 
   if (hurt > 0) goals.push({ text: 'Wait for the damage to mend', value: `${hurt} out of action` });
   const scanned = store.scans.get(system.id)?.bodies;
   const unseen = unscanned(detail, scanned).length;
-  if (unseen > 0) goals.push({ text: 'Scan its worlds', value: store.myShips.some((ship) => store.isAt(ship, system.id) && ship.fit === 'cutter') ? `${unseen} left` : 'takes a Cutter' });
+  if (unseen > 0) goals.push({ text: SCAN_GOAL, value: store.myShips.some((ship) => store.isAt(ship, system.id) && ship.fit === 'cutter') ? `${unseen} left` : 'takes a Cutter' });
   const room = (i: number) => isKnown(detail, i, scanned) && roomTaken(works, i) < roomAt(detail, i);
   const idle = workersOf(store.populationAt(system.id), works) - workersUsed(works);
   const open = [...detail.bodies, null].some((_, i) => room(i) && workKindsAt(seed, system, i).some((kind) => kind !== 'city' && !works.some((work) => work.body === i && work.kind === kind)));

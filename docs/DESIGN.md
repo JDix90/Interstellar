@@ -155,6 +155,27 @@ Two notes from play testing, built on top of this stage.
 - **Left for later.** Other pilots helping a resistance.
 - **To watch.** Whether 15 minutes before the first resistance is long enough to be worth the price, and whether beating it again and again is a plan rather than a chore. The numbers are first guesses (`CRUEL_GROWS`, `RESISTANCE_FROM`, `RESISTANCE_BROKEN`, `helpersFor`).
 
+## Afterwards: a queue, scans that matter, raiders of five levels, and an entrance
+
+Four more notes from play testing.
+
+- **A queue is a queue.** A yard builds one ship at a time, Riggers included, and the rest wait, marked so. A flagship has a slip of its own.
+- **Scanning comes before building.** It was something to do once for a little Renown. Now a world has to be scanned before anything new goes up on it, and a scan can turn up rich ground, a cache, or raiders who were hiding there (`finds.ts`). One press does all of a system, so that it is a decision and a small risk, not a chore. The main world needs none, so a system just taken by force can still be put to use at once.
+- **Raiders of five levels.** Five or six Cutters beat eleven raiders because every raider was much the same. There are now five levels of each of the five kinds, seen in their size, spikes and lit bars, and all kinds fly from the start. A large squadron draws in fewer of them than it did, but better ones, and their levels go up with the distance from home and the size of the empire.
+- **An entrance, now and then.** A rush of stars for the first three systems, each signal, and the first sight of each relic. Everything else keeps the short fade, since what is seen every time is soon only a delay.
+
+Fighting by hand, by a script that keeps its ships together and uses their specials: the share of systems cleared of their raiders, 40 fights each.
+
+| Ships | | Near home | Frontier | Deep | Far |
+|---|---|---|---|---|---|
+| 5 Cutters | before | 95% | 88% | 73% | 13% |
+| | now | 73% | 43% | 8% | 3% |
+| 6 Cutters | before | 90% | 70% | 35% | 13% |
+| | now | 80% | 55% | 35% | 8% |
+| 8 of mixed kinds | now | 100% | 100% | 90% | 78% |
+
+A person flies better than the script, so the figures are for comparing. What they show is that five Cutters no longer go everywhere, and that a fleet of different ships does.
+
 ## Risks that remain
 
 1. **No person has played this stage.** Everything here was tried by tests, by scripts and by looking at screens. Whether it is any fun is not known.
@@ -179,4 +200,5 @@ Two notes from play testing, built on top of this stage.
 | E2 | Prototype built, tested, seen on screen. Off by default. Never built by two people |
 | E3 | Audited on a save of its own; one fault fixed. Stays off |
 | Cruel governors, the resistance, the way to a shipyard | Built, tested, played at desktop and phone size |
+| The ship queue, scans before building, raiders of five levels, entrances | Built, tested, seen at desktop and phone size |
 | Playing by people, on a real phone, at real length | **Not done** |
