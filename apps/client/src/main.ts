@@ -133,6 +133,7 @@ import { setupPaint } from './paint.ts';
 import { raidText, whoseFreighter } from './freight.ts';
 import { missionOf, type Mission } from './mission.ts';
 import { Radar } from './radar.ts';
+import { rigNote, rigsAt } from './rigs.ts';
 import { setupAccount, setupGate } from './account.ts';
 import { setupCoach } from './coach.ts';
 import { dispatchesFor, pleaText, setupDispatches, type Dispatch } from './dispatches.ts';
@@ -1351,6 +1352,7 @@ function start(data: GalaxyData): void {
       store.clearField();
       fieldLayer.goal = null;
       picked.clear();
+      rigPicked = null;
       seeking = true;
       newsRead = store.news.at(-1)?.id ?? newsRead;
       attackAskedAt = -Infinity;
@@ -1472,6 +1474,12 @@ function start(data: GalaxyData): void {
 
   /** Ships chosen to take orders, by id. When none are, orders go to all of them here. */
   const picked = new Set<string>();
+  const RIG_TOLD_MS = 5000;
+  const TAP = matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
+  /** The Rigger picked, by its id. No ship takes orders while one is. */
+  let rigPicked: string | null = null;
+  /** When somebody last tried to fly the one picked by hand, which nobody can. */
+  let rigSteered = -Infinity;
   /** Movement keys held down. */
   const flyKeys = new Set<string>();
   /** Turns to the space round the main world, if the camera is elsewhere, to fly there. */
@@ -1504,8 +1512,9 @@ function start(data: GalaxyData): void {
   /** This player's ships at the system in view, oldest first. */
   const shipsHere = (): string[] => (closeUp ? store.myShips.filter((ship) => store.isAt(ship, closeUp!.place.id)).map((ship) => ship.id) : []);
 
-  /** The ships orders go to: those picked that are still here, or all of them. */
+  /** The ships orders go to: those picked that are still here, or all of them. None while a Rigger is picked. */
   function chosenShips(): string[] {
+    if (rigPicked) return [];
     const here = shipsHere();
     const some = here.filter((id) => picked.has(id));
     return some.length > 0 ? some : here;
@@ -1573,6 +1582,9 @@ function start(data: GalaxyData): void {
     // A finger that rested and was lifted again has drawn nothing.
     if (!done || !box || Math.max(box.x1 - box.x0, box.y1 - box.y0) < 5) return;
     const inside = fieldLayer.within(box);
+    const rigger = inside.length === 0 ? fieldLayer.rigWithin(box) : null;
+    if (rigger) return rigger === rigPicked ? undefined : pickRig(rigger, false);
+    rigPicked = null;
     if (!add) picked.clear();
     for (const id of inside) picked.add(id);
     // All of them is the same as none in particular, and takes in any that arrive.
@@ -1593,6 +1605,8 @@ function start(data: GalaxyData): void {
 
   /** Sends the ships chosen to a point in the field, or as near to it as the field goes. */
   function steerTo(x: number, y: number): void {
+    // Whoever has a Rigger picked does not mean the ships.
+    if (rigPicked) return void (rigSteered = Date.now());
     const ships = chosenShips();
     if (!closeUp || !store.field || ships.length === 0) return;
     const k = Math.min(1, FIELD_RADIUS / Math.max(1, Math.hypot(x, y)));
@@ -1607,6 +1621,11 @@ function start(data: GalaxyData): void {
 
   /** Picks one ship alone, or with `add` puts it in or takes it out of those picked. Picking the only one picked goes back to all. */
   function pickShip(id: string, add: boolean): void {
+    if (rigPicked) {
+      rigPicked = null;
+      picked.clear();
+      add = false;
+    }
     const alone = picked.size === 1 && picked.has(id);
     if (add) {
       // Adding to "all" would change nothing, so it starts a new choice.
@@ -1619,6 +1638,30 @@ function start(data: GalaxyData): void {
     findShips();
     updateField();
   }
+
+  /** Picks a Rigger, or lets go of it if it is picked already. `visit` turns the view to it. */
+  function pickRig(id: string, visit: boolean): void {
+    const rigger = store.riggers.get(id);
+    if (rigPicked === id || !rigger) return dropRig();
+    rigPicked = id;
+    rigSteered = -Infinity;
+    fieldLayer.goal = null;
+    const spot = visit ? fieldScene.spot(id) : null;
+    if (spot) lookAt(spot, Math.min(systemRig.distance, 34));
+    else roam();
+    updateField();
+  }
+  /** Goes back to the ships, without a word to them. */
+  function dropRig(): void {
+    rigPicked = null;
+    updateField();
+  }
+  /** Lets go of a Rigger that is no longer here, or that nobody is here to see. */
+  function checkRig(): void {
+    if (rigPicked && !(closeUp && !closeUp.signal && shipsHere().length > 0 && rigsAt(store, closeUp.place.id).some(({ id }) => id === rigPicked))) dropRig();
+  }
+  /** The Rigger that is to build what is ordered in a system, if one is picked there. */
+  const rigFor = (system: string): string | undefined => (rigPicked && closeUp?.place.id === system ? rigPicked : undefined);
 
   /** Which way the movement keys held down point, on the screen. */
   function keysHeld(): [right: number, up: number] {
@@ -1763,6 +1806,10 @@ function start(data: GalaxyData): void {
     // Keys go at full speed; the thumb control as fast as it is pushed.
     const length = byStick ? 1 : Math.hypot(right, up);
     if (byStick) ({ right, up } = stick.push);
+    if (rigPicked && (right !== 0 || up !== 0)) {
+      rigSteered = now;
+      right = up = 0;
+    }
     // From directions on the screen to directions in the field, whichever way the camera faces.
     const [sin, cos] = [Math.sin(systemRig.azimuth), Math.cos(systemRig.azimuth)];
     const x = (right * cos - up * sin) / length;
@@ -1814,10 +1861,12 @@ function start(data: GalaxyData): void {
 
   /** The dock: a card for each ship here, with its hull and its special, that chooses which take orders. */
   function updateShipButtons(): void {
+    fieldLayer.rig = rigPicked;
     const here = shipsHere();
+    const rigs = closeUp && !closeUp.signal ? rigsAt(store, closeUp.place.id) : [];
     const row = el('sysShips');
     const color = store.me?.color ?? '#ffffff';
-    const key = `${color} ${here.map((id) => `${id}:${store.ships.get(id)?.fit}`).join()}`;
+    const key = `${color} ${here.map((id) => `${id}:${store.ships.get(id)?.fit}`).join()} ${rigs.map(({ id }) => id).sort().join()}`;
     if (row.dataset.ships !== key) {
       row.dataset.ships = key;
       row.replaceChildren(
@@ -1833,7 +1882,29 @@ function start(data: GalaxyData): void {
           b.append(number, fitIcon(fit, color), name, wait, bar);
           return b;
         }),
+        ...rigs.map(({ id }) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'rig';
+          b.dataset.rig = id;
+          b.addEventListener('click', () => pickRig(id, true));
+          const name = document.createElement('span');
+          name.textContent = 'Rigger';
+          b.append(fitIcon('rigger', color), name, document.createElement('i'));
+          return b;
+        }),
       );
+    }
+    for (const rigger of rigs) {
+      const b = row.querySelector<HTMLElement>(`[data-rig="${rigger.id}"]`)!;
+      const unit = store.field?.units.get(rigger.id);
+      b.setAttribute('aria-pressed', String(rigPicked === rigger.id));
+      b.style.setProperty('--hull', String(unit ? Math.max(0, unit.hull / unit.max) : 1));
+      const title = `Rigger: ${rigNote(store, rigger, TAP).text}`;
+      if (b.title !== title) {
+        b.title = title;
+        b.setAttribute('aria-label', title);
+      }
     }
     const some = here.some((id) => picked.has(id));
     const since = store.field ? (Date.now() - store.field.at) / 1000 : 0;
@@ -1843,7 +1914,7 @@ function start(data: GalaxyData): void {
       const fit = store.ships.get(id)?.fit ?? 'cutter';
       const share = unit ? unit.hull / unit.max : 1;
       const wait = unit ? Math.max(0, unit.wait - since) : 0;
-      b.setAttribute('aria-pressed', String(!some || picked.has(id)));
+      b.setAttribute('aria-pressed', String(!rigPicked && (!some || picked.has(id))));
       b.style.setProperty('--hull', String(Math.max(0, share)));
       b.classList.toggle('low', share < 0.3);
       b.classList.toggle('hurt', share >= 0.3 && share < 0.65);
@@ -1857,11 +1928,26 @@ function start(data: GalaxyData): void {
       }
     });
     const chosen = chosenShips();
-    const text = here.length === 1 ? '1 ship' : chosen.length === here.length ? `All ${here.length} ships` : `${chosen.length} of ${here.length} ships`;
+    const rigger = rigPicked && store.riggers.get(rigPicked);
+    const note = rigger ? rigNote(store, rigger, TAP, Date.now() - rigSteered < RIG_TOLD_MS) : null;
+    const text = note ? 'Rigger' : here.length === 1 ? '1 ship' : chosen.length === here.length ? `All ${here.length} ships` : `${chosen.length} of ${here.length} ships`;
     if (el('flightChosen').textContent !== text) el('flightChosen').textContent = text;
     el('flightAll').hidden = chosen.length === here.length;
+    el('flightAll').textContent = !note ? 'Choose all' : here.length === 1 ? 'Back to your ship' : 'Back to your ships';
+    el('flightRig').hidden = note === null;
+    el('sysPaint').hidden = note !== null;
+    el('flightRigShow').hidden = !note || note.body === null;
+    if (note && el('flightRig').textContent !== note.text) el('flightRig').textContent = note.text;
   }
+  el('flightRigShow').addEventListener('click', () => {
+    const job = rigPicked && store.riggers.get(rigPicked)?.job;
+    if (job) openWorld(onPort(job.kind) || job.body === ORBIT ? YARD : job.body);
+  });
   el('flightAll').addEventListener('click', () => {
+    if (rigPicked) {
+      rigPicked = null;
+      findShips();
+    }
     picked.clear();
     updateField();
   });
@@ -1942,6 +2028,7 @@ function start(data: GalaxyData): void {
   /** Sends the ships chosen after an enemy. */
   function goFor(id: string): void {
     if (!closeUp) return;
+    rigPicked = null;
     fieldLayer.goal = null;
     lookToFly();
     sound.play('target');
@@ -2263,7 +2350,7 @@ function start(data: GalaxyData): void {
     steerTo(mark.x, mark.y);
   }
   const passages = setupPassages(store, data.seed, (relic) => el('entrance').hidden && !(sheetsBelow() && el<HTMLDialogElement>('world').open) && (relic === null || (closeUp?.place.id === relic.at && !closeUp.signal)) && !(closeUp && troubleAt(closeUp.place.id)), () => sound.play('relic', { gain: 0.7 }));
-  const worldCard = setupWorldCard(store, data.seed, { onStudy: study, onWake: (relic, at) => game.wake(relic, at), onScan: (at, body) => game.scan(at, body), onScanAll: (at) => game.survey(at), onRaise: (at, body, kind) => game.raise(at, body, kind), onRig: (at, body, kind) => game.rig(at, body, kind), onRaze: (at, body, kind) => game.raze(at, body, kind), onYard: visitYard });
+  const worldCard = setupWorldCard(store, data.seed, { onStudy: study, onWake: (relic, at) => game.wake(relic, at), onScan: (at, body) => game.scan(at, body), onScanAll: (at) => game.survey(at), onRaise: (at, body, kind) => game.raise(at, body, kind, rigFor(at)), onRig: (at, body, kind) => game.rig(at, body, kind, rigFor(at)), onRaze: (at, body, kind) => game.raze(at, body, kind), onYard: visitYard });
 
   /** Shows what is known of a world, and what can be done about it. */
   function openWorld(body: number): void {
@@ -2351,7 +2438,7 @@ function start(data: GalaxyData): void {
       mark = fieldLayer.pickMark(e.clientX, e.clientY);
       const aiming = shipsHere().length > 0 && fieldLayer.pickEnemy(e.clientX, e.clientY) !== null;
       sceneCanvas.classList.toggle('aiming', aiming);
-      sceneCanvas.classList.toggle('pointing', !aiming && (closeUp.hover >= 0 || mark !== null));
+      sceneCanvas.classList.toggle('pointing', !aiming && (closeUp.hover >= 0 || mark !== null || fieldLayer.pickRig(e.clientX, e.clientY) !== null));
       return;
     }
     state.hover = rig.dragged && e.buttons ? -1 : labels.pick(e.clientX, e.clientY);
@@ -2393,15 +2480,18 @@ function start(data: GalaxyData): void {
       // With ships here, a tap sends them: the point tapped, in the plane of the orbits, measured from the main world.
       const system = closeUp.place.id;
       const field = store.field?.system === system ? store.field : null;
+      const enemy = field && shipsHere().length > 0 ? fieldLayer.pickEnemy(e.clientX, e.clientY, e.pointerType === 'touch' ? 26 : undefined) : null;
+      // A Rigger flies itself, so a press on one is about it, and nothing the ships should hear of.
+      const rigger = enemy ? null : fieldLayer.pickRig(e.clientX, e.clientY, e.pointerType === 'touch' ? 24 : undefined);
+      if (rigger) return pickRig(rigger, false);
       const clicked = field && fieldLayer.pick(e.clientX, e.clientY);
-      if (clicked && shipsHere().length > 1) {
+      if (clicked && (shipsHere().length > 1 || rigPicked)) {
         // It is in view already, so the view stays where it is.
         const stay = roaming;
         pickShip(clicked, e.shiftKey);
         if (stay) [roaming, seeking] = [true, false];
         return;
       }
-      const enemy = field && shipsHere().length > 0 ? fieldLayer.pickEnemy(e.clientX, e.clientY, e.pointerType === 'touch' ? 26 : undefined) : null;
       if (enemy) return goFor(enemy);
       // What stands in the space here opens the card of the world it belongs to.
       const built = field && fieldLayer.pickBuilt(e.clientX, e.clientY);
@@ -2485,6 +2575,7 @@ function start(data: GalaxyData): void {
     if (!closeUp && ships.signal) return chooseSignal(null);
     if (!closeUp && ships.freighter) return chooseFreighter(null);
     if (!closeUp) select(-1);
+    else if (rigPicked) dropRig();
     else if (closeUp.focus >= 0 && !closeUp.signal) focusBody(-1);
     else exitSystem();
   });
@@ -2522,6 +2613,7 @@ function start(data: GalaxyData): void {
     } else if (!e.repeat && /^Digit\d$/.test(e.code)) {
       const n = Number(e.code.slice(5));
       if (n === 0) {
+        rigPicked = null;
         picked.clear();
         updateField();
       } else if (here[n - 1]) pickShip(here[n - 1]!, e.shiftKey);
@@ -2654,13 +2746,14 @@ function start(data: GalaxyData): void {
       fieldLayer.drawMarks(fieldScene, {
         ...(units && setting.yard && { [YARD_ID]: { text: 'Shipyard', color: capital!.color } }),
         ...(relic && { [RELIC_ID]: { text: relicKind(relic.id).name, color: RELIC_COLOR } }),
-      }, relic && units ? setting.relic!.marks : [], units ? setting.waiting.map(({ id, owner }) => ({ id, name: owner === store.you ? 'Your Rigger' : `${store.players.get(owner)?.name ?? 'Someone'}'s Rigger`, color: store.players.get(owner)?.color ?? '#ffffff' })) : [], mark, project, dpr);
+      }, relic && units ? setting.relic!.marks : [], units ? setting.waiting.map(({ id, owner }) => ({ id, name: owner === store.you ? 'Your Rigger' : `${store.players.get(owner)?.name ?? 'Someone'}'s Rigger`, color: store.players.get(owner)?.color ?? '#ffffff', own: owner === store.you })) : [], mark, project, dpr);
       if (units && !el('radar').hidden) radar.draw(store, units, here.id, kind, fieldLayer.chosen, fieldLayer.goal, belt, setting.relic, systemRig.azimuth, time, dpr);
       flyByHand(Date.now());
       keepInView(dt);
+      checkRig();
       if (!el('sysFlight').hidden) {
         updateShipButtons();
-        el('flightFind').hidden = !roaming;
+        el('flightFind').hidden = !roaming || rigPicked !== null;
       }
       updateQuarry();
       updateSpecial();

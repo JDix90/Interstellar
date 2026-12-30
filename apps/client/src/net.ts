@@ -103,9 +103,9 @@ export interface GameLink {
   scan(at: string, body: number): void;
   wake(relic: RelicPower, at?: string): void;
   survey(at: string): void;
-  raise(at: string, body: number, kind: WorkKind): void;
+  raise(at: string, body: number, kind: WorkKind, by?: string): void;
   /** Sends another Rigger to something being built. */
-  rig(at: string, body: number, kind: WorkKind): void;
+  rig(at: string, body: number, kind: WorkKind, by?: string): void;
   raze(at: string, body: number, kind: WorkKind): void;
   /** Begins a great work, has freighters take materials to one or stop, says where a gate leads or whom it is open to, and takes one down. */
   great(at: string, kind: GreatKind): void;
@@ -422,8 +422,8 @@ export function connectGame(store: GameStore, url: string, tokenKey: string, gui
     scan: (at, body) => send({ type: 'scan', at, body }),
     wake: (relic, at) => send({ type: 'wake', relic, ...(at !== undefined && { at }) }),
     survey: (at) => send({ type: 'survey', at }),
-    raise: (at, body, kind) => send({ type: 'raise', at, body, kind }),
-    rig: (at, body, kind) => send({ type: 'rig', at, body, kind }),
+    raise: (at, body, kind, by) => send({ type: 'raise', at, body, kind, ...(by !== undefined && { by }) }),
+    rig: (at, body, kind, by) => send({ type: 'rig', at, body, kind, ...(by !== undefined && { by }) }),
     raze: (at, body, kind) => send({ type: 'raze', at, body, kind }),
     great: (at, kind) => send({ type: 'great', at, kind }),
     aid: (at, on) => send({ type: 'aid', at, on }),

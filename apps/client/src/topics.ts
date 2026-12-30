@@ -145,7 +145,7 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'riggers', group: 'Your empire', title: 'Riggers',
     card: 'Your Rigger is building this. You start with one, and it waits by the shipyard. A second, built there, halves the time.',
-    text: () => `Where nobody lives, it takes a Rigger to build. You start with one. You never fly it: order something, and the nearest free Rigger goes there and starts. One alone is slow, and up to ${MOST_CREW} can work together. Each does one job, so with more of them you can build several things at once. Cities build on their own world without one, faster at each level. Raiders go for Riggers at work when nobody guards them. Build more at a shipyard for ${RIGGER_CREDITS} credits each: you can have 2, and one more for every 3 systems, ${MOST_RIGGERS} at most. They take no room in your fleet.`,
+    text: () => `Where nobody lives, it takes a Rigger to build. You start with one. You never fly it: order something, and the nearest free Rigger goes there and starts. Press one to see what it is doing, or to choose which one builds next. One alone is slow, and up to ${MOST_CREW} can work together. Each does one job, so with more of them you can build several things at once. Cities build on their own world without one, faster at each level. Raiders go for Riggers at work when nobody guards them. Build more at a shipyard for ${RIGGER_CREDITS} credits each: you can have 2, and one more for every 3 systems, ${MOST_RIGGERS} at most. They take no room in your fleet.`,
     view: 'system',
     met: ({ store }) => works(store).some((list) => list.some((work) => work.site?.by === 'riggers')),
   },

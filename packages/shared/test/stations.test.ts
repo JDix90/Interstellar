@@ -58,6 +58,16 @@ describe('stations', () => {
     expect(read({ type: 'scan', at: 'alpha', body: ORBIT })).toBeNull();
   });
 
+  it('can be given to one Rigger by name', () => {
+    const read = (message: object) => parseClientMessage(JSON.stringify(message));
+    for (const type of ['raise', 'rig'] as const) {
+      expect(read({ type, at: 'alpha', body: 1, kind: 'mine', by: 'k_1' })).toEqual({ type, at: 'alpha', body: 1, kind: 'mine', by: 'k_1' });
+      expect(read({ type, at: 'alpha', body: 1, kind: 'mine' })).toEqual({ type, at: 'alpha', body: 1, kind: 'mine' });
+      for (const by of ['', 7, null, 'k'.repeat(41)]) expect(read({ type, at: 'alpha', body: 1, kind: 'mine', by })).toBeNull();
+    }
+    expect(read({ type: 'raze', at: 'alpha', body: 1, kind: 'mine', by: 'k_1' })).toEqual({ type: 'raze', at: 'alpha', body: 1, kind: 'mine' });
+  });
+
   it('stand clear of each other and of the haven, each known by its id', () => {
     const posts = STATION_KINDS.map((kind) => workPost(galaxy.seed, galaxy.systems[0]!, { body: ORBIT, kind }));
     posts.forEach((post, i) => {
