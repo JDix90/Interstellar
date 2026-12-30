@@ -60,6 +60,7 @@ export function tideView(store: GameStore, friendly: Friendly): TideView | null 
     : weak.map(({ system, bare }) => ({ system, text: system === me.capital ? 'Your capital.' : bare ? 'Nothing is there to defend it.' : 'What is there would not be enough.', state: bare ? 'Undefended' : 'Likely to fall' }));
 
   const deeds: TideDeed[] = [];
+  if (!known && store.foresight !== null) deeds.push({ text: `Look at ${name(store.foresight)}, where it will come from.`, system: store.foresight });
   const worst = known ? threats.find(({ wouldHold, stage }) => !wouldHold && stage !== 'in')?.strike.system : weak[0]?.system;
   if (worst !== undefined) {
     const room = (store.defences.get(worst) ?? 0) < MAX_DEFENCE && store.supplyOf(worst) !== 'dark';
@@ -75,23 +76,28 @@ export function tideView(store: GameStore, friendly: Friendly): TideView | null 
   const caller = callerOf(store);
   const status = tideStatus(store, friendly).text;
   const calm = !known && caller === null;
+  // What an observatory has seen is certain as to where, and says nothing of whom.
+  const seen = calm ? store.foresight : null;
   const wrecks = [...store.wild.values()]
-    .filter(({ worth }) => worth > 0)
+    .filter(({ worth, survivors }) => worth > 0 || survivors)
     .map((wild) => ({ wild, off: store.offHome(store.placeOf(wild.system) ?? { gx: 0, gy: 0 }) }))
-    .sort((a, b) => a.off - b.off)
+    // People come before cargo.
+    .sort((a, b) => Number(b.wild.survivors ?? false) - Number(a.wild.survivors ?? false) || a.off - b.off)
     .slice(0, 2)
-    .map(({ wild }) => ({ system: wild.system, text: `A wreck at ${name(wild.system)}: ${wild.worth} credits${wild.breakers > 0 ? `, guarded by ${breakersText(wild.breakers)}` : ''}.` }));
+    .map(({ wild }) => ({ system: wild.system, text: `${wild.survivors ? `People who got away from ${name(wild.system)} wait to be fetched until the next tremor.` : `A wreck at ${name(wild.system)}:`}${wild.worth > 0 ? ` ${wild.survivors ? 'A wreck there holds ' : ''}${wild.worth} credits${wild.breakers > 0 ? `, guarded by ${breakersText(wild.breakers)}` : ''}.` : ''}` }));
   const { last } = tide;
   return {
     step: calm || !known ? 0 : phase === 'striking' ? 2 : 1,
     title: calm ? `Calm for ${formatCountdown(tide.tremorAt - now)}` : !known ? 'It waits to be called' : threats.length === 0 ? 'Not coming for you' : `Tide ${tide.n} is coming for ${inWords(threats.map(({ strike }) => name(strike.system)))}`,
-    text: calm
+    text: calm && seen !== null
+      ? `The observatory has seen that Tide ${tide.n} will come from ${name(seen)}. Which systems it strikes shows at the tremor, ${formatSpan(tide.startAt - tide.tremorAt)} ahead: those near ${name(seen)} are the likeliest.`
+      : calm
       ? `Then a tremor shows where Tide ${tide.n} comes from and every system it will strike, ${formatSpan(tide.startAt - tide.tremorAt)} ahead. Until then nobody knows.${held === 0 ? '' : held === 1 ? ' It may pass you by.' : ` It can strike ${most === 1 ? 'one' : `at most ${most}`} of your ${plural(held, 'system')}.`}`
       : !known ? status : threats.length === 0 ? `Tide ${tide.n} comes from ${name(tide.origin!)} and strikes ${plural(tide.strikes.length, 'system')}, none of them yours or an ally's.` : `It comes from ${name(tide.origin!)}. A system that holds is kept whole and earns you Renown. One that falls goes wild, and has to be won back.`,
     rowsTitle: known ? (rows.length > 0 ? 'In its path' : '') : held === 0 ? '' : held === 1 ? `If it came now, ${name(ready[0]!.system)} ${weak.length === 0 ? 'should hold' : 'would likely fall'}` : `If it came now, ${weak.length === 0 ? 'all' : held - weak.length} of ${held} should hold`,
     rows: rows.slice(0, MOST_ROWS),
     more: rows.length > MOST_ROWS ? `And ${rows.length - MOST_ROWS} more.` : '',
-    deeds: rows.length === 0 ? [] : deeds.slice(0, 3),
+    deeds: rows.length === 0 && seen === null ? [] : deeds.slice(0, 3),
     last: last ? `Tide ${last.n}: ${last.held} held and ${last.fell} fell.${last.winner === null ? '' : ` ${last.winner === me.id ? 'You' : store.players.get(last.winner)?.name ?? 'Another pilot'} earned the most, ${last.renown} Renown.`}` : '',
     wrecks,
   };

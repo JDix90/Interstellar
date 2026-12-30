@@ -55,6 +55,7 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
   /** Things to do here that nobody has to. */
   const extras: Goal[] = [];
   if (worth > 0) extras.push({ text: 'Recover the tidewreck', value: `${worth} credits`, state: 'extra' });
+  if (store.wild.get(id)?.survivors) extras.push({ text: 'Fetch the survivors', value: 'for a city of yours', state: 'extra' });
 
   const great = store.greats.get(id);
   if (great && holder && !great.hurt) {

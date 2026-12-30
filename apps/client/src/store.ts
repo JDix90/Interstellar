@@ -89,6 +89,9 @@ export class GameStore {
   readonly signals = new Map<string, Signal>();
   /** Whether this game has dispatches, and the peoples who ask for help now, by their system. */
   dispatches = false;
+  /** Whether what is still being tried out is there, and where an observatory sees the next Tide coming from, for whoever shares its view. */
+  prototypes = false;
+  foresight: string | null = null;
   readonly pleas = new Map<string, Plea>();
   /** Everyone who runs a system for somebody, waits to, or is held captive. */
   readonly governors = new Map<string, Governor>();
@@ -573,6 +576,8 @@ export class GameStore {
         this.helpComing.clear();
         for (const wardens of message.wardens) this.guard(wardens);
         this.dispatches = message.dispatches;
+        this.prototypes = message.prototypes;
+        this.foresight = message.foresight;
         this.pleas.clear();
         for (const plea of message.pleas) this.pleas.set(plea.system, plea);
         this.signals.clear();
@@ -729,6 +734,9 @@ export class GameStore {
       case 'reading':
         this.readings.set(message.id, message.kind);
         if (message.hazard) this.hazards.set(message.id, message.hazard);
+        break;
+      case 'foresight':
+        this.foresight = message.origin;
         break;
       case 'found':
         this.found.add(message.fragment);

@@ -207,7 +207,8 @@ export function setupCoach(store: GameStore, atlas: Atlas, storageKey: string, p
     if (cheer && cheer.text !== '' && cheer.until === Infinity) cheer.until = now + TALE_MS;
     if (cheer && now < cheer.until) return { key: `cheer|${cheer.title}`, mode: 'done', count: 'Done', title: cheer.title, text: cheer.text, go: cheer.text === '' ? null : 'Go on', other: null, close: '' };
     cheer = null;
-    if (memory.finished) {
+    // There is nothing to look back on with pride while they have just lost it all, and are asked how to go on.
+    if (memory.finished && !store.piracy.offer) {
       if (now - lookedAt >= LOOK_MS) {
         lookedAt = now;
         ways = waysOn(store, atlas);

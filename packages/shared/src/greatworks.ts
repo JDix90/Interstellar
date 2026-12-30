@@ -22,8 +22,13 @@ import { ORBIT, RESOURCES, depotPost, noStock, workKindsAt, workPost, type Resou
 // Whoever takes the system has it as it stands.
 
 export const GREAT_KINDS = ['gate', 'lighthouse', 'yard'] as const;
-export type GreatKind = (typeof GREAT_KINDS)[number];
-export const isGreatKind = (value: unknown): value is GreatKind => GREAT_KINDS.includes(value as GreatKind);
+/**
+ * A fourth, which is a prototype. An observatory sees farther than anyone can go: what every signal in the galaxy is, and
+ * where the next Tide will come from, long before the tremor. Everyone who had a real part in it sees what it sees, for as
+ * long as it stands and somebody holds it, whoever that is: what was built together is not lost to one of them alone.
+ */
+export type GreatKind = (typeof GREAT_KINDS)[number] | 'observatory';
+export const isGreatKind = (value: unknown): value is GreatKind => GREAT_KINDS.includes(value as (typeof GREAT_KINDS)[number]) || value === 'observatory';
 
 export interface GreatWork {
   /** The system it is in. There is one to a system. */
@@ -42,6 +47,8 @@ export interface GreatWork {
   givers: string[];
   /** Names of everyone who has brought any, whoever began it first. */
   builders: string[];
+  /** How much each of them has brought, by id, for an observatory: see SHARE_FROM. */
+  shares?: Record<string, number>;
   /** A gate's other end, once it has one, and when that opens if it is shut. */
   to?: { system: string; opensAt: number | null };
   /** Whether a gate is open to everyone, or only to its holder and their allies. */
@@ -52,6 +59,8 @@ export const PARTS = 5;
 /** What each part takes. */
 export const PART_STOCK: Stock = { ore: 400, fuel: 300, food: 200 };
 export const PART_CREDITS = 300;
+/** What somebody has to bring to an observatory, of anything, to share its view: a couple of loads. */
+export const SHARE_FROM = 400;
 /** How long a part takes to raise once everything for it is there. */
 export const PART_MS = 180_000;
 /** The level of city that has to stand in a system before anyone begins one there. */
@@ -75,11 +84,15 @@ export const LIGHT_RANGE = 2.5;
 export const GREAT_INFO: Record<GreatKind, { name: string; text: string }> = {
   gate: { name: 'Gate', text: 'Joins this system to another of yours or an ally’s, however far. Ships, freighters and supply cross in moments.' },
   lighthouse: { name: 'Lighthouse', text: 'Turns the Tide aside from every system near it. It goes for someone else instead.' },
+  observatory: { name: 'Observatory', text: 'Sees what every signal is, and where the next Tide will come from. Everyone who helps to build it shares the view.' },
   yard: { name: 'Great yard', text: 'Builds flagships, one at a time. A flagship is worth a small fleet.' },
 };
 
+/** "a gate", "an observatory". */
+export const oneGreat = (kind: GreatKind): string => `${kind === 'observatory' ? 'an' : 'a'} ${GREAT_INFO[kind].name.toLowerCase()}`;
+
 export const newGreatWork = (system: string, kind: GreatKind, by: string, name: string): GreatWork => ({
-  system, kind, parts: 0, stock: noStock(), doneAt: null, hurt: false, mendsAt: null, givers: [by], builders: [name], ...(kind === 'gate' && { open: false }),
+  system, kind, parts: 0, stock: noStock(), doneAt: null, hurt: false, mendsAt: null, givers: [by], builders: [name], ...(kind === 'gate' && { open: false }), ...(kind === 'observatory' && { shares: {} }),
 });
 
 export const isFinished = ({ parts }: Pick<GreatWork, 'parts'>): boolean => parts >= PARTS;

@@ -78,7 +78,7 @@ async function run(): Promise<void> {
   // The game goes on from the moment it had got to.
   const alive = store.alive();
   const clock = new GameClock(alive?.at);
-  const world = new World(map, store, clock.now, Math.random, pace, tidePaceOf(set.tide, pace) ?? false, env.GALAXY_RELICS !== 'off', natives, natives && env.GALAXY_SIGNALS !== 'off', env.GALAXY_DANGERS !== 'off', story, { dispatches: env.GALAXY_DISPATCHES !== 'off' });
+  const world = new World(map, store, clock.now, Math.random, pace, tidePaceOf(set.tide, pace) ?? false, env.GALAXY_RELICS !== 'off', natives, natives && env.GALAXY_SIGNALS !== 'off', env.GALAXY_DANGERS !== 'off', story, { dispatches: env.GALAXY_DISPATCHES !== 'off', prototypes: env.GALAXY_PROTOTYPES === 'on' });
   world.keepFor = keepDays === null ? null : keepDays * DAY_MS;
   if (alive) world.stoodStill(Math.max(0, Date.now() - alive.wall));
   if (set.strength !== 1) world.tuneTide(tidePaceOf(set.tide, pace), set.strength);

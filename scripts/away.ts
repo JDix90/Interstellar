@@ -39,7 +39,7 @@ interface Inside {
 function play(prepared: boolean): void {
   let now = 1_800_000_000_000;
   const rng = createRng(seed * 7919);
-  const world = new World(galaxy, new MemoryStore(), () => now, () => rng.next(), pace, pace * SLOW_TIDE_PACE, true, true, true, true, false);
+  const world = new World(galaxy, new MemoryStore(), () => now, () => rng.next(), pace, pace * SLOW_TIDE_PACE, true, true, true, true, false, { dispatches: true });
   const inside = world as unknown as Inside;
   const wait = (ms: number) => {
     now += ms;

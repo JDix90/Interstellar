@@ -41,7 +41,7 @@ function scene({ me, held = [home.id], works = {}, ...more }: Scene = {}): GameS
   store.apply({
     type: 'welcome', paused: false, login: 'Ada', admin: 'no', map: galaxy.seed, season: null, found: [], you: 'p1', token: 't', now: Date.now(), pace: 1, players: [pilot('p1', me)], ships: [ship('s1')], builds: [],
     holdings: held.map((system) => ({ system, owner: 'p1', defence: 0, darkAt: null })), rifts: [], relics: [], chronicle: [], natives: true, dangers: true,
-    works: Object.entries(all).map(([system, list]) => ({ system, works: list, guards: 0, returnsAt: null })), greats: [], riggers: [{ id: 'k_1', owner: 'p1', at: home.id, journey: null, job: null }], freighters: [], piles: [], signals: [], governors: [], readings: [], scans: [], dispatches: false, pleas: [], log: [], left: null,
+    works: Object.entries(all).map(([system, list]) => ({ system, works: list, guards: 0, returnsAt: null })), greats: [], riggers: [{ id: 'k_1', owner: 'p1', at: home.id, journey: null, job: null }], freighters: [], piles: [], signals: [], governors: [], readings: [], scans: [], dispatches: false, prototypes: false, foresight: null, pleas: [], log: [], left: null,
     piracy: { offer: null, mine: null, known: [] }, wardens: [], raiders: [{ system: home.id, left: HOME_RAIDERS, den: false }], unrest: [], wild: [], trust: [],
     tide: { n: 1, origin: null, tremorAt: 5e13, startAt: 6e13, strikes: [], last: null }, ...more,
   });
@@ -62,7 +62,7 @@ describe('dispatches', () => {
     expect(list(scene({ dispatches: true }))).toEqual([]);
     const all = { signals: [signal()], pleas: [plea(target.id)], freighters: [haul()] };
     expect(list(scene({ dispatches: true, held: [home.id, target.id], ...all })).map(({ kind }) => kind)).toContain('freight');
-    expect(list(scene({ dispatches: false, ...all }))).toEqual([]);
+    expect(list(scene({ dispatches: false, prototypes: false, foresight: null, ...all }))).toEqual([]);
     const offline = scene({ dispatches: true, ...all });
     offline.link = 'offline';
     expect(list(offline)).toEqual([]);
@@ -130,5 +130,15 @@ describe('a people who ask for help', () => {
     expect(missionOf(store(), target, nobody)).toMatchObject({ title: expect.stringContaining('ask for help') });
     const here = scene({ dispatches: true, pleas: [plea(target.id, { here: true })], ships: [ship('s1', target.id)] });
     expect(missionOf(here, target, (id) => id === 'p1')).toMatchObject({ title: expect.stringMatching(/^Protect the/), goals: expect.arrayContaining([expect.objectContaining({ value: '3 left' })]) });
+  });
+
+  it('lists people who got away from the Tide until the tremor, for those who can be there', () => {
+    const tide = (left: number) => ({ n: 3, origin: null, tremorAt: Date.now() + left, startAt: Date.now() + left * 2, strikes: [], last: null });
+    const wild = [{ system: target.id, tide: 2, worth: 0, breakers: 1, taken: false, survivors: true as const }];
+    const [rescue] = list(scene({ dispatches: true, wild, tide: tide(9e6) }));
+    expect(rescue).toMatchObject({ kind: 'rescue', system: target.id, title: `Survivors at ${target.name}`, stake: 'They make a city of yours a level larger.' });
+    expect(rescue!.text).toContain('A Breaker prowls there.');
+    expect(list(scene({ dispatches: true, wild, tide: tide(1000) }))).toEqual([]);
+    expect(list(scene({ dispatches: true, wild: [{ ...wild[0]!, survivors: undefined }], tide: tide(9e6) }))).toEqual([]);
   });
 });

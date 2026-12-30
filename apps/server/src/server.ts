@@ -189,6 +189,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
   world.onScans = (playerId, scans) => tell(playerId, { type: 'scans', ...scans });
   world.onFound = (playerId, fragment, from) => tell(playerId, { type: 'found', fragment, from });
   world.onReading = (playerId, reading) => tell(playerId, { type: 'reading', ...reading });
+  world.onForesight = (playerId, origin) => tell(playerId, { type: 'foresight', origin });
   world.onPiracy = (playerId, piracy) => tell(playerId, { type: 'piracy', ...piracy });
   world.onTrust = (playerId, trust) => tell(playerId, { type: 'trust', ...trust });
 
@@ -271,7 +272,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         session.playerId = joined.playerId;
         session.key = hashToken(joined.token);
         const { governors, ...state } = world.snapshot();
-        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, login: world.logins.nameOf(joined.playerId), admin: world.logins.standing(joined.playerId), now: clock.now(), paused: clock.paused, pace: world.pace, ...world.seenBy(state, joined.playerId), chronicle: world.chronicleOf(joined.playerId), governors: governors.map((governor) => governorSeenBy(governor, joined.playerId)), readings: world.readingsOf(joined.playerId), trust: world.trustIn(joined.playerId), scans: world.scansOf(joined.playerId), ...world.logFor(joined.playerId), piracy: world.piracyOf(joined.playerId), found: world.foundBy(joined.playerId) });
+        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, login: world.logins.nameOf(joined.playerId), admin: world.logins.standing(joined.playerId), now: clock.now(), paused: clock.paused, pace: world.pace, ...world.seenBy(state, joined.playerId), chronicle: world.chronicleOf(joined.playerId), governors: governors.map((governor) => governorSeenBy(governor, joined.playerId)), readings: world.readingsOf(joined.playerId), foresight: world.foresightOf(joined.playerId), trust: world.trustIn(joined.playerId), scans: world.scansOf(joined.playerId), ...world.logFor(joined.playerId), piracy: world.piracyOf(joined.playerId), found: world.foundBy(joined.playerId) });
       }
 
       if (!session.playerId) return refuse(socket, 'not-joined', 'Say hello first.');

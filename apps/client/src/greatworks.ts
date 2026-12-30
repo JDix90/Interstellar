@@ -16,6 +16,8 @@ import {
   totalOf,
   usesText,
   type GreatKind,
+  SHARE_FROM,
+  oneGreat,
   type GreatWork,
 } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
@@ -92,7 +94,7 @@ export function greatPanel(store: GameStore, system: string, friendly: Friendly)
         text: `Your city is large enough. You can have one, in ${PARTS} parts of ${RESOURCES.map((resource) => `${PART_STOCK[resource]} ${resource}`).join(', ')} and ${PART_CREDITS} credits each. Everyone will see it.`,
         bar: null,
         tone: 'plain',
-        buttons: GREAT_KINDS.filter((kind) => kind !== 'lighthouse' || store.season?.after !== 'break').map((kind) => ({ label: GREAT_INFO[kind].name, act: { do: 'begin', kind }, enabled: why === '', why: why || GREAT_INFO[kind].text, sure: `Begin a ${lower(kind)}?` })),
+        buttons: [...GREAT_KINDS, ...(store.prototypes ? ['observatory' as const] : [])].filter((kind) => kind !== 'lighthouse' || store.season?.after !== 'break').map((kind) => ({ label: GREAT_INFO[kind].name, act: { do: 'begin', kind }, enabled: why === '', why: why || GREAT_INFO[kind].text, sure: `Begin ${oneGreat(kind)}?` })),
       };
     }
     return point.length > 0 ? { title: 'Your gate', text: `It stands at ${store.nameOfSystem(gate!.system)}${isFinished(gate!) ? '' : ', unfinished'}.`, bar: null, tone: 'plain', buttons: point } : null;
@@ -118,8 +120,11 @@ export function greatPanel(store: GameStore, system: string, friendly: Friendly)
     text = !to ? (mine ? 'It leads nowhere yet. Choose a system of yours or an ally’s on the map, and point it there.' : 'It leads nowhere yet.')
       : to.opensAt !== null ? `The ring at ${store.nameOfSystem(to.system)} is ready in ${formatCountdown(Math.max(0, to.opensAt - now))}.`
       : works(store, great) ? `Leads to ${store.nameOfSystem(to.system)}, ${open ? 'and is open to everyone' : 'for its holder and their allies'}.` : `Shut: ${store.nameOfSystem(to.system)} is in other hands.`;
-  } else text = kind === 'yard' && mine ? 'Choose Flagship above to build one.' : GREAT_INFO[kind].text;
+  } else if (kind === 'observatory') text = store.foresight !== null ? `It sees Tide ${store.tide?.n} coming from ${store.nameOfSystem(store.foresight)}.` : `${GREAT_INFO[kind].text}`;
+  else text = kind === 'yard' && mine ? 'Choose Flagship above to build one.' : GREAT_INFO[kind].text;
   if (mine && greatInAction(great)) text += ` Uses ${usesText({ credits: GREAT_USES.credits * 60, fuel: GREAT_USES.fuel * 60 })} a minute.`;
+  const brought = great.shares?.[store.you ?? ''] ?? 0;
+  if (kind === 'observatory' && !mine && (giving || brought > 0)) text += brought >= SHARE_FROM ? ` You share its view.` : ` You share its view once you have sent ${SHARE_FROM - brought} more of anything.`;
   const others = great.builders.filter((name) => name !== store.players.get(holder ?? '')?.name);
   if (others.length > 0) text += ` ${isFinished(great) ? 'Built' : 'Being built'} with materials from ${inWords(others)}.`;
   return { title: `${isFinished(great) ? '' : 'Unfinished '}${isFinished(great) ? GREAT_INFO[kind].name : lower(kind)}`, text: text + whose, bar: isFinished(great) ? null : { parts, share: partShare(great, now, store.pace) }, tone: hurt ? 'hurt' : 'plain', buttons };
@@ -128,7 +133,7 @@ export function greatPanel(store: GameStore, system: string, friendly: Friendly)
 /** What a system has of one, in a few words for the list of what is there. Null if nothing. */
 export function greatNote(store: GameStore, system: string): string | null {
   const great = store.greats.get(system);
-  if (great) return `${isFinished(great) ? `a ${lower(great.kind)}` : `a ${lower(great.kind)} being built, ${great.parts} of ${PARTS} parts`}${great.hurt ? ', out of action' : ''}`;
+  if (great) return `${isFinished(great) ? oneGreat(great.kind) : `${oneGreat(great.kind)} being built, ${great.parts} of ${PARTS} parts`}${great.hurt ? ', out of action' : ''}`;
   return null;
 }
 

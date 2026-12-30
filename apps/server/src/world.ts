@@ -376,6 +376,11 @@ import {
   HELPER_RENOWN,
   MAX_STAYING,
   WRECK_SITE,
+  SURVIVOR_SITE,
+  SHARE_FROM,
+  oneGreat,
+  REFUGE_CREDITS,
+  refugeAt,
   wreckWorth,
   type Wild,
   STOCKPILE_MS,
@@ -632,6 +637,8 @@ const MUSTER_TIME_MS = 60 * 60_000;
 export interface Extras {
   /** Peoples ask for help against raiders, and pilots are shown what goes on near them in one place. */
   dispatches?: boolean;
+  /** What is still being tried out: people who get away from the Tide, and observatories. */
+  prototypes?: boolean;
 }
 
 /** Coming back this soon after leaving is loading the page again, and not an absence. */
@@ -654,6 +661,8 @@ export class World {
   onTrust: (playerId: string, trust: Trust) => void = () => {};
   /** Called when a player finds out what a signal is. */
   onReading: (playerId: string, reading: Reading) => void = () => {};
+  /** Tells a player where the next Tide will come from, or that they no longer know. */
+  onForesight: (playerId: string, origin: string | null) => void = () => {};
   /** Called with each fragment of the story a player comes to know, and the name of whoever gave it to them. */
   onFound: (playerId: string, fragment: number, from: string | null) => void = () => {};
   /** Called once, when it is time for the next galaxy: see turnOver(). */
@@ -726,6 +735,9 @@ export class World {
   /** Peoples who ask for help against raiders, by their system, and when the next do. */
   private readonly pleas = new Map<string, Plea>();
   private pleaDue = Infinity;
+  readonly prototypes: boolean;
+  /** Where each who shares an observatory's view has been told that the next Tide comes from. */
+  private readonly foretold = new Map<string, string>();
   /** Whether there are dispatches: see pleas.ts for what that adds to the game itself. */
   readonly dispatches: boolean;
   /** The story of this season, or null in a game without one, and what its fragments say here. */
@@ -871,6 +883,7 @@ export class World {
     this.natives = natives;
     this.dangers = natives && dangers;
     this.dispatches = this.dangers && extras.dispatches === true;
+    this.prototypes = natives && extras.prototypes === true;
     this.seed = galaxy.seed;
     this.graph = buildRouteGraph(galaxy);
     this.store = store;
@@ -921,7 +934,10 @@ export class World {
     if (this.story) {
       delete this.story.state.pausedAt;
       const { season, found } = this.story.state;
-      this.story.state.found = readFound(found, new Set(saved.accounts.map(({ id }) => id)));
+      // Nor is any of it left with those who would only keep it: see appear().
+      const people = saved.accounts.filter(({ bot }) => !bot).map(({ id }) => id);
+      this.story.state.found = readFound(found, new Set(people));
+      for (const { id, bot } of saved.accounts) if (bot) delete this.story.state.seen[id];
       this.fragments.push(...storyOf(galaxy, season.after));
       if (season.after === 'break') tides = false;
       if (season.after === 'harness') season.home ??= this.heartHome();
@@ -1298,7 +1314,7 @@ export class World {
     this.rollCallDue = t + ROLL_CALL_MS;
     this.store.saveAlive(t);
     if (this.story && this.connections.size > 0) {
-      for (const id of this.connections.keys()) this.story.state.seen[id] = t;
+      for (const id of this.connections.keys()) if (!this.accounts.get(id)?.bot) this.story.state.seen[id] = t;
       this.saveStory();
     }
     for (const account of [...this.accounts.values()]) {
@@ -1399,7 +1415,8 @@ export class World {
   private appear(account: Account, now: number): void {
     if (!this.story) return;
     const { state } = this.story;
-    state.seen[account.id] = now;
+    // The story is for people: pilots played by the computer would keep what they found of it, and never say what they want of the Heart.
+    if (!account.bot) state.seen[account.id] = now;
     if (state.away.includes(account.id)) {
       // The first time they are here since this galaxy began.
       state.away = state.away.filter((id) => id !== account.id);
@@ -3524,13 +3541,14 @@ export class World {
       if (this.greats.has(at)) return fail('no-great', 'There is a great work there already.');
       const other = [...this.greats.keys()].find((system) => this.holdings.get(system) === playerId);
       if (other !== undefined) return fail('no-great', `You have a great work already, at ${this.placeName(other)}. Nobody can begin a second.`);
+      if (kind === 'observatory' && !this.prototypes) return fail('no-great', 'Nobody knows how to build one yet.');
       if (kind === 'lighthouse' && this.after === 'break') return fail('no-great', 'There is no Tide in this galaxy for a lighthouse to turn aside.');
       if (!hasGreatCity(this.worksAt(at))) return fail('no-great', 'It takes a system with a city of level 3.');
       if (this.dark.has(at)) return fail('cut-off', 'That system is cut off from your capital and has gone dark.');
       if (this.live.has(at) || this.enemiesAt(playerId, at, now)) return fail('contested', 'Nothing can be built while there are enemies in the system.');
       this.greats.set(at, newGreatWork(at, kind, playerId, account.name));
       this.changeGreat(at, {});
-      this.record('great', `${account.name} has begun a ${GREAT_INFO[kind].name.toLowerCase()} at ${this.placeName(at)}.`, at, playerId);
+      this.record('great', `${account.name} has begun ${oneGreat(kind)} at ${this.placeName(at)}.`, at, playerId);
       return { ok: true };
     })();
     this.finish(now);
@@ -3751,7 +3769,7 @@ export class World {
         left[resource] = freighter.cargo[resource] - given;
       }
       const name = this.nameOf(owner);
-      this.changeGreat(at, { stock, ...(!great.builders.includes(name) && { builders: [...great.builders, name] }) });
+      this.changeGreat(at, { stock, ...(!great.builders.includes(name) && { builders: [...great.builders, name] }), ...(great.shares && { shares: { ...great.shares, [owner]: (great.shares[owner] ?? 0) + totalOf(freighter.cargo) - totalOf(left) } }) });
       // What is not needed after all goes back.
       this.gatherStock(owner, left, t);
       freighter.cargo = noStock();
@@ -4423,6 +4441,10 @@ export class World {
         this.recover(system, by, tended, t);
         continue;
       }
+      if (site === SURVIVOR_SITE) {
+        this.fetch(system, by, t);
+        continue;
+      }
       const worth = sites[site]!.worth * (tended ? TENDER_SALVAGE : 1);
       this.changeOutskirts(system, { gone: site });
       this.discover(by, 'derelict', t);
@@ -4452,7 +4474,38 @@ export class World {
   }
 
   /** Records a change to a wild system. Once it has been taken and there is nothing left to recover, there is nothing wild about it. */
-  private changeWild(wild: Wild): void {
+  /** A player has everyone aboard who got away when the Tide took a system. They make their home in a city of theirs, and the one they left is the smaller for it. */
+  private fetch(system: string, by: string, t: number): void {
+    const wild = this.wild.get(system);
+    if (!wild?.survivors) return;
+    this.changeWild({ ...wild, survivors: undefined });
+    const cities = this.worksAt(system).filter((work) => work.kind === 'city' && work.level > 0).sort((a, b) => b.level - a.level);
+    const [left] = cities;
+    if (left) this.changeWorks(system, { works: this.worksAt(system).flatMap((work) => (work !== left ? [work] : work.level > 1 ? [{ ...work, level: work.level - 1 }] : [])) }, t);
+    this.count(by, 'saved');
+    const place = this.placeName(system);
+    this.record('discovery', `${this.nameOf(by)} brought the people who got away from ${place} to safety.`, system, by);
+    const home = this.settleWith(by, t);
+    if (home) return this.tell(by, `Everyone who got away from ${place} is safe, and makes a new home with you. ${home}`, { system, tone: 'good', log: true });
+    this.earn(by, REFUGE_CREDITS, t);
+    this.tell(by, `Everyone who got away from ${place} is safe. None of your cities has room for them, so they thank you with ${REFUGE_CREDITS} credits and go their own way.`, { system, tone: 'good', log: true });
+  }
+
+  /** Has people make their home in whichever of a player's cities has most room for them, the capital's first, which grows by a level. Says which, or null if none has. */
+  private settleWith(by: string, t: number): string | null {
+    const { capital } = this.accounts.get(by)!;
+    const [home] = [...this.holdings]
+      .filter(([system, holder]) => holder === by && !this.dark.has(system))
+      .flatMap(([system]) => this.worksAt(system).filter((work) => work.kind === 'city' && inAction(work) && work.doneAt === null && work.level < MAX_LEVEL).map((work) => ({ system, work })))
+      .sort((a, b) => Number(b.system === capital) - Number(a.system === capital) || a.work.level - b.work.level);
+    if (!home) return null;
+    this.changeWorks(home.system, { works: this.worksAt(home.system).map((work) => (work === home.work ? { ...work, level: work.level + 1 } : work)) }, t);
+    this.reprice(by, t);
+    return `${upperFirst(this.workName(home.system, home.work))} has reached level ${home.work.level + 1}.`;
+  }
+
+  private changeWild({ survivors, ...rest }: Wild): void {
+    const wild: Wild = { ...rest, ...(survivors && { survivors }) };
     const { system } = wild;
     if (wild.taken && wild.worth === 0) {
       this.wild.delete(system);
@@ -4998,6 +5051,7 @@ export class World {
   /** Sensor arrays near a signal tell those who have them what it is. */
   private listen(now: number): void {
     this.listenDue = now + 2000;
+    this.observe();
     for (const signal of this.signals.values()) {
       for (const player of this.accounts.keys()) {
         if (signal.known.includes(player) || !this.senses(player, signal.base, now)) continue;
@@ -5261,7 +5315,7 @@ export class World {
 
   /** There may be a fragment of the story in what a player has just found, scanned or won. */
   private discover(player: string, find: Find, t: number): void {
-    if (!this.story || !this.accounts.has(player)) return;
+    if (!this.story || !this.accounts.has(player) || this.accounts.get(player)!.bot) return;
     const id = this.story.search(player, find, t, this.random);
     if (id !== null) this.learnFragment(player, id, null, t);
   }
@@ -5503,7 +5557,7 @@ export class World {
         found: {}, firstAt: {}, seen, away: [...this.accounts.keys()], waveAt: 0, heldMs: 0,
       },
       // They are as new to it as on their first day.
-      accounts: this.startingOut(now).map((account) => ({ ...account, createdAt: now })),
+      accounts: this.startingOut(now).map((account) => ({ ...account, createdAt: now, tally: {} })),
       chronicle: { id: (this.chronicle.at(-1)?.id ?? 0) + 1, at: Math.round(now), kind: 'story', text: 'The galaxy began again.', system: null, who: null },
     };
   }
@@ -5575,20 +5629,13 @@ export class World {
         return this.tell(by, `Derelict stripped: ${credits} credits${tended ? ', twice as much with a tender there' : ''}.`, { system: signal.base, tone: 'good', log: true });
       }
       case 'ark': {
-        const { capital } = this.accounts.get(by)!;
-        const cities = [...this.holdings]
-          .filter(([system, holder]) => holder === by && !this.dark.has(system))
-          .flatMap(([system]) => this.worksAt(system).filter((work) => work.kind === 'city' && inAction(work) && work.doneAt === null && work.level < MAX_LEVEL).map((work) => ({ system, work })))
-          .sort((a, b) => Number(b.system === capital) - Number(a.system === capital) || a.work.level - b.work.level);
-        const [home] = cities;
+        const home = this.settleWith(by, t);
         this.record('discovery', `${this.nameOf(by)} woke an ark of sleeping settlers near ${near}.`, signal.base, by);
         if (!home) {
           this.earn(by, ARK_CREDITS, t);
           return this.tell(by, `The settlers are awake. None of your cities has room to grow for them, so they thank you with ${ARK_CREDITS} credits and go their own way.`, { system: signal.base, tone: 'good', log: true });
         }
-        this.changeWorks(home.system, { works: this.worksAt(home.system).map((work) => (work === home.work ? { ...work, level: work.level + 1 } : work)) }, t);
-        this.reprice(by, t);
-        return this.tell(by, `The settlers are awake, and make their home with you. ${upperFirst(this.workName(home.system, home.work))} has reached level ${home.work.level + 1}.`, { system: signal.base, tone: 'good', log: true });
+        return this.tell(by, `The settlers are awake, and make their home with you. ${home}`, { system: signal.base, tone: 'good', log: true });
       }
       case 'vault': {
         const stock = { ore: VAULT_STOCK, fuel: VAULT_STOCK, food: VAULT_STOCK };
@@ -5650,7 +5697,7 @@ export class World {
   }
 
   /** The whole game state, for a player who has just joined. */
-  snapshot(): { map: number; season: Season | null; signals: Signal[]; governors: Governor[]; wild: Wild[];  players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; dispatches: boolean; pleas: Plea[]; wardens: Wardens[]; raiders: Raiders[]; unrest: Unrest[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; riggers: Rigger[]; piles: Pile[] } {
+  snapshot(): { map: number; season: Season | null; signals: Signal[]; governors: Governor[]; wild: Wild[];  players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; dispatches: boolean; prototypes: boolean; pleas: Plea[]; wardens: Wardens[]; raiders: Raiders[]; unrest: Unrest[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; riggers: Rigger[]; piles: Pile[] } {
     return {
       map: this.seed,
       season: this.story && structuredClone(this.story.season),
@@ -5664,6 +5711,7 @@ export class World {
       natives: this.natives,
       dangers: this.dangers,
       dispatches: this.dispatches,
+      prototypes: this.prototypes,
       pleas: [...this.pleas.values()].map((plea) => structuredClone(plea)),
       wild: [...this.wild.values()].map((wild) => ({ ...wild })),
       wardens: this.natives ? [...new Set([...this.wardensLeft.keys(), ...this.starving.keys()])].map((system) => this.wardensOf(system)) : [],
@@ -5671,7 +5719,7 @@ export class World {
       unrest: [...this.unrest.keys()].map((system) => this.unrestOf(system)),
       relics: [...this.relics.values()].map((relic) => ({ ...relic })),
       chronicle: this.chronicle.slice(-CHRONICLE_SENT),
-      tide: structuredClone(this.tide),
+      tide: this.openTide(),
       rifts: [...this.rifts.values()].map(publicRift),
       players: [...this.accounts.values()].map((account) => this.player(account)),
       ships: [...this.ships.values()],
@@ -5951,6 +5999,63 @@ export class World {
     return { n, origin: null, tremorAt, startAt, strikes: [], last, ...(this.tideStrength !== 1 && { strength: this.tideStrength }) };
   }
 
+  /** The Tide as everyone may see it. */
+  private openTide(): Tide {
+    const { foreseen: _, ...tide } = structuredClone(this.tide);
+    return tide;
+  }
+
+  // --- The observatory: see greatworks.ts in the shared rules ---
+
+  /** Who shares the view of an observatory: whoever holds one that is in action, and everyone who had a real part in it. */
+  private seers(): Set<string> {
+    const seers = new Set<string>();
+    for (const great of this.greats.values()) {
+      const holder = this.holdings.get(great.system);
+      if (great.kind !== 'observatory' || !greatInAction(great) || holder === undefined || this.dark.has(great.system)) continue;
+      seers.add(holder);
+      for (const [id, brought] of Object.entries(great.shares ?? {})) if (brought >= SHARE_FROM && this.accounts.has(id)) seers.add(id);
+    }
+    return seers;
+  }
+
+  /** The systems of the lighthouses that shine. */
+  private lights(): string[] {
+    return [...this.greats.values()].filter((great) => great.kind === 'lighthouse' && greatInAction(great) && this.holdings.has(great.system) && !this.dark.has(great.system)).map(({ system }) => system);
+  }
+
+  /** Tells those who share an observatory's view what it sees now: what every signal is, and where the next Tide will come from. */
+  private observe(): void {
+    const seers = this.seers();
+    if (seers.size > 0 && this.tide.origin === null && this.tide.foreseen === undefined && this.tide.tremorAt !== Number.MAX_SAFE_INTEGER) {
+      const lit = underLight(this.graph, this.lights());
+      const plan = planTide(this.graph, new Map([...this.holdings].filter(([system]) => !lit.has(system))), this.tide.startAt, this.tidePace, this.random);
+      if (plan) this.tide.foreseen = { origin: plan.origin, told: [] };
+    }
+    const seen = this.tide.origin === null ? this.tide.foreseen : undefined;
+    const origin = seen?.origin ?? null;
+    for (const id of seers) {
+      for (const signal of this.signals.values()) if (signal.kind !== 'heart') this.learn(signal, id);
+      if (!seen || seen.told.includes(id)) continue;
+      seen.told.push(id);
+      this.saveTide();
+      this.tell(id, `The observatory has seen Tide ${this.tide.n}: it will come from ${this.placeName(seen.origin)}. Only those who helped to build it know before the tremor.`, { system: seen.origin, log: true });
+    }
+    // Whoever has no part in it any more knows nothing new.
+    for (const id of new Set([...seers, ...this.foretold.keys()])) {
+      const sees = seers.has(id) ? origin : null;
+      if ((this.foretold.get(id) ?? null) === sees) continue;
+      if (sees === null) this.foretold.delete(id);
+      else this.foretold.set(id, sees);
+      this.afterwards(() => this.onForesight(id, sees));
+    }
+  }
+
+  /** Where a player knows the next Tide will come from, before everyone does. */
+  foresightOf(playerId: string): string | null {
+    return this.tide.origin === null && this.seers().has(playerId) ? this.tide.foreseen?.origin ?? null : null;
+  }
+
   /** Whether the way the last season ended has done away with the Tide. */
   get tideBroken(): boolean {
     return this.after === 'break';
@@ -6096,11 +6201,11 @@ export class World {
     this.tide.startAt = Math.max(this.tide.startAt, this.clock + paced(WARNING_MS, pace));
     const caller = called === undefined ? undefined : this.accounts.get(this.caller()!)!;
     const spare = (owner: string) => caller !== undefined && this.holdings.get(called!) !== owner && (owner === caller.id || caller.allies.includes(owner));
-    const lights = [...this.greats.values()].filter((great) => great.kind === 'lighthouse' && greatInAction(great) && this.holdings.has(great.system) && !this.dark.has(great.system)).map(({ system }) => system);
+    const lights = this.lights();
     const lit = underLight(this.graph, lights);
     const spared = [...this.holdings.keys()].some((system) => lit.has(system));
     const turned = spared ? ` The light of ${inWords(lights.map((system) => this.placeName(system)))} turns it aside from every system near ${lights.length === 1 ? 'it' : 'them'}.` : '';
-    const plan = planTide(this.graph, new Map([...this.holdings].filter(([system, owner]) => !lit.has(system) && !spare(owner))), this.tide.startAt, pace, this.random, called);
+    const plan = planTide(this.graph, new Map([...this.holdings].filter(([system, owner]) => !lit.has(system) && !spare(owner))), this.tide.startAt, pace, this.random, called ?? this.tide.foreseen?.origin);
     if (!plan) {
       // Nobody holds anything for it to come for.
       if (spared) this.record('tide', `Tide ${this.tide.n} found nothing it could reach.${turned}`, lights[0]!, null);
@@ -6108,6 +6213,9 @@ export class World {
       return this.changeTide();
     }
     this.tide.origin = plan.origin;
+    delete this.tide.foreseen;
+    // Those who got away from the last one will not wait for this one.
+    for (const wild of [...this.wild.values()]) if (wild.survivors) this.changeWild({ ...wild, survivors: undefined });
     this.tide.strikes = plan.strikes;
     this.changeTide();
     const places = plan.strikes.map((strike) => this.placeName(strike.system));
@@ -6411,6 +6519,7 @@ export class World {
     const holder = this.accounts.get(this.holdings.get(system)!)!;
     const batteries = (this.live.get(system)?.stood ?? this.defences.get(system) ?? []).length;
     const lostCapital = holder.capital === system;
+    const city = this.prototypes && this.worksAt(system).some((work) => work.kind === 'city' && work.level > 0);
     if (lostCapital) holder.capital = null;
     this.keepNews(holder.id, `The Tide took ${this.placeName(system)}${lostCapital ? ', your capital' : ''}.`, { system, tone: 'bad', log: true });
     this.free(system, t);
@@ -6418,7 +6527,8 @@ export class World {
       const { pays } = this.population.get(system)!;
       // Whatever was still there from an earlier Tide is swept up with the rest.
       const worth = wreckWorth(pays, batteries) + (this.wild.get(system)?.worth ?? 0);
-      this.changeWild({ system, tide: this.tide.n, worth, breakers: Math.min(MAX_STAYING, Math.max(1, strike.breakers ?? 1)), taken: false });
+      this.changeWild({ system, tide: this.tide.n, worth, breakers: Math.min(MAX_STAYING, Math.max(1, strike.breakers ?? 1)), taken: false, ...(city && { survivors: true }) });
+      if (city) this.keepNews(holder.id, `Some of the people of ${this.placeName(system)} got away, and are waiting in its outskirts for somebody to fetch them.`, { system, log: true });
     }
     this.reprice(holder.id, t);
     this.ruined(holder, system);
@@ -6505,6 +6615,7 @@ export class World {
     const tide = gathered || !wild ? this.tide.n : wild.tide;
     field.storm((gathered ? strike.breakers : wild?.breakers) ?? 0, breakerMuster(this.seed, system, tide), this.live.has(system));
     field.strew(wild && wild.worth > 0 ? breakerMuster(this.seed, system, wild.tide) : null);
+    field.shelter(wild?.survivors ? refugeAt(this.seed, system, wild.tide) : null);
   }
 
   /** A cut-off system's reserves run out. Any siege of it is now no slower than claiming a free system. */
@@ -7403,7 +7514,8 @@ export class World {
       this.tell(ship.owner, `The people of ${this.placeName(ship.at)} are restless. Build there to win them over, or they may rise.`, { system: ship.at, tone: 'bad', log: true });
     }
     if (wild && !wild.taken) {
-      this.changeWild({ ...wild, taken: true });
+      this.changeWild({ ...wild, taken: true, survivors: undefined });
+      if (wild.survivors) this.tell(ship.owner, `The people who got away from ${this.placeName(ship.at)} are coming home.`, { system: ship.at, tone: 'good', log: true });
       this.record('conquest', `${taker} won ${this.placeName(ship.at)} back from the wild.`, ship.at, ship.owner);
       if (wild.worth > 0) this.tell(ship.owner, `${this.placeName(ship.at)} is yours. What the Tide carried off is still in its outskirts: ${wild.worth} credits${wild.breakers > 0 ? `, guarded by ${fleetText(Array(wild.breakers).fill('breaker'))}` : ''}.`, { system: ship.at, tone: 'good', log: true });
     }
@@ -8629,7 +8741,7 @@ export class World {
     const freed = [...holdings].filter((system) => !this.holdings.has(system));
     if (held.length) delta.holdings = held.map((system) => this.holding(system));
     if (freed.length) delta.freed = freed;
-    if (this.tideChanged) delta.tide = structuredClone(this.tide);
+    if (this.tideChanged) delta.tide = this.openTide();
     this.tideChanged = false;
     if (this.seasonChanged) delta.season = structuredClone(this.story!.season);
     this.seasonChanged = false;

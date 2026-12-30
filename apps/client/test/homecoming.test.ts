@@ -12,7 +12,7 @@ function store(change: Partial<Extract<ServerMessage, { type: 'welcome' }>> = {}
   const ship: Ship = { id: 's1', owner: 'ada', at: 'a', journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' };
   const game = new GameStore((id) => id.toUpperCase());
   game.link = 'online';
-  game.apply({ type: 'welcome', you: 'ada', token: 't', login: null, admin: 'no', now, paused: false, pace: 1, players: [me], ships: [ship], builds: [], holdings: [{ system: 'a', owner: 'ada', defence: 0, darkAt: null }], rifts: [], tide: null as never, relics: [], chronicle: [], wardens: [], raiders: [], unrest: [], wild: [], works: [], greats: [], piles: [], freighters: [], riggers: [], signals: [], readings: [], governors: [], trust: [], scans: [], dispatches: false, pleas: [], log: [], left: null, piracy: { mine: null, offer: false, dens: [] } as never, found: [], season: null, map: 1, ...change } as never);
+  game.apply({ type: 'welcome', you: 'ada', token: 't', login: null, admin: 'no', now, paused: false, pace: 1, players: [me], ships: [ship], builds: [], holdings: [{ system: 'a', owner: 'ada', defence: 0, darkAt: null }], rifts: [], tide: null as never, relics: [], chronicle: [], wardens: [], raiders: [], unrest: [], wild: [], works: [], greats: [], piles: [], freighters: [], riggers: [], signals: [], readings: [], governors: [], trust: [], scans: [], dispatches: false, prototypes: false, foresight: null, pleas: [], log: [], left: null, piracy: { mine: null, offer: false, dens: [] } as never, found: [], season: null, map: 1, ...change } as never);
   return game;
 }
 const left = (ago: number, change = {}) => ({ at: Date.now() - ago, systems: 2, ships: 3, credits: 700, renown: 1, stock: { ore: 60, fuel: 20, food: 20 }, ...change });

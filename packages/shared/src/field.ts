@@ -18,7 +18,7 @@ import { RIGGER_HULL } from './riggers.ts';
 import { RISEN_GUNS, risenId } from './unrest.ts';
 import { BRACE, OVERCHARGE, PIERCE_DAMAGE, RESTORE_HULL, SPECIALS, SURGE } from './specials.ts';
 import { SHELL_MS, SHELL_RADIUS, WARDENS, type Shelling, type WardenInfo, type WardenKind } from './wardens.ts';
-import { RECOVER_MS, wildWarden } from './wild.ts';
+import { BOARD_MS, RECOVER_MS, wildWarden } from './wild.ts';
 import {
   BEACON_MS,
   DEN,
@@ -36,6 +36,7 @@ import {
   SALVAGE_MS,
   SITE_REACH,
   WRECK_SITE,
+  SURVIVOR_SITE,
   type Outskirts,
   type Site,
   type SiteKind,
@@ -337,6 +338,8 @@ interface Risen extends Body {
 type Command = { kind: 'go'; x: number; y: number; dx: number; dy: number; facing: number; pace: number } | { kind: 'chase'; id: string; pace: number } | { kind: 'helm'; x: number; y: number; until: number; pace: number } | { kind: 'glide' };
 
 /** How long a ship must stay beside each kind of structure that can be used up. */
+/** Whether everyone knows where something is without having to find it. */
+const isOpen = ({ kind }: SitePlan): boolean => kind === 'wreck' || kind === 'survivors';
 const SITE_WORK: Partial<Record<SiteKind, number>> = { derelict: SALVAGE_MS, ark: ARK_MS, vault: VAULT_MS, hulk: LOST_MS };
 
 const distance = (a: Point, b: Point): number => Math.hypot(a.x - b.x, a.y - b.y);
@@ -485,6 +488,7 @@ export class Field {
   private landed = false;
   /** What the Tide carried off, if that is still out here. */
   private wreck: SitePlan | null = null;
+  private haven: SitePlan | null = null;
   private readonly den: Den | null;
   /** The worlds here that have risen, the ships they have sent up, how many more they have, and when the next come. */
   private readonly risen: Risen[] = [];
@@ -899,8 +903,13 @@ export class Field {
     this.wreck = at && { x: at.x, y: at.y, id: WRECK_SITE, kind: 'wreck', worth: 0 };
   }
 
+  /** The same of the people who got away from what it took. */
+  shelter(at: Point | null): void {
+    this.haven = at && { x: at.x, y: at.y, id: SURVIVOR_SITE, kind: 'survivors', worth: 0 };
+  }
+
   private get sites(): SitePlan[] {
-    return this.wreck ? [...this.plan.sites, this.wreck] : this.plan.sites;
+    return this.wreck || this.haven ? [...this.plan.sites, ...[this.wreck, this.haven].filter((site) => site !== null)] : this.plan.sites;
   }
 
   /** The breakers here with the hull each has. */
@@ -1559,8 +1568,8 @@ export class Field {
         const ships = this.shipsOf(owner);
         // Only a cutter can scan a vault open.
         const nearest = Math.min(...ships.filter((ship) => site.kind !== 'vault' || ship.fit === 'cutter').map((ship) => distance(ship, site)));
-        // Everyone knows where the wreck is: it is where the breakers gathered.
-        if (site.kind !== 'wreck' && ships.some((ship) => distance(ship, site) <= FITS[ship.fit].sensors)) events.sighted.push({ site: site.id, by: owner });
+        // Everyone knows where the wreck is: it is where the breakers gathered. Those who got away are calling to anyone.
+        if (!isOpen(site) && ships.some((ship) => distance(ship, site) <= FITS[ship.fit].sensors)) events.sighted.push({ site: site.id, by: owner });
         if (site.kind === 'drydock') {
           for (const ship of ships) {
             if (distance(ship, site) <= SITE_REACH && t - ship.hitAt >= DOCK_DELAY_MS) ship.hull = Math.min(ship.max, ship.hull + DOCK_RATE * dt);
@@ -1578,9 +1587,10 @@ export class Field {
         this.work.delete(key);
         if (site.kind !== 'beacon') {
           if (site.kind === 'wreck') this.wreck = null;
+          else if (site.kind === 'survivors') this.haven = null;
           else this.spent.add(site.id);
           events.stripped.push({ site: site.id, by: owner, tended: ships.some((ship) => ship.fit === 'tender' && distance(ship, site) <= SITE_REACH) });
-          if (site.kind === 'wreck') break;
+          if (isOpen(site)) break;
         } else {
           this.hasRead.add(owner);
           events.read.push(owner);
@@ -1593,6 +1603,7 @@ export class Field {
   /** How long a structure takes a player to use, or null if there is nothing there for them to do. */
   private workOn(site: SitePlan, owner: string): number | null {
     if (site.kind === 'wreck') return RECOVER_MS;
+    if (site.kind === 'survivors') return BOARD_MS;
     if (site.kind in SITE_WORK) return this.spent.has(site.id) ? null : SITE_WORK[site.kind]!;
     return site.kind === 'beacon' && !this.hasRead.has(owner) ? BEACON_MS : null;
   }
@@ -1612,7 +1623,7 @@ export class Field {
       .concat(this.breakers, this.risen)
       .map((body) => ({ ...this.shown(body, body.owner === owner), heading: Math.round(Math.atan2(Math.sin(body.heading), Math.cos(body.heading)) * 100) / 100 }));
     const shells = this.shells.filter(seen).map(({ id, x, y, at }) => ({ id, x: round(x), y: round(y), in: at - this.now }));
-    const known = this.sites.filter((site) => site.kind === 'wreck' || found.includes(site.id));
+    const known = this.sites.filter((site) => isOpen(site) || found.includes(site.id));
     const unknown = this.plan.sites.filter((site) => !found.includes(site.id));
     const sites = known.map((site) => ({
       id: site.id,

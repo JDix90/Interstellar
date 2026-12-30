@@ -401,6 +401,14 @@ const SITE: Record<SiteKind, (kit: Kit) => void> = {
     k.box([-0.05, 0.36, 0], [1.9, 0.08, 0.16], PILOT).ball([1.62, 0.1, 0], [0.1, 0.1, 0.1], TRIM);
     for (const z of [0.24, 0, -0.24]) k.tube([-1.68, 0, z], 0.2, 0.13, 0.1, METAL);
   },
+  // Whatever could still fly, lashed together: a barge of cabins, with small boats keeping close.
+  survivors: (k) => {
+    k.loft([[1, 0.1, 0.1, 0.08], [0.6, 0.28, 0.2, 0.18], [-0.8, 0.3, 0.2, 0.18], [-1.05, 0.2, 0.14, 0.14]], HULL);
+    for (const x of [-0.6, -0.2, 0.2]) k.box([x, 0.26, 0], [0.3, 0.18, 0.4], PLATE).box([x, 0.28, 0.21], [0.2, 0.06, 0.02], TRIM).box([x, 0.28, -0.21], [0.2, 0.06, 0.02], TRIM);
+    k.ball([0.92, 0.12, 0], [0.09, 0.09, 0.09], TRIM);
+    for (const [x, y, z] of [[0.5, 0.1, 0.95], [-0.5, -0.1, 1.05], [0.15, 0, -1], [-0.95, 0.12, -0.85]] as const) k.box([x, y, z], [0.5, 0.14, 0.22], PLATE).box([x + 0.27, y, z], [0.1, 0.09, 0.14], TRIM).box([x - 0.3, y, z], [0.1, 0.1, 0.14], METAL);
+    k.box([0, 0.02, 0.62], [0.03, 0.03, 0.7], METAL).box([-0.4, 0.02, -0.55], [0.03, 0.03, 0.6], METAL);
+  },
   // A great lamp caged in two rings, with six locks round the outer one.
   heart: (k) => {
     k.ball([0, 0, 0], [0.62, 0.62, 0.62], TRIM, 10).ring([0, 0, 0], 1.02, 0.07, PLATE, 18).ring([0, 0, 0], 1.62, 0.12, HULL, 24).ring([0, 0.12, 0], 1.62, 0.03, TRIM, 24);
@@ -576,6 +584,34 @@ const GREAT: Record<GreatKind, (kit: Kit, parts: number) => void> = {
       spokes(5, (a) => k.box([Math.cos(a) * 0.36, 0.8, Math.sin(a) * 0.36], [0.05, 0.44, 0.05], METAL, a));
     }
     if (parts >= 5) k.ball([0, 0.8, 0], [0.24, 0.24, 0.24], TRIM, 12).tube([0, 1.08, 0], 0.16, 0.42, 0.08, HULL, true, 10).tube([0, 1.28, 0], 0.26, 0.03, 0.02, METAL, true, 6);
+  },
+  // A foot, a turntable with two arms, a dish between them in two halves, and an eye held out in front of it.
+  observatory: (k, parts) => {
+    k.tube([0, -1.15, 0], 0.12, 0.8, 0.66, PLATE, true, 10);
+    if (parts < 4) for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; k.box([0.5, 0.35 + Math.sin(a) * 0.95, Math.cos(a) * 0.95], [0.06, 0.06, 0.06], TRIM).box([0.3, 0.35 + Math.sin(a) * 0.5, Math.cos(a) * 0.5], [0.03, 0.9 * Math.abs(Math.sin(a)) + 0.03, 0.9 * Math.abs(Math.cos(a)) + 0.03], METAL); }
+    if (parts >= 1) {
+      k.tube([0, -0.9, 0], 0.4, 0.62, 0.4, HULL, true, 10).ring([0, -1.05, 0], 0.78, 0.05, TRIM, 18);
+      spokes(3, (a) => k.box([Math.cos(a) * 0.76, -1.02, Math.sin(a) * 0.76], [0.6, 0.14, 0.2], HULL, a));
+    }
+    if (parts >= 2) k.tube([0, -0.62, 0], 0.16, 0.56, 0.56, PLATE, true, 14).ring([0, -0.54, 0], 0.56, 0.04, PILOT, 14).pair([0, -0.12, 0.62], [0.3, 0.95, 0.12], HULL).pair([0, 0.32, 0.62], [0.2, 0.2, 0.2], TRIM);
+    // The dish is a ring of panels that lean out, open along x.
+    const panels = (from: number, to: number) => {
+      for (let i = from; i < to; i++) {
+        const [a, b] = [(i / 12) * Math.PI * 2, ((i + 1) / 12) * Math.PI * 2];
+        const at = (r: number, x: number, t: number): V3 => [x, 0.35 + Math.sin(t) * r, Math.cos(t) * r];
+        for (const [r0, x0, r1, x1] of [[0.12, 0.02, 0.62, 0.16], [0.62, 0.16, 1.05, 0.46]] as const) {
+          k.quad(at(r0, x0, a), at(r0, x0, b), at(r1, x1, b), at(r1, x1, a), PLATE);
+          k.quad(at(r0, x0 - 0.05, a), at(r1, x1 - 0.05, a), at(r1, x1 - 0.05, b), at(r0, x0 - 0.05, b), HULL);
+        }
+        k.quad(at(1.05, 0.46, a), at(1.05, 0.46, b), at(1.1, 0.4, b), at(1.1, 0.4, a), TRIM).quad(at(1.1, 0.4, a), at(1.1, 0.4, b), at(1.05, 0.46, b), at(1.05, 0.46, a), TRIM);
+      }
+    };
+    if (parts >= 3) panels(6, 12);
+    if (parts >= 4) panels(0, 6);
+    if (parts >= 5) {
+      for (const a of [0.4, 2.5, 4.6]) k.box([0.66, 0.35 + Math.sin(a) * 0.36, Math.cos(a) * 0.36], [0.9, 0.035, 0.035], METAL, Math.cos(a) * 0.4, -Math.sin(a) * 0.4);
+      k.ball([1.1, 0.35, 0], [0.16, 0.16, 0.16], TRIM, 10).tube([-0.2, 0.35, 0], 0.3, 0.2, 0.2, HULL, true, 8);
+    }
   },
   // A keel with five arches over it.
   yard: (k, parts) => {

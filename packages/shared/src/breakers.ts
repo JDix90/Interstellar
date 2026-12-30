@@ -29,5 +29,12 @@ export function breakerMuster(seed: number, systemId: string, tide: number): Poi
   return { x: Math.cos(angle) * MUSTER_RADIUS, y: Math.sin(angle) * MUSTER_RADIUS };
 }
 
+/** Where the people who got away from a system the Tide took are waiting: well clear of where its breakers gathered. */
+export function refugeAt(seed: number, systemId: string, tide: number): Point {
+  const { x, y } = breakerMuster(seed, systemId, tide);
+  const turn = createRng((hashString(`refuge|${tide}|${systemId}`) ^ seed) >>> 0).next() < 0.5 ? 1.9 : -1.9;
+  return { x: x * Math.cos(turn) - y * Math.sin(turn), y: x * Math.sin(turn) + y * Math.cos(turn) };
+}
+
 /** Whether a unit in a field is a breaker, by its id. */
 export const isBreaker = (id: string): boolean => /^t\d+$/.test(id);

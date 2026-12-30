@@ -153,6 +153,43 @@ describe('World: finding the story', () => {
   });
 });
 
+describe('World: the story and pilots played by the computer', () => {
+  const together = () => {
+    const game = tale();
+    for (const kind of ['settler', 'settler', 'settler'] as const) expect(game.world.addBot(kind)).toEqual({ ok: true });
+    game.run(500);
+    const bots = game.world.bots();
+    expect(bots.every(({ awake }) => awake)).toBe(true);
+    return { ...game, bots: bots.map(({ id }) => id) };
+  };
+
+  it('leaves none of it for them, who would never pass it on', () => {
+    const { world, ada, bots, clock } = together();
+    const { story } = deep({ world });
+    expect(everything.every((id) => story.within(ada, id, clock.now))).toBe(true);
+    (world as unknown as { discover(player: string, find: string, t: number): void }).discover(bots[0]!, 'wreck', clock.now);
+    expect(world.foundBy(bots[0]!)).toEqual([]);
+  });
+
+  it('waits for none of them, with the Heart or with the next galaxy', () => {
+    const game = together();
+    const { world, ada, clock } = game;
+    tellAll(game);
+    expect(world.back(ada, 'leave')).toEqual({ ok: true });
+    const { story } = deep(game);
+    story.season.heart!.held.leave = HOLD_AGREED;
+    expect(story.agreed(clock.now, world.snapshot().players.map(({ id }) => id))).toBe(true);
+    clock.now += HEART_MS + 1000;
+    world.tick();
+    expect(season(game).over!.ending).toBe('leave');
+    let turned = 0;
+    world.onTurn = () => turned++;
+    expect(world.onward(ada)).toEqual({ ok: true });
+    for (let i = 0; i < 3; i++) world.tick();
+    expect(turned).toBe(1);
+  });
+});
+
 describe('World: the Heart', () => {
   it('shows itself to everyone once the story is told, far from home', () => {
     const game = tale();

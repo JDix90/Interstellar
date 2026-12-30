@@ -14,7 +14,7 @@ const ship = (id: string, at: string, more: Partial<Ship> = {}): Ship => ({ id, 
 const storeOf = (guns: number[], more: Partial<Extract<ServerMessage, { type: 'welcome' }>> = {}): GameStore => {
   const store = new GameStore((id) => id.toUpperCase());
   const holdings = guns.map((defence, i) => ({ system: i === 0 ? 'home' : `s${i}`, owner: 'p1', defence, darkAt: null }));
-  store.apply({ type: 'welcome', paused: false, login: null, admin: 'no', map: 0, season: null, found: [], you: 'p1', token: 't', now: T, pace: 1, players: [pilot('p1', 'Ada')], ships: [], builds: [], holdings, rifts: [], tide: calm, relics: [], chronicle: [], odds: null, dispatches: false, pleas: [], log: [], left: null, natives: true, dangers: true, wardens: [], raiders: [], works: [], unrest: [], greats: [], freighters: [], riggers: [], piles: [], signals: [], scans: [], readings: [], wild: [], trust: [], governors: [], ...more } as unknown as ServerMessage, T);
+  store.apply({ type: 'welcome', paused: false, login: null, admin: 'no', map: 0, season: null, found: [], you: 'p1', token: 't', now: T, pace: 1, players: [pilot('p1', 'Ada')], ships: [], builds: [], holdings, rifts: [], tide: calm, relics: [], chronicle: [], odds: null, dispatches: false, prototypes: false, foresight: null, pleas: [], log: [], left: null, natives: true, dangers: true, wardens: [], raiders: [], works: [], unrest: [], greats: [], freighters: [], riggers: [], piles: [], signals: [], scans: [], readings: [], wild: [], trust: [], governors: [], ...more } as unknown as ServerMessage, T);
   store.now = () => T;
   return store;
 };
@@ -29,6 +29,21 @@ describe('the panel about the Tide', () => {
     expect(view.text).toContain('at most 2 of your 4 systems');
     expect(view.rows).toEqual([{ system: 's2', text: 'Nothing is there to defend it.', state: 'Undefended' }]);
     expect(view.deeds[0]).toMatchObject({ system: 's2', text: expect.stringMatching(/^Add a battery at S2, for \d+ credits\.$/) });
+  });
+
+  it('says what an observatory has seen, and is sure only of where', () => {
+    const view = tideView(storeOf([3, 3], { foresight: 'far' }), friendly)!;
+    expect(view.title).toBe('Calm for 1:20:00');
+    expect(view.text).toMatch(/^The observatory has seen that Tide 1 will come from FAR\. Which systems it strikes shows at the tremor/);
+    expect(view.deeds).toEqual([{ text: 'Look at FAR, where it will come from.', system: 'far' }]);
+  });
+
+  it('puts people who got away before what was carried off', () => {
+    const store = storeOf([3], { wild: [{ system: 'a', tide: 1, worth: 90, breakers: 0, taken: false }, { system: 'b', tide: 1, worth: 40, breakers: 2, taken: false, survivors: true }] });
+    expect(tideView(store, friendly)!.wrecks.map(({ text }) => text)).toEqual([
+      'People who got away from B wait to be fetched until the next tremor. A wreck there holds 40 credits, guarded by 2 Breakers.',
+      'A wreck at A: 90 credits.',
+    ]);
   });
 
   it('has nothing to ask of someone who is ready', () => {

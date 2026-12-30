@@ -982,6 +982,7 @@ export class SqliteStore implements Store {
     this.db.exec('CREATE TABLE IF NOT EXISTS builds (id TEXT PRIMARY KEY, owner TEXT NOT NULL, at_system TEXT NOT NULL, fit TEXT NOT NULL, started_at INTEGER NOT NULL, done_at INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS wardens (system TEXT PRIMARY KEY, remaining INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS wild (system TEXT PRIMARY KEY, tide INTEGER NOT NULL, worth INTEGER NOT NULL, breakers INTEGER NOT NULL, taken INTEGER NOT NULL);');
+    this.addColumn('wild', 'survivors', 'INTEGER NOT NULL DEFAULT 0');
     this.db.exec('CREATE TABLE IF NOT EXISTS outskirts (system TEXT PRIMARY KEY, gone TEXT NOT NULL, downed TEXT NOT NULL, downed_at INTEGER NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS charts (player TEXT NOT NULL, system TEXT NOT NULL, found TEXT NOT NULL, PRIMARY KEY (player, system));');
     this.db.exec('CREATE TABLE IF NOT EXISTS trust (player TEXT NOT NULL, system TEXT NOT NULL, trust INTEGER NOT NULL, PRIMARY KEY (player, system));');
@@ -1152,9 +1153,9 @@ export class SqliteStore implements Store {
       .all()
       .map((row) => ({ system: String(row.system), left: Number(row.remaining) }));
     const wild = this.db
-      .prepare('SELECT system, tide, worth, breakers, taken FROM wild')
+      .prepare('SELECT system, tide, worth, breakers, taken, survivors FROM wild')
       .all()
-      .map((row) => ({ system: String(row.system), tide: Number(row.tide), worth: Number(row.worth), breakers: Number(row.breakers), taken: Number(row.taken) !== 0 }));
+      .map((row) => ({ system: String(row.system), tide: Number(row.tide), worth: Number(row.worth), breakers: Number(row.breakers), taken: Number(row.taken) !== 0, ...(Number(row.survivors) !== 0 && { survivors: true as const }) }));
     const outskirts = this.db
       .prepare('SELECT system, gone, downed, downed_at, crew, sorties, loot, rescuer FROM outskirts')
       .all()
@@ -1371,8 +1372,8 @@ export class SqliteStore implements Store {
     this.write('INSERT INTO relics (id, at_system, carrier) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET at_system = excluded.at_system, carrier = excluded.carrier', relic.id, relic.at, relic.carrier);
   }
 
-  saveWild({ system, tide, worth, breakers, taken }: Wild): void {
-    this.write('INSERT OR REPLACE INTO wild (system, tide, worth, breakers, taken) VALUES (?, ?, ?, ?, ?)', system, tide, worth, breakers, Number(taken));
+  saveWild({ system, tide, worth, breakers, taken, survivors }: Wild): void {
+    this.write('INSERT OR REPLACE INTO wild (system, tide, worth, breakers, taken, survivors) VALUES (?, ?, ?, ?, ?, ?)', system, tide, worth, breakers, Number(taken), Number(survivors ?? false));
   }
 
   deleteWild(system: string): void {

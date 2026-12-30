@@ -1,4 +1,4 @@
-import { BREAKER, BATTERY, FITS, RECOVER_MS, breakersFor, fleetText, holdAgainst, inWords, strikeOn, tidePhase, type Fighter, type WardenKind, WARDENS, type Ship, type Strike, type Wild } from '@galaxy/shared';
+import { BREAKER, BATTERY, FITS, BOARD_MS, RECOVER_MS, breakersFor, fleetText, holdAgainst, inWords, strikeOn, tidePhase, type Fighter, type WardenKind, WARDENS, type Ship, type Strike, type Wild } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -138,16 +138,17 @@ export function tideStatus(store: GameStore, friendly: Friendly): { text: string
 }
 
 /** What is wild about a system, as a note for the details panel, or null if nothing is. */
-export function wildNote({ tide, taken, worth, breakers }: Wild): string | null {
+export function wildNote({ tide, taken, worth, breakers, survivors }: Wild): string | null {
   const wreck = worth > 0 ? `a wreck worth ${worth} credits in its outskirts${breakers > 0 ? `, guarded by ${breakersText(breakers)}` : ''}` : null;
-  return [taken ? null : `wild since Tide ${tide} took it`, wreck].filter((part) => part !== null).join(', with ') || null;
+  return [taken ? null : `wild since Tide ${tide} took it`, inWords([wreck, survivors ? 'survivors waiting to be fetched' : null].filter((part) => part !== null))].filter(Boolean).join(', with ') || null;
 }
 
 /** The same in the system view, as sentences: what there is to recover, and how. */
 export function wreckText(wild: Wild | undefined): string {
-  if (!wild || wild.worth === 0) return '';
+  const people = wild?.survivors ? ` People got away from here, and wait in the outskirts: keep a ship beside them for ${BOARD_MS / 1000} seconds to take them to a city of yours.` : '';
+  if (!wild || wild.worth === 0) return people;
   const guard = wild.breakers > 0 ? ` ${breakersText(wild.breakers)} ${wild.breakers === 1 ? 'guards' : 'guard'} it, and ${wild.breakers === 1 ? 'goes' : 'go'} for ships inside the blue ring.` : ' Nothing guards it.';
-  return ` The wreck in the outskirts is what the Tide carried off: hold a ship beside it for ${RECOVER_MS / 1000} seconds to recover ${wild.worth} credits.${guard}`;
+  return ` The wreck in the outskirts is what the Tide carried off: hold a ship beside it for ${RECOVER_MS / 1000} seconds to recover ${wild.worth} credits.${guard}${people}`;
 }
 
 /** Tells this player what the Tide has done between two states of the game, or null if nothing that concerns them. `mine` says what they held before, and `earned` the Renown they have gained. */

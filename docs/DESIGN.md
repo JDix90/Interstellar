@@ -92,6 +92,8 @@ Each can be tried by itself.
 
 *Done when:* the 48-hour comparison shows a difference that comes from preparing; a rival cannot take a supplied system from someone away in under a day; leaving during a siege changes nothing; coming back shows what changed, what is at stake and what to do, each with a way there; refreshing neither loses nor repeats it; an ordinary evening shows what it achieved.
 
+*What came of it.* A rival with eight ships used to take all eight systems, the capital included, in the first hour and a half. Now the first falls after 25 hours. A prepared empire then keeps 7, 7 and 8 of its 8 systems in three runs, and an exposed one 5, 6 and 6. The figures are in [PLAYTEST.md](PLAYTEST.md). Everyone still comes back to credits (2,500, half a store), but not to a full one.
+
 ### D1. Dispatches
 
 *Done when:* freighters in trouble, signals, and raiders on their way to somewhere near can be found in one place, each saying where, what, how long and what for; each comes from a real event, ends when it does, whoever ends it, and pays once.
@@ -106,6 +108,53 @@ Each can be tried by itself.
 - **E2.** One great work that several people have a reason to share.
 - **E3.** The story, the Heart and seasons played through by themselves, with what was found written down.
 
+*E1, as built: survivors.* When the Tide takes a system that has a city, some of its people get away and wait in the outskirts until the next tremor, in plain sight of anyone. Whoever stays beside them for 15 seconds takes them home: a city of theirs grows by a level, and the one that was left loses one. People are moved, never made, so nobody gains by giving a system up, and two friends gain nothing by it together. Taking the system back instead brings them home. So a loss leaves a choice: the people now, or the place, whose wardens are twice as tough. They show in Dispatches, in the Tide panel and in the system.
+
+*E2, as built: the observatory.* A fourth great work. It sees what every signal is, and where the next Tide will come from, about a day before the tremor. Everyone who brought at least 400 of anything shares the view with whoever holds it, and keeps it if the system changes hands. That is the reason to help with somebody else's, and to help defend it. Alone it can be built in full by one pilot, as the others can. It gives knowledge and no goods, and what it knows is sent only to those who share it.
+
+*Before either is turned on for everyone:* somebody has to have played with them. For survivors, whether anyone goes, and whether 15 seconds beside a wreck's Breakers is a risk worth taking. For the observatory, whether knowing early changes what people do, and whether 400 is a fair share.
+
+### What the audit of the long arc found
+
+A whole season was played on a save of its own: found, shared, published, restarted in the middle, voted on, settled, and turned over into the next galaxy.
+
+- **It works from end to end.** A fragment is published once and pays once. The Heart opens with the last, survives a restart, and takes no votes once it is settled. The next galaxy starts everyone with one ship and nothing held, and keeps names, paint, trims, sign-ins, past chronicles and, new here, what each pilot is known for. The log, pleas, partners, survivors and great works go with the old galaxy.
+- **One real fault, now fixed: computer pilots stood in the way.** They counted as people who are about, so parts of the story were set aside for them, which they never pass on. The vote and the next galaxy waited for them too. They now have no part in it.
+- **How much play the story takes**, by simulation, in things looked into (derelicts, worlds, beacons, signals, dens and wrecks) until all 24 are told:
+
+| What pilots do | Alone | Two | Four, between them |
+|---|---|---|---|
+| A bit of everything | 80 | 91 | 102 |
+| No fighting | 105 | 118 | 134 |
+| Only fighting | 86 | 90 | 104 |
+| Only scanning worlds | 237 | 240 | 259 |
+
+  Nobody is shut out for how they play, which is what matters. At one or two a minute, somebody alone could tell all of it in an evening or two, and end the season for everyone who comes at weekends.
+
+*Recommendation: keep it off until friends have played for a few weeks,* and then:
+
+1. Turn it on for a fresh galaxy and never in the middle of one, since it ends in a new map.
+2. Set a least length for a season, such as two weeks, before the Heart can open, so that one keen pilot cannot end it in a weekend.
+3. Let survivors and partners pass on a fragment now and then. They have a reason to know something, and it would lead people from this stage into the story without a word of explanation.
+4. Say in the opening that galaxies end, once they do. It says nothing of it now, on purpose.
+
+## What depends on what
+
+- C's log carries the news of D and E; D's pleas need the trust and raids that were there before. Nothing in A or B needs anything later.
+- D1 and D2 can be turned off together with `GALAXY_DISPATCHES=off`. E1 and E2 are off unless `GALAXY_PROTOTYPES=on`. E1 is listed by D1's dispatches, and is in the Tide panel without them.
+- Saves gain two tables and two columns by themselves the first time they are opened (`logs`, `pleas`, `accounts.tally`, `wild.survivors`). A save that has been opened by this version should not be opened by an older one.
+- `PROTOCOL_VERSION` is 49, so pages that are open reload.
+
+## Risks that remain
+
+1. **No person has played this stage.** Everything here was tried by tests, by scripts and by looking at screens. Whether it is any fun is not known.
+2. **A day's notice may be too kind, or not kind enough.** Someone who is away for a long weekend can still lose what they did not prepare. It is one number (`AWAY_NOTICE_MS`).
+3. **Relieving ships fight to the last.** In all three runs a prepared empire kept its systems and lost its fleet. An order to break off might be wanted.
+4. **Dispatches could turn into a list of chores.** They are capped at what is within reach, and only one alert speaks for all pleas. Watch whether people feel nagged.
+5. **The bar at the top is full.** It has six buttons on a phone. The next thing that wants one has to take another's place.
+6. **Partners send goods for nothing.** 45 of what is short, now and then, is small beside a mine, but it was judged by reckoning and not by play.
+7. **No real phone, and nothing at a real day's length.** The 48 hours were on a fast clock.
+
 ## Tracker
 
 | Item | State |
@@ -116,4 +165,7 @@ Each can be tried by itself.
 | C | Built, tested, compared over 48 hours |
 | D1 | Built, tested, played at desktop and phone size. Playing it by hand found that wardens won alone while a parked ship took the thanks: they now fight only beside somebody |
 | D2 | Built, tested, seen on screen from ally to partner |
-| E1, E2, E3 | Not started |
+| E1 | Prototype built, tested, played at desktop and phone size. Off by default |
+| E2 | Prototype built, tested, seen on screen. Off by default. Never built by two people |
+| E3 | Audited on a save of its own; one fault fixed. Stays off |
+| Playing by people, on a real phone, at real length | **Not done** |

@@ -1835,7 +1835,7 @@ function start(data: GalaxyData): void {
       const { left, den, rescuer } = store.raidersOf(closeUp!.place.id);
       const price = joinPrice(store.populationAt(closeUp!.place.id), rescuer === store.you, store.myGovernors.some(({ at, strength }) => at !== null && strength === 'envoy' && store.runs(at, 'envoy')));
       why = left > 0 || den ? (den ? 'Destroy their raiders and the den yourself, and they join you for nothing.' : 'Destroy the raiders first, then ask them to join you.') : store.contested(closeUp!.place.id) ? 'They cannot join you while enemies are here.' : '';
-      invite.textContent = why ? 'Ask them to join you' : price === 0 ? 'Ask them to join you, for nothing' : `Ask them to join you · ${price} credits`;
+      invite.textContent = why ? 'Ask them to join' : price === 0 ? 'Ask them to join, for nothing' : `Ask them to join · ${price} credits`;
       invite.disabled = left > 0 || den || store.contested(closeUp!.place.id) || store.myCredits < price;
     }
     const attack = el<HTMLButtonElement>('sysAttack');
@@ -1844,7 +1844,7 @@ function start(data: GalaxyData): void {
     const pirate = store.piracy.mine;
     gift.hidden ||= pirate !== null;
     attack.hidden = !present || people.stance === 'enemy' || (pirate !== null && pirate.settling !== closeUp!.place.id);
-    attack.textContent = asked ? 'Press again to attack' : 'Attack them';
+    attack.textContent = asked ? 'Press again' : 'Attack them';
     attack.classList.toggle('sure', asked);
     if (asked) why = people.stance === 'ally' ? `You lose their trust and their help${partners ? ', their freighter too' : ''}, and everyone reads of it.` : 'It makes enemies of them.';
     el('sysPeopleNote').hidden = why === '';
@@ -2013,6 +2013,8 @@ function start(data: GalaxyData): void {
     own.querySelector('i')!.style.background = holder?.color ?? (lair !== null ? store.players.get(lair)?.color : undefined) ?? (raided ? RAIDER_COLOR : risen ? REBEL_COLOR : 'transparent');
     own.querySelector('span')!.textContent = holder ? (holder.id === store.you ? 'Held by you' : `Held by ${holder.name}${holder.bot ? ' · Computer' : ''}`) : lair === store.you && lair !== null ? 'Your den' : lair !== null ? `${store.players.get(lair)?.name ?? 'Another pilot'}'s den` : raided ? 'Held by raiders' : risen ? 'In revolt' : 'Nobody holds it';
     updatePeople(system.name, people, mine > 0);
+    // Gifts and the rest can wait until the fight for their stores is over.
+    if (plea?.here && mine > 0) el('sysPeople').hidden = el('sysYard').hidden = true;
     // On a phone the list of worlds gives way to the ships while there are any to fly.
     document.body.classList.toggle('commanding', mine > 0);
     el('mission').hidden = false;

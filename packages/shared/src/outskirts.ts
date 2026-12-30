@@ -58,10 +58,12 @@ export const RAIDER_RETURN_MS = 5 * 60_000;
  * ark, vault, hulk: only found at signals (see signals.ts).
  * wreck: what the Tide carried off from a system it took (see wild.ts). Never seeded.
  */
-export type SiteKind = 'derelict' | 'beacon' | 'drydock' | 'den' | 'wreck' | 'ark' | 'vault' | 'hulk' | 'heart';
+export type SiteKind = 'survivors' | 'derelict' | 'beacon' | 'drydock' | 'den' | 'wreck' | 'ark' | 'vault' | 'hulk' | 'heart';
 
 /** The number the wreck goes by, clear of those of seeded structures. */
 export const WRECK_SITE = 99;
+/** And that of the people who got away when the Tide took a system. */
+export const SURVIVOR_SITE = 98;
 
 /**
  * Raiders and who holds a system. They keep to its outskirts while it has a
@@ -80,6 +82,7 @@ export const SITE_INFO: Record<SiteKind, { name: string; use: string }> = {
   vault: { name: 'Vault', use: 'Hold a Cutter beside it to scan it open.' },
   hulk: { name: 'Lost ship', use: 'Keep a ship beside it to bring it back to life.' },
   heart: { name: 'The Heart', use: 'Keep ships beside it, with nobody else’s about, to hold it.' },
+  survivors: { name: 'Survivors', use: 'Keep a ship beside them until they are all aboard. They make their home in a city of yours.' },
   wreck: { name: 'Tidewreck', use: 'What the Tide carried off. Hold a ship beside it to recover it.' },
 };
 

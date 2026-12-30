@@ -1,4 +1,4 @@
-import { ALLY_TRUST, FITS, LET_DOWN_TRUST, MS_PER_TRAVEL_HOUR, PARTNER_TRUST, PLEA_TRUST, SIGNAL_INFO, fleetText, hopHours, isLaden, mostTrust, stockWords, type Craft, type Plea, type Ship } from '@galaxy/shared';
+import { ALLY_TRUST, FITS, LET_DOWN_TRUST, MAX_LEVEL, MS_PER_TRAVEL_HOUR, PARTNER_TRUST, PLEA_TRUST, REFUGE_CREDITS, SIGNAL_INFO, fleetText, hopHours, isLaden, mostTrust, stockWords, type Craft, type Plea, type Ship } from '@galaxy/shared';
 import { sackText } from './dangers.ts';
 import { formatCountdown } from './format.ts';
 import { raidText, whoseFreighter } from './freight.ts';
@@ -13,7 +13,7 @@ import type { Friendly } from './tide.ts';
 
 export interface Dispatch {
   key: string;
-  kind: 'freight' | 'raid' | 'plea' | 'signal';
+  kind: 'freight' | 'raid' | 'plea' | 'rescue' | 'signal';
   /** Whether it is this player's own that is in trouble. */
   mine: boolean;
   tone: 'danger' | 'warn' | 'info';
@@ -106,6 +106,19 @@ export function dispatchesFor(store: GameStore, atlas: Atlas, friendly: Friendly
       text: plea.here ? `${band} ${one ? 'is' : 'are'} after their stores, and ${one ? 'has' : 'have'} them in ${formatCountdown(Math.max(0, plea.until - now))}.` : `${band} from ${plea.from === plea.system ? 'the den in their outskirts' : name(plea.from)} will be on them in ${formatCountdown(Math.max(0, plea.comesAt - now))}. Their wardens cannot stop ${one ? 'it' : 'them'} alone.`,
       stake: `${gain}Every raider has a bounty.${counted ? ` If nobody comes they trust you ${LET_DOWN_TRUST} less${partners ? ', and their freighter stays at home' : ''}.` : ''}`,
       reach: how.reach, late: how.late, lead: leadTo(plea.system, how),
+    });
+  }
+
+  const room = [...store.holdings].some(([system, owner]) => owner === me.id && store.supplyOf(system) !== 'dark' && store.worksAt(system).some((work) => work.kind === 'city' && work.level > 0 && work.level < MAX_LEVEL && !work.hurt && work.doneAt === null));
+  const tremor = store.tide?.origin === null ? store.tide.tremorAt : 0;
+  for (const wild of store.wild.values()) {
+    if (!wild.survivors || tremor <= now) continue;
+    const how = reachOf(store, atlas, wild.system, tremor);
+    if (how.late) continue;
+    list.push({
+      key: `rescue|${wild.system}|${wild.tide}`, kind: 'rescue', mine: false, tone: 'warn', system: wild.system, until: tremor,
+      title: `Survivors at ${name(wild.system)}`, text: `Tide ${wild.tide} took it. They wait in the outskirts, and are gone at the next tremor, in ${formatCountdown(tremor - now)}.${wild.breakers > 0 ? ` ${wild.breakers === 1 ? 'A Breaker prowls' : `${wild.breakers} Breakers prowl`} there.` : ''}`,
+      stake: room ? 'They make a city of yours a level larger.' : `None of your cities has room for them, so they would pay you ${REFUGE_CREDITS} credits.`, reach: how.reach, late: false, lead: leadTo(wild.system, how),
     });
   }
 

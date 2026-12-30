@@ -1786,6 +1786,15 @@ body.barred :is(.guide, .standoff, .dock, .pop) {
     min-height: 36px;
   }
 
+  /* An alert keeps its button in reach beside the card that offers ways to go on. */
+  .hud-left:has(#guideWays:not([hidden])) .hud-feed:has(#alerts li) {
+    min-height: 100px;
+  }
+
+  .hud-left:has(#alerts li):has(#guideWays:not([hidden])) #guideText {
+    display: none;
+  }
+
   /* No room for passing news beside the guide, with the details open. */
   body:has(#panel:not([hidden])) .hud-left:has(#guide:not([hidden])) .news {
     display: none;
