@@ -3,6 +3,7 @@ import { DEFAULT_LIVERY, ORBIT, RELICS, RISEN_HULL, generateGalaxy, systemDetail
 import { alertsOf } from '../src/hud.ts';
 import { missionOf } from '../src/mission.ts';
 import { GameStore } from '../src/store.ts';
+import { yardStep } from '../src/building.ts';
 import { RELIC, YARD, worldFacts } from '../src/world.ts';
 
 const galaxy = generateGalaxy(7, 200);
@@ -78,6 +79,40 @@ describe('where ships are built', () => {
     const store = storeOf({ holdings: mine, works: built(work(main, 'city'), work(ORBIT, 'shipyard')) });
     expect([facts(store, ORBIT).slip, facts(store, YARD).slip]).toEqual(['button', 'here']);
     expect(facts(store, YARD).works.map(({ kind }) => kind)).toEqual(['shipyard']);
+  });
+});
+
+describe('the way to a shipyard', () => {
+  const step = (more: Partial<typeof welcome>) => yardStep(storeOf({ holdings: mine, ...more }), 7, place);
+  const city = work(main, 'city');
+
+  it('begins with a city where there is no spaceport, and goes to where that is built', () => {
+    expect(step({})).toEqual({ label: 'Build a city first', enabled: true, why: expect.stringContaining('spaceport'), visit: main });
+    expect(step({ works: built({ ...city, level: 0, doneAt: Date.now() + 9_500, site: { left: 0, whole: 1, since: 0, speed: 1, by: 'people' } }) })).toMatchObject({ label: expect.stringMatching(/^City ready in 0:/), enabled: false });
+  });
+
+  it('is one button with its price once there is one, and says what is missing', () => {
+    const store = storeOf({ holdings: mine, works: built(city) });
+    expect(yardStep(store, 7, place)).toEqual({ label: 'Build shipyard · 120 credits, 60 ore, 20 fuel', enabled: true, why: '', visit: null });
+    store.players.get('p1')!.stock!.ore = 0;
+    expect(yardStep(store, 7, place)).toMatchObject({ enabled: false, why: 'You still need 60 ore.' });
+  });
+
+  it('follows it while it goes up, and is over once it works', () => {
+    const going = { site: { left: 0, whole: 1, since: 0, speed: 1, by: 'people' as const } };
+    expect(step({ works: built(city, work(ORBIT, 'shipyard', { level: 0, doneAt: Date.now() + 9_500, ...going })) })).toMatchObject({ label: expect.stringMatching(/^Shipyard ready in 0:/), enabled: false });
+    expect(step({ works: built(city, work(ORBIT, 'shipyard', { hurt: true })) })).toMatchObject({ label: 'Shipyard out of action', enabled: false });
+    expect(step({ works: built(city, work(ORBIT, 'shipyard')) })).toBeNull();
+    expect(yardStep(storeOf({ holdings: mine }), 7, home)).toBeNull();
+    expect(yardStep(storeOf({ holdings: [{ system: place.id, owner: 'p2', defence: 0, darkAt: null }] }), 7, place)).toBeNull();
+  });
+
+  it('is on the card of the main world too, under its spaceport', () => {
+    const row = facts(storeOf({ holdings: mine, works: built(city) }), main).works.find(({ kind }) => kind === 'shipyard');
+    expect([row?.body, row?.offer?.label]).toEqual([ORBIT, 'Build']);
+    expect(facts(storeOf({ holdings: mine }), main).works.some(({ kind }) => kind === 'shipyard')).toBe(false);
+    const done = facts(storeOf({ holdings: mine, works: built(city, work(ORBIT, 'shipyard')) }), main);
+    expect([done.slip, done.works.some(({ kind }) => kind === 'shipyard')]).toEqual(['button', false]);
   });
 });
 

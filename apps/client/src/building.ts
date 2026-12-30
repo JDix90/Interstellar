@@ -81,6 +81,8 @@ export interface Offer {
 /** One line of a world's card: something that is, or could be, built there. */
 export interface WorkRow {
   kind: WorkKind;
+  /** The world it is on, or ORBIT. */
+  body: number;
   name: string;
   /** Its level, or null if it is not there. */
   level: number | null;
@@ -205,7 +207,7 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
     if (!work && isPart(kind) && (!store.shipyardAt(system.id) || partsTaken(works) >= partRoom(detail, works))) continue;
     const { name, text } = WORK_INFO[kind];
     const level = work?.level ?? 0;
-    const row: WorkRow = { kind, name, level: work ? level : null, text: `${level > 0 && !isStation(kind) ? `${gives(kind, level, store.pace)}.` : `${text}${work || (WORK_YIELDS[kind] === null && kind !== 'city') ? '' : ` ${kind === 'city' ? 'Gives' : 'Makes'} ${gives(kind, 1, store.pace)}.`}`} ${usesNote(kind, level, store.pace)}`.trim(), effect: '', drains: false, note: '', tone: 'plain', offer: null, deed: 'raise', mine: mine && work !== undefined };
+    const row: WorkRow = { kind, body: index, name, level: work ? level : null, text: `${level > 0 && !isStation(kind) ? `${gives(kind, level, store.pace)}.` : `${text}${work || (WORK_YIELDS[kind] === null && kind !== 'city') ? '' : ` ${kind === 'city' ? 'Gives' : 'Makes'} ${gives(kind, 1, store.pace)}.`}`} ${usesNote(kind, level, store.pace)}`.trim(), effect: '', drains: false, note: '', tone: 'plain', offer: null, deed: 'raise', mine: mine && work !== undefined };
     rows.push(row);
     if (work?.hurt) {
       row.tone = 'hurt';
@@ -272,6 +274,36 @@ export function roomText(store: GameStore, seed: number, system: StarSystem, ind
   const used = workersUsed(works);
   // Only while a city is out of action can there be fewer than are needed.
   return `Room for ${room} here. ${used > workers ? `This system needs ${used} workers and has ${workers}, so everything goes slower.` : `${used} of ${workers} workers in this system are busy.`}`;
+}
+
+/** The way to ships from a system that cannot build any yet, as one button: what it says, and what pressing it does. */
+export interface YardStep {
+  label: string;
+  enabled: boolean;
+  /** Why it cannot be pressed, or what it is for. */
+  why: string;
+  /** Where to go, if it takes something else first. Otherwise it orders the shipyard. */
+  visit: number | null;
+}
+
+/** What it takes to have a shipyard in a system this player holds, one step at a time. Null where there is one that works, or nothing to be done. */
+export function yardStep(store: GameStore, seed: number, system: StarSystem): YardStep | null {
+  if (!store.natives || store.you === null || store.holdings.get(system.id) !== store.you || store.me?.capital === system.id || store.shipyardAt(system.id)) return null;
+  const detail = systemDetail(seed, system);
+  const works = store.worksAt(system.id);
+  const wait = (label: string, why = ''): YardStep => ({ label, enabled: false, why, visit: null });
+  const yard = works.find((work) => work.kind === 'shipyard');
+  if (yard?.doneAt != null) return wait(`Shipyard ${workTime(store, system.id, yard, 'ready in ')}`);
+  if (yard?.hurt) return wait('Shipyard out of action', yard.mendsAt === null ? '' : `It mends in ${formatCountdown(Math.max(0, yard.mendsAt - store.now()))}.`);
+  if (yard) return wait('Shipyard not working', store.supplyOf(system.id) === 'dark' ? 'This system has gone dark. Link it to your capital first.' : 'It has no fuel.');
+  if (hasPort(detail, works)) {
+    const { offer } = workRows(store, seed, system, ORBIT).find(({ kind }) => kind === 'shipyard')!;
+    return { label: `Build shipyard · ${priceText(priceAt('shipyard', 1, store.goodsAt(system.id)))}`, enabled: offer?.enabled ?? false, why: offer?.why ?? '', visit: null };
+  }
+  const main = detail.bodies.findIndex((body) => body.main);
+  const city = works.find((work) => work.kind === 'city' && work.body === main);
+  if (city) return isRising(city) ? wait(`City ${workTime(store, system.id, city, 'ready in ')}`, 'Then you can build a shipyard.') : wait('City ordered', `${capital(workTime(store, system.id, city))}. Then you can build a shipyard.`);
+  return { label: 'Build a city first', enabled: true, why: 'A shipyard is fixed to a spaceport, which comes with a city.', visit: main };
 }
 
 /** What a shipyard has room to have added to it, in words. Empty for whoever cannot build there. */
@@ -386,6 +418,7 @@ export function spareGoals(store: GameStore, seed: number, system: StarSystem): 
   const stations = roomTaken(works, ORBIT);
   if (orbit >= 2 && stations < Math.min(orbit, STATION_KINDS.length - 1)) goals.push({ text: 'Build a station in orbit', value: `room for ${orbit - stations}` });
   const parts = store.shipyardAt(system.id) ? partRoom(detail, works) - partsTaken(works) : 0;
+  if (hasPort(detail, works) && yardStep(store, seed, system)?.enabled) goals.push({ text: 'Build a shipyard', value: 'to build ships here' });
   if (parts > 0) goals.push({ text: 'Add to the shipyard', value: 'for new kinds of ship' });
   if (hasGreatCity(works) && !store.greats.has(system.id) && !myGreat(store)) goals.push({ text: 'Begin a great work', value: 'from the galaxy map' });
   return goals;
