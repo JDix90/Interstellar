@@ -64,6 +64,8 @@ export interface GameLink {
   raid(freighter: string): void;
   /** Moves this player's watch so that one begins at server time `at`. */
   watch(at: number): void;
+  /** Says that this player has looked at what happened while they were away. */
+  read(): void;
   /** Has a docked ship take aboard the relic where it is, or set down the one it carries. */
   relic(ship: string, action: 'load' | 'unload'): void;
   /** Gives credits to the people of a free system where this player has a ship, or attacks them. */
@@ -401,6 +403,7 @@ export function connectGame(store: GameStore, url: string, tokenKey: string, gui
     settle: (at) => send({ type: 'settle', at }),
     raid: (freighter) => send({ type: 'raid', freighter }),
     watch: (at) => send({ type: 'watch', at }),
+    read: () => send({ type: 'read' }),
     relic: (ship, action) => send({ type: 'relic', ship, action }),
     gift: (at) => send({ type: 'gift', at }),
     attack: (at) => send({ type: 'attack', at }),

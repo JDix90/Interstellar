@@ -32,7 +32,7 @@ export const SACK_MS = 45_000;
 /** About how long there is between raids on one player's systems, and the least there is however many they have. Raids on whoever is away are rarer. */
 export const SACK_GAP_MS = 6 * 60_000;
 export const SACK_GAP_LEAST_MS = 150_000;
-const AWAY_GAP = 3;
+export const AWAY_GAP = 3;
 /** They leave a player alone who holds fewer systems than this. */
 export const RAIDED_FROM = 2;
 

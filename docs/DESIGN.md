@@ -61,7 +61,7 @@ Gaps found:
 | | Decision | Why |
 |---|---|---|
 | 1 | Nobody can take a supplied system from a pilot who is away in less than a day of game time (`AWAY_NOTICE_MS`), and reserves last as long | A day covers everyone's evening, whatever the time zone, with nothing to set. It is a notice, not a shield: ships and batteries there can still be destroyed, and the system falls when the day is up |
-| 2 | It starts 10 minutes after they leave, does not touch a siege already begun, and ends when they are back | So that logging off never gets anyone out of a fight |
+| 2 | It starts 10 minutes after they leave, and is settled as a siege begins: one already under way is not touched, and coming back does not shorten one | Logging off never gets anyone out of a fight, and nobody is worse off for looking in |
 | 3 | Bounties earned by defences while away stop where income does, at half a store | Otherwise being away is the best way to earn |
 | 4 | The captain's log replaces "While you were away". It is kept by the server and stays unread until it has been read | A refresh must not lose the news, and a second device must not repeat it |
 | 5 | Deeds are counted, and known for what they are: five callings, none exclusive, that change nothing but how a pilot is known | Recognition without a grind. Renown stays what it was |
@@ -72,7 +72,7 @@ Gaps found:
 
 ## Milestones
 
-Each is a commit of its own, and can be tried by itself.
+Each can be tried by itself.
 
 ### A. Who we are, and what the Tide is
 
@@ -111,9 +111,9 @@ Each is a commit of its own, and can be tried by itself.
 | Item | State |
 |---|---|
 | Baseline and this document | Done |
-| A | Not started |
-| B | Not started |
-| C | Not started |
+| A | Built, tested, played through at desktop and phone size |
+| B | Built, tested, played start to finish by three scripted pilots |
+| C | Built, tested, compared over 48 hours |
 | D1 | Not started |
 | D2 | Not started |
 | E1, E2, E3 | Not started |

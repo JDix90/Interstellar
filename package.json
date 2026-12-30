@@ -21,6 +21,7 @@
     "pilots": "node scripts/pilots.ts",
     "gen": "node scripts/gen-galaxy.ts",
     "sim": "node scripts/simulate.ts",
+    "away": "node --no-warnings scripts/away.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

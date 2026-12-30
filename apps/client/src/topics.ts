@@ -179,7 +179,7 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'orders', group: 'Your empire', title: 'Standing orders',
     card: 'The game goes on while you are away. Ships told to "Relieve" fly to your sieges and robbed freighters by themselves, and "Patrol" goes back and forth between two systems.',
-    text: () => '"Guard" stays where it is sent. "Relieve" flies by itself to sieges, Tide attacks and robbed freighters, yours or an ally\'s. "Patrol" shuttles between where the ship is and the system you have selected, fighting what it meets and stopping to claim anything free. "Escort" flies with the freighter of a system of yours. The buttons are in the dock, and go to all the ships you have chosen. While you are away you earn a quarter as much, until your stores are half full, and use nothing up.',
+    text: () => '"Guard" stays where it is sent. "Relieve" flies by itself to sieges, Tide attacks and robbed freighters, yours or an ally\'s, if those in one place are a match for what is there. "Patrol" shuttles between where the ship is and the system you have selected, fighting what it meets and stopping to claim anything free. "Escort" flies with the freighter of a system of yours. The buttons are in the dock, and go to all the ships you have chosen. While you are away you earn a quarter as much, until your stores are half full, and use nothing up.',
     view: 'map', spot: '#dockOrders',
     met: ({ store }) => store.myShips.length >= 3,
   },
@@ -221,7 +221,7 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'sieges', group: 'Other pilots', title: 'Sieges and your watch',
     card: 'Another pilot is taking a system of yours. It lasts until your next watch is over, so there is time: get a ship there and fight theirs.',
-    text: (pace) => `Another pilot's ship takes a supplied system from you by siege: a ring in their colour tightening round it. A siege lasts until your next watch is over. A watch comes round every ${formatSpan(WATCH_CYCLE_MS * pace)} and lasts ${formatSpan(WATCH_WINDOW_MS * pace)}; when it opens, the ring turns solid. That is your last chance to break the siege, by getting a ship there to fight the besieger. Set your watch for when you will be playing: press your credits at the top, then "Start now". A system that has gone dark gets no such grace. If your capital falls, plant a new one at any system you still hold.`,
+    text: (pace) => `Another pilot's ship takes a supplied system from you by siege: a ring in their colour tightening round it. A siege lasts until your next watch is over. A watch comes round every ${formatSpan(WATCH_CYCLE_MS * pace)} and lasts ${formatSpan(WATCH_WINDOW_MS * pace)}; when it opens, the ring turns solid. That is your last chance to break the siege, by getting a ship there to fight the besieger. Set your watch for when you will be playing: press your credits at the top, then "Start now". While you are away a siege lasts a whole day, so looking in once a day is enough to see it coming. A system that has gone dark gets no such grace. If your capital falls, plant a new one at any system you still hold.`,
     view: 'map', urgent: true,
     met: ({ store }) => [...store.ships.values()].some((ship) => ship.claim !== null && ship.owner !== store.you && !ship.journey && store.holdings.get(ship.at) === store.you),
   },

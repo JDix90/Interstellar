@@ -1,5 +1,6 @@
 import { RIFT_COLOR, TIDE_COLOR } from './events.ts';
 import { formatAgo } from './format.ts';
+import { ownHistory, type OwnEntry } from './homecoming.ts';
 import type { GreatAct, GreatPanel } from './greatworks.ts';
 import { RELIC_COLOR, HEART_COLOR, SIGNAL_COLOR, drawShip } from './glyphs.ts';
 import {
@@ -18,7 +19,6 @@ import {
   wardenNames,
   gridLabel,
   searchSystems,
-  concerns,
   type ChronicleEntry,
   type ChronicleKind,
   type Fit,
@@ -860,6 +860,7 @@ export function keyedList(list: HTMLElement, onPick: (id: string) => void, onAct
   };
 }
 
+const TONE_COLOR = { good: '#58c98a', bad: '#ff7a68' };
 const CHRONICLE_LABEL: Record<ChronicleKind, string> = {
   arrival: 'Arrival',
   tide: 'The Tide',
@@ -875,6 +876,7 @@ const CHRONICLE_LABEL: Record<ChronicleKind, string> = {
   pirate: 'Pirates',
   great: 'Great work',
   story: 'The story',
+  calling: 'A name made',
 };
 
 /**
@@ -883,7 +885,7 @@ const CHRONICLE_LABEL: Record<ChronicleKind, string> = {
  * there is something this player has not read. `seenKey` is where this
  * browser remembers how far they have read.
  */
-export function setupChronicle(store: GameStore, seenKey: string, onGo: (entry: ChronicleEntry) => void): void {
+export function setupChronicle(store: GameStore, seenKey: string, onGo: (entry: Pick<ChronicleEntry, 'system' | 'who'>) => void): void {
   const panel = el('chronicle');
   const list = el('chronicleList');
   const button = el<HTMLButtonElement>('chronicleBtn');
@@ -929,35 +931,35 @@ export function setupChronicle(store: GameStore, seenKey: string, onGo: (entry: 
     }
     button.classList.toggle('unread', latest > seen);
     if (!open) return;
-    const reader = mine ? store.reader : null;
-    const entries = reader ? written.filter((entry) => concerns(entry, reader)) : written;
+    const entries = mine && store.link === 'online' ? ownHistory(store) : written.map((entry): OwnEntry => ({ key: `c${entry.id}`, at: entry.at, text: entry.text, system: entry.system, tone: null, entry }));
     empty.hidden = entries.length > 0;
-    empty.textContent = mine ? 'Nothing about you, your allies or your systems yet.' : 'Nothing has happened yet.';
+    empty.textContent = mine ? 'Nothing has happened to you, your allies or your systems yet.' : 'Nothing has happened yet.';
     const now = store.now();
     // Rows are rebuilt only when the entries change; the times beside them are brought up to date in place.
-    const key = `${mine}|${entries.map(({ id }) => id).join()}`;
+    const key = `${mine}|${entries.map(({ key }) => key).join()}`;
     if (key !== built) {
       built = key;
       list.replaceChildren(
-        ...[...entries].reverse().map((entry) => {
+        ...[...entries].reverse().map(({ entry, text: words, system, tone }) => {
           const row = document.createElement('button');
           row.type = 'button';
           const bar = document.createElement('i');
-          const color = colorOf(entry);
+          const color = entry ? colorOf(entry) : tone ? TONE_COLOR[tone] : '';
           if (color) bar.style.background = color;
           const text = document.createElement('span');
-          text.textContent = entry.text;
+          text.textContent = words;
           row.append(bar, text, document.createElement('small'));
-          row.addEventListener('click', () => onGo(entry));
+          // What happened nowhere in particular is only there to be read.
+          if (entry || system !== null) row.addEventListener('click', () => onGo(entry ?? { system, who: null }));
           const item = document.createElement('li');
           item.append(row);
           return item;
         }),
       );
     }
-    [...entries].reverse().forEach((entry, i) => {
+    [...entries].reverse().forEach(({ entry, at }, i) => {
       const small = list.children[i]?.querySelector('small');
-      const when = `${CHRONICLE_LABEL[entry.kind]} · ${formatAgo(now - entry.at)}`;
+      const when = `${entry ? CHRONICLE_LABEL[entry.kind] : 'Your log'} · ${formatAgo(now - at)}`;
       if (small && small.textContent !== when) small.textContent = when;
     });
   };

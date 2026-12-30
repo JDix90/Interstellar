@@ -54,7 +54,6 @@ import {
   stanceToPirate,
   type Piracy,
   POSTING_MS,
-  type Missed,
   ANVIL_SHIPS,
   BATTERY,
   GUARD_MS,
@@ -382,6 +381,15 @@ import {
   relicWielder,
   riftReachesAt,
   siegeEndsAt,
+  AWAY_GAP,
+  awayNotice,
+  callingName,
+  callingsOf,
+  withEntry,
+  type Deed,
+  type LogEntry,
+  type LogTone,
+  type Snapshot,
   BREAKER,
   GATHER_MS,
   LANDFALL_LIMIT_MS,
@@ -473,7 +481,7 @@ import {
 import type { Place, Sight } from './bots.ts';
 import { Logins, hashToken } from './logins.ts';
 import { Story, readFound } from './story.ts';
-import { CHRONICLE_KEPT, DEEDS_KEPT, PAST_KEPT, noTroubles, type Turn, type Account, type Damage, type SavedOutskirts, type SavedSignal, type SavedUnrest, type SavedMissed, type SavedPirate, type SavedRift, type Store, type TideFight } from './store.ts';
+import { CHRONICLE_KEPT, DEEDS_KEPT, PAST_KEPT, noTroubles, type Turn, type Account, type Damage, type SavedOutskirts, type SavedSignal, type SavedUnrest, type SavedEntry, type SavedLog, type SavedPirate, type SavedRift, type Store, type TideFight } from './store.ts';
 
 export type Outcome = { ok: true } | { ok: false; code: ErrorCode; message: string };
 
@@ -579,8 +587,23 @@ const STOPPED = 'A patrol has stopped those ships. Pay its toll, turn back or fi
 /** The least a freighter sets out to a great work with, unless that is all that is needed. */
 const SUPPLY_LOAD = 60;
 
-/** How much news is kept for a player who is away. */
-const MISSED_KEPT = 20;
+/** What to make of something a player is told, for their log. */
+interface Note {
+  /** What kind of news it is, where only the latest of a kind is worth keeping. Its own words, otherwise. */
+  topic?: string;
+  /** Where it happened, to go and see. */
+  system?: string | null;
+  tone?: LogTone;
+  /** Whether it belongs in the log even if they were there to see it. */
+  log?: boolean;
+}
+
+/** Coming back this soon after leaving is loading the page again, and not an absence. */
+const REFRESH_MS = 60_000;
+
+/** An entry as its player sees it. */
+const shownEntry = ({ topic: _, ...entry }: SavedEntry): LogEntry => entry;
+
 
 export class World {
   /** Called with each batch of changes, for sending on to connected players. */
@@ -589,6 +612,8 @@ export class World {
   onField: (system: string, view: FieldView, playerId: string) => void = () => {};
   /** Called with something that has happened to one player alone, in words. */
   onNews: (playerId: string, text: string) => void = () => {};
+  /** Something written in the log of a player who is here. */
+  onLog: (playerId: string, entry: LogEntry) => void = () => {};
   /** Called when what a system's people think of a player has changed. */
   onTrust: (playerId: string, trust: Trust) => void = () => {};
   /** Called when a player finds out what a signal is. */
@@ -624,7 +649,7 @@ export class World {
   /** Whether each pirate's ship could be seen by those who do not know their den, when that was last looked at. */
   private readonly inSight = new Map<string, boolean>();
   /** What has happened to players who are away. */
-  private readonly missed = new Map<string, SavedMissed['news']>();
+  private readonly logs = new Map<string, SavedLog>();
   /** What players are to be told once it is saved. */
   private readonly tellings: (() => void)[] = [];
   /** Where each player's supply comes from; see `feeds`. */
@@ -866,7 +891,7 @@ export class World {
     }
     if (signals) this.signalDue = now() + this.signalGap();
     for (const pile of saved.piles) if (this.systems.has(pile.system)) this.piles.set(pile.system, pile);
-    for (const { player, news } of saved.missed) if (news.length > 0) this.missed.set(player, news);
+    for (const { player, entries, count, left } of saved.logs) this.logs.set(player, { entries, count, left });
     for (const { player, system, bodies } of saved.surveys) this.surveys.set(`${player}|${system}`, bodies);
     for (const { player, system, found } of saved.charts) this.charts.set(`${player}|${system}`, found);
     for (const { player, system, trust } of saved.trust) {
@@ -1209,7 +1234,7 @@ export class World {
     for (const key of [...this.surveys.keys()]) if (key.startsWith(`${id}|`)) this.surveys.delete(key);
     for (const fallen of this.fallen.values()) fallen.delete(id);
     for (const [system, { rescuer }] of this.outskirts) if (rescuer === id) this.changeOutskirts(system, { rescuer: null });
-    this.missed.delete(id);
+    this.logs.delete(id);
     if (this.story) {
       this.story.forget(id);
       this.changeSeason();
@@ -1269,10 +1294,19 @@ export class World {
     if (open === 1) {
       this.touched.players.add(account.id);
       this.reprice(account.id, now);
+      this.welcomeBack(account, now);
     }
     this.wakeBots(now);
     this.finish(now);
     return { playerId: account.id, token: key };
+  }
+
+  /** Somebody is here again. Loading the page afresh is not an absence. */
+  private welcomeBack(account: Account, now: number): void {
+    const own = this.logOf(account.id);
+    if (!own.left || now - own.left.at >= REFRESH_MS || own.entries.some(({ unread }) => unread)) return;
+    own.left = null;
+    this.keepLog(account.id);
   }
 
   /** Someone new, who has yet to be given a ship. */
@@ -1296,6 +1330,7 @@ export class World {
       pirate: null,
       troubles: noTroubles(),
       renown: 0,
+      tally: {},
       trims: [],
       bot,
       tideRenown: 0,
@@ -1504,6 +1539,11 @@ export class World {
     const now = this.now();
     const account = this.accounts.get(playerId)!;
     this.settleCredits(account, now);
+    // What they had is kept from when they last looked, however often they have come and gone since.
+    if (!account.bot && this.logOf(playerId).left === null) {
+      this.logOf(playerId).left = this.snapshotOf(account, now);
+      this.keepLog(playerId);
+    }
     this.connections.delete(playerId);
     this.reprice(playerId, now);
     account.seenAt = now;
@@ -2128,6 +2168,8 @@ export class World {
         this.supplyStale = true;
         this.claimsStale = true;
         this.record('alliance', `${other.name} and ${me.name} made an alliance.`, null, playerId);
+        this.keepNews(otherId, `${me.name} accepted your alliance.`, { tone: 'good', log: true });
+        this.keepNews(playerId, `You and ${other.name} are allies.`, { tone: 'good', log: true });
         // Allies do not keep each other's people.
         for (const governor of this.governors.values()) {
           if (governor.captor !== null && [me.id, other.id].includes(governor.captor) && [me.id, other.id].includes(governor.owner)) this.homeAgain(governor, `${this.nameOf(governor.captor)} has let them go.`);
@@ -2184,6 +2226,7 @@ export class World {
       this.store.saveRift(rift);
       this.touched.rifts.push(publicRift(rift));
       this.record('betrayal', `${me.name} broke with ${other.name} at ${this.placeName(origin!)}. The break is spreading from there.`, origin!, playerId);
+      this.keepNews(otherId, `${me.name} broke your alliance at ${this.placeName(origin!)}.`, { system: origin!, tone: 'bad', log: true });
       // It reaches its origin at once.
       this.advance(now);
       return { ok: true };
@@ -2403,7 +2446,7 @@ export class World {
       for (const other of this.accounts.keys()) {
         if (other === playerId || this.stance(other, at) !== 'ally') continue;
         this.supplyStale = true;
-        this.tell(other, `The ${craft} of ${this.placeName(at)}, your allies, have joined ${this.nameOf(playerId)}.`);
+        this.tell(other, `The ${craft} of ${this.placeName(at)}, your allies, have joined ${this.nameOf(playerId)}.`, { system: at, tone: 'bad' });
       }
       this.record('alliance', `The ${craft} of ${this.placeName(at)} joined ${this.nameOf(playerId)} of their own will.`, at, playerId);
       this.setWardens(at, 0);
@@ -2411,7 +2454,8 @@ export class World {
       const envoy = this.dockedAt(at).find((ship) => ship.owner === playerId)!;
       this.completeClaim(envoy, now);
       for (const other of this.accounts.keys()) if (other !== playerId && (this.trust.get(other)?.has(at) ?? false)) this.reprice(other, now);
-      this.tell(playerId, `${this.placeName(at)} is yours, without a shot fired.`);
+      this.count(playerId, 'joined');
+      this.tell(playerId, `${this.placeName(at)} is yours, without a shot fired.`, { system: at, tone: 'good', log: true });
       return { ok: true };
     })();
     this.finish(now);
@@ -2462,7 +2506,7 @@ export class World {
     const left = this.wardensAt(system);
     this.discover(by, 'fortress', t);
     this.record('conquest', `${this.nameOf(by)} brought down the fortress at ${this.placeName(system)}.`, system, by);
-    this.tell(by, `The warlord's fortress at ${this.placeName(system)} is down.${left > 0 ? ` ${left === 1 ? 'One warden is' : `${left} wardens are`} left.` : this.raidersHold(system) ? ` ${upperFirst(this.raidersText(system))} still ${this.raidersAt(system) + Number(this.denAt(system) !== null) === 1 ? 'stands' : 'stand'} in your way.` : ''} Take the system and it is yours, once it has been mended.`);
+    this.tell(by, `The warlord's fortress at ${this.placeName(system)} is down.${left > 0 ? ` ${left === 1 ? 'One warden is' : `${left} wardens are`} left.` : this.raidersHold(system) ? ` ${upperFirst(this.raidersText(system))} still ${this.raidersAt(system) + Number(this.denAt(system) !== null) === 1 ? 'stands' : 'stand'} in your way.` : ''} Take the system and it is yours, once it has been mended.`, { system, tone: 'good', log: true });
     if (left === 0 && !this.raidersHold(system)) this.openClaims(system, t, by);
   }
 
@@ -2571,6 +2615,7 @@ export class World {
     const who = `The ${people.craft} of ${this.placeName(system)}`;
     const after = stanceAt(trust);
     if (after === 'ally') {
+      this.count(playerId, 'friend');
       this.record('alliance', `${this.nameOf(playerId)} and the ${people.craft} of ${this.placeName(system)} became allies.`, system, playerId);
       return ` ${who} are now your allies. ${CRAFT_GIFT[people.craft]}`;
     }
@@ -2601,7 +2646,7 @@ export class World {
     for (const ally of allies) {
       this.supplyStale = true;
       this.reprice(ally, t);
-      if (!by.includes(ally)) this.tell(ally, `${by.length > 0 ? by.map((id) => this.nameOf(id)).join(' and ') : 'Someone'} destroyed the wardens of ${this.placeName(system)}. Its ${people!.craft} were your allies.`);
+      if (!by.includes(ally)) this.tell(ally, `${by.length > 0 ? by.map((id) => this.nameOf(id)).join(' and ') : 'Someone'} destroyed the wardens of ${this.placeName(system)}. Its ${people!.craft} were your allies.`, { system, tone: 'bad' });
     }
   }
 
@@ -2983,6 +3028,7 @@ export class World {
       const theirs = lost.filter((raider) => raider.by === by).map(({ n }) => kindOfRaider(n));
       const n = theirs.length;
       this.earn(by, bandBounty(theirs), t);
+      if (this.isHere(by)) this.count(by, 'raider', n);
       const more = this.raidersHold(system);
       const one = this.raidersAt(system) + Number(this.denAt(system) !== null) === 1;
       this.tell(by, `${n === 1 ? 'Raider' : `${n} raiders`} destroyed: ${bandBounty(theirs)} credits.${more ? ` ${upperFirst(this.raidersText(system))} still ${one ? 'stands' : 'stand'} between you and ${this.placeName(system)}.` : this.addTrust(by, system, RAIDER_TRUST * n, t)}`);
@@ -3005,7 +3051,7 @@ export class World {
       this.earn(by, DEN_BOUNTY, t);
       const lost = inside === 0 ? '' : ` ${inside === 1 ? 'One raider was' : `${inside} raiders were`} still inside.`;
       if (loot) this.gatherStock(by, loot, t);
-      this.tell(by, `Raider den destroyed: ${DEN_BOUNTY} credits${loot ? `, and ${stockWords(loot)} they had stolen` : ''}.${lost} No more will come out of it.${this.addTrust(by, system, DEN_TRUST, t)}`);
+      this.tell(by, `Raider den destroyed: ${DEN_BOUNTY} credits${loot ? `, and ${stockWords(loot)} they had stolen` : ''}.${lost} No more will come out of it.${this.addTrust(by, system, DEN_TRUST, t)}`, { system, tone: 'good', log: true });
     }
     if (held && !this.raidersHold(system)) this.openClaims(system, t, by);
   }
@@ -3060,7 +3106,7 @@ export class World {
     this.setDefence(system, left);
     const rest = this.standsText(system);
     for (const player of new Set(by)) if (player !== null) this.tell(player, `Battery destroyed at ${this.placeName(system)}. ${rest}`);
-    this.tell(holder, `${this.culprit(system, by)} destroyed a battery of yours at ${this.placeName(system)}. ${rest}`);
+    this.tell(holder, `${this.culprit(system, by)} destroyed a battery of yours at ${this.placeName(system)}. ${rest}`, { system, tone: 'bad', log: true });
   }
 
   /** Who destroyed something of a system's: the first pilot listed, or whoever fights there for nobody. */
@@ -3110,7 +3156,7 @@ export class World {
     this.changeWorks(system, { guards: this.fields.get(system)!.levied.length }, t);
     const rest = this.standsText(system);
     for (const player of new Set(by)) if (player !== null) this.tell(player, `You destroyed a warden of the cities at ${this.placeName(system)}. ${rest}`);
-    this.tell(this.holdings.get(system)!, `${this.culprit(system, by)} destroyed a warden of your cities at ${this.placeName(system)}. ${rest} They will put up another.`);
+    this.tell(this.holdings.get(system)!, `${this.culprit(system, by)} destroyed a warden of your cities at ${this.placeName(system)}. ${rest} They will put up another.`, { system, tone: 'bad' });
   }
 
   /** Finishes scans and building, and has cities make up the wardens they have lost and damage mend while no enemy is there. */
@@ -3155,8 +3201,9 @@ export class World {
         this.reprice(holder, now);
         if (built.length > 0) this.calm(system, WORK_CALMS * built.length);
         // One with a role gets on with it by itself.
-        if (!this.works.get(system)!.role) for (const work of built) this.tell(holder, `${upperFirst(this.workName(system, work))} ${work.level === 0 ? 'is finished' : `has reached level ${work.level + 1}`}.`);
-        if (mended.length > 0) this.tell(holder, mended.length === 1 ? `${upperFirst(this.workName(system, mended[0]!))} is working again.` : `What was damaged at ${this.placeName(system)} is working again.`);
+        this.count(holder, 'work', built.length);
+        if (!this.works.get(system)!.role) for (const work of built) this.tell(holder, `${upperFirst(this.workName(system, work))} ${work.level === 0 ? 'is finished' : `has reached level ${work.level + 1}`}.`, { system, tone: 'good', log: true });
+        if (mended.length > 0) this.tell(holder, mended.length === 1 ? `${upperFirst(this.workName(system, mended[0]!))} is working again.` : `What was damaged at ${this.placeName(system)} is working again.`, { topic: 'mended', system, tone: 'good' });
       }
       const { returnsAt, guards } = this.works.get(system)!;
       if (returnsAt !== null && returnsAt <= now && quiet && !this.shortOf(holder).includes('food')) this.changeWorks(system, { guards: guards + 1, returnsAt: null }, now);
@@ -3488,16 +3535,16 @@ export class World {
       if (great.doneAt !== null && great.doneAt <= now) {
         great = this.changeGreat(at, { parts: great.parts + 1, doneAt: null });
         if (isFinished(great)) this.greatDone(great, holder, now);
-        else this.tell(holder, `Part ${great.parts} of ${PARTS} of ${name} is up.`);
+        else this.tell(holder, `Part ${great.parts} of ${PARTS} of ${name} is up.`, { system: at, tone: 'good', log: true });
       }
       if (great.hurt && great.mendsAt !== null && great.mendsAt <= now && quiet) {
         great = this.changeGreat(at, { hurt: false, mendsAt: null });
         this.reprice(holder, now);
-        this.tell(holder, `${upperFirst(name)} ${isFinished(great) ? 'is working again' : 'can be built on again'}.`);
+        this.tell(holder, `${upperFirst(name)} ${isFinished(great) ? 'is working again' : 'can be built on again'}.`, { system: at, tone: 'good' });
       }
       if (great.to && great.to.opensAt !== null && great.to.opensAt <= now && !this.live.has(great.to.system) && !this.enemiesAt(holder, great.to.system, now)) {
         great = this.changeGreat(at, { to: { ...great.to, opensAt: null } });
-        this.tell(holder, `${upperFirst(name)} now leads to ${this.placeName(great.to!.system)}.`);
+        this.tell(holder, `${upperFirst(name)} now leads to ${this.placeName(great.to!.system)}.`, { system: at, tone: 'good', log: true });
       }
       if (isFinished(great) || great.doneAt !== null || great.hurt || !quiet || this.dark.has(at) || totalOf(stillNeeded(great)) > 0) continue;
       if (this.pay(this.accounts.get(holder)!, PART_CREDITS, now)) this.changeGreat(at, { stock: noStock(), doneAt: now + paced(PART_MS, this.pace) });
@@ -3509,7 +3556,7 @@ export class World {
     this.changeGreat(system, { givers: [], stock: noStock() });
     const helpers = builders.filter((name) => name !== this.nameOf(holder));
     this.record('great', `${this.nameOf(holder)} finished ${this.greatName(great)}${helpers.length > 0 ? `, with the help of ${inWords(helpers)}` : ''}.`, system, holder);
-    this.tell(holder, `${upperFirst(this.greatName(great))} is finished.${great.kind === 'gate' && !great.to ? ' Point it at another system of yours, or of an ally’s.' : ''}`);
+    this.tell(holder, `${upperFirst(this.greatName(great))} is finished.${great.kind === 'gate' && !great.to ? ' Point it at another system of yours, or of an ally’s.' : ''}`, { system, tone: 'good', log: true });
     this.reprice(holder, t);
   }
 
@@ -3522,7 +3569,7 @@ export class World {
         if (gate.to?.system !== system) continue;
         this.changeGreat(gate.system, { to: { system, opensAt: t + this.mendMs(system) } });
         const holder = this.holdings.get(gate.system);
-        if (holder !== undefined) this.tell(holder, `${doer} destroyed the ring at ${this.placeName(system)}. ${upperFirst(this.greatName(gate))} is shut until it mends.`);
+        if (holder !== undefined) this.tell(holder, `${doer} destroyed the ring at ${this.placeName(system)}. ${upperFirst(this.greatName(gate))} is shut until it mends.`, { system, tone: 'bad', log: true });
       }
       if (by !== null) this.tell(by, `You destroyed the ring at ${this.placeName(system)} and shut the gate, and carried off ${RAID_GREAT} credits.`);
       return;
@@ -3534,7 +3581,7 @@ export class World {
     this.changeGreat(system, { hurt: true, mendsAt: t + this.mendMs(system), ...(great.doneAt !== null ? { doneAt: null } : { stock: noStock() }) });
     this.reprice(holder, t);
     const name = this.greatName(great);
-    this.tell(holder, `${doer} put ${name} out of action.${lost} It will mend.`);
+    this.tell(holder, `${doer} put ${name} out of action.${lost} It will mend.`, { system, tone: 'bad', log: true });
     if (by === null) return;
     this.tell(by, `You put ${name} out of action, and carried off ${RAID_GREAT} credits.`);
     this.record('great', `${doer} put ${this.nameOf(holder)}'s ${GREAT_INFO[great.kind].name.toLowerCase()} at ${this.placeName(system)} out of action.`, system, by);
@@ -3746,7 +3793,7 @@ export class World {
     if (governor.loyalty === 0 && governor.leavesAt === null) {
       governor.leavesAt = t + paced(LAST_WARNING_MS, this.pace);
       const threat = at === null ? 'will leave your service' : at === this.accounts.get(governor.owner)!.capital ? 'will resign' : `will declare ${this.placeName(at)} free`;
-      this.tell(governor.owner, `${name} has lost all faith in you, and ${threat} unless something changes.`);
+      this.tell(governor.owner, `${name} has lost all faith in you, and ${threat} unless something changes.`, { system: at, tone: 'bad', log: true });
     } else if (governor.loyalty > 0 && governor.leavesAt !== null) {
       governor.leavesAt = null;
       this.tell(governor.owner, `${name} has thought better of it, and stays.`);
@@ -3767,7 +3814,7 @@ export class World {
     if (!governor) return;
     Object.assign(governor, { at: null, dilemma: null, leavesAt: null, captor: by });
     this.changedGovernor(governor);
-    this.tell(governor.owner, `${this.nameOf(by)} holds ${governor.name}, who ran ${this.placeName(system)} for you. You can pay ${RANSOM} credits for their release.`);
+    this.tell(governor.owner, `${this.nameOf(by)} holds ${governor.name}, who ran ${this.placeName(system)} for you. You can pay ${RANSOM} credits for their release.`, { system, tone: 'bad', log: true });
     this.tell(by, `You have captured ${governor.name}, who ran ${this.placeName(system)} for ${this.nameOf(governor.owner)}.`);
   }
 
@@ -3843,7 +3890,7 @@ export class World {
       if (ally !== playerId) this.tell(ally, `The ${craft} of ${this.placeName(at)}, your allies, have risen against ${this.nameOf(playerId)}.`);
     }
     this.record('conquest', `The ${craft} of ${this.placeName(at)} refused to join ${this.nameOf(playerId)}, and rose instead.`, at, playerId);
-    this.tell(playerId, `They refuse. ${this.risenText(at)}, and the system is yours.`);
+    this.tell(playerId, `They refuse. ${this.risenText(at)}, and the system is yours.`, { system: at, tone: 'bad', log: true });
   }
 
   /** Brings what is recorded of worlds that have risen up to date with their field. */
@@ -3871,7 +3918,7 @@ export class World {
     }
     this.fields.get(system)?.subside();
     this.changeUnrest({ system, level: 0, risesAt: null, worlds: null, hands: 0, up: 0, foughtAt: t });
-    if (by !== null) this.tell(by, this.raidersHold(system) ? `${sues} Raiders are still in the way: destroy them and the system is yours.` : `${sues} ${this.placeName(system)} is yours.`);
+    if (by !== null) this.tell(by, this.raidersHold(system) ? `${sues} Raiders are still in the way: destroy them and the system is yours.` : `${sues} ${this.placeName(system)} is yours.`, { system, tone: 'good', log: true });
     if (!this.raidersHold(system)) this.openClaims(system, t, by);
   }
 
@@ -3886,7 +3933,7 @@ export class World {
       return this.changeUnrest({ ...unrest, level, risesAt: null });
     }
     this.settleDown(system);
-    this.tell(holder, `The people of ${this.placeName(system)} have settled down. They are with you now.`);
+    this.tell(holder, `The people of ${this.placeName(system)} have settled down. They are with you now.`, { system, tone: 'good', log: true });
   }
 
   /** Has restless systems where nothing is being built get worse, and in the end rise. While their holder is away they wait. */
@@ -3909,7 +3956,7 @@ export class World {
       const worse = Math.min(MOST_UNREST, level + UNREST_GROWS);
       const rises = risesNow(level, this.random);
       this.changeUnrest({ ...unrest, level: worse, risesAt: rises ? now + paced(RISING_MS, this.pace) : null });
-      if (rises) this.tell(holder, `${this.placeName(system)} is about to rise against you. Finish building something there to stop it.`);
+      if (rises) this.tell(holder, `${this.placeName(system)} is about to rise against you. Finish building something there to stop it.`, { system, tone: 'bad', log: true });
     }
   }
 
@@ -3926,7 +3973,7 @@ export class World {
     this.ruined(this.accounts.get(owner)!, system);
     this.relaunch(t, owner);
     this.record('conquest', `${this.placeName(system)} rose against ${this.nameOf(owner)} and broke away.`, system, owner);
-    this.tell(owner, `${this.risenText(system)} to win ${this.placeName(system)} back.`);
+    this.tell(owner, `${this.risenText(system)} to win ${this.placeName(system)} back.`, { system, tone: 'bad', log: true });
   }
 
   /** A governor whose last warning went unheeded leaves, and takes the system with them unless it is a capital. */
@@ -3944,7 +3991,7 @@ export class World {
     this.ruined(account, at);
     this.relaunch(t, owner);
     this.record('governor', `${this.placeName(at)} declared itself free of ${account.name}, led by its governor, ${name}.`, at, owner);
-    this.tell(owner, `${this.placeName(at)} has declared itself free, led by ${name}. Its people will not forget.`);
+    this.tell(owner, `${this.placeName(at)} has declared itself free, led by ${name}. Its people will not forget.`, { system: at, tone: 'bad', log: true });
   }
 
   /**
@@ -4244,7 +4291,7 @@ export class World {
       this.sway(this.governorAt(system), LOYALTY.damaged, t);
       const what = isStation(work.kind) ? this.workName(system, work) : `the ${WORK_INFO[work.kind].depot} of ${this.workName(system, work)}`;
       const rest = isFortress(id) ? ` ${this.standsText(system).replace(/^None is left/, 'Nothing else guards it')}` : '';
-      this.tell(holder, `${by !== null ? this.nameOf(by) : this.live.has(system) ? 'The Tide' : 'Raiders'} destroyed ${what}. It is out of action until it mends.${rest}`);
+      this.tell(holder, `${by !== null ? this.nameOf(by) : this.live.has(system) ? 'The Tide' : 'Raiders'} destroyed ${what}. It is out of action until it mends.${rest}`, { system, tone: 'bad', log: true });
       if (by === null) continue;
       if (isStation(work.kind)) {
         this.earn(by, RAID_STATION, t);
@@ -4284,9 +4331,10 @@ export class World {
     const { sites } = this.planOf(system);
     for (const { site, by } of events.sighted) {
       if (!this.chart(by, system, [site])) continue;
+      this.count(by, 'find');
       const { name, use } = SITE_INFO[sites[site]!.kind];
       const gone = this.outskirts.get(system)?.gone.includes(site);
-      this.tell(by, `Found in the outskirts of ${place}: ${name.toLowerCase()}. ${gone ? 'Someone has been here first.' : use}`);
+      this.tell(by, `Found in the outskirts of ${place}: ${name.toLowerCase()}. ${gone ? 'Someone has been here first.' : use}`, { system, log: true });
     }
     for (const player of events.read) {
       const more = this.chart(player, system, sites.map((site) => site.id));
@@ -4308,7 +4356,7 @@ export class World {
     if (events.lostDen) this.denFell(system, events.lostDen, t);
     else if (events.stirred !== null || events.sortied > 0) {
       const lair = this.lairs.get(system);
-      if (events.stirred !== null && lair) this.tell(lair, `${this.nameOf(events.stirred)} is attacking your den at ${place}.`);
+      if (events.stirred !== null && lair) this.tell(lair, `${this.nameOf(events.stirred)} is attacking your den at ${place}.`, { system, tone: 'bad', log: true });
       const field = this.fields.get(system)!;
       this.changeOutskirts(system, { crew: field.crew, out: field.sorties, downedAt: t });
       if (events.stirred !== null) this.tell(events.stirred, `The den at ${place} is awake. Raiders are manning their ships, and will come out a few at a time until it is empty or destroyed.`);
@@ -4322,7 +4370,7 @@ export class World {
     const credits = wild.worth * (tended ? TENDER_SALVAGE : 1);
     this.discover(by, 'wreck', t);
     this.earn(by, credits, t);
-    this.tell(by, `Tidewreck recovered at ${this.placeName(system)}: ${credits} credits${tended ? ', twice as much with a tender there' : ''}.`);
+    this.tell(by, `Tidewreck recovered at ${this.placeName(system)}: ${credits} credits${tended ? ', twice as much with a tender there' : ''}.`, { system, tone: 'good', log: true });
     this.changeWild({ ...wild, worth: 0 });
   }
 
@@ -4374,12 +4422,12 @@ export class World {
     this.touched.raiders.add(system);
   }
 
-  /** Gives a player credits. */
+  /** Gives a player credits. What batteries earn for somebody who is away fills their store only as far as an absence does. */
   private earn(playerId: string, credits: number, t: number): void {
     const account = this.accounts.get(playerId);
     if (!account) return;
     this.settleCredits(account, t);
-    account.credits = Math.min(CREDIT_CAP, account.credits + credits);
+    account.credits = Math.max(account.credits, Math.min(CREDIT_CAP * (this.isHere(playerId) ? 1 : AWAY_FILL), account.credits + credits));
     this.store.saveAccount(account);
     this.touched.players.add(playerId);
   }
@@ -4658,7 +4706,7 @@ export class World {
     this.changePirate(pirate, { known: [...known, finder] });
     this.chart(finder, at, [this.denAt(at)!]);
     this.tell(finder, `You have found ${pirate.name}'s den, at ${this.placeName(at)}. Destroying it pays ${DEN_BOUNTY + bounty} credits, and whatever is stored there.`);
-    this.tell(pirate.id, `${this.nameOf(finder)} has found your den.`);
+    this.tell(pirate.id, `${this.nameOf(finder)} has found your den.`, { system: at, tone: 'bad', log: true });
     this.showAfresh(pirate.id);
   }
 
@@ -4676,7 +4724,7 @@ export class World {
       this.gatherStock(by, stored, t);
       this.tell(by, `${account.name}'s den is destroyed: ${DEN_BOUNTY + bounty} credits${totalOf(stored) >= 1 ? `, and ${stockWords(stored)} that was stored there` : ''}.`);
     }
-    this.tell(account.id, `${by === null ? 'Your den' : `${this.nameOf(by)} destroyed your den`} at ${place}${by === null ? ' is destroyed' : ''}, and all that was stored there is gone. Your ships are still yours: beat the raiders of another den, and it can be your home.`);
+    this.tell(account.id, `${by === null ? 'Your den' : `${this.nameOf(by)} destroyed your den`} at ${place}${by === null ? ' is destroyed' : ''}, and all that was stored there is gone. Your ships are still yours: beat the raiders of another den, and it can be your home.`, { system, tone: 'bad', log: true });
     this.record('pirate', `${by === null ? 'Someone' : this.nameOf(by)} destroyed ${account.name}'s den at ${place}${bounty > 0 ? `, for a bounty of ${bounty} credits` : ''}.`, system, by);
     this.showAfresh(account.id);
     this.relaunch(t, account.id);
@@ -5439,6 +5487,7 @@ export class World {
   /** Gives a player what a signal had for them. */
   private reap(signal: SavedSignal, worth: number, by: string, tended: boolean, camp: Field, t: number): void {
     const near = this.placeName(signal.base);
+    this.count(by, 'signal');
     this.discover(by, signal.kind === 'graves' ? 'derelict' : signal.kind === 'remnant' ? 'wreck' : 'signal', t);
     switch (signal.kind) {
       case 'heart':
@@ -5446,7 +5495,7 @@ export class World {
       case 'graves': {
         const credits = worth * (tended ? TENDER_SALVAGE : 1);
         this.earn(by, credits, t);
-        return this.tell(by, `Derelict stripped: ${credits} credits${tended ? ', twice as much with a tender there' : ''}.`);
+        return this.tell(by, `Derelict stripped: ${credits} credits${tended ? ', twice as much with a tender there' : ''}.`, { system: signal.base, tone: 'good', log: true });
       }
       case 'ark': {
         const { capital } = this.accounts.get(by)!;
@@ -5458,16 +5507,16 @@ export class World {
         this.record('discovery', `${this.nameOf(by)} woke an ark of sleeping settlers near ${near}.`, signal.base, by);
         if (!home) {
           this.earn(by, ARK_CREDITS, t);
-          return this.tell(by, `The settlers are awake. None of your cities has room to grow for them, so they thank you with ${ARK_CREDITS} credits and go their own way.`);
+          return this.tell(by, `The settlers are awake. None of your cities has room to grow for them, so they thank you with ${ARK_CREDITS} credits and go their own way.`, { system: signal.base, tone: 'good', log: true });
         }
         this.changeWorks(home.system, { works: this.worksAt(home.system).map((work) => (work === home.work ? { ...work, level: work.level + 1 } : work)) }, t);
         this.reprice(by, t);
-        return this.tell(by, `The settlers are awake, and make their home with you. ${upperFirst(this.workName(home.system, home.work))} has reached level ${home.work.level + 1}.`);
+        return this.tell(by, `The settlers are awake, and make their home with you. ${upperFirst(this.workName(home.system, home.work))} has reached level ${home.work.level + 1}.`, { system: signal.base, tone: 'good', log: true });
       }
       case 'vault': {
         const stock = { ore: VAULT_STOCK, fuel: VAULT_STOCK, food: VAULT_STOCK };
         this.gatherStock(by, stock, t);
-        return this.tell(by, `The vault is open: ${stockWords(stock)}.`);
+        return this.tell(by, `The vault is open: ${stockWords(stock)}.`, { system: signal.base, tone: 'good', log: true });
       }
       case 'lost': {
         const helper = camp.shipIds().map((id) => this.ships.get(id)).find((ship) => ship?.owner === by && ship.journey)!;
@@ -5475,21 +5524,21 @@ export class World {
         const ship: Ship = { id: newShipId(t), owner: by, at: helper.at, journey, claim: null, order: { kind: 'guard' }, fit: lostFit(this.seed, signal.id) };
         this.ships.set(ship.id, ship);
         this.changed(ship);
-        return this.tell(by, `Its engines are running again. The ${FITS[ship.fit].name} is yours.`);
+        return this.tell(by, `Its engines are running again. The ${FITS[ship.fit].name} is yours.`, { system: signal.base, tone: 'good', log: true });
       }
       case 'muster': {
         const stock = { ore: MUSTER_STOCK, fuel: MUSTER_STOCK, food: MUSTER_STOCK };
         this.earn(by, MUSTER_CREDITS, t);
         this.gatherStock(by, stock, t);
         this.record('discovery', `${this.nameOf(by)} broke a raider muster near ${near}.`, signal.base, by);
-        return this.tell(by, `The den is destroyed. What they had hoarded is yours: ${MUSTER_CREDITS} credits, and ${stockWords(stock)}.`);
+        return this.tell(by, `The den is destroyed. What they had hoarded is yours: ${MUSTER_CREDITS} credits, and ${stockWords(stock)}.`, { system: signal.base, tone: 'good', log: true });
       }
       case 'remnant': {
         const account = this.accounts.get(by)!;
         const credits = REMNANT.credits * (tended ? TENDER_SALVAGE : 1);
         account.renown += REMNANT.renown;
         this.earn(by, credits, t);
-        return this.tell(by, `Recovered from the Tide: ${credits} credits${tended ? ', twice as much with a tender there' : ''}, and ${REMNANT.renown} Renown.`);
+        return this.tell(by, `Recovered from the Tide: ${credits} credits${tended ? ', twice as much with a tender there' : ''}, and ${REMNANT.renown} Renown.`, { system: signal.base, tone: 'good', log: true });
       }
     }
   }
@@ -5700,10 +5749,10 @@ export class World {
     this.reflow(owner, at, this.clock, build);
     if (fit === 'rigger') {
       this.giveRigger(owner, at);
-      return this.tell(owner, `Your new Rigger is ready at ${this.placeName(at)}.`);
+      return this.tell(owner, `Your new Rigger is ready at ${this.placeName(at)}.`, { system: at, tone: 'good' });
     }
     this.changed({ id, owner, at, journey: null, claim: null, order: { kind: 'guard' }, fit });
-    this.tell(owner, `Your new ${FITS[fit].name} is ready at ${this.placeName(at)}.`);
+    this.tell(owner, `Your new ${FITS[fit].name} is ready at ${this.placeName(at)}.`, { system: at, tone: 'good' });
     if (fit === 'flagship') this.record('great', `${this.nameOf(owner)} launched a flagship at ${this.placeName(at)}.`, at, owner);
   }
 
@@ -5760,7 +5809,7 @@ export class World {
       if (!this.builds.has(id) || this.lairs.get(at) === owner || (holder !== undefined ? !this.hostile(holder, owner, at, t) : this.stance(owner, at) === 'ally')) continue;
       const lost = this.queueOf(owner, at);
       for (const build of lost) this.dropBuild(build);
-      this.tell(owner, `You can no longer build at ${this.placeName(at)}. ${lost.length === 1 ? `The ${FITS[lost[0]!.fit].name} being built there is lost.` : `The ${lost.length} ships ordered there are lost.`}`);
+      this.tell(owner, `You can no longer build at ${this.placeName(at)}. ${lost.length === 1 ? `The ${FITS[lost[0]!.fit].name} being built there is lost.` : `The ${lost.length} ships ordered there are lost.`}`, { system: at, tone: 'bad', log: true });
       this.relaunch(t, owner);
     }
   }
@@ -6042,7 +6091,7 @@ export class World {
     for (const ally of owners) {
       if (ally === holder) continue;
       const lost = ships.filter((ship) => ship.owner === ally && !left.has(ship.id));
-      this.tell(ally, `Your ships fought the Tide at ${this.placeName(system)}, which ${held ? 'held' : 'fell'}. ${lost.length === 0 ? 'You lost none' : `You lost ${fleetText(lost.map((ship) => ship.fit))}`}${earned.has(ally) ? `, and earned ${earned.get(ally)} Renown` : ''}.`);
+      this.tell(ally, `Your ships fought the Tide at ${this.placeName(system)}, which ${held ? 'held' : 'fell'}. ${lost.length === 0 ? 'You lost none' : `You lost ${fleetText(lost.map((ship) => ship.fit))}`}${earned.has(ally) ? `, and earned ${earned.get(ally)} Renown` : ''}.`, { system, tone: held ? 'good' : 'bad', log: true });
       earned.delete(ally);
     }
     this.thank(system, earned);
@@ -6056,7 +6105,7 @@ export class World {
 
   /** Tells allies what they earned for helping to hold a system. */
   private thank(system: string, earned: ReadonlyMap<string, number>): void {
-    for (const [ally, gain] of earned) this.tell(ally, `You helped hold ${this.placeName(system)} against the Tide, and earned ${gain} Renown.`);
+    for (const [ally, gain] of earned) this.tell(ally, `You helped hold ${this.placeName(system)} against the Tide, and earned ${gain} Renown.`, { system, tone: 'good', log: true });
   }
 
   /**
@@ -6091,11 +6140,14 @@ export class World {
       return gain;
     };
     reward(holder, worth);
-    this.keepNews(holder.id, `${this.placeName(system)} held against the Tide.`);
+    this.count(holder.id, 'held');
+    this.keepNews(holder.id, `${this.placeName(system)} held against the Tide.`, { system, tone: 'good', log: true });
     this.sway(this.governorAt(system), LOYALTY.saved, t);
     for (const id of new Set([...this.defendersOf(system, t).map((ship) => ship.owner), ...(this.fallen.get(system) ?? [])])) {
       const helper = this.accounts.get(id);
-      if (helper && helper !== holder && !this.hostile(id, holder.id, system, t)) earned.set(id, reward(helper, Math.ceil(worth * HELPER_RENOWN)));
+      if (!helper || helper === holder || this.hostile(id, holder.id, system, t)) continue;
+      earned.set(id, reward(helper, Math.ceil(worth * HELPER_RENOWN)));
+      this.count(id, 'held');
     }
     strike.breakers = 0;
     this.endStrike(strike, 'held', t);
@@ -6109,7 +6161,7 @@ export class World {
     const batteries = (this.live.get(system)?.stood ?? this.defences.get(system) ?? []).length;
     const lostCapital = holder.capital === system;
     if (lostCapital) holder.capital = null;
-    this.keepNews(holder.id, `The Tide took ${this.placeName(system)}${lostCapital ? ', your capital' : ''}.`);
+    this.keepNews(holder.id, `The Tide took ${this.placeName(system)}${lostCapital ? ', your capital' : ''}.`, { system, tone: 'bad', log: true });
     this.free(system, t);
     if (this.natives) {
       const { pays } = this.population.get(system)!;
@@ -6380,8 +6432,9 @@ export class World {
 
   /**
    * Sends ships whose standing order is to relieve sieges. Each siege of a
-   * system gets as many as there are besiegers, less any friendly ships
-   * already on their way, taking the nearest that are free. Systems the Tide
+   * system gets at least as many as there are besiegers, less any friendly
+   * ships already on their way, from the nearest place that has enough of them
+   * to be a match for whoever is there. Systems the Tide
    * is about to come in on are relieved in the same way, and so are freighters
    * that raiders have stopped.
    */
@@ -6432,10 +6485,41 @@ export class World {
       };
       free.sort((x, y) => distance(x) - distance(y) || x.id.localeCompare(y.id));
       // Those that set out from the same place go together.
-      const sent = free.slice(0, needed);
-      for (const from of new Set(sent.map((ship) => ship.at))) this.depart(sent.filter((ship) => !ship.journey && ship.at === from), system, t);
+      if (enemy === null) {
+        const sent = free.slice(0, needed);
+        for (const from of new Set(sent.map((ship) => ship.at))) this.depart(sent.filter((ship) => !ship.journey && ship.at === from), system, t);
+        continue;
+      }
+      // Against another pilot's fleet they go only if as many as are in one place are a match for it: coming one by one they would only be lost one by one.
+      const theirs = (besieged.get(system) ?? []).map((ship) => ({ id: ship.id, fit: ship.fit, hull: this.hullAt(ship, t) }));
+      const standing = [
+        ...this.dockedAt(system).filter((ship) => willFight(ship.owner)).map((ship) => ({ id: ship.id, fit: ship.fit, hull: this.hullAt(ship, t) })),
+        ...(this.dark.has(system) ? [] : this.gunsAt(system).map((gun) => ({ ...gun, fit: 'battery' as const }))),
+        ...this.levyAt(system),
+        ...this.fortAt(system),
+      ];
+      for (const from of new Set(free.map((ship) => ship.at))) {
+        const group = free.filter((ship) => ship.at === from);
+        let sent = group.slice(0, needed);
+        while (!this.isMatch(sent.map((ship) => ({ id: ship.id, fit: ship.fit, hull: this.hullAt(ship, t) })), standing, theirs)) {
+          if (sent.length === group.length) {
+            sent = [];
+            break;
+          }
+          sent = group.slice(0, sent.length + 1);
+        }
+        if (sent.length === 0) continue;
+        this.depart(sent, system, t);
+        break;
+      }
     }
     this.reliefStale = false;
+  }
+
+  /** Whether ships on their way to a system, with what stands there on their side, would see off those who are at it, if only by going down with them. */
+  private isMatch(coming: readonly Fighter[], standing: readonly Fighter[], enemies: readonly Fighter[]): boolean {
+    const { left, a } = settleBattle(enemies, [...coming, ...standing], 'b');
+    return a.fled || !enemies.some(({ id }) => left.has(id));
   }
 
   /**
@@ -6463,14 +6547,15 @@ export class World {
       this.networks.set(owner, after);
       // Someone with no systems has other news to read, and a den builds every kind of ship.
       if (before && held.has(owner)) this.tellOfFits(owner, before.goods, after.goods);
-      // A system just cut off has whatever stores it had laid in while it was linked.
-      const reserves = paced(STOCKPILE_MS, this.pace) * reserveShare(before?.goods ?? {});
+      // A system just cut off has whatever stores it had laid in while it was linked. They last whoever is away as long as a siege would.
+      const reserves = awayNotice(t + paced(STOCKPILE_MS, this.pace) * reserveShare(before?.goods ?? {}), t, this.gone(owner)) - t;
       let relit = moved || tradeShare(before?.goods ?? {}) !== tradeShare(after.goods);
       for (const system of held.get(owner) ?? []) {
         const cut = this.darkAt.has(system);
         if (supplied.has(system) === !cut) continue;
         if (cut) {
           this.darkAt.delete(system);
+          this.keepNews(owner, `${this.placeName(system)} is linked to your capital again.`, { topic: `supply|${system}`, system, tone: 'good' });
           if (this.dark.delete(system)) {
             relit = true;
             for (const builder of new Set([...this.builds.values()].filter((build) => build.at === system).map((build) => build.owner))) this.reflow(builder, system, t);
@@ -6479,6 +6564,7 @@ export class World {
           }
         } else {
           this.darkAt.set(system, t + reserves);
+          this.keepNews(owner, `${this.placeName(system)} was cut off from your capital. It pays nothing once its reserves run out, until it is linked again.`, { topic: `supply|${system}`, system, tone: 'bad' });
         }
         this.store.saveHolding(this.holding(system));
         this.touched.holdings.add(system);
@@ -6734,7 +6820,7 @@ export class World {
     this.changedTroubles(account);
     this.supplyStale = true;
     // Whoever is here sees that for themselves, as they do raiders coming.
-    this.keepNews(owner, `A patrol of ${size} ships has stopped yours at ${this.placeName(at)}, in ${this.partOf(at)}. It wants ${toll} credits to let ${convoy.length === 1 ? 'it' : 'them'} through.`);
+    this.keepNews(owner, `A patrol of ${size} ships has stopped yours at ${this.placeName(at)}, in ${this.partOf(at)}. It wants ${toll} credits to let ${convoy.length === 1 ? 'it' : 'them'} through.`, { system: at, tone: 'bad' });
     return true;
   }
 
@@ -6828,7 +6914,7 @@ export class World {
     if (patrol.left > 0) return;
     account.troubles.passes[patrol.region] = Math.max(account.troubles.passes[patrol.region] ?? 0, t + paced(BEATEN_LASTS_MS, this.pace));
     this.endPatrol(account);
-    this.tell(account.id, `The patrol at ${this.placeName(system)} is beaten. The rest of ${this.partOf(system)} will leave your ships be for a while.`);
+    this.tell(account.id, `The patrol at ${this.placeName(system)} is beaten. The rest of ${this.partOf(system)} will leave your ships be for a while.`, { system, tone: 'good', log: true });
   }
 
   // Raids on what players have built: see raids.ts for what they do.
@@ -6868,7 +6954,7 @@ export class World {
     troubles.raid = { system, from, target, left, band, comesAt, until: comesAt + paced(SACK_MS, this.pace) };
     this.changedTroubles(account);
     this.reliefStale = true;
-    this.keepNews(id, `${fleetText(band)} from ${from === system ? 'the den there' : this.placeName(from)} are making for ${this.workName(system, readDepot(target)!)} at ${this.placeName(system)}.`, 'raid');
+    this.keepNews(id, `${fleetText(band)} from ${from === system ? 'the den there' : this.placeName(from)} are making for ${this.workName(system, readDepot(target)!)} at ${this.placeName(system)}.`, { topic: 'raid', system, tone: 'bad' });
   }
 
   /** Raiders get to where they were going, or have had time to do what they came for. */
@@ -6882,7 +6968,7 @@ export class World {
       if (raid.target === '' || this.live.has(system) || this.raidAt(system)) return this.endRaid(account);
       raid.here = true;
       this.changedTroubles(account);
-      return this.keepNews(id, `Raiders are at ${this.placeName(system)}, after ${this.workName(system, readDepot(raid.target)!)}.`, 'raid');
+      return this.keepNews(id, `Raiders are at ${this.placeName(system)}, after ${this.workName(system, readDepot(raid.target)!)}.`, { topic: 'raid', system, tone: 'bad' });
     }
     if (this.guardsAt(id, system, t) > 0 && this.attended(system, t) && t < raid.comesAt + paced(SACK_MS, this.pace) + LANDFALL_LIMIT_MS) {
       raid.until = t + 1000;
@@ -6911,10 +6997,12 @@ export class World {
   }
 
   private raidBeaten(account: Account, by: string, more: string, cost: ReadonlyMap<string, string>): void {
-    const place = this.placeName(account.troubles.raid!.system);
+    const { system } = account.troubles.raid!;
+    const place = this.placeName(system);
     this.endRaid(account);
-    this.tell(account.id, `The raiders at ${place} were driven off, with nothing.${by === account.id ? more : ` You have ${this.nameOf(by)} to thank.`}${cost.get(account.id) ?? ''}`, 'raid');
-    for (const ally of new Set([by, ...cost.keys()])) if (ally !== account.id) this.tell(ally, `Your ships drove raiders off from ${this.nameOf(account.id)}'s ${place}.${ally === by ? more : ''}${cost.get(ally) ?? ''}`);
+    this.count(by, 'saved');
+    this.tell(account.id, `The raiders at ${place} were driven off, with nothing.${by === account.id ? more : ` You have ${this.nameOf(by)} to thank.`}${cost.get(account.id) ?? ''}`, { topic: 'raid', system, tone: 'good', log: true });
+    for (const ally of new Set([by, ...cost.keys()])) if (ally !== account.id) this.tell(ally, `Your ships drove raiders off from ${this.nameOf(account.id)}'s ${place}.${ally === by ? more : ''}${cost.get(ally) ?? ''}`, { system, tone: 'good', log: true });
   }
 
   /** Raiders have broken into what they came for. It is out of action until it mends, and what they took is in their den. */
@@ -6945,8 +7033,8 @@ export class World {
     const standing = this.denAt(from) !== null;
     if (standing && some) this.changeOutskirts(from, { loot: addStock(this.outskirts.get(from)?.loot ?? noStock(), taken, LOOT_CAP) });
     this.reprice(account.id, t);
-    this.tell(account.id, `Raiders broke into ${this.workName(system, work)}${some ? ` and took ${stockWords(taken)}` : ''}. It is out of action until it mends.${standing && some ? ` What they took is in their den at ${this.placeName(from)}: destroy that to get it back.` : ''}${cost.get(account.id) ?? ''}`, 'raid');
-    for (const [ally, theirs] of cost) if (ally !== account.id) this.tell(ally, `Raiders beat your ships at ${this.placeName(system)}.${theirs}`);
+    this.tell(account.id, `Raiders broke into ${this.workName(system, work)}${some ? ` and took ${stockWords(taken)}` : ''}. It is out of action until it mends.${standing && some ? ` What they took is in their den at ${this.placeName(from)}: destroy that to get it back.` : ''}${cost.get(account.id) ?? ''}`, { topic: 'raid', system, tone: 'bad', log: true });
+    for (const [ally, theirs] of cost) if (ally !== account.id) this.tell(ally, `Raiders beat your ships at ${this.placeName(system)}.${theirs}`, { system, tone: 'bad', log: true });
   }
 
   /** Puts off what is to happen to a player for as long as nobody could have played. */
@@ -7028,14 +7116,14 @@ export class World {
       return;
     }
     // Taking a supplied system from its holder is a siege, which lasts until
-    // their next watch is over. A dark system resists no more than a free one.
+    // their next watch is over, or for a day if they are away. A dark system resists no more than a free one.
     const siege = holder !== undefined && !this.dark.has(ship.at);
     // A free system is taken by destroying its wardens and then its raiders, and then at once.
     if (this.natives && holder === undefined) {
       ship.claim = this.wardensAt(ship.at) > 0 || this.warlordsFort(ship.at) || this.raidersHold(ship.at) ? null : { startedAt: t, doneAt: t };
       return;
     }
-    ship.claim = { startedAt: t, doneAt: siege ? siegeEndsAt(this.accounts.get(holder!)!.watch, t, this.pace) : t + paced(CLAIM_MS, holder === undefined ? this.paceFor(ship.owner, t) : this.pace) };
+    ship.claim = { startedAt: t, doneAt: siege ? awayNotice(siegeEndsAt(this.accounts.get(holder!)!.watch, t, this.pace), t, this.gone(holder!)) : t + paced(CLAIM_MS, holder === undefined ? this.paceFor(ship.owner, t) : this.pace) };
     if (siege) this.reliefStale = true;
   }
 
@@ -7064,15 +7152,16 @@ export class World {
     // Whoever destroyed any of a people's wardens bears a grudge from them, which says how they came to be taken.
     const hard = previous === undefined && this.unrest.has(ship.at);
     const forced = hard || previous !== undefined || (!(wild && !wild.taken) && !this.strongholds.has(ship.at) && (this.trust.get(ship.owner)?.get(ship.at) ?? 0) <= GRUDGE_TRUST);
+    if (forced || this.strongholds.has(ship.at) || (wild && !wild.taken)) this.count(ship.owner, 'system');
     this.settleDown(ship.at);
     if (this.dangers && forced && this.heldBy(ship.owner) > RESTLESS_FROM) {
       this.changeUnrest({ system: ship.at, level: hard ? UNREST_BESIEGED : UNREST_TAKEN, risesAt: null, worlds: null, hands: 0, up: 0, foughtAt: null });
-      this.tell(ship.owner, `The people of ${this.placeName(ship.at)} are restless. Build there to win them over, or they may rise.`);
+      this.tell(ship.owner, `The people of ${this.placeName(ship.at)} are restless. Build there to win them over, or they may rise.`, { system: ship.at, tone: 'bad', log: true });
     }
     if (wild && !wild.taken) {
       this.changeWild({ ...wild, taken: true });
       this.record('conquest', `${taker} won ${this.placeName(ship.at)} back from the wild.`, ship.at, ship.owner);
-      if (wild.worth > 0) this.tell(ship.owner, `${this.placeName(ship.at)} is yours. What the Tide carried off is still in its outskirts: ${wild.worth} credits${wild.breakers > 0 ? `, guarded by ${fleetText(Array(wild.breakers).fill('breaker'))}` : ''}.`);
+      if (wild.worth > 0) this.tell(ship.owner, `${this.placeName(ship.at)} is yours. What the Tide carried off is still in its outskirts: ${wild.worth} credits${wild.breakers > 0 ? `, guarded by ${fleetText(Array(wild.breakers).fill('breaker'))}` : ''}.`, { system: ship.at, tone: 'good', log: true });
     }
     if (loser?.capital === ship.at) this.record('capital', `${taker} took ${this.placeName(ship.at)}, ${loser.name}'s capital.`, ship.at, ship.owner);
     else if (loser && this.tierOf.get(ship.at) === 1) this.record('conquest', `${taker} took ${this.placeName(ship.at)} from ${loser.name}.`, ship.at, ship.owner);
@@ -7081,7 +7170,7 @@ export class World {
       this.record('conquest', `${taker} took ${this.placeName(ship.at)}${this.heldBy(ship.owner) === 2 ? ', their first beyond home' : ''}.`, ship.at, ship.owner);
     }
     if (resting) this.record('relic', `${taker} took ${this.placeName(ship.at)}, where ${relicKind(resting.id).name} rests.`, ship.at, ship.owner);
-    if (loser) this.keepNews(loser.id, `${taker} took ${this.placeName(ship.at)}${loser.capital === ship.at ? ', your capital' : ' from you'}.`);
+    if (loser) this.keepNews(loser.id, `${taker} took ${this.placeName(ship.at)}${loser.capital === ship.at ? ', your capital' : ' from you'}.`, { system: ship.at, tone: 'bad', log: true });
     if (loser?.capital === ship.at) loser.capital = null;
     // A player's first system, or their first after losing their capital, becomes their capital.
     const winner = this.accounts.get(ship.owner)!;
@@ -7434,7 +7523,7 @@ export class World {
         this.store.saveAccount(account);
       }
       this.changedFreighter({ id: newId('f'), owner, home: system, at: system, journey: null, cargo: noStock(), back: false, since: t, until: t + paced(LOAD_MS, this.paceFor(owner, t)), raid: null });
-      if (first) this.tell(owner, `A freighter now carries what ${this.placeName(system)} makes to your capital. Raiders may try to stop it on its way.`);
+      if (first) this.tell(owner, `A freighter now carries what ${this.placeName(system)} makes to your capital. Raiders may try to stop it on its way.`, { system, tone: 'good', log: true });
     }
     // Ships that escort one go back to where it sets out from if they have lost it, and wait for it there.
     for (const ship of [...this.ships.values()]) {
@@ -7582,7 +7671,7 @@ export class World {
       if (!rigger) continue;
       const what = rigger.job ? `, building ${this.workName(system, rigger.job)}` : '';
       this.scrap(rigger);
-      this.tell(rigger.owner, `${this.culprit(system, [by])} destroyed a Rigger of yours at ${this.placeName(system)}${what}.`, 'raid');
+      this.tell(rigger.owner, `${this.culprit(system, [by])} destroyed a Rigger of yours at ${this.placeName(system)}${what}.`, { topic: 'raid', system, tone: 'bad', log: true });
       if (by === null) continue;
       this.earn(by, RIGGER_BOUNTY, t);
       this.tell(by, `You destroyed a Rigger of ${this.nameOf(rigger.owner)}'s at ${this.placeName(system)}: ${RIGGER_BOUNTY} credits.`);
@@ -7637,6 +7726,7 @@ export class World {
     if (freighter.to) return this.tendSupplier(freighter, t);
     if (isLaden(freighter) && this.hubsOf(owner).includes(freighter.at)) {
       this.gatherStock(owner, freighter.cargo, t);
+      if (this.isHere(owner)) this.count(owner, 'load');
       freighter.cargo = noStock();
       return this.sendOn(freighter, t);
     }
@@ -7739,7 +7829,7 @@ export class World {
     if (!exposed(at) || this.random() * ahead.filter(exposed).length >= 1) return false;
     const dens = this.densBy(at);
     const from = dens[Math.floor(this.random() * dens.length)]!;
-    account.raidDue = t + paced(raidGap(dens.length, this.random) * this.gap, this.pace);
+    account.raidDue = t + paced(raidGap(dens.length, this.random) * this.gap * (this.isHere(account.id) ? 1 : AWAY_GAP), this.pace);
     this.store.saveAccount(account);
     return this.stopFreighter(freighter, from, t);
   }
@@ -7765,7 +7855,7 @@ export class World {
     this.reliefStale = true;
     if (pirate) this.changePirate(pirate, { readyAt: t + paced(SORTIE_MS, this.pace) });
     if (pirate) this.tell(pirate.id, `Your raiders have stopped ${this.nameOf(freighter.owner)}'s freighter at ${this.placeName(at)}, with ${stockWords(freighter.cargo)} aboard.`);
-    this.tell(freighter.owner, `${left === 1 ? 'A raider' : pirate ? `${left} raiders` : fleetText(band)} ${pirate ? `flying for ${pirate.name}` : `from ${from === at ? 'the den there' : this.placeName(from)}`} stopped your freighter at ${this.placeName(at)}, with ${stockWords(freighter.cargo)} aboard. Drive them off before they empty it.`, 'freight');
+    this.tell(freighter.owner, `${left === 1 ? 'A raider' : pirate ? `${left} raiders` : fleetText(band)} ${pirate ? `flying for ${pirate.name}` : `from ${from === at ? 'the den there' : this.placeName(from)}`} stopped your freighter at ${this.placeName(at)}, with ${stockWords(freighter.cargo)} aboard. Drive them off before they empty it.`, { topic: 'freight', system: at, tone: 'bad' });
     return true;
   }
 
@@ -7862,9 +7952,10 @@ export class World {
       this.changePirate(pirate, { prey: null });
       this.tell(pirate.id, `Your raiders were beaten at ${this.placeName(at)}, and the freighter got away.`);
     }
-    this.tell(owner, `The raiders at ${this.placeName(at)} were driven off. Your freighter from ${this.placeName(home)} is on its way again.${by === owner ? more : ` You have ${this.nameOf(by)} to thank.`}${cost.get(owner) ?? ''}`, 'freight');
-    if (by !== owner) this.tell(by, `You saved ${this.nameOf(owner)}'s freighter at ${this.placeName(at)}.${more}${cost.get(by) ?? ''}`);
-    for (const [ally, theirs] of cost) if (ally !== owner && ally !== by) this.tell(ally, `Your ships helped to save ${this.nameOf(owner)}'s freighter at ${this.placeName(at)}.${theirs}`);
+    this.count(by, 'saved');
+    this.tell(owner, `The raiders at ${this.placeName(at)} were driven off. Your freighter from ${this.placeName(home)} is on its way again.${by === owner ? more : ` You have ${this.nameOf(by)} to thank.`}${cost.get(owner) ?? ''}`, { topic: 'freight', system: at, tone: 'good', log: true });
+    if (by !== owner) this.tell(by, `You saved ${this.nameOf(owner)}'s freighter at ${this.placeName(at)}.${more}${cost.get(by) ?? ''}`, { system: at, tone: 'good', log: true });
+    for (const [ally, theirs] of cost) if (ally !== owner && ally !== by) this.tell(ally, `Your ships helped to save ${this.nameOf(owner)}'s freighter at ${this.placeName(at)}.${theirs}`, { system: at, tone: 'good', log: true });
     this.sendOn(freighter, t);
   }
 
@@ -7880,8 +7971,8 @@ export class World {
     }
     const standing = !pirate && this.denAt(from) !== null;
     if (standing) this.changeOutskirts(from, { loot: addStock(this.outskirts.get(from)?.loot ?? noStock(), cargo, LOOT_CAP) });
-    this.tell(owner, `Raiders took ${stockWords(cargo)} from your freighter from ${this.placeName(home)} at ${this.placeName(at)}.${cost.get(owner) ?? ''}${standing ? ` It is in their den at ${this.placeName(from)}: destroy that to get it back.` : ''}${pirate ? this.plundered(pirate, totalOf(cargo)) : ''}`, 'freight');
-    for (const [ally, theirs] of cost) if (ally !== owner) this.tell(ally, `Raiders beat your ships at ${this.placeName(at)}, and emptied ${this.nameOf(owner)}'s freighter.${theirs}`);
+    this.tell(owner, `Raiders took ${stockWords(cargo)} from your freighter from ${this.placeName(home)} at ${this.placeName(at)}.${cost.get(owner) ?? ''}${standing ? ` It is in their den at ${this.placeName(from)}: destroy that to get it back.` : ''}${pirate ? this.plundered(pirate, totalOf(cargo)) : ''}`, { topic: 'freight', system: at, tone: 'bad', log: true });
+    for (const [ally, theirs] of cost) if (ally !== owner) this.tell(ally, `Raiders beat your ships at ${this.placeName(at)}, and emptied ${this.nameOf(owner)}'s freighter.${theirs}`, { system: at, tone: 'bad', log: true });
     freighter.cargo = noStock();
     this.sendOn(freighter, t);
   }
@@ -7890,7 +7981,12 @@ export class World {
   private robbersFell(system: string, lost: FieldEvents['lostRobbers'], t: number): void {
     const by = lost.map((robber) => robber.by);
     const left = this.fields.get(system)!.waylaying.map(({ craft }) => craft);
-    for (const player of new Set(by)) if (player !== null) this.earn(player, bandBounty(lost.filter((robber) => robber.by === player).map(({ craft }) => craft)), t);
+    for (const player of new Set(by)) {
+      if (player === null) continue;
+      const theirs = lost.filter((robber) => robber.by === player).map(({ craft }) => craft);
+      this.earn(player, bandBounty(theirs), t);
+      if (this.isHere(player)) this.count(player, 'raider', theirs.length);
+    }
     const freighter = this.raidAt(system);
     const ransacked = this.sackAt(system);
     if (ransacked) {
@@ -7937,7 +8033,7 @@ export class World {
     if (isLaden(freighter)) {
       this.gatherStock(by, taken, t);
       this.tell(by, `You robbed ${this.nameOf(owner)}'s freighter ${next ? 'near' : 'at'} ${place}, and kept ${stockWords(taken)}.`);
-      this.tell(owner, `${this.nameOf(by)} robbed your freighter from ${this.placeName(home)} ${next ? 'near' : 'at'} ${place}. ${upperFirst(stockWords(cargo))} is gone.${pirate ? this.plundered(this.accounts.get(by)!, totalOf(taken)) : ''}`);
+      this.tell(owner, `${this.nameOf(by)} robbed your freighter from ${this.placeName(home)} ${next ? 'near' : 'at'} ${place}. ${upperFirst(stockWords(cargo))} is gone.${pirate ? this.plundered(this.accounts.get(by)!, totalOf(taken)) : ''}`, { system: at, tone: 'bad', log: true });
     }
     freighter.cargo = noStock();
     freighter.raid = null;
@@ -8105,6 +8201,7 @@ export class World {
       renown: account.renown,
       tideRenown: account.tideRenown,
       ...(account.trims.length > 0 && { trims: [...account.trims] }),
+      ...(Object.keys(account.tally).length > 0 && { tally: { ...account.tally } }),
       allies: [...account.allies],
       offers: [...account.offers],
       ...(account.pirate && { pirate: { plunder: account.pirate.plunder, bounty: account.pirate.bounty } }),
@@ -8116,31 +8213,80 @@ export class World {
     this.tellings.push(telling);
   }
 
-  /** Tells a player of something that has happened to them, or keeps it for when they are back. News on the same topic is kept once: the latest, and how much of it there was. */
-  private tell(playerId: string, text: string, topic = text): void {
+  /** Tells a player of something that has happened to them, or keeps it for when they are back. */
+  private tell(playerId: string, text: string, note: Note = {}): void {
     if (this.accounts.get(playerId)?.bot) return;
     if (this.connections.has(playerId)) this.afterwards(() => this.onNews(playerId, text));
-    else this.keepNews(playerId, text, topic);
+    this.keepNews(playerId, text, note);
   }
 
-  /** Keeps news for a player who is away. Those who are here see it for themselves. */
-  private keepNews(playerId: string, text: string, topic = text): void {
-    if (this.connections.has(playerId) || !this.accounts.has(playerId) || this.accounts.get(playerId)!.bot) return;
-    const before = this.missed.get(playerId) ?? [];
-    const times = (before.find((item) => item.topic === topic)?.times ?? 0) + 1;
-    const news = [...before.filter((item) => item.topic !== topic), { text, topic, times, at: this.clock }].slice(-MISSED_KEPT);
-    this.missed.set(playerId, news);
-    this.store.saveMissed({ player: playerId, news });
+  /** Writes something in a player's log: whatever happens while they are away, and what matters while they are here, which they have seen for themselves. News of one topic that has not been read is kept once: the latest, and how much of it there was. */
+  private keepNews(playerId: string, text: string, { topic = text, system = null, tone = null, log = false }: Note = {}): void {
+    const account = this.accounts.get(playerId);
+    const here = this.connections.has(playerId);
+    if (!account || account.bot || (here && !log)) return;
+    const own = this.logOf(playerId);
+    const same = here ? undefined : own.entries.find((entry) => entry.unread && entry.topic === topic);
+    if (same) own.entries = own.entries.filter((entry) => entry !== same);
+    const entry: SavedEntry = { id: ++own.count, at: this.clock, text, system, tone, times: (same?.times ?? 0) + 1, unread: !here, topic };
+    own.entries = withEntry(own.entries, entry);
+    this.keepLog(playerId);
+    if (here) this.afterwards(() => this.onLog(playerId, shownEntry(entry)));
   }
 
-  /** What has happened to a player while they were away. It is told once. */
-  takeMissed(playerId: string): Missed[] {
-    const news = this.missed.get(playerId);
-    if (!news) return [];
-    this.missed.delete(playerId);
-    this.store.saveMissed({ player: playerId, news: [] });
+  private logOf(playerId: string): SavedLog {
+    let own = this.logs.get(playerId);
+    if (!own) this.logs.set(playerId, (own = { entries: [], count: 0, left: null }));
+    return own;
+  }
+
+  private keepLog(playerId: string): void {
+    this.store.saveLog({ player: playerId, ...this.logOf(playerId) });
+  }
+
+  /** A player's log, the oldest first, and what they had when they left, if they have not yet read what has happened since. */
+  logFor(playerId: string): { log: LogEntry[]; left: Snapshot | null } {
+    const { entries, left } = this.logOf(playerId);
+    return { log: entries.map(shownEntry), left };
+  }
+
+  /** A player has looked at what happened while they were away. */
+  readLog(playerId: string): void {
+    const own = this.logs.get(playerId);
+    if (!own || (own.left === null && !own.entries.some(({ unread }) => unread))) return;
+    own.entries = own.entries.map((entry) => ({ ...entry, unread: false }));
+    own.left = null;
+    this.keepLog(playerId);
     this.store.commit();
-    return news.map(({ text, at, times }) => ({ text, at, times }));
+  }
+
+  /** What a player has at the moment, to compare with later. */
+  private snapshotOf(account: Account, t: number): Snapshot {
+    const stock = this.stockOf(account, t);
+    return { at: t, systems: this.heldBy(account.id), ships: this.fleetOf(account.id).length, credits: Math.floor(this.creditsOf(account, t)), renown: account.renown, stock: { ore: Math.floor(stock.ore), fuel: Math.floor(stock.fuel), food: Math.floor(stock.food) } };
+  }
+
+  /** When a player who is away was last here, or null for one who is here, and for those the computer plays. */
+  private gone(playerId: string): number | null {
+    const account = this.accounts.get(playerId);
+    return !account || account.bot || this.connections.has(playerId) ? null : account.seenAt;
+  }
+
+  /** Counts something a player has done towards what they are known for. */
+  private count(playerId: string | null, deed: Deed, n = 1): void {
+    const account = playerId === null ? undefined : this.accounts.get(playerId);
+    if (!account || n <= 0) return;
+    const before = callingsOf(account.tally);
+    account.tally = { ...account.tally, [deed]: (account.tally[deed] ?? 0) + n };
+    this.store.saveAccount(account);
+    this.touched.players.add(account.id);
+    callingsOf(account.tally).forEach((now, i) => {
+      if (now.rank <= before[i]!.rank) return;
+      const name = callingName(now);
+      this.tell(account.id, `You are ${now.rank === 1 ? 'making a name for yourself as' : 'now'} ${/^[aeiou]/.test(name) ? 'an' : 'a'} ${name}.`, { tone: 'good', log: true });
+      // Everyone hears of those who are known for something.
+      if (now.rank > 1) this.record('calling', `${account.name} is ${now.rank === 3 ? 'famed as' : 'known as'} ${/^[aeiou]/.test(now.calling) ? 'an' : 'a'} ${now.calling}.`, null, account.id);
+    });
   }
 
   /** Keeps word of a battle for either side, if they are away. */
@@ -8152,9 +8298,9 @@ export class World {
       if (forces) {
         const [mine, theirs] = me === attacker ? [forces.attacker, forces.defender] : [forces.defender, forces.attacker];
         const toll = ({ ships, lost }: Force) => (lost.length === 0 ? 'nothing' : lost.length === ships.length && ships.length > 1 ? `all ${fleetText(lost)}` : fleetText(lost));
-        this.keepNews(me, `You fought ${foe} ${place}. You lost ${toll(mine)}; they lost ${toll(theirs)}.`);
-      } else if (me === attacker) this.keepNews(me, `${upperFirst(foe)} destroyed a ship of yours ${place}.`);
-      else this.keepNews(me, `You destroyed a ship of ${foe}'s ${place}.`);
+        this.keepNews(me, `You fought ${foe} ${place}. You lost ${toll(mine)}; they lost ${toll(theirs)}.`, { system: between ? null : at, tone: mine.lost.length > 0 ? 'bad' : 'good' });
+      } else if (me === attacker) this.keepNews(me, `${upperFirst(foe)} destroyed a ship of yours ${place}.`, { system: between ? null : at, tone: 'bad' });
+      else this.keepNews(me, `You destroyed a ship of ${foe}'s ${place}.`, { system: between ? null : at, tone: 'good' });
     }
   }
 

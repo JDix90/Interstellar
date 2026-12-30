@@ -1,4 +1,4 @@
-import { chronicleFor, type Odds, type Reader, type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type Missed, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, FIT_PART, type Fit, addStock, isLaden, pileAt, type Freighter, type Rigger, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, empireUpkeep, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
+import { chronicleFor, type Odds, type Reader, type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type LogEntry, type Snapshot, type Tally, withEntry, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, FIT_PART, type Fit, addStock, isLaden, pileAt, type Freighter, type Rigger, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, empireUpkeep, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -142,8 +142,17 @@ export class GameStore {
   readonly battleLog: { battle: Battle; at: number }[] = [];
   /** News for this player, the oldest first. What was said last is `notice`. */
   news: { id: number; text: string; at: number }[] = [];
-  /** What happened while this player was away, until they have read it. One thing alone is news like any other. */
-  missed: Missed[] = [];
+  /** This player's own log, the oldest first. What happened while they were away is unread. */
+  log: LogEntry[] = [];
+  /** What they had when they left, until they have read what has happened since. */
+  left: Snapshot | null = null;
+  /** What this player had done when this page was opened. */
+  beganWith: Tally | null = null;
+  /** This player has looked at what happened while they were away. */
+  haveRead(): void {
+    this.log = this.log.map((entry) => ({ ...entry, unread: false }));
+    this.left = null;
+  }
   private newsCount = 0;
   get notice(): string | null {
     return this.news.at(-1)?.text ?? null;
@@ -576,8 +585,9 @@ export class GameStore {
         this.piracy = message.piracy;
         this.chronicle = [...message.chronicle];
         this.battleLog.length = 0;
-        if (message.missed.length > 1) this.missed = message.missed;
-        else if (message.missed.length === 1) this.notice = `While you were away: ${message.missed[0]!.text}`;
+        this.log = [...message.log];
+        this.left = message.left;
+        this.beganWith ??= message.players.find(({ id }) => id === message.you)?.tally ?? {};
         for (const relic of message.relics) this.relics.set(relic.id, relic);
         this.tide = message.tide;
         for (const rift of message.rifts) this.rifts.set(rift.id, rift);
@@ -731,6 +741,9 @@ export class GameStore {
         break;
       case 'trust':
         this.trust.set(message.system, message.trust);
+        break;
+      case 'log':
+        this.log = withEntry(this.log, message.entry);
         break;
       case 'news':
         this.notice = message.text;

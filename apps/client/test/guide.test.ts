@@ -4,7 +4,7 @@ import {
 } from '@galaxy/shared';
 import { describe, expect, it } from 'vitest';
 import { readMemory } from '../src/coach.ts';
-import { STEP_IDS, advance, firstTarget, fresh, isOut, nextGoal, openWork, prizes, stepMission, stepNow, type Atlas, type Progress } from '../src/guide.ts';
+import { STEP_IDS, actOf, advance, firstTarget, fresh, isOut, nextGoal, openWork, prizes, stepMission, stepNow, storySoFar, wayOf, waysOn, type Atlas, type Progress } from '../src/guide.ts';
 import { GameStore } from '../src/store.ts';
 import { GROUPS, TOPICS, metAlready, nextTopic, topicsOf } from '../src/topics.ts';
 
@@ -40,7 +40,7 @@ function scene({ me, held = [home.id], works = {}, ...more }: Scene = {}): GameS
   store.apply({
     type: 'welcome', paused: false, login: 'Ada', admin: 'no', map: galaxy.seed, season: null, found: [], you: 'p1', token: 't', now: Date.now(), pace: 1, players: [pilot('p1', me)], ships: [ship('s1')], builds: [],
     holdings: held.map((system) => ({ system, owner: 'p1', defence: 0, darkAt: null })), rifts: [], relics: [], chronicle: [], natives: true, dangers: true,
-    works: Object.entries(all).map(([system, list]) => ({ system, works: list, guards: 0, returnsAt: null })), greats: [], riggers: [{ id: 'k_1', owner: 'p1', at: home.id, journey: null, job: null }], freighters: [], piles: [], signals: [], governors: [], readings: [], scans: [], missed: [],
+    works: Object.entries(all).map(([system, list]) => ({ system, works: list, guards: 0, returnsAt: null })), greats: [], riggers: [{ id: 'k_1', owner: 'p1', at: home.id, journey: null, job: null }], freighters: [], piles: [], signals: [], governors: [], readings: [], scans: [], log: [], left: null,
     piracy: { offer: null, mine: null, known: [] }, wardens: [], raiders: [{ system: home.id, left: HOME_RAIDERS, den: false }], unrest: [], wild: [], trust: [],
     tide: { n: 1, origin: null, tremorAt: 5e13, startAt: 6e13, strikes: [], last: null }, ...more,
   });
@@ -50,6 +50,40 @@ function scene({ me, held = [home.id], works = {}, ...more }: Scene = {}): GameS
 const at = (...done: Progress['done']): Progress => ({ ...fresh(), done });
 const site = openWork(scene({ held: [home.id, target.id] }), atlas, target.id)!;
 const haul = (more: Partial<Freighter> = {}): Freighter => ({ id: 'f1', owner: 'p1', home: target.id, at: target.id, journey: null, cargo: noStock(), back: false, since: 0, until: 1, raid: null, ...more });
+
+describe('what comes after the first steps', () => {
+  it('names each pair of steps for what the pilot is becoming', () => {
+    expect(STEP_IDS.map((_, i) => actOf(i + 1))).toEqual(['Become a captain · 1 of 6', 'Become a captain · 2 of 6', 'Find a foothold · 3 of 6', 'Find a foothold · 4 of 6', 'Begin an empire · 5 of 6', 'Begin an empire · 6 of 6']);
+  });
+
+  it('says what there is to show for them, as it is', () => {
+    const kind = site.kind;
+    const store = scene({ held: [home.id, target.id], ships: [ship('s1'), ship('s2')], works: { [target.id]: [work(kind, site.body)] } });
+    expect(storySoFar(store)).toMatch(new RegExp(`^You hold 2 systems, fly 2 ships, and a freighter brings (ore|fuel|food) home from ${target.name}\\.`));
+    expect(storySoFar(scene())).toMatch(/^You hold one system, fly one ship\./);
+  });
+
+  it('offers different things to do, one of each kind, and never to save the pilot', () => {
+    const store = scene({ me: { credits: 500, stock: { ore: 99, fuel: 99, food: 99 } }, login: null, held: [home.id, target.id], ships: Array.from({ length: 6 }, (_, n) => ship(`s${n}`)), signals: [{ id: 'x_1', gx: home.gx + 1, gy: home.gy, base: home.id, startedAt: Date.now(), until: Date.now() + 240_000 }] });
+    const ways = waysOn(store, atlas, 9);
+    expect(ways[0]!.id).toBe('signal|x_1');
+    expect(new Set(ways.map(({ id }) => wayOf(id))).size).toBe(ways.length);
+    expect(ways.length).toBeGreaterThanOrEqual(3);
+    expect(ways.map(({ id }) => id)).not.toContain('save');
+    expect(waysOn(store, atlas)).toHaveLength(3);
+  });
+
+  it('builds what is running out first', () => {
+    const makes = resourcesAt(galaxy.seed, target);
+    for (const resource of makes) {
+      const output = { ore: 0, fuel: 0, food: 0, [resource]: -4 / 60 };
+      const store = scene({ me: { stock: { ore: 9, fuel: 9, food: 9 }, output }, held: [home.id, target.id] });
+      const step = stepNow(at('fly', 'fight', 'ship', 'take'), store, atlas)!;
+      expect(step.text).toContain({ ore: 'build a mine', fuel: 'build a skimmer', food: 'build a farm' }[resource]);
+      expect(step.text).toContain(`Your ${resource} runs out in`);
+    }
+  });
+});
 
 describe('the first steps', () => {
   it('go from the first flight to the first freighter, each done when it has been', () => {
@@ -142,10 +176,11 @@ describe('what is remembered', () => {
   });
 
   it('comes back as it was, and does without what makes no sense', () => {
-    const memory = { progress: { done: ['fly'], target: 'x', over: false }, seen: ['tide'], topics: false, goals: true, savedAsked: 1234 };
+    const memory = { progress: { done: ['fly'], target: 'x', over: false }, seen: ['tide'], topics: false, goals: true, finished: true, savedAsked: 1234 };
     expect(readMemory(JSON.stringify(memory), false)).toEqual(memory);
     // One kept before it was noted when saving was last suggested.
     expect(readMemory(JSON.stringify({ ...memory, savedAsked: undefined }), false)).toEqual({ ...memory, savedAsked: 0 });
+    expect(readMemory(JSON.stringify({ ...memory, finished: undefined }), false)).toEqual({ ...memory, finished: false });
     for (const junk of ['', '{', '7', '"x"', '{"progress":{"done":7},"seen":[1]}']) expect(readMemory(junk, false)).toMatchObject({ progress: { done: [], over: false }, seen: [] });
   });
 });
@@ -252,6 +287,25 @@ describe('the next goal', () => {
     const second = nextGoal(store, atlas, (id) => id === first.id)!;
     expect(second.id).not.toBe(first.id);
     expect(nextGoal(store, atlas, () => true)).toBeNull();
+  });
+
+  it('is a signal only if ships can still get to it, and never one that is not there', () => {
+    const signal = (until: number) => ({ id: 'x_1', gx: home.gx + 1, gy: home.gy, base: home.id, startedAt: Date.now(), until: Date.now() + until });
+    const find = (store: GameStore) => waysOn(store, atlas, 9).find(({ id }) => wayOf(id) === 'explore');
+    expect(find(scene({ signals: [signal(240_000)] }))).toMatchObject({ id: 'signal|x_1', lead: { kind: 'signal', id: 'x_1' } });
+    expect(find(scene({ signals: [signal(1000)] }))).toBeUndefined();
+    expect(find(scene({ ships: [], signals: [signal(240_000)] }))).toBeUndefined();
+    expect(find(scene())).toBeUndefined();
+  });
+
+  it('is to put a battery where something stands undefended, once there is more than one can look after', () => {
+    const works = { [home.id]: [work('city', main), work('farm', farm), work('mine', mine)], [target.id]: [work('skimmer', 0)] };
+    const store = scene({ me: { credits: 500 }, works, held: [home.id, target.id] });
+    const guard = (from: GameStore) => waysOn(from, atlas, 9).find(({ id }) => wayOf(id) === 'protect');
+    expect(guard(store)).toMatchObject({ id: `guard|${target.id}`, spot: { selector: '#pFortify', system: target.id } });
+    // Neither what has a battery nor what ships are standing by needs one more.
+    expect(guard(scene({ me: { credits: 500 }, works, held: [home.id, target.id], ships: [ship('s1', target.id)] }))).toBeUndefined();
+    expect(guard(scene({ me: { credits: 0 }, works, held: [home.id, target.id] }))).toBeUndefined();
   });
 
   it('is nothing for a pirate, or for somebody who has lost everything', () => {

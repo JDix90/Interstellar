@@ -998,7 +998,7 @@ describe('World: random play', () => {
     // Nothing of theirs is left behind in the save.
     const here = new Set(world.snapshot().players.map((p) => p.id));
     const saved = store.load();
-    const owners = [...saved.accounts.map((a) => a.id), ...saved.accounts.flatMap((a) => [...a.allies, ...a.offers]), ...saved.ships.map((s) => s.owner), ...saved.builds.map((b) => b.owner), ...saved.holdings.map((h) => h.owner), ...saved.trust.map((t) => t.player), ...saved.governors.map((g) => g.owner), ...saved.missed.map((m) => m.player), ...saved.outskirts.flatMap((o) => o.rescuer ?? []), ...saved.charts.map((c) => c.player), ...saved.surveys.map((s) => s.player), ...saved.rifts.flatMap((r) => [r.by, r.with])];
+    const owners = [...saved.accounts.map((a) => a.id), ...saved.accounts.flatMap((a) => [...a.allies, ...a.offers]), ...saved.ships.map((s) => s.owner), ...saved.builds.map((b) => b.owner), ...saved.holdings.map((h) => h.owner), ...saved.trust.map((t) => t.player), ...saved.governors.map((g) => g.owner), ...saved.logs.map((m) => m.player), ...saved.outskirts.flatMap((o) => o.rescuer ?? []), ...saved.charts.map((c) => c.player), ...saved.surveys.map((s) => s.player), ...saved.rifts.flatMap((r) => [r.by, r.with])];
     expect(owners.filter((id) => !here.has(id))).toEqual([]);
   }, 20_000);
 

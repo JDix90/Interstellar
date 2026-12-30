@@ -1,6 +1,6 @@
 import {
   HAVEN_RADIUS, HOME_RAIDERS, ORBIT, REACHES, RESOURCES, WORK_INFO, WORK_YIELDS, cityAt, isBeginners, roomTaken, hasGreatCity, inWords, isLaden, mostLevels, planJourney, resourcesAt, roomAt, shipCost, shortOf,
-  systemDetail, workKindsAt, workPrice, workersOf, workersUsed, type Resource, type RouteGraph, type StarSystem, type WorkKind, isRising, rigLimit, RIGGER_CREDITS, type Work } from '@galaxy/shared';
+  systemDetail, workKindsAt, workPrice, workersOf, workersUsed, type Resource, type RouteGraph, type StarSystem, type WorkKind, isRising, rigLimit, RIGGER_CREDITS, type Work, CRAFT_GIFT, GIFT_COST, GIFT_TRUST, ALLY_TRUST, MS_PER_TRAVEL_HOUR, fortifyCost, hopHours } from '@galaxy/shared';
 import { openingSteps, workTime } from './building.ts';
 import { about, lasts, runsLow } from './dangers.ts';
 import { formatCountdown } from './format.ts';
@@ -32,7 +32,7 @@ export interface Progress {
 export const fresh = (): Progress => ({ done: [], target: null, over: false });
 
 /** Where the button of a step, or of a goal, leads. */
-export type Lead = { label: string } & ({ kind: 'account' } | { kind: 'enter'; system: string } | { kind: 'show'; system: string; /** Whether the player's ships are to go there, so that those docked are chosen. */ send?: boolean } | { kind: 'freighter'; id: string });
+export type Lead = { label: string } & ({ kind: 'account' } | { kind: 'enter'; system: string } | { kind: 'show'; system: string; /** Whether the player's ships are to go there, so that those docked are chosen. */ send?: boolean } | { kind: 'freighter'; id: string } | { kind: 'signal'; id: string });
 
 /** One thing to do, as the card on the map says it. */
 export interface Pointer {
@@ -48,8 +48,17 @@ export interface Pointer {
 /** The suggestion to give the pilot a name and password. */
 export const SAVE = 'save';
 
+/** The different things there are to do with an empire. None is asked for: they are there to choose between. */
+export type Way = 'explore' | 'take' | 'befriend' | 'protect' | 'build' | 'fight';
+const WAY_OF: Record<string, Way> = { signal: 'explore', take: 'take', people: 'befriend', guard: 'protect', hunt: 'fight' };
+/** Which of them a goal belongs to. */
+export const wayOf = (id: string): Way => WAY_OF[id.split('|')[0]!] ?? 'build';
+
 export const STEP_IDS = ['fly', 'fight', 'ship', 'take', 'work', 'freight'] as const;
 export type StepId = (typeof STEP_IDS)[number];
+/** The first steps come in three pairs, each with a name for what the pilot is by then. */
+const ACTS = ['Become a captain', 'Find a foothold', 'Begin an empire'];
+export const actOf = (number: number): string => `${ACTS[Math.floor((number - 1) / 2)]} · ${number} of ${STEP_IDS.length}`;
 
 const heldBy = (store: GameStore): string[] => [...store.holdings].filter(([, owner]) => owner === store.you).map(([system]) => system);
 const docked = (store: GameStore, system: string) => store.myShips.filter((ship) => !ship.journey && ship.at === system);
@@ -86,6 +95,27 @@ export function openWork(store: GameStore, atlas: Atlas, id: string, of?: Resour
   }
   return null;
 }
+
+/** What a player could do with more of, whatever runs out first before all else. */
+const wanted = (store: GameStore): Resource[] => {
+  const left = (resource: Resource) => lasts(store.myStock[resource], store.myMaking[resource]) ?? Infinity;
+  return [...RESOURCES].sort((a, b) => left(a) - left(b));
+};
+
+/** What to build first at a system: something that makes what is running out, if it can. */
+function firstWork(store: GameStore, atlas: Atlas, id: string): ReturnType<typeof openWork> {
+  for (const resource of wanted(store)) {
+    const site = openWork(store, atlas, id, resource);
+    if (site) return site;
+  }
+  return null;
+}
+
+/** Why that, if there is a reason. */
+const because = (store: GameStore, kind: WorkKind): string => {
+  const resource = WORK_YIELDS[kind];
+  return resource && runsLow(store.myStock[resource], store.myMaking[resource], store.pace) ? ` Your ${resource} runs out in ${about(lasts(store.myStock[resource], store.myMaking[resource])!)}.` : '';
+};
 
 const nameOf = (kind: WorkKind): string => WORK_INFO[kind].name.toLowerCase();
 
@@ -145,7 +175,7 @@ export function stepNow(progress: Progress, store: GameStore, atlas: Atlas): (Po
       if (target === null) return { ...at, title: 'Take a second system', text: 'Choose your ships in the dock, then a system near your home, and send them there.', lead: null };
       const name = store.nameOfSystem(target);
       const there = docked(store, target);
-      if (there.length > 0) return { ...at, title: `Take ${name}`, text: `Your ${there.length === 1 ? 'ship is' : 'ships are'} there. Enter, ${store.peopleAt(target)?.stance === 'neutral' ? 'press "Attack them", ' : ''}destroy the warden, and then the raiders who come.`, lead: enter(target) };
+      if (there.length > 0) return { ...at, title: `Take ${name}`, text: `Your ${there.length === 1 ? 'ship is' : 'ships are'} there. Enter and fly them yourself, which is the surest way, or let them fight alone.${store.peopleAt(target)?.stance === 'neutral' ? ' Press "Attack them" first.' : ''}`, lead: enter(target) };
       const coming = store.myShips.filter((ship) => ship.journey?.stops.at(-1)!.id === target);
       if (coming.length > 0) return { ...at, title: `Take ${name}`, text: `On their way, there in ${formatCountdown(Math.max(0, Math.min(...coming.map((ship) => ship.journey!.stops.at(-1)!.at)) - store.now()))}.`, lead: null };
       return { ...at, title: `Take ${name}`, text: `It is next to your home, with one warden and no raider den. Select it and press "Send" for ${store.myShips.length === 2 ? 'both' : 'all'} your ships.`, lead: { ...show(target), send: true } as Lead, spot: { selector: '#pSend', system: target } };
@@ -153,15 +183,15 @@ export function stepNow(progress: Progress, store: GameStore, atlas: Atlas): (Po
     case 'work': {
       const busy = outworks(store).find(({ work }) => work.doneAt !== null);
       if (busy) return { ...at, title: 'Put it to work', text: isRising(busy.work) ? `Being built at ${store.nameOfSystem(busy.system)}, ${workTime(store, busy.system, busy.work, 'done in ')}.` : `Your Rigger is on its way to ${store.nameOfSystem(busy.system)} to build it.`, lead: null };
-      const site = heldBy(store).filter((system) => system !== home).map((system) => ({ system, work: openWork(store, atlas, system) })).find(({ work }) => work !== null);
+      const site = heldBy(store).filter((system) => system !== home).map((system) => ({ system, work: firstWork(store, atlas, system) })).find(({ work }) => work !== null);
       if (!site) return { ...at, title: 'Put it to work', text: 'Take a system with worlds to build on, and build a mine, a farm or a skimmer there.', lead: null };
-      return { ...at, title: 'Put it to work', text: `Enter ${store.nameOfSystem(site.system)} and build a ${nameOf(site.work!.kind)} ${site.work!.name}.`, lead: enter(site.system) };
+      return { ...at, title: 'Put it to work', text: `Enter ${store.nameOfSystem(site.system)} and build a ${nameOf(site.work!.kind)} ${site.work!.name}.${because(store, site.work!.kind)}`, lead: enter(site.system) };
     }
     case 'freight': {
       const mine = [...store.freighters.values()].filter((freighter) => freighter.owner === store.you);
       const freighter = mine.find(isLaden) ?? mine[0];
       if (!freighter) return { ...at, title: 'Bring it home', text: 'A freighter will carry what you make to your capital by itself.', lead: null };
-      return { ...at, title: 'Bring it home', text: `${isLaden(freighter) ? 'Your freighter is on its way with its first load.' : 'Your freighter is taking on its first load.'} It flies to your capital by itself.`, lead: { label: 'Show the freighter', kind: 'freighter', id: freighter.id } };
+      return { ...at, title: 'Bring it home', text: `${isLaden(freighter) ? 'Your freighter is on its way with its first load.' : 'Your freighter is taking on its first load.'} It flies to your capital by itself. Raiders rob freighters, so keep ships near its way.`, lead: { label: 'Show the freighter', kind: 'freighter', id: freighter.id } };
     }
   }
 }
@@ -184,7 +214,7 @@ export function stepMission(progress: Progress, store: GameStore, atlas: Atlas, 
     };
   }
   if (system === store.me.capital && step === 'ship') {
-    return { title: 'Well flown', line: 'Now build a second ship, at your shipyard.', tone: 'good', goals: [goal('Fly out past the dotted ring', '', 'done'), goal('Beat the raider out there', '', 'done'), goal('Build a second ship', store.myFleetSize > store.myShips.length ? 'on its way' : 'press Build ships', 'now')] };
+    return { title: 'Well flown', line: 'Your ship mends inside the ring. One that is destroyed is gone for good, so build a second, at your shipyard.', tone: 'good', goals: [goal('Fly out past the dotted ring', '', 'done'), goal('Beat the raider out there', '', 'done'), goal('Build a second ship', store.myFleetSize > store.myShips.length ? 'on its way' : 'press Build ships', 'now')] };
   }
   if (step === 'take' && system === progress.target && docked(store, system).length > 0 && store.peopleAt(system)?.stance === 'neutral') {
     return {
@@ -196,11 +226,11 @@ export function stepMission(progress: Progress, store: GameStore, atlas: Atlas, 
   }
   if (step === 'work' && system !== store.me.capital && store.holdings.get(system) === store.you && store.unrest.get(system)?.risesAt == null) {
     const busy = store.worksAt(system).find((work) => work.doneAt !== null);
-    const work = openWork(store, atlas, system);
+    const work = firstWork(store, atlas, system);
     if (!busy && !work) return null;
     return {
       title: 'Put it to work',
-      line: busy ? 'You can go back to the map: it goes on by itself.' : 'Click the world, and press "Build".',
+      line: busy ? 'You can go back to the map: it goes on by itself.' : `${store.nameOfSystem(system)} is yours, and joined to your home. ${touch ? 'Tap' : 'Click'} the world, and press "Build".`,
       tone: 'good',
       goals: [goal('Take the system', '', 'done'), goal(`Build a ${nameOf(busy?.kind ?? work!.kind)}`, busy ? workTime(store, system, busy) : work!.name, 'now')],
     };
@@ -239,6 +269,23 @@ const MAKERS: Record<Resource, WorkKind> = { ore: 'mine', fuel: 'skimmer', food:
 export function nextGoal(store: GameStore, atlas: Atlas, aside: (id: string) => boolean = () => false): Pointer | null {
   for (const goal of goals(store, atlas)) if (!aside(goal.id)) return goal;
   return null;
+}
+
+/** The first thing to do of each kind there is, for somebody to choose between. */
+export function waysOn(store: GameStore, atlas: Atlas, most = 3): Pointer[] {
+  const found = new Map<Way, Pointer>();
+  for (const goal of goals(store, atlas)) if (goal.id !== SAVE && !found.has(wayOf(goal.id))) found.set(wayOf(goal.id), goal);
+  // Those that lead somewhere new come before one more thing to build.
+  return (['explore', 'befriend', 'take', 'protect', 'build', 'fight'] as const).flatMap((way) => found.get(way) ?? []).slice(0, most);
+}
+
+/** What a pilot has to show for the first steps, with the figures as they are. */
+export function storySoFar(store: GameStore): string {
+  const held = heldBy(store).length;
+  const ships = store.myShips.length;
+  const sent = outworks(store).find(({ work }) => work.level > 0 && !work.hurt);
+  const made = sent && WORK_YIELDS[sent.work.kind];
+  return `You hold ${held === 1 ? 'one system' : `${held} systems`}, fly ${ships === 1 ? 'one ship' : `${ships} ships`}${made ? `, and a freighter brings ${made} home from ${store.nameOfSystem(sent.system)}` : ''}. Raiders go for what you build and what you ship: ships and batteries keep it safe.`;
 }
 
 /** Everything worth doing, the most pressing first. */
@@ -304,11 +351,20 @@ function* goals(store: GameStore, atlas: Atlas): Generator<Pointer, void> {
   const great = supplied.find((system) => hasGreatCity(store.worksAt(system)) && !store.greats.has(system));
   if (great && !myGreat(store)) yield { id: `great|${great}`, title: 'Begin a great work', text: `${name(great)} is large enough for one: a gate, a lighthouse, or a yard for a flagship.`, lead: show(great) };
 
+  // Something to stand there when nobody does, once there is more to lose than one can be at.
+  const bare = supplied.filter((system) => system !== home && (store.defences.get(system) ?? 0) === 0 && !store.stationAt(system, 'fortress') && store.worksAt(system).some((work) => work.level > 0) && docked(store, system).length === 0);
+  const price = fortifyCost(store.defenceLevelsOf(me.id));
+  const guard: Pointer | null = bare.length > 0 && store.myCredits >= price ? { id: `guard|${bare[0]}`, title: `Defend ${name(bare[0]!)}`, text: `Nothing guards what you built there. A battery fires on raiders and on the Tide by itself, even while you are away. It costs ${price} credits.`, lead: show(bare[0]!), spot: { selector: '#pFortify', system: bare[0]! } } : null;
+  if (guard && bare.length >= 2) yield guard;
+
   // Then more room: another system, when there are ships enough for it, or more ships.
   const [best] = free;
   if (best && best.ships <= store.myShips.length) yield { id: `take|${best.system.id}`, title: `Take ${best.system.name}`, text: takeText(store, best, store.myShips.length), lead: { ...show(best.system.id), send: true } as Lead, spot: { selector: '#pSend', system: best.system.id } };
   const room = store.fleetCapOf(me.id) - store.myFleetWorth;
   if (room > 0 && store.myCredits >= shipCost(fleet) && store.myBuilds.length === 0) yield { id: 'fleet', title: 'Build another ship', text: best && best.ships > fleet ? `With ${best.ships} you could take ${best.system.name}.` : 'A larger fleet can go further.', lead: show(home), spot: { selector: '#pBuild', system: home } };
+
+  if (guard && bare.length < 2) yield guard;
+  yield* further(store, atlas, held);
 
   // Larger cities bring workers, credits and ships.
   for (const system of supplied) {
@@ -323,6 +379,32 @@ function* goals(store: GameStore, atlas: Atlas): Generator<Pointer, void> {
   if (field && store.myCredits < shipCost(fleet)) {
     const { left, den } = store.raidersOf(field);
     yield { id: `hunt|${field}`, title: 'Earn some credits', text: `${left > 0 ? `${left === 1 ? 'A raider prowls' : `${left} raiders prowl`}` : 'Raiders have a den'} round ${name(field)}${left > 0 && den ? ', and they have a den there' : ''}. Each you destroy pays, and so do the wrecks out there.`, lead: enter(field) };
+  }
+}
+
+/** What there is beyond an empire's own borders: signals out in the dark, and peoples who might be friends. */
+function* further(store: GameStore, atlas: Atlas, held: readonly string[]): Generator<Pointer, void> {
+  const now = store.now();
+  const from = [...new Set(store.myShips.filter((ship) => !ship.journey && !ship.claim).map((ship) => ship.at))];
+  const heart = store.season?.heart?.signal;
+  const signals = [...store.signals.values()].filter(({ id }) => id !== heart).sort((a, b) => store.offHome(a) - store.offHome(b));
+  for (const signal of signals) {
+    const base = atlas.find(signal.base);
+    if (!base || from.length === 0) break;
+    const out = hopHours('open', Math.hypot(base.gx - signal.gx, base.gy - signal.gy)) * MS_PER_TRAVEL_HOUR;
+    const way = Math.min(...from.map((at) => (at === signal.base ? 0 : trip(atlas, at, signal.base) ?? Infinity)));
+    // Only one that can still be there when ships are, with a while to look round.
+    if ((way + out) * store.myPace * 1.5 > signal.until - now) continue;
+    yield { id: `signal|${signal.id}`, title: `Look into the signal near ${base.name}`, text: `It fades in ${formatCountdown(signal.until - now)}. Nobody knows what is there until somebody goes: a wreck, a sealed vault, or a trap.`, lead: { label: 'Show the signal', kind: 'signal', id: signal.id } };
+    break;
+  }
+  const graph = atlas.graph();
+  const near = [...new Set(held.flatMap((system) => (graph.edges[graph.index.get(system) ?? -1] ?? []).map((edge) => graph.ids[edge.to]!)))];
+  const friends = near.filter((id) => stillFree(store, id) && !store.isWarlords(id)).map((id) => ({ id, people: store.peopleAt(id) })).filter(({ people }) => people?.stance === 'neutral').sort((a, b) => b.people!.trust - a.people!.trust || store.reachOf(a.id) - store.reachOf(b.id));
+  const [first] = friends;
+  if (first && store.myCredits >= GIFT_COST) {
+    const gifts = Math.ceil((ALLY_TRUST - first.people!.trust) / GIFT_TRUST);
+    yield { id: `people|${first.id}`, title: `Befriend the people of ${store.nameOfSystem(first.id)}`, text: `They trust those who destroy raiders near them, or who bring gifts: about ${gifts} of ${GIFT_COST} credits would do. ${CRAFT_GIFT[first.people!.craft]}`, lead: { label: `Show ${store.nameOfSystem(first.id)}`, kind: 'show', system: first.id, send: docked(store, first.id).length === 0 } };
   }
 }
 

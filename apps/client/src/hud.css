@@ -974,6 +974,18 @@ body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn) {
   flex: none;
 }
 
+.guide-ways {
+  display: grid;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.guide-ways button {
+  min-height: 34px;
+  padding: 6px 12px;
+  text-align: left;
+}
+
 /* Only what there is to read scrolls: the buttons stay in reach. */
 #guideText {
   flex: 0 1 auto;
@@ -2107,6 +2119,144 @@ body:not(.in-system) .elsewhere {
   max-height: 52vh;
   overflow-y: auto;
   list-style: none;
+}
+
+/* Coming back: what there is to read scrolls, and the way out stays in reach. */
+#missed .paint-card {
+  max-height: calc(100dvh - 26px);
+  display: flex;
+  flex-direction: column;
+}
+
+.back-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  margin: 6px 0 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.back-body h3 {
+  margin: 16px 0 4px;
+}
+
+.back-how {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.back-changes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 0;
+}
+
+.back-changes div {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 6%);
+}
+
+.back-changes dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.back-changes dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.back-changes .good dd {
+  color: #8fe3b0;
+}
+
+.back-changes .bad dd {
+  color: #ff9a8a;
+}
+
+.back-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.back-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0 7px 10px;
+  border-left: 3px solid rgb(255 255 255 / 18%);
+  line-height: 1.4;
+}
+
+.back-list li + li {
+  margin-top: 6px;
+}
+
+.back-list li.good {
+  border-color: #58c98a;
+}
+
+.back-list li.bad {
+  border-color: #ff7a68;
+}
+
+.back-list span {
+  flex: 1;
+  min-width: 0;
+}
+
+.back-list small {
+  display: block;
+  color: var(--muted);
+}
+
+.back-list button,
+.back-more {
+  min-height: 34px;
+  padding: 4px 12px;
+}
+
+.back-more {
+  margin-top: 8px;
+}
+
+/* What a pilot is known for: a short bar each. */
+.known {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+
+.known span {
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
+
+.known span.ranked {
+  color: inherit;
+}
+
+.known i {
+  display: block;
+  height: 4px;
+  margin-top: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 12%);
+}
+
+.known i::after {
+  content: '';
+  display: block;
+  width: var(--full, 0%);
+  height: 100%;
+  background: var(--warm);
 }
 
 #missedClose {

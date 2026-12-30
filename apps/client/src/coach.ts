@@ -1,5 +1,5 @@
 import { isLaden } from '@galaxy/shared';
-import { advance, fresh, isOut, nextGoal, SAVE, stepMission, stepNow, STEP_IDS, type Atlas, type Lead, type Progress } from './guide.ts';
+import { actOf, advance, fresh, isOut, nextGoal, SAVE, stepMission, stepNow, STEP_IDS, storySoFar, wayOf, waysOn, type Atlas, type Lead, type Pointer, type Progress, type StepId, type Way } from './guide.ts';
 import type { Mission } from './mission.ts';
 import type { GameStore } from './store.ts';
 import { GROUPS, metAlready, nextTopic, topicsOf, type Sight, type Topic } from './topics.ts';
@@ -16,6 +16,8 @@ interface Memory {
   /** Whether to explain new things, and to suggest what to do next. */
   topics: boolean;
   goals: boolean;
+  /** Whether the first steps are done and what they came to has yet to be read. */
+  finished: boolean;
   /** When saving the pilot was last suggested and put aside, or 0. */
   savedAsked: number;
 }
@@ -34,6 +36,8 @@ export interface CoachHandlers {
 export interface Coach {
   /** What the card in a system's view says for the first steps, if they have something to say there. */
   mission(system: string): Mission | null;
+  /** Whether the player has yet to be shown how to make what they use up, so that there is no use in warning them of it. */
+  learning(): boolean;
 }
 
 /** How long a new thing waits after the last, unless it cannot. */
@@ -45,6 +49,8 @@ const SAVE_REST_MS = 24 * 60 * 60_000;
 const LOOK_MS = 2000;
 const TICK_MS = 400;
 const CHEER_MS = 1800;
+/** One that also says what has been won stays until it is read, or for this long. */
+const TALE_MS = 15_000;
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const say = (target: Element, text: string) => {
@@ -53,7 +59,7 @@ const say = (target: Element, text: string) => {
 
 /** Reads what was remembered, from anywhere. */
 export function readMemory(text: string | null, playedBefore: boolean): Memory {
-  const memory: Memory = { progress: { ...fresh(), over: playedBefore }, seen: playedBefore ? null : [], topics: true, goals: true, savedAsked: 0 };
+  const memory: Memory = { progress: { ...fresh(), over: playedBefore }, seen: playedBefore ? null : [], topics: true, goals: true, finished: false, savedAsked: 0 };
   try {
     const saved = JSON.parse(text ?? 'null') as Partial<Memory> | null;
     if (!saved || typeof saved !== 'object') return memory;
@@ -63,6 +69,7 @@ export function readMemory(text: string | null, playedBefore: boolean): Memory {
     memory.seen = strings(seen) ? seen : seen === null ? null : [];
     memory.topics = saved.topics !== false;
     memory.goals = saved.goals !== false;
+    memory.finished = saved.finished === true;
     memory.savedAsked = typeof saved.savedAsked === 'number' ? saved.savedAsked : 0;
   } catch {
     // Whatever was there, it is as if nothing was.
@@ -103,14 +110,17 @@ export function setupCoach(store: GameStore, atlas: Atlas, storageKey: string, p
   };
 
   /** The step that has just been done, which is ticked off for a moment before the next. */
-  let cheer: { title: string; until: number } | null = null;
-  let finished = false;
+  let cheer: { title: string; text: string; until: number } | null = null;
   let settled = false;
   let topic: Topic | null = null;
   let topicAt = -Infinity;
   let goal: ReturnType<typeof nextGoal> = null;
   let lookedAt = -Infinity;
   const resting = new Map<string, number>();
+  /** The kinds of thing to do that the player has passed over, for something else. */
+  const passed = new Set<Way>();
+  let others = false;
+  let ways: Pointer[] = [];
   const laden = new Set<string>();
   let lead: Lead | null = null;
   /** Whether the first freighter has been looked at, after which there is something better to do than wait for it. */
@@ -151,9 +161,22 @@ export function setupCoach(store: GameStore, atlas: Atlas, storageKey: string, p
     }
     memory.progress = advance(memory.progress, store, atlas);
     if (memory.progress === progress) return;
-    if (at && memory.progress.done.length > progress.done.length) cheer = { title: at.title, until: Date.now() + CHEER_MS };
-    if (memory.progress.over) finished = true;
+    if (at && memory.progress.done.length > progress.done.length) {
+      const text = taleOf(at.id);
+      // What is worth reading waits until the map is there to read it on.
+      cheer = { title: at.title, text, until: text === '' ? Date.now() + CHEER_MS : Infinity };
+    }
+    if (memory.progress.over) memory.finished = true;
     remember();
+  }
+
+  /** What a step has brought, where that is more than having done it: at the end of each act but the last, which has a card of its own. */
+  function taleOf(step: StepId): string {
+    if (step === 'fight') return 'It paid you, and so will every raider. Fly back inside the ring to mend. A ship that is destroyed is gone for good, so do not fly alone for long.';
+    if (step !== 'take') return '';
+    const system = memory.progress.target;
+    const name = system && store.holdings.get(system) === store.you ? store.nameOfSystem(system) : 'The system';
+    return `${name} is yours. A lane joins it to your home, so it is supplied: it pays you, and you can build there. Cut off from home, it would go dark.`;
   }
 
   /** Whether anything is firing on this player's ships in view, or they on it. */
@@ -163,7 +186,17 @@ export function setupCoach(store: GameStore, atlas: Atlas, storageKey: string, p
   function look(now: number): boolean {
     if (now - lookedAt >= LOOK_MS) {
       lookedAt = now;
-      goal = nextGoal(store, atlas, (id) => now < (resting.get(id) ?? 0) || (id === SAVE && (!memory.progress.over || now < memory.savedAsked + SAVE_REST_MS)));
+      const aside = (id: string) => now < (resting.get(id) ?? 0) || (id === SAVE && (!memory.progress.over || now < memory.savedAsked + SAVE_REST_MS));
+      const other = (id: string) => aside(id) || id === SAVE || passed.has(wayOf(id));
+      const first = nextGoal(store, atlas, aside);
+      // What is going wrong is said whatever else was passed over, and once all has been, it begins again.
+      goal = first?.weight === 'urgent' ? first : nextGoal(store, atlas, (id) => aside(id) || passed.has(wayOf(id)));
+      if (goal === null && passed.size > 0) {
+        passed.clear();
+        goal = first;
+      }
+      const way = goal && wayOf(goal.id);
+      others = goal !== null && goal.weight === undefined && (passed.size > 0 || nextGoal(store, atlas, (id) => other(id) || wayOf(id) === way) !== null);
     }
     return goal !== null;
   }
@@ -171,21 +204,28 @@ export function setupCoach(store: GameStore, atlas: Atlas, storageKey: string, p
   function card(): Card | null {
     if (store.link !== 'online' || !store.me) return null;
     const now = Date.now();
-    if (cheer && now < cheer.until) return { key: `cheer|${cheer.title}`, mode: 'done', count: 'Done', title: cheer.title, text: '', go: null, other: null, close: '' };
+    if (cheer && cheer.text !== '' && cheer.until === Infinity) cheer.until = now + TALE_MS;
+    if (cheer && now < cheer.until) return { key: `cheer|${cheer.title}`, mode: 'done', count: 'Done', title: cheer.title, text: cheer.text, go: cheer.text === '' ? null : 'Go on', other: null, close: '' };
     cheer = null;
-    if (finished) return { key: 'finished', mode: 'done', count: 'First steps done', title: 'The galaxy is yours to take', text: 'Anything new is explained when you first meet it, and Help has it all. This card always has a next thing to do.', go: 'Carry on', other: null, close: '' };
+    if (memory.finished) {
+      if (now - lookedAt >= LOOK_MS) {
+        lookedAt = now;
+        ways = waysOn(store, atlas);
+      }
+      return { key: `finished|${ways.map(({ id }) => id).join('|')}`, mode: 'done', count: 'First steps done', title: 'You have an empire to look after', text: `${storySoFar(store)}${ways.length > 0 ? ' What now is up to you.' : ''}`, go: 'Carry on', other: null, close: '' };
+    }
     const step = stepNow(memory.progress, store, atlas);
     lead = step?.lead ?? null;
     if (step?.id === 'freight' && (watched || !lead) && memory.goals && look(now)) {
       lead = goal!.lead;
-      return { key: 'step|meanwhile', mode: 'step', count: `First steps · ${step.number} of ${STEP_IDS.length}`, title: step.title, text: `${step.text} Meanwhile, ${goal!.title.charAt(0).toLowerCase()}${goal!.title.slice(1)}.`, go: lead?.label ?? null, other: 'Skip', close: 'Skip all the first steps' };
+      return { key: 'step|meanwhile', mode: 'step', count: actOf(step.number), title: step.title, text: `${step.text} Meanwhile, ${goal!.title.charAt(0).toLowerCase()}${goal!.title.slice(1)}.`, go: lead?.label ?? null, other: 'Skip', close: 'Skip all the first steps' };
     }
-    if (step) return { key: `step|${step.id}`, mode: 'step', count: `First steps · ${step.number} of ${STEP_IDS.length}`, title: step.title, text: step.text, go: step.lead?.label ?? null, other: 'Skip', close: 'Skip all the first steps' };
+    if (step) return { key: `step|${step.id}`, mode: 'step', count: actOf(step.number), title: step.title, text: step.text, go: step.lead?.label ?? null, other: 'Skip', close: 'Skip all the first steps' };
     if (topic) return { key: `topic|${topic.id}`, mode: 'topic', count: 'New', title: topic.title, text: words(topic), go: 'Got it', other: 'Read more', close: '' };
     if (!memory.goals || handlers.pressed()) return null;
     if (!look(now)) return null;
     lead = goal!.lead;
-    return { key: `goal|${goal!.id}`, mode: 'goal', count: goal!.weight === 'urgent' ? 'Needed now' : goal!.weight === 'optional' ? 'When you like' : 'Next', title: goal!.title, text: goal!.text, go: lead?.label ?? null, other: null, close: 'Not now' };
+    return { key: `goal|${goal!.id}`, mode: 'goal', count: goal!.weight === 'urgent' ? 'Needed now' : goal!.weight === 'optional' ? 'When you like' : 'Next', title: goal!.title, text: goal!.text, go: lead?.label ?? null, other: others ? 'Something else' : null, close: 'Not now' };
   }
 
   function spot(selector: string | null): void {
@@ -209,7 +249,7 @@ export function setupCoach(store: GameStore, atlas: Atlas, storageKey: string, p
     if (topic || !memory.topics || fighting()) return;
     // On the map the first steps come before anything new; in a system only what cannot wait is said beside them.
     const learning = !memory.progress.over;
-    if (view === 'map' && (learning || finished)) return;
+    if (view === 'map' && (learning || memory.finished)) return;
     topic = nextTopic(sight(), new Set(memory.seen), learning || now - topicAt < TOPIC_GAP_MS || handlers.pressed());
   }
 
@@ -247,6 +287,21 @@ export function setupCoach(store: GameStore, atlas: Atlas, storageKey: string, p
       for (const [id, label] of [['guideGo', now.go], ['guideOther', now.other]] as const) {
         el(id).hidden = label === null;
         say(el(id), label ?? '');
+      }
+      if (now.key !== shown) {
+        // Each way on, for the card that offers a choice of them.
+        el('guideWays').hidden = !(memory.finished && ways.length > 0 && now.key.startsWith('finished'));
+        el('guideWays').replaceChildren(...(el('guideWays').hidden ? [] : ways).map((way) => {
+          const button = Object.assign(document.createElement('button'), { type: 'button', textContent: way.title });
+          button.addEventListener('click', () => {
+            memory.finished = false;
+            lookedAt = -Infinity;
+            remember();
+            if (way.lead) handlers.onLead(way.lead);
+            render();
+          });
+          return button;
+        }));
       }
       el('guideActs').hidden = now.go === null && now.other === null;
       el('guideClose').hidden = now.close === '';
@@ -323,8 +378,12 @@ export function setupCoach(store: GameStore, atlas: Atlas, storageKey: string, p
 
   // --- The card's buttons ---
   el('guideGo').addEventListener('click', () => {
-    if (finished) finished = false;
-    else if (topic && memory.progress.over) heed();
+    if (cheer && cheer.text !== '') cheer = null;
+    else if (memory.finished) {
+      memory.finished = false;
+      lookedAt = -Infinity;
+      remember();
+    } else if (topic && memory.progress.over) heed();
     else if (lead) {
       watched ||= lead.kind === 'freighter';
       if (lead.kind === 'account') putOff();
@@ -342,6 +401,9 @@ export function setupCoach(store: GameStore, atlas: Atlas, storageKey: string, p
       const { id } = topic;
       heed();
       open(id);
+    } else if (goal) {
+      passed.add(wayOf(goal.id));
+      lookedAt = -Infinity;
     }
     render();
   });
@@ -365,5 +427,8 @@ export function setupCoach(store: GameStore, atlas: Atlas, storageKey: string, p
   // Selecting a system and flying about are not store changes, so look regularly too.
   setInterval(render, TICK_MS);
 
-  return { mission: (system) => (settled ? stepMission(memory.progress, store, atlas, system, touch) : null) };
+  return {
+    mission: (system) => (settled ? stepMission(memory.progress, store, atlas, system, touch) : null),
+    learning: () => !memory.progress.over && !memory.progress.done.includes('take'),
+  };
 }

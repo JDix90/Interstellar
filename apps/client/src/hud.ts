@@ -3,8 +3,14 @@ import {
   NAME_MAX_LENGTH,
   WATCH_CYCLE_MS,
   WATCH_WINDOW_MS,
+  RANKS,
   RESOURCES,
+  callingName,
+  callingsOf,
   cityPays,
+  deedsSince,
+  knownFor,
+  type Calling,
   DILEMMAS,
   ROLE_INFO,
   STRENGTH_INFO,
@@ -278,6 +284,8 @@ export const latestNews = (store: GameStore, read: number): GameStore['news'] =>
 export const showNews = (box: Element, news: GameStore['news']): void => box.replaceChildren(...news.map(({ text }) => Object.assign(document.createElement('p'), { textContent: text })));
 
 export interface HudHandlers {
+  /** Whether the player is still at the very first steps. */
+  learning(): boolean;
   /** The system or signal the player is inside, or null on the galaxy map. */
   place(): string | null;
   onRename(name: string): void;
@@ -335,7 +343,14 @@ const PACT = {
 const PACT_NOTE = { none: '', invited: 'Offers an alliance · ', offered: 'Offer sent · ', ally: 'Ally · ' };
 const MAX_STANDINGS = 12;
 const WHERE_FROM: Record<Resource, string> = { ore: 'Ore, from mines', fuel: 'Fuel, from skimmers over gas giants', food: 'Food, from farms' };
-/** How long news stays up by itself. */
+/** What makes a pilot known for each thing. */
+const CALLING_FROM: Record<Calling, string> = {
+  explorer: 'For looking into signals and what is in the outskirts.',
+  industrialist: 'For what you build, and loads that get home.',
+  commander: 'For raiders destroyed, and systems taken by force.',
+  diplomat: 'For peoples who are your allies or have joined you.',
+  protector: 'For systems held against the Tide, and raids beaten off, yours or anyone’s.',
+};
 
 export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandlers): void {
   const systemName = new Map(data.systems.map((s) => [s.id, s.name]));
@@ -371,6 +386,27 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
   const pirates = keyedList(el('pirateList'), handlers.onFind);
   el('watchSet').addEventListener('click', handlers.onWatch);
   el('tideHeart').addEventListener('click', () => handlers.onStory('heart'));
+
+  let knownBuilt = '';
+  /** A short bar for each thing there is to be known for, as full as the way to the next name in it. */
+  const showKnown = (callings: ReturnType<typeof callingsOf>) => {
+    const key = JSON.stringify(callings);
+    if (key === knownBuilt) return;
+    knownBuilt = key;
+    el('empireKnown').hidden = callings.every(({ points }) => points === 0);
+    el('empireKnown').replaceChildren(...callings.map((one) => {
+      const box = document.createElement('span');
+      const { calling, points, rank, next } = one;
+      const last = rank === 0 ? 0 : RANKS[rank - 1]!;
+      box.textContent = rank === 0 ? calling : callingName(one);
+      box.classList.toggle('ranked', rank > 0);
+      box.title = `${CALLING_FROM[calling]}${next === null ? '' : ` ${points} of ${next}.`}`;
+      const bar = document.createElement('i');
+      bar.style.setProperty('--full', `${next === null ? 100 : Math.round((100 * (points - last)) / (next - last))}%`);
+      box.append(bar);
+      return box;
+    }));
+  };
 
   const renderBar = () => {
     const me = store.link === 'online' ? store.me : null;
@@ -418,6 +454,9 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
       say(el('empireUpkeep'), upkeepText(store));
       const relics = store.relicsOf(me.id).map((r) => relicKind(r.id).name.replace(/^The/, 'the'));
       say(el('empireRelics'), relics.length === 0 ? '' : `You wield ${relics.length === 1 ? relics[0] : `${relics.slice(0, -1).join(', ')} and ${relics.at(-1)}`}.`);
+      const done = deedsSince(store.beganWith ?? {}, me.tally ?? {});
+      say(el('empireVisit'), done.length === 0 ? '' : `Since you came: ${done.slice(0, 4).join(', ')}.`);
+      showKnown(callingsOf(me.tally ?? {}));
       const next = nextWatch(me.watch, now, store.pace);
       const open = next - paced(WATCH_CYCLE_MS, store.pace) + paced(WATCH_WINDOW_MS, store.pace) - now;
       say(el('watchText'), open > 0 ? `On watch, ${formatCountdown(open)} left` : `Next watch in ${formatCountdown(next - now)}`);
@@ -457,11 +496,12 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
           const relation = store.relation(p.id);
           const breaking = store.riftWith(p.id) !== null;
           const relics = store.relicsOf(p.id).length;
+          const known = knownFor(p.tally ?? {});
           return {
             id: p.id,
             color: p.color,
             title: p.id === me.id ? `${p.name} (you)` : p.name,
-            detail: `${p.bot ? 'Computer · ' : ''}${breaking ? 'Alliance breaking · ' : PACT_NOTE[relation]}${p.renown} Renown · ${plural(systems, 'system')} · ${plural(store.shipsOf(p.id).length, 'ship')}${relics ? ` · ${plural(relics, 'relic')}` : ''}${p.online ? '' : ' · away'}`,
+            detail: `${p.bot ? 'Computer · ' : ''}${breaking ? 'Alliance breaking · ' : PACT_NOTE[relation]}${known ? `${callingName(known).replace(/^./, (c) => c.toUpperCase())} · ` : ''}${p.renown} Renown · ${plural(systems, 'system')} · ${plural(store.shipsOf(p.id).length, 'ship')}${relics ? ` · ${plural(relics, 'relic')}` : ''}${p.online ? '' : ' · away'}`,
             dim: !p.online,
             // No new alliance can be made with someone while a break with them is still spreading.
             action: p.id === me.id || breaking || me.pirate ? null : PACT[relation],
@@ -480,7 +520,8 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
   let told = new Set<string>();
   let alertsBuilt = '';
   const renderAlerts = () => {
-    const all = alertsOf(store, handlers.friendly, handlers.heeded);
+    // What is running low is told once there is something to be done about it.
+    const all = alertsOf(store, handlers.friendly, handlers.heeded).filter(({ key }) => key !== 'low' || !handlers.learning());
     // Inside a system they wait behind a button in the bar, less those about where the player is.
     const place = handlers.place();
     // On the map the card that is open says it all about its signal.

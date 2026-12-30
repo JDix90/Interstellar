@@ -157,7 +157,7 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
     const claim = mine.find((ship) => ship.claim)?.claim;
     return {
       title: `Take it from ${holder.name}`,
-      line: batteries + posts + enemies.length + Number(fort) > 0 ? 'They fire when you come inside a red ring.' : 'Nothing is left to stop you. Stay until it falls.',
+      line: batteries + posts + enemies.length + Number(fort) > 0 ? 'They fire when you come inside a red ring.' : holder.online || holder.bot ? 'Nothing is left to stop you. Stay until it falls.' : 'Nothing is left to stop you. They are away, so it takes a day.',
       tone: 'danger',
       goals: [
         ...inOrder([

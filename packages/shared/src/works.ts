@@ -99,9 +99,9 @@ export const MEND_MS = 180_000;
 /** How long a city takes to put up a warden in place of one it has lost. */
 export const GUARD_MS = 60_000;
 
-/** What a new pilot sets out with, beside a small city in their first system. */
+/** What a new pilot sets out with, beside a small city in their first system. The food lasts their people through the first steps, which end with a farm. */
 export const START_CREDITS = 150;
-export const START_STOCK: Stock = { ore: 20, fuel: 20, food: 20 };
+export const START_STOCK: Stock = { ore: 20, fuel: 20, food: 45 };
 export const noStock = (): Stock => ({ ore: 0, fuel: 0, food: 0 });
 
 const PRICES: Record<WorkKind, readonly Price[]> = {

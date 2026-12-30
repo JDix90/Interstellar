@@ -159,6 +159,6 @@ describe('the admin of a galaxy', () => {
     world.leave(bob.id);
     expect((await ask(ada.token, { action: 'announce', text: ' Back  at nine. ' })).status).toBe(200);
     await expect.poll(() => heard).toContain(`${ada.id}|From the admin: Back at nine.`);
-    expect(world.takeMissed(bob.id).some(({ text }) => text === 'From the admin: Back at nine.')).toBe(true);
+    expect(world.logFor(bob.id).log.filter((entry) => entry.unread).some(({ text }) => text === 'From the admin: Back at nine.')).toBe(true);
   });
 });

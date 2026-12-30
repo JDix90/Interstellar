@@ -1,3 +1,4 @@
+import type { Tally } from './callings.ts';
 import type { BotKind } from './bots.ts';
 import type { Pirate } from './pirates.ts';
 import type { Patrol } from './patrols.ts';
@@ -129,6 +130,8 @@ export interface Player {
   capital: string | null;
   /** Renown earned by holding systems against the Tide. It is never lost. */
   renown: number;
+  /** What they have done, by how often: see callings.ts. */
+  tally?: Tally;
   /** Trims they have earned in seasons that are over, if any. */
   trims?: string[];
   /** Renown earned during the Tide now under way, or the one that will come next. */
@@ -309,13 +312,6 @@ export interface Battle {
   between?: [string, string];
   /** For a battle settled without anyone flying it: what each side had and lost. */
   forces?: { attacker: Force; defender: Force };
-}
-
-/** Something that happened to a player while they were away, and how often it did, if more than once. `at` is when it last did. */
-export interface Missed {
-  text: string;
-  at: number;
-  times: number;
 }
 
 /** The fewest characters in the name a pilot is saved under, and in its password, and the most in a password. */

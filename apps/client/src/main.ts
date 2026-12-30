@@ -127,9 +127,10 @@ import { missionOf, type Mission } from './mission.ts';
 import { Radar } from './radar.ts';
 import { setupAccount, setupGate } from './account.ts';
 import { setupCoach } from './coach.ts';
+import { waysOn, type Lead } from './guide.ts';
 import { fitIcon, markMore, setupChronicle, setupLayers, setupPanel, setupSearch, setupSystemPanel, type Stat, type Tag } from './ui.ts';
 import { courtFull, mood, setupCourt } from './court.ts';
-import { setupMissed } from './missed.ts';
+import { setupHomecoming } from './homecoming.ts';
 import { setupPrologue } from './prologue.ts';
 import { setupTidePanel } from './tidePanel.ts';
 import { pirateChoice, setupFallen } from './pirates.ts';
@@ -803,27 +804,30 @@ function start(data: GalaxyData): void {
     if (closeUp) exitSystem(() => prologue.play());
     else prologue.play();
   });
-  const coach = setupCoach(store, { seed: data.seed, systems: data.systems, find: (id) => data.systems[indexById.get(id) ?? -1], graph: graphNow }, keyed('atlas.guide'), keyed('atlas.tutorial'), {
+  const atlas = { seed: data.seed, systems: data.systems, find: (id: string) => data.systems[indexById.get(id) ?? -1], graph: graphNow };
+  const follow = (lead: Lead): void => {
+    popovers.close();
+    if (lead.kind === 'account') return openAccount();
+    if (lead.kind === 'enter') return enterSystem(indexById.get(lead.system)!);
+    if (lead.kind === 'show') {
+      if (lead.send) {
+        choose(store.myShips.filter((ship) => !ship.journey && !ship.claim).map((ship) => ship.id));
+        showChosen();
+      }
+      return go(lead.system);
+    }
+    if (lead.kind === 'signal') return goToSignal(lead.id, indexById.get(store.signals.get(lead.id)?.base ?? '') ?? -1);
+    const freighter = store.freighters.get(lead.id);
+    const position = freighter && ships.worldPosition(freighter, store.now());
+    if (!position) return;
+    select(-1);
+    chooseFreighter(lead.id);
+    rig.flyTo(position, Math.min(rig.distance, 60));
+  };
+  const coach = setupCoach(store, atlas, keyed('atlas.guide'), keyed('atlas.tutorial'), {
     selected: () => (state.selected >= 0 ? data.systems[state.selected]!.id : null),
     inside: () => (closeUp ? closeUp.signal ?? closeUp.place.id : null),
-    onLead(lead) {
-      popovers.close();
-      if (lead.kind === 'account') return openAccount();
-      if (lead.kind === 'enter') return enterSystem(indexById.get(lead.system)!);
-      if (lead.kind === 'show') {
-        if (lead.send) {
-          choose(store.myShips.filter((ship) => !ship.journey && !ship.claim).map((ship) => ship.id));
-          showChosen();
-        }
-        return go(lead.system);
-      }
-      const freighter = store.freighters.get(lead.id);
-      const position = freighter && ships.worldPosition(freighter, store.now());
-      if (!position) return;
-      select(-1);
-      chooseFreighter(lead.id);
-      rig.flyTo(position, Math.min(rig.distance, 60));
-    },
+    onLead: follow,
     pressed: () => alertsOf(store, friendly, (signal) => heeded.has(signal)).some(({ tone }) => tone === 'danger'),
     // Somebody who follows a link to a system wants to see that.
     onNewcomer: () => void (closeUp || state.selected >= 0 || prologue.offer()),
@@ -832,7 +836,17 @@ function start(data: GalaxyData): void {
   const paint = setupPaint(store, (livery) => game.paint(livery));
   for (const id of ['paintBtn', 'sysPaint']) el(id).addEventListener('click', () => paint.open(store.ships.get(closeUp ? chosenShips()[0] ?? '' : selectedShip ?? '')?.fit));
 
-  setupMissed(store);
+  setupHomecoming(store, {
+    onGo: (system) => go(system),
+    alerts: () => alertsOf(store, friendly, (signal) => heeded.has(signal)),
+    ways: () => (coach.learning() ? [] : waysOn(store, atlas)),
+    onAlert: ({ system, enter }) => (enter ? enterSystem(indexById.get(system!)!) : go(system!)),
+    onWay: ({ lead }) => lead && follow(lead),
+    onRead() {
+      store.haveRead();
+      game.read();
+    },
+  });
   const story = setupStory(store, data, {
     onPublish: (fragment) => game.publish(fragment),
     onShare: (fragment, to) => game.share(fragment, to),
@@ -870,6 +884,7 @@ function start(data: GalaxyData): void {
   };
   setupTidePanel(store, friendly, go);
   setupHud(data, store, {
+    learning: () => coach.learning(),
     onRename: (name) => game.rename(name),
     chosen: () => chosen,
     onChoose(ids, fly) {

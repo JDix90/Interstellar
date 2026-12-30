@@ -1,4 +1,5 @@
-import { type Build, NAME_MAX_LENGTH, PASSWORD_MAX, type Battle, type Holding, type Missed, type Player, type Rift, type Ship } from './game.ts';
+import type { LogEntry, Snapshot } from './log.ts';
+import { type Build, NAME_MAX_LENGTH, PASSWORD_MAX, type Battle, type Holding, type Player, type Rift, type Ship } from './game.ts';
 import type { ChronicleEntry } from './chronicle.ts';
 import type { Freighter, Pile } from './freight.ts';
 import { isGreatKind, type GreatKind, type GreatWork } from './greatworks.ts';
@@ -23,7 +24,7 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 48;
+export const PROTOCOL_VERSION = 49;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -85,6 +86,8 @@ export type ClientMessage =
   | { type: 'raid'; freighter: string }
   /** Move my watch so that one begins at this server time. Sieges already under way are not affected. */
   | { type: 'watch'; at: number }
+  /** This player has looked at what happened while they were away. */
+  | { type: 'read' }
   /** Make a system I hold my capital. */
   | { type: 'capital'; at: string }
   /** Have one of my docked ships take aboard the relic resting where it is, or set down the one it carries. */
@@ -270,11 +273,11 @@ export interface Odds {
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; /** The name this player is saved under, or null if only browsers with a key can open them. */ login: string | null; admin: AdminStanding; now: number; /** Whether an admin has paused the game: its clock stands still. */ paused: boolean; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; unrest: Unrest[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; riggers: Rigger[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; missed: Missed[]; piracy: Piracy; map: number; season: Season | null; found: number[] }
+  | { type: 'welcome'; you: string; token: string; /** The name this player is saved under, or null if only browsers with a key can open them. */ login: string | null; admin: AdminStanding; now: number; /** Whether an admin has paused the game: its clock stands still. */ paused: boolean; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; unrest: Unrest[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; riggers: Rigger[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; log: LogEntry[]; /** What this player had when they left, if they have not yet read what has happened since. */ left: Snapshot | null; piracy: Piracy; map: number; season: Season | null; found: number[] }
   /**
    * `map` in a welcome is the seed of the galaxy this is played in; `season` is null in a game without a story, and `found`
    * the fragments of it this player knows that have not been published.
-   * `missed` in a welcome is what has happened to this player since they left, the oldest first; it is told once.
+   * `log` in a welcome is this player's own, the oldest first. What happened while they were away is unread until they send `read`.
    * A delta is only what changed. Each player, ship or holding listed replaces the copy
    * the client holds; `gone` lists ships that no longer exist, `rifts` ones
    * that have just opened and `healed` the ids of ones that have finished spreading.
@@ -292,6 +295,8 @@ export type ServerMessage =
    * Each wild system listed replaces the client's copy of it; `tamed` lists those with nothing wild left about them.
    */
   | { type: 'delta'; now: number; season?: Season; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; unrest?: Unrest[]; wild?: Wild[]; tamed?: string[]; left?: string[]; works?: Works[]; greats?: GreatWork[]; dismantled?: string[]; freighters?: Freighter[]; riggers?: Rigger[]; scrapped?: string[]; retired?: string[]; piles?: Pile[]; signals?: Signal[]; faded?: string[]; governors?: Governor[]; resigned?: string[]; hidden?: string[] }
+  /** One more entry in this player's log. */
+  | { type: 'log'; entry: LogEntry }
   /** What this player sees of the space round the system they are watching, ten times a second while they watch. */
   | ({ type: 'field'; system: string; now: number } & FieldView)
   /** This player can no longer see into the system they are watching: they have no ships there any more, and neither hold it nor have allies there. */
@@ -395,6 +400,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     }
     case 'relic':
       return isShortString(message.ship, 40) && (message.action === 'load' || message.action === 'unload') ? { type: 'relic', ship: message.ship, action: message.action } : null;
+    case 'read':
+      return { type: 'read' };
     case 'watch':
       return typeof message.at === 'number' && Number.isFinite(message.at) && message.at >= 0 ? { type: 'watch', at: message.at } : null;
     case 'view':
