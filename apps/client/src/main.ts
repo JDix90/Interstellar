@@ -100,6 +100,7 @@ import {
   type Work,
   signalAhead,
   type Signal,
+  strikeOn,
 } from '@galaxy/shared';
 import { greatNote, greatPanel, letsMeThrough, myGate } from './greatworks.ts';
 import { HASTE, OrbitRig } from './camera.ts';
@@ -1342,9 +1343,12 @@ function start(data: GalaxyData): void {
     });
   }
 
+  /** Whether Breakers have gathered at a system, and it is not over yet. */
+  const tideAt = (id: string): boolean => (strikeOn(store.tide, id)?.breakers ?? 0) > 0;
+
   /** Whether anything is going on at a place that will not wait for this player to get there. */
   function troubleAt(id: string): boolean {
-    if (store.enemiesAt(id) || store.me?.raid?.system === id || foesAt(id) !== null) return true;
+    if (store.enemiesAt(id) || store.me?.raid?.system === id || foesAt(id) !== null || tideAt(id)) return true;
     if (store.field?.system !== id) return false;
     const { units, shells, roused } = store.field;
     const mine = (unit: string | null) => unit !== null && units.get(unit)?.owner === store.you;
@@ -2063,9 +2067,10 @@ function start(data: GalaxyData): void {
     const step = store.buildsShipsAt(system.id) ? null : yardStep(store, data.seed, system);
     // Whoever is still being shown how things are done has something else to build first.
     const taught = coach.mission(system.id);
-    el('sysYard').hidden = foe !== null || (step === null ? !store.buildsShipsAt(system.id) : taught !== null);
+    const busy = foe !== null || tideAt(system.id);
+    el('sysYard').hidden = busy || (step === null ? !store.buildsShipsAt(system.id) : taught !== null);
     const scanFirst = taught?.goals.some(({ text }) => text === SCAN_GOAL) === true;
-    const look = foe !== null || (taught !== null && !scanFirst) ? null : scanStep(store, data.seed, system);
+    const look = busy || (taught !== null && !scanFirst) ? null : scanStep(store, data.seed, system);
     el('sysScan').hidden = look === null;
     const scanAll = el<HTMLButtonElement>('sysScanAll');
     if (look && scanAll.textContent !== look.label) scanAll.textContent = look.label;
