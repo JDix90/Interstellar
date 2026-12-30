@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Gate, SOUND_NAMES, SOUND_RATE, heardFrom, makeSound } from '../src/sounds.ts';
+import { Gate, LOOPS, SOUND_NAMES, SOUND_RATE, heardFrom, makeSound } from '../src/sounds.ts';
 
 const peakOf = (samples: Float32Array) => samples.reduce((most, x) => Math.max(most, Math.abs(x)), 0);
 /** The pitch of a stretch of a clean tone, from how often it crosses the middle going up. */
@@ -17,17 +17,17 @@ describe('sounds', () => {
     expect(peak).toBeGreaterThan(0.25);
     expect(peak).toBeLessThanOrEqual(0.901);
     expect(Math.abs(samples.reduce((sum, x) => sum + x, 0) / samples.length)).toBeLessThan(0.03);
-    // Only the horn is long.
-    expect(samples.length / SOUND_RATE).toBeLessThan(name === 'horn' ? 7.2 : 2.4);
-    if (name === 'engine') return;
-    expect(Math.abs(samples[0]!)).toBeLessThan(peak * 0.2);
-    expect(Math.abs(samples.at(-1)!)).toBeLessThan(0.001);
     // It is the same every time.
     expect(makeSound(name)).toEqual(samples);
+    if (LOOPS.has(name)) return;
+    // Only the horn is long.
+    expect(samples.length / SOUND_RATE).toBeLessThan(name === 'horn' ? 7.2 : 2.4);
+    expect(Math.abs(samples[0]!)).toBeLessThan(peak * 0.2);
+    expect(Math.abs(samples.at(-1)!)).toBeLessThan(0.001);
   });
 
-  it('has an engine that goes round without a jump', () => {
-    const samples = makeSound('engine');
+  it.each([...LOOPS])('has %s go round without a jump', (name) => {
+    const samples = makeSound(name);
     const steps = samples.slice(1).map((x, i) => Math.abs(x - samples[i]!)).sort();
     expect(Math.abs(samples[0]! - samples.at(-1)!)).toBeLessThanOrEqual(steps[Math.floor(steps.length * 0.99)]! * 1.5);
   });
@@ -36,6 +36,17 @@ describe('sounds', () => {
     const samples = makeSound('incoming');
     expect(samples.length / SOUND_RATE).toBeCloseTo(2, 3);
     expect(peakOf(samples.slice(0, SOUND_RATE / 4))).toBeLessThan(peakOf(samples.slice(-SOUND_RATE / 4)) * 0.3);
+  });
+
+  it('has the clicking of a few come apart from one another, and that of many run together', () => {
+    // The share of hundredths of a second with anything in them.
+    const busy = (samples: Float32Array) => {
+      const slot = SOUND_RATE / 100;
+      const slots = Array.from({ length: Math.floor(samples.length / slot) }, (_, i) => peakOf(samples.slice(i * slot, (i + 1) * slot)));
+      return slots.filter((peak) => peak > 0.01).length / slots.length;
+    };
+    expect(busy(makeSound('ticks'))).toBeLessThan(0.35);
+    expect(busy(makeSound('hail'))).toBeGreaterThan(0.75);
   });
 
   it('has a target chirp that rises', () => {

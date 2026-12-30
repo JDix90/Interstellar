@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LIVERY, buildRouteGraph, generateGalaxy, tideRegion, type Player, type ServerMessage, type Strike, type Tide } from '@galaxy/shared';
-import { HORN_AHEAD_MS, HornWatch, duskAt, hornSound, lampsOut } from '../src/omens.ts';
+import { DEFAULT_LIVERY, FIELD_SCALE, breakerMuster, buildRouteGraph, generateGalaxy, tideRegion, type Player, type ServerMessage, type Strike, type Tide } from '@galaxy/shared';
+import { HORN_AHEAD_MS, HornWatch, clicksOf, duskAt, hornSound, lampsOut, musterAt, nearing, waveAt } from '../src/omens.ts';
 import { GameStore } from '../src/store.ts';
 import { tideNews, tideStatus } from '../src/tide.ts';
 import { tideView } from '../src/tidePanel.ts';
@@ -118,6 +118,78 @@ describe('the dark', () => {
     expect(duskAt(store, 'elsewhere', new Set(['elsewhere'])).dark).toBeGreaterThan(0);
     store.wild.set('elsewhere', { system: 'elsewhere', tide: 1, worth: 0, breakers: 0, taken: false });
     expect(duskAt(store, 'elsewhere', new Set()).dark).toBeGreaterThan(0);
+  });
+});
+
+describe('the wave behind the breakers', () => {
+  it('is there from when they gather until it is settled, and let go when they come in', () => {
+    const store = storeOf({ ...calm, origin, strikes: [strike(home, { gathersAt: T, landsAt: T + 40_000 })] });
+    expect([musterAt(store, 7, home), waveAt(store, 7, home)]).toEqual([null, null]);
+    store.tide!.strikes[0]!.breakers = 3;
+    const { x, y } = breakerMuster(7, home, store.tide!.n);
+    const muster = { x: x * FIELD_SCALE, z: y * FIELD_SCALE };
+    expect(waveAt(store, 7, home)).toEqual({ muster, gathered: 0, loose: false });
+    stop(store, T + 20_000);
+    expect(waveAt(store, 7, home)).toMatchObject({ gathered: 0.5, loose: false });
+    stop(store, T + 40_000);
+    expect(waveAt(store, 7, home)).toMatchObject({ gathered: 1, loose: true });
+    expect(waveAt(store, 7, other)).toBeNull();
+    store.tide!.strikes[0]!.outcome = 'fell';
+    expect(waveAt(store, 7, home)).toBeNull();
+  });
+
+  it('is not sent with one that comes alone, nor there with those that stay behind', () => {
+    const store = storeOf({ ...calm, strikes: [strike(home, { from: origin, gathersAt: T, landsAt: T + 40_000, breakers: 1 })] });
+    expect(musterAt(store, 7, home)).not.toBeNull();
+    expect(waveAt(store, 7, home)).toBeNull();
+    // Those that stayed are where the Tide that brought them gathered.
+    store.wild.set('elsewhere', { system: 'elsewhere', tide: 1, worth: 0, breakers: 2, taken: false });
+    const { x, y } = breakerMuster(7, 'elsewhere', 1);
+    expect(musterAt(store, 7, 'elsewhere')).toEqual({ x: x * FIELD_SCALE, z: y * FIELD_SCALE });
+    expect(waveAt(store, 7, 'elsewhere')).toBeNull();
+  });
+});
+
+describe('the clicking', () => {
+  const none = { nearing: null, wave: null, lights: [], busy: false, hushed: false };
+  const wave = (more: object) => ({ ...none, wave: { gathered: 1, loose: false, round: 0, left: 1, ...more } });
+
+  it('is heard two minutes before they gather, from where they will', () => {
+    const store = storeOf({ ...calm, origin, strikes: [strike(home, { gathersAt: T + 180_000 })] });
+    expect(nearing(store, 7, home)).toBeNull();
+    stop(store, T + 120_000);
+    expect(nearing(store, 7, home)!.near).toBeCloseTo(0.5);
+    expect(nearing(store, 7, other)).toBeNull();
+    const { at } = nearing(store, 7, home)!;
+    store.tide!.strikes[0]!.breakers = 3;
+    expect(nearing(store, 7, home)).toBeNull();
+    expect(musterAt(store, 7, home)).toEqual(at);
+  });
+
+  it('grows all the way until it is everywhere', () => {
+    const steps = [none, { ...none, nearing: 0.1 }, { ...none, nearing: 1 }, wave({ gathered: 0.1 }), wave({}), wave({ loose: true }), wave({ loose: true, round: 0.5 }), wave({ loose: true, round: 1 })].map(clicksOf);
+    expect(steps[0]).toEqual({ few: 0, many: 0, wide: 0 });
+    for (let i = 1; i < steps.length; i++) {
+      expect(steps[i]!.few + steps[i]!.many).toBeGreaterThan(steps[i - 1]!.few + steps[i - 1]!.many);
+      expect(steps[i]!.wide).toBeGreaterThan(steps[i - 1]!.wide - 1e-9);
+    }
+    // While they are only on their way there are never many of them to be heard.
+    expect(steps[2]!.many).toBe(0);
+    expect(steps.at(-1)!.wide).toBe(1);
+  });
+
+  it('is less as fewer are left, more while they take something apart, and nothing at all once they stop', () => {
+    const all = clicksOf({ ...wave({ loose: true, round: 1 }), lights: [1, 0.5] });
+    expect(clicksOf({ ...wave({ loose: true, round: 1, left: 0.2 }), lights: [1] }).many).toBeLessThan(all.many);
+    expect(clicksOf({ ...wave({ loose: true, round: 1 }), lights: [1, 0.5], busy: true }).many).toBeGreaterThan(all.many);
+    expect(clicksOf({ ...wave({ loose: true, round: 1 }), lights: [1, 0.5], busy: true, hushed: true })).toEqual({ few: 0, many: 0, wide: 0 });
+  });
+
+  it('is there with one that comes alone, and with those that stay behind, louder close to', () => {
+    const [far, close] = [clicksOf({ ...none, lights: [0.15] }), clicksOf({ ...none, lights: [1] })];
+    expect(far.few).toBeGreaterThan(0.1);
+    expect(close.few).toBeGreaterThan(far.few);
+    expect(close.many).toBeLessThan(clicksOf(wave({ loose: true, round: 1 })).many);
   });
 });
 

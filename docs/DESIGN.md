@@ -198,6 +198,20 @@ The first Tide used to strike after 33 hours of the game running, and then every
 - **Neat wreckage.** What the Tide leaves lies in rows, sorted by size. Nothing explains it.
 - **What to watch.** Whether three hours is too often once somebody has a large empire, whether twenty minutes' warning is enough to get ships there, and whether anyone feels hurried by a clock they can stop by walking away.
 
+## Afterwards: the swarm
+
+A Breaker used to be a graceful pale fan, and six of them were six ships. The Tide has to be frightening to look at first, whatever it turns out to be for.
+
+- **A mass, not a monster.** Each Breaker is the light in the middle of hundreds of small black things. The fear is in how many there are, how they move together, and that they go over everything. The references were the swarms of StarCraft and the Replicators of Stargate; the splinters, their light and the rows they lay things out in are the game's own.
+- **It is only how a Breaker looks.** Same number of them, same hull, same guns, nothing in the messages or the save. A fight is as hard as it was. The light is where the Breaker is, and is the thing to aim at, and how many are left round it says how much of it is left.
+- **Taken apart, not blown up.** This is the half that is meant to be unsettling in a different way: it is careful. The pieces are carried off in single file and laid out in rows, and nobody says why.
+- **They stop.** All of them, at the same moment, before they turn and go. Nothing angry does that.
+- **Nothing is hidden by it.** The wave lies under where ships fly, and rises only on the side away from whoever is looking. Heavy shots that land together are now marked no darker than one, as six at once painted over everything beneath them.
+- **What to watch.** Whether it is frightening is for people to say. Whether a real phone keeps up: it has about a third as many, but has only been tried in a browser of that size.
+- **It spreads.** A line with a dot said where the Tide was going. A stain that creeps along the lanes, forks and closes round a system says it is alive. It is drawn from the times already in the messages, so it is always as far along as the clock is, and it is only a picture: what it passes over is not harmed.
+- **No roar.** A great many small things make a small sound. It is clicking, far off at first and from one side, then everywhere. It stops all at once rather than fading, because they do.
+- **Not done:** free worlds do not fall to it. That would change the rules, so it waits for a decision.
+
 ## Risks that remain
 
 1. **No person has played this stage.** Everything here was tried by tests, by scripts and by looking at screens. Whether it is any fun is not known.
@@ -225,4 +239,6 @@ The first Tide used to strike after 33 hours of the game running, and then every
 | The ship queue, scans before building, raiders of five levels, entrances | Built, tested, seen at desktop and phone size |
 | Relics: size, stories, waking | Built, tested, read and woken at desktop and phone size |
 | The Tide arrives: a clock that runs by play, the first Breaker, horn, lamps, dark sky, rows of wreckage | Built, tested, seen at desktop and phone size. Not heard by anyone, and not played by a person |
+| The swarm: splinters round every Breaker, the wave, taking apart | Built, tested, seen at desktop and phone size. Not played by a person |
+| The stain on the map, and the clicking | Built, tested, seen at desktop and phone size, recorded and measured. Not heard or played by a person |
 | Playing by people, on a real phone, at real length | **Not done** |

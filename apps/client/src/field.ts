@@ -366,14 +366,17 @@ export class FieldLayer {
     for (const shell of field.shells) {
       const left = Math.max(0, shell.in - (Date.now() - RENDER_DELAY_MS - field.at));
       const k = 1 - Math.min(1, left / SHELL_MS);
+      // Many that come down together are no darker than one, or there would be nothing to see under them.
+      const together = field.shells.filter((other) => Math.hypot(other.x - shell.x, other.y - shell.y) < SHELL_RADIUS).length;
+      const shared = (alpha: number) => 1 - (1 - alpha) ** (1 / together);
       ctx.fillStyle = ctx.strokeStyle = DANGER;
       ctx.lineWidth = 2;
       ctx.globalAlpha = 0.95;
       this.ring(project, shell.x, shell.y, SHELL_RADIUS);
-      ctx.globalAlpha = 0.12;
+      ctx.globalAlpha = shared(0.12);
       ctx.fill();
       ctx.lineWidth = 1;
-      ctx.globalAlpha = 0.3;
+      ctx.globalAlpha = shared(0.3);
       this.ring(project, shell.x, shell.y, SHELL_RADIUS * k);
       ctx.fill();
       ctx.globalAlpha = 1;

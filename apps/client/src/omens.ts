@@ -1,6 +1,8 @@
-import { RIPPLE_WARNING_MS, strikeOn, tideRegion, type RouteGraph } from '@galaxy/shared';
+import { breakerMuster, FIELD_SCALE, RIPPLE_WARNING_MS, strikeOn, tideRegion, type RouteGraph } from '@galaxy/shared';
+import type { Clicking } from './sound.ts';
 import type { GameStore } from './store.ts';
 import { callerOf } from './tide.ts';
+import type { Coming } from './tidewave.ts';
 
 // What there is to hear and see of the Tide besides what the screen says: its
 // horn, the lamps of the free peoples near where it gathers going out one by
@@ -87,4 +89,64 @@ export function duskAt(store: GameStore, system: string, out: ReadonlySet<string
   // What it has taken it leaves half dark, until somebody takes it back.
   const wild = store.wild.get(system);
   return { dark: wild && !wild.taken ? 0.42 : 0, from: null };
+}
+
+/** How long before breakers gather the first of them can be heard. */
+const CLICKS_AHEAD_MS = 120_000;
+
+/** Those on their way to a system, once they are near enough to be heard: how near, from 0 to 1, and where they will gather. */
+export function nearing(store: GameStore, seed: number, system: string): { near: number; at: { x: number; z: number } } | null {
+  const strike = strikeOn(store.tide, system);
+  if (!strike || strike.breakers !== null) return null;
+  const near = 1 - (strike.gathersAt - store.tideNow()) / CLICKS_AHEAD_MS;
+  if (near <= 0) return null;
+  const { x, y } = breakerMuster(seed, system, store.tide!.n);
+  return { near: Math.min(1, near), at: { x: x * FIELD_SCALE, z: y * FIELD_SCALE } };
+}
+
+/** What there is to hear of the Tide at a system, and all of it falls silent the moment they stop. */
+export function clicksOf(at: {
+  /** How near those on their way are, from 0 to 1. */
+  nearing: number | null;
+  /** The wave that is here: how far along its gathering is, whether it has been let go, how far round it has come, and the share of its breakers left. */
+  wave: { gathered: number; loose: boolean; round: number; left: number } | null;
+  /** How loud each breaker here would be from where it is, from 0 to 1. */
+  lights: readonly number[];
+  /** Whether they are taking something apart. */
+  busy: boolean;
+  /** Whether it has just ended. */
+  hushed: boolean;
+}): Omit<Clicking, 'pan'> {
+  if (at.hushed) return { few: 0, many: 0, wide: 0 };
+  let [few, many, wide] = [0, 0, 0];
+  if (at.nearing !== null) few = 0.1 + 0.16 * at.nearing ** 2;
+  const close = Math.max(0, ...at.lights);
+  if (at.lights.length > 0) [few, many, wide] = [0.15 + 0.4 * close, 0.25 * close * Math.min(1, 0.4 + 0.2 * at.lights.length), 0.2];
+  if (at.wave && !at.wave.loose) {
+    const { gathered } = at.wave;
+    [few, many, wide] = [0.27 + 0.33 * gathered, 0.03 + 0.2 * gathered ** 2, 0.1 + 0.2 * gathered];
+  } else if (at.wave) {
+    const { round, left } = at.wave;
+    [few, many, wide] = [0.65, (0.22 + 0.5 * round) * (0.5 + 0.5 * left) + 0.22 * close, 0.3 + 0.7 * round];
+  }
+  if (at.busy) [few, many] = [few + 0.12, many + 0.08];
+  return { few: Math.min(1, few), many: Math.min(1, many), wide };
+}
+
+/** Where breakers at a system gather and take what they get, in map units from its main world, or null if there are none. */
+export function musterAt(store: GameStore, seed: number, system: string): { x: number; z: number } | null {
+  const strike = strikeOn(store.tide, system);
+  const wild = store.wild.get(system);
+  if (!wild && (!strike || strike.breakers === null)) return null;
+  const { x, y } = breakerMuster(seed, system, strike && strike.breakers !== null ? store.tide!.n : wild!.tide);
+  return { x: x * FIELD_SCALE, z: y * FIELD_SCALE };
+}
+
+/** The wave behind the breakers at a system. A breaker sent alone has none. */
+export function waveAt(store: GameStore, seed: number, system: string): Omit<Coming, 'left'> | null {
+  const strike = strikeOn(store.tide, system);
+  if (!strike || strike.breakers === null || strike.from !== undefined) return null;
+  const now = store.tideNow();
+  const gathered = Math.max(0, Math.min(1, (now - strike.gathersAt) / Math.max(1, strike.landsAt - strike.gathersAt)));
+  return { muster: musterAt(store, seed, system)!, gathered, loose: now >= strike.landsAt };
 }
