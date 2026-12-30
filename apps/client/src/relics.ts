@@ -69,7 +69,8 @@ export function wakeRow(store: GameStore, relic: Relic): WakeRow | null {
   }
   if (!knowsAll(store.lore.get(relic.id)?.parts ?? [])) return { text: 'It can be woken, by somebody who knows its whole story.', label: '', enabled: false, among: null };
   const rests = relic.restsUntil - now;
-  const idle = relic.id === 'anvil' && ![...store.builds.values()].some((build) => build.owner === store.you);
+  // Nothing to finish, or no Tide to hold against.
+  const idle = (relic.id === 'anvil' && ![...store.builds.values()].some((build) => build.owner === store.you)) || (relic.id === 'anchor' && (store.tide?.tremorAt ?? Number.MAX_SAFE_INTEGER) === Number.MAX_SAFE_INTEGER);
   const struck = new Set((store.tide?.strikes ?? []).map((strike) => strike.system));
   const among = relic.id !== 'anchor' ? null : [...store.holdings].filter(([, owner]) => owner === store.you).map(([id]) => ({ id, name: `${store.nameOfSystem(id)}${struck.has(id) ? ' (the Tide is coming)' : ''}` }))
     .sort((a, b) => Number(struck.has(b.id)) - Number(struck.has(a.id)) || a.name.localeCompare(b.name));
