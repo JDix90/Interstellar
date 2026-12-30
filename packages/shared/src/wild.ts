@@ -18,6 +18,12 @@ export interface Wild {
   breakers: number;
   /** Whether someone has taken the system since. Its wardens are gone, but what is in the outskirts is still there. */
   taken: boolean;
+  /**
+   * Set while people who got away from its city wait in the outskirts for somebody to fetch them. They wait until the next
+   * tremor, or go home if somebody takes the system before that. Whoever fetches them has a city grow by the level that the
+   * one they left loses: people are moved by it, and never made, so losing a system is never worth it. A prototype.
+   */
+  survivors?: true;
 }
 
 /** How much tougher the wardens of a wild system are, and how much harder they hit: enough that a lone cutter loses to any of them, and two beat it. */
@@ -29,6 +35,10 @@ export const wildWarden = <T extends Pick<WardenInfo, 'hull' | 'damage'>>(info: 
 export const MAX_STAYING = 3;
 /** How long a ship must stay beside what the Tide carried off to recover it. */
 export const RECOVER_MS = 6000;
+/** How long one must stay beside those who got away until all of them are aboard. */
+export const BOARD_MS = 15_000;
+/** What they thank somebody with who has no city with room for them. */
+export const REFUGE_CREDITS = 60;
 
 /** Credits in what the Tide carried off: more from a system that pays more, and that had more batteries. */
 export const wreckWorth = (pays: number, batteries: number): number => 40 + Math.round(60 * pays) + 25 * Math.min(MAX_DEFENCE, batteries);

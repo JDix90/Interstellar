@@ -20,8 +20,8 @@ const TRAIL_S = 1.3;
 const MISSING_MS = 900;
 
 /** How large each thing is drawn: half its length, in map units. */
-const SIZE: Partial<Record<Craft, number>> = { 'site-heart': 2.6, flagship: 2.1, bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, 'raider-darter': 0.9, 'raider-sniper': 1.15, 'raider-brute': 1.35, 'raider-captain': 1.7, freighter: 2, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'depot-city': 1.7, 'depot-farm': 1.6, 'depot-mine': 1.6, 'depot-skimmer': 1.6, 'depot-shipyard': 2.7, 'depot-armory': 1.8, 'depot-foundry': 1.8, 'depot-workshop': 1.8, 'depot-relay': 2.4, 'depot-fortress': 2.9, 'depot-sensors': 2.3, 'depot-drydock': 2.5, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9 };
-const GREAT_SIZE: Record<string, number> = { gate: 5.2, lighthouse: 5, yard: 4.6, ring: 3.8 };
+const SIZE: Partial<Record<Craft, number>> = { 'site-heart': 2.6, flagship: 2.1, bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, 'raider-darter': 0.9, 'raider-sniper': 1.15, 'raider-brute': 1.35, 'raider-captain': 1.7, freighter: 2, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'depot-city': 1.7, 'depot-farm': 1.6, 'depot-mine': 1.6, 'depot-skimmer': 1.6, 'depot-shipyard': 2.7, 'depot-armory': 1.8, 'depot-foundry': 1.8, 'depot-workshop': 1.8, 'depot-relay': 2.4, 'depot-fortress': 2.9, 'depot-sensors': 2.3, 'depot-drydock': 2.5, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9, 'site-survivors': 2.2 };
+const GREAT_SIZE: Record<string, number> = { gate: 5.2, lighthouse: 5, yard: 4.6, observatory: 5, ring: 3.8 };
 const RELIC_SIZE = 4.6;
 const sizeOf = (craft: Craft) => (craft.startsWith('relic-') ? RELIC_SIZE : craft.startsWith('great-') ? GREAT_SIZE[craft.split('-')[1]!]! : SIZE[craft] ?? 1);
 
@@ -265,7 +265,7 @@ export class FieldScene {
     if (isPatrol(unit.id)) return { craft: 'warden-sentry', look: darkLook(PATROL_COLOR), fins: 'none' };
     if (isRisen(unit.id)) return { craft: 'rising', look: darkLook(REBEL_COLOR, 0.25), fins: 'none' };
     if (isRebel(unit.id)) return { craft: 'raider', look: darkLook(REBEL_COLOR, 0.3), fins: 'none' };
-    if (unit.owner === null) return { craft: unit.craft && unit.craft !== 'raider' ? `raider-${unit.craft}` : 'raider', look: darkLook(RAIDER_COLOR), fins: 'none' };
+    if (unit.owner === null) return { craft: unit.craft && unit.craft !== 'raider' ? `raider-${unit.craft}` : 'raider', look: /^h\d+$/.test(unit.id) && store.rebelsAt(this.system) ? darkLook(REBEL_COLOR, 0.3) : darkLook(RAIDER_COLOR), fins: 'none' };
     const owner = store.players.get(unit.owner);
     const look = shipLook(owner?.livery, owner?.color ?? '#ffffff');
     if (unit.id === RING_ID) return { craft: 'great-ring', look, fins: 'none' };
@@ -754,6 +754,10 @@ export class FieldScene {
         const [up, out] = [Math.sin(a) * 0.86 * s, Math.cos(a) * 0.86 * s];
         effects.streak(actor.x + sin * out, actor.y + up, actor.z - cos * out, actor.x - sin * out, actor.y - up, actor.z + cos * out, 0.12 * s, color, 0.28, 0.28, 0.2);
       }
+    } else if (actor.craft === `great-observatory-${PARTS}`) {
+      // Its eye, lit by whatever it is looking at.
+      const reach = 1.1 * s;
+      effects.glow(actor.x + Math.cos(actor.heading) * reach, actor.y + 0.35 * s, actor.z + Math.sin(actor.heading) * reach, 0.8 * s, tint(GREAT_COLOR), 0.55 + 0.35 * Math.sin(turn * 1.7));
     } else if (actor.craft === `great-lighthouse-${PARTS}`) {
       const color = tint(GREAT_COLOR);
       const y = actor.y + 0.8 * s;

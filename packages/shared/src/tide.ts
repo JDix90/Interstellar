@@ -79,6 +79,8 @@ export interface Tide {
   /** The systems it strikes, the first first. Empty until the tremor. */
   strikes: Strike[];
   last: TideResult | null;
+  /** Where it is going to come from, once an observatory has seen it, and who has been told. Only the server has this. */
+  foreseen?: { origin: string; told: string[] };
 }
 
 export type TidePhase = 'calm' | 'tremor' | 'striking';

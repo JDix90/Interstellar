@@ -1,5 +1,5 @@
-import {
-  BASE_FLEET, DILEMMA_MS, FRAGMENTS, FREE_SHIPS, FREE_SYSTEMS, GIFT_COST, GREAT_CITY, HAVEN_RADIUS, MAX_DEFENCE, MOST_FLEET, PARTS, PART_MS, POPULATIONS, PUBLISH_RENOWN, MOST_CREW, MOST_RIGGERS, RIGGER_CREDITS, RAID_WARNING_MS, RELICS, RELOCATE_COST,
+import { RESISTANCE_WARNING_MS,
+  BASE_FLEET, DILEMMA_MS, FRAGMENTS, FREE_SHIPS, FREE_SYSTEMS, GIFT_COST, GREAT_CITY, HAVEN_RADIUS, MAX_DEFENCE, MOST_FLEET, PARTS, PART_MS, POPULATIONS, PUBLISH_RENOWN, MOST_CREW, MOST_RIGGERS, RIGGER_CREDITS, RAID_WARNING_MS, PLEA_WARNING_MS, RELICS, RELOCATE_COST,
   SIGNAL_MS, SPARE, STOCKPILE_MS, SYSTEMS_EACH, WATCH_CYCLE_MS, WATCH_WINDOW_MS, hasGreatCity, RESOURCES, type Ending,
 } from '@galaxy/shared';
 import { runsLow } from './dangers.ts';
@@ -170,6 +170,13 @@ export const TOPICS: readonly Topic[] = [
     met: ({ store }) => store.me?.raid !== undefined,
   },
   {
+    id: 'dispatches', group: 'The galaxy', title: 'Dispatches',
+    card: 'Somebody near you needs help. Dispatches, in the bar at the top, lists all that is going on within your reach, and how long there is.',
+    text: (pace) => `Dispatches list what is really happening near you: freighters being robbed, raids, signals, and peoples who ask for help. Each ends when it ends, whoever sees to it. Raiders go for the stores of free peoples, traders most of all, and are seen ${formatSpan(PLEA_WARNING_MS * pace)} ahead. Get ships there and the wardens fight beside you. The people trust you more for it. Traders you have kept safe become partners, which no gift can buy: a freighter of theirs brings you what you have least of. Fail to come when they count on you and they trust you less.`,
+    view: 'map', spot: '#dispatchBtn', passing: true,
+    met: ({ store }) => store.dispatches && [...store.pleas.values()].some((plea) => (store.peopleAt(plea.system)?.stance ?? 'enemy') !== 'enemy' && store.offHome(store.placeOf(plea.system)!) < 300),
+  },
+  {
     id: 'defences', group: 'Your empire', title: 'Defences',
     card: 'You hold enough to be worth robbing. Select a system of yours and press "Add defences": each level is a battery that fires on enemies by itself.',
     text: () => `Each defence level is a battery, with guns and a hull of its own. While one stands, enemy ships can neither besiege the system nor cut your supply there. One battery beats any one ship, but not most pairs. A system takes up to ${MAX_DEFENCE}, shown as pips under its ring, hollow when damaged: they do not mend by themselves, so repair them.`,
@@ -179,7 +186,7 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'orders', group: 'Your empire', title: 'Standing orders',
     card: 'The game goes on while you are away. Ships told to "Relieve" fly to your sieges and robbed freighters by themselves, and "Patrol" goes back and forth between two systems.',
-    text: () => '"Guard" stays where it is sent. "Relieve" flies by itself to sieges, Tide attacks and robbed freighters, yours or an ally\'s. "Patrol" shuttles between where the ship is and the system you have selected, fighting what it meets and stopping to claim anything free. "Escort" flies with the freighter of a system of yours. The buttons are in the dock, and go to all the ships you have chosen. While you are away you earn a quarter as much, until your stores are half full, and use nothing up.',
+    text: () => '"Guard" stays where it is sent. "Relieve" flies by itself to sieges, Tide attacks and robbed freighters, yours or an ally\'s, if those in one place are a match for what is there. "Patrol" shuttles between where the ship is and the system you have selected, fighting what it meets and stopping to claim anything free. "Escort" flies with the freighter of a system of yours. The buttons are in the dock, and go to all the ships you have chosen. While you are away you earn a quarter as much, until your stores are half full, and use nothing up.',
     view: 'map', spot: '#dockOrders',
     met: ({ store }) => store.myShips.length >= 3,
   },
@@ -189,6 +196,13 @@ export const TOPICS: readonly Topic[] = [
     text: (pace) => `Select a system other than your capital and give it a role, under "Who runs it": it then builds mines, farms, skimmers or batteries by itself, once you have ${SPARE.credits} credits and ${SPARE.ore} of each resource to spare. For every ${SYSTEMS_EACH} systems you hold you can also appoint a governor to one with a city. Each has a strength that only they bring, and now and then one asks you to decide something. Answer within ${formatSpan(DILEMMA_MS * pace)}: choices they agree with make them loyal, and one with no loyalty left takes the system with them.`,
     view: 'map',
     met: ({ store }) => own(store).length >= SYSTEMS_EACH,
+  },
+  {
+    id: 'tyrants', group: 'Your empire', title: 'Ruling by fear',
+    card: 'This governor rules by fear. The system does more for you, but its people grow to hate you. Dismiss them before it goes too far.',
+    text: (pace) => `One of those who offer to run a system would rule it by fear. A taskmaster doubles what it makes, and its cities eat twice as much. A press-ganger brings you a free Cutter every so often, while its cities cannot grow and pay half. Under both its people grow angrier, whatever you build. In the end they form a resistance, and free neighbours send ships to help it. You see them coming for ${formatSpan(RESISTANCE_WARNING_MS * pace)}. Dismiss the governor in time and they turn back. Beat them and it is quiet for a while, until more come. Lose, and the system breaks away. An enforcer keeps a restless system from ever rising, but you cannot see how angry it is, and it all comes out when they leave. None of them does anything for you while you are away, or would do for a capital.`,
+    view: 'map',
+    met: ({ store }) => own(store).some((system) => store.rulerAt(system) !== null),
   },
   {
     id: 'orbit', group: 'Your empire', title: 'Stations in orbit',
@@ -221,7 +235,7 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'sieges', group: 'Other pilots', title: 'Sieges and your watch',
     card: 'Another pilot is taking a system of yours. It lasts until your next watch is over, so there is time: get a ship there and fight theirs.',
-    text: (pace) => `Another pilot's ship takes a supplied system from you by siege: a ring in their colour tightening round it. A siege lasts until your next watch is over. A watch comes round every ${formatSpan(WATCH_CYCLE_MS * pace)} and lasts ${formatSpan(WATCH_WINDOW_MS * pace)}; when it opens, the ring turns solid. That is your last chance to break the siege, by getting a ship there to fight the besieger. Set your watch for when you will be playing: press your credits at the top, then "Start now". A system that has gone dark gets no such grace. If your capital falls, plant a new one at any system you still hold.`,
+    text: (pace) => `Another pilot's ship takes a supplied system from you by siege: a ring in their colour tightening round it. A siege lasts until your next watch is over. A watch comes round every ${formatSpan(WATCH_CYCLE_MS * pace)} and lasts ${formatSpan(WATCH_WINDOW_MS * pace)}; when it opens, the ring turns solid. That is your last chance to break the siege, by getting a ship there to fight the besieger. Set your watch for when you will be playing: press your credits at the top, then "Start now". While you are away a siege lasts a whole day, so looking in once a day is enough to see it coming. A system that has gone dark gets no such grace. If your capital falls, plant a new one at any system you still hold.`,
     view: 'map', urgent: true,
     met: ({ store }) => [...store.ships.values()].some((ship) => ship.claim !== null && ship.owner !== store.you && !ship.journey && store.holdings.get(ship.at) === store.you),
   },

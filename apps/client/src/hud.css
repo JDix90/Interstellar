@@ -109,8 +109,8 @@
   letter-spacing: 0.08em;
 }
 
-.topbar:not(.playing) :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn),
-body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn) {
+.topbar:not(.playing) :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn, #dispatchBtn),
+body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn, #dispatchBtn) {
   display: none;
 }
 
@@ -974,6 +974,18 @@ body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn) {
   flex: none;
 }
 
+.guide-ways {
+  display: grid;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.guide-ways button {
+  min-height: 34px;
+  padding: 6px 12px;
+  text-align: left;
+}
+
 /* Only what there is to read scrolls: the buttons stay in reach. */
 #guideText {
   flex: 0 1 auto;
@@ -1511,7 +1523,7 @@ body:has(#guide:not([hidden])) .hint {
 
 /* --- Inside a system, and before being let in --------------------------------------- */
 
-body.in-system :is(.topbar > h1, .hud-left, .hud-middle, .panel, #dock, .search, #helpBtn, #mapBtn, #chronicleBtn, #pilotsBtn, .bar-tide),
+body.in-system :is(.topbar > h1, .hud-left, .hud-middle, .panel, #dock, .search, #helpBtn, #mapBtn, #chronicleBtn, #dispatchBtn, #pilotsBtn, .bar-tide),
 body:not(.in-system) :is(.bar-system, #worldsBtn, #keysBtn),
 body.barred :is(.guide, .standoff, .dock, .pop) {
   display: none !important;
@@ -1758,7 +1770,7 @@ body.barred :is(.guide, .standoff, .dock, .pop) {
     max-height: none;
   }
 
-  body:has(#panel:not([hidden])) #guideCount {
+  body:has(#panel:not([hidden])) :is(#guideCount, #guideWays) {
     display: none;
   }
 
@@ -1772,6 +1784,15 @@ body.barred :is(.guide, .standoff, .dock, .pop) {
 
   body:has(#panel:not([hidden])) .hud-left:has(#guide:not([hidden])) .hud-feed:has(li) {
     min-height: 36px;
+  }
+
+  /* An alert keeps its button in reach beside the card that offers ways to go on. */
+  .hud-left:has(#guideWays:not([hidden])) .hud-feed:has(#alerts li) {
+    min-height: 100px;
+  }
+
+  .hud-left:has(#alerts li):has(#guideWays:not([hidden])) #guideText {
+    display: none;
   }
 
   /* No room for passing news beside the guide, with the details open. */
@@ -1858,7 +1879,7 @@ body.barred :is(.guide, .standoff, .dock, .pop) {
     max-height: none;
   }
 
-  body:has(#panel:not([hidden])) #guideCount {
+  body:has(#panel:not([hidden])) :is(#guideCount, #guideWays) {
     display: none;
   }
 
@@ -2043,13 +2064,22 @@ body.barred :is(.guide, .standoff, .dock, .pop) {
   color: inherit;
 }
 
+/* Whoever would rule by fear. */
+.court-deeds .cruel {
+  border-color: rgba(255, 93, 93, 0.55);
+}
+
+.court-deeds .cruel b {
+  color: #ff9d8f;
+}
+
 /* --- What needs the player elsewhere, from inside a system ---------------------------- */
 
 body:not(.in-system) .elsewhere {
   display: none !important;
 }
 
-.elsewhere b {
+:is(.elsewhere, .tally) b {
   min-width: 18px;
   padding: 1px 5px;
   border-radius: 9px;
@@ -2059,12 +2089,92 @@ body:not(.in-system) .elsewhere {
   text-align: center;
 }
 
-.elsewhere.warn b {
+:is(.elsewhere, .tally).warn b {
   background: var(--warm);
 }
 
-.elsewhere.danger b {
+:is(.elsewhere, .tally).danger b {
   background: #ff5d5d;
+}
+
+.dispatches {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dispatches li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  background: rgb(255 255 255 / 4%);
+}
+
+.dispatches li.warn {
+  border-color: var(--warm);
+}
+
+.dispatches li.danger {
+  border-color: #ff5d5d;
+}
+
+.dispatches li.late {
+  opacity: 0.65;
+}
+
+.dispatches li > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.dispatches li p {
+  margin: 3px 0;
+}
+
+.dispatches li small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.dispatches li .reach {
+  color: inherit;
+}
+
+.dispatches li button {
+  min-width: 64px;
+  min-height: 40px;
+}
+
+.pop-lead {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.people-note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+/* How many dispatches there are, on the corner of their sign. */
+.tally {
+  position: relative;
+}
+
+.tally b {
+  position: absolute;
+  top: -5px;
+  right: -5px;
 }
 
 #elsewhereList li {
@@ -2107,6 +2217,144 @@ body:not(.in-system) .elsewhere {
   max-height: 52vh;
   overflow-y: auto;
   list-style: none;
+}
+
+/* Coming back: what there is to read scrolls, and the way out stays in reach. */
+#missed .paint-card {
+  max-height: calc(100dvh - 26px);
+  display: flex;
+  flex-direction: column;
+}
+
+.back-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  margin: 6px 0 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.back-body h3 {
+  margin: 16px 0 4px;
+}
+
+.back-how {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.back-changes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 0;
+}
+
+.back-changes div {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 6%);
+}
+
+.back-changes dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.back-changes dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.back-changes .good dd {
+  color: #8fe3b0;
+}
+
+.back-changes .bad dd {
+  color: #ff9a8a;
+}
+
+.back-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.back-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0 7px 10px;
+  border-left: 3px solid rgb(255 255 255 / 18%);
+  line-height: 1.4;
+}
+
+.back-list li + li {
+  margin-top: 6px;
+}
+
+.back-list li.good {
+  border-color: #58c98a;
+}
+
+.back-list li.bad {
+  border-color: #ff7a68;
+}
+
+.back-list span {
+  flex: 1;
+  min-width: 0;
+}
+
+.back-list small {
+  display: block;
+  color: var(--muted);
+}
+
+.back-list button,
+.back-more {
+  min-height: 34px;
+  padding: 4px 12px;
+}
+
+.back-more {
+  margin-top: 8px;
+}
+
+/* What a pilot is known for: a short bar each. */
+.known {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+
+.known span {
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
+
+.known span.ranked {
+  color: inherit;
+}
+
+.known i {
+  display: block;
+  height: 4px;
+  margin-top: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 12%);
+}
+
+.known i::after {
+  content: '';
+  display: block;
+  width: var(--full, 0%);
+  height: 100%;
+  background: var(--warm);
 }
 
 #missedClose {
@@ -2231,6 +2479,20 @@ body.pirate .topbar span:has(> #barSystems) {
     flex-basis: 100%;
   }
 
+  .topbar.playing {
+    gap: 6px 5px;
+  }
+
+  .topbar .bar-icon {
+    flex: 1 1 36px;
+    min-width: 36px;
+    max-width: 48px;
+  }
+
+  #barCalm {
+    display: none;
+  }
+
   .fallen-dens small {
     display: none;
   }
@@ -2308,4 +2570,249 @@ body.pirate .topbar span:has(> #barSystems) {
 .great-acts button.quiet.sure {
   color: #ff8a8a;
   border-color: currentcolor;
+}
+
+/* --- The Tide's panel -------------------------------------------------------------------- */
+
+.tide-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tide-body h3 {
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.tide-body .tide-title {
+  margin-top: 2px;
+  color: var(--text);
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tide-body p,
+.tide-body small {
+  color: var(--muted);
+}
+
+.tide-body ol,
+.tide-body ul {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tide-steps {
+  gap: 4px;
+}
+
+.tide-steps li {
+  flex: 1;
+  padding-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  border-top: 3px solid var(--border);
+}
+
+.tide-steps li.past {
+  border-color: #3f6a86;
+}
+
+.tide-steps li[aria-current] {
+  color: var(--text);
+  border-color: #8fd0ff;
+}
+
+.tide-rows,
+.tide-deeds {
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tide-rows li,
+.tide-deeds li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.tide-rows b {
+  margin-right: 8px;
+}
+
+.tide-rows small {
+  display: block;
+  font-variant-numeric: tabular-nums;
+}
+
+.tide-state {
+  font-size: 12px;
+}
+
+.tide-state.good {
+  color: var(--accent);
+}
+
+.tide-state.bad {
+  color: var(--warm);
+}
+
+.tide-body button {
+  flex: none;
+  padding: 4px 11px;
+  font-size: 12px;
+}
+
+@media (pointer: coarse) {
+  .tide-body button {
+    min-height: 40px;
+  }
+}
+
+/* --- The opening ------------------------------------------------------------------------- */
+
+.prologue-on .hud,
+.prologue-on .stick,
+.prologue-on:not(.prologue-home) #labels {
+  visibility: hidden;
+}
+
+.prologue {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  color: var(--text);
+  background: none;
+  border: 0;
+}
+
+.prologue::backdrop {
+  background: none;
+}
+
+.prologue-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(3, 5, 10, 0.94) 0%, rgba(3, 5, 10, 0.62) 34%, transparent 66%);
+  transition: background-color 2.5s;
+}
+
+.prologue.cold .prologue-shade {
+  background-color: rgba(20, 74, 120, 0.42);
+}
+
+.prologue-words {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  align-items: center;
+  padding: 0 24px max(36px, env(safe-area-inset-bottom));
+  text-align: center;
+  pointer-events: none;
+}
+
+.prologue-words > button,
+.prologue-words > #prologueText {
+  pointer-events: auto;
+}
+
+.prologue #prologueText {
+  max-width: 34em;
+  margin: 0;
+  font-size: clamp(19px, 2.4vw, 27px);
+  line-height: 1.35;
+  text-wrap: balance;
+}
+
+.prologue #prologueText.in {
+  animation: prologue-in 1.4s both;
+}
+
+@keyframes prologue-in {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+
+.prologue-aims {
+  display: grid;
+  gap: 8px 14px;
+  margin: 0;
+  padding: 0;
+  text-align: left;
+  list-style: none;
+  animation: prologue-in 1.4s 0.5s both;
+}
+
+.prologue-aims[hidden] {
+  display: none;
+}
+
+.prologue-aims li {
+  display: grid;
+  grid-template-columns: 5.2em 1fr;
+  gap: 10px;
+}
+
+.prologue-aims b {
+  color: var(--accent);
+}
+
+.prologue #prologueGo {
+  min-width: 130px;
+  min-height: 44px;
+  padding: 10px 24px;
+}
+
+.prologue #prologueSkip {
+  position: absolute;
+  top: max(16px, env(safe-area-inset-top));
+  right: 16px;
+  min-height: 44px;
+  padding: 8px 18px;
+}
+
+.prologue-dots {
+  display: flex;
+  gap: 7px;
+  margin: 0;
+}
+
+.prologue-dots i {
+  width: 6px;
+  height: 6px;
+  background: var(--border);
+  border-radius: 50%;
+}
+
+.prologue-dots i.on {
+  background: var(--text);
+}
+
+.book-again {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prologue #prologueText.in,
+  .prologue-aims {
+    animation: none;
+  }
 }

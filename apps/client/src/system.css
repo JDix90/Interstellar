@@ -944,6 +944,12 @@ kbd {
   font-size: 12px;
 }
 
+.yard-why {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .odds.good {
   color: var(--accent);
 }

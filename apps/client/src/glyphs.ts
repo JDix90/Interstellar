@@ -15,7 +15,7 @@ export const PATROL_COLOR = '#d4f06a';
 export const STANCE_COLOR: Record<Stance, string> = { ally: '#7fe0a0', neutral: '#a9b8cf', enemy: '#ff5d5d' };
 /** The Heart of the Tide, and whatever else is of the story. */
 export const HEART_COLOR = '#ff9ec7';
-export const SITE_COLOR: Record<SiteKind, string> = { derelict: '#b9c4d6', beacon: '#7fd4f0', drydock: '#8fe3a5', den: RAIDER_COLOR, wreck: '#7fd8ff', ark: '#a8f0c0', vault: '#ffd27a', hulk: '#c9d4ff', heart: HEART_COLOR };
+export const SITE_COLOR: Record<SiteKind, string> = { derelict: '#b9c4d6', beacon: '#7fd4f0', drydock: '#8fe3a5', den: RAIDER_COLOR, wreck: '#7fd8ff', survivors: '#ffd98a', ark: '#a8f0c0', vault: '#ffd27a', hulk: '#c9d4ff', heart: HEART_COLOR };
 /** Signals on the map, before anyone knows what they are and after. */
 export const SIGNAL_COLOR = '#c7a6ff';
 const OUTLINE = 'rgba(4, 6, 12, 0.9)';
@@ -67,7 +67,7 @@ export function drawShip(ctx: CanvasRenderingContext2D, x: number, y: number, an
   ctx.restore();
 }
 
-/** The sign of a great work, in the colour set: a ring, a tower with its beams, or a slip with a hull in it. */
+/** The sign of a great work, in the colour set: a ring, a tower with its beams, a dish on its foot, or a slip with a hull in it. */
 export function drawGreat(ctx: CanvasRenderingContext2D, x: number, y: number, kind: GreatKind): void {
   ctx.lineWidth = 1.5;
   ctx.beginPath();
@@ -87,6 +87,14 @@ export function drawGreat(ctx: CanvasRenderingContext2D, x: number, y: number, k
     ctx.lineTo(x - 7, y - 6);
     ctx.moveTo(x + 1.6, y - 4);
     ctx.arc(x, y - 4, 1.6, 0, Math.PI * 2);
+  } else if (kind === 'observatory') {
+    ctx.arc(x + 1, y - 2, 5, Math.PI * 0.05, Math.PI * 0.95);
+    ctx.closePath();
+    ctx.moveTo(x + 1, y - 2);
+    ctx.lineTo(x + 1, y - 6);
+    ctx.moveTo(x - 1, y + 3);
+    ctx.lineTo(x - 3.5, y + 6.5);
+    ctx.lineTo(x + 4.5, y + 6.5);
   } else {
     ctx.moveTo(x - 6, y - 5);
     ctx.lineTo(x - 6, y + 5);
@@ -266,6 +274,10 @@ export function drawSite(ctx: CanvasRenderingContext2D, kind: SiteKind, x: numbe
       break;
     case 'ark':
       path([[-1, -0.35], [0.7, -0.35], [1.1, 0], [0.7, 0.35], [-1, 0.35]]);
+      break;
+    case 'survivors':
+      // Three boats keeping close together.
+      for (const [x, y] of [[0.15, -0.75], [-0.55, 0.1], [0.5, 0.65]] as const) path([[x - 0.55, y - 0.28], [x + 0.35, y - 0.28], [x + 0.65, y], [x + 0.35, y + 0.28], [x - 0.55, y + 0.28]]);
       break;
     case 'heart':
       // A lamp in a ring, with six locks.

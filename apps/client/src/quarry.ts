@@ -23,6 +23,7 @@ export interface Quarry {
 
 const unitName = (store: GameStore, unit: FieldUnit, kind: WardenKind): string => {
   const { id } = unit;
+  if (/^h\d+$/.test(id) && store.rebelsAt(store.field?.system ?? null)) return 'Rebel';
   if (unit.craft) return RAIDERS[unit.craft].name;
   if (/^[rh]\d+$/.test(id)) return RAIDERS.raider.name;
   if (/^w\d+$/.test(id) || isGuard(id)) return WARDENS[kind].name;

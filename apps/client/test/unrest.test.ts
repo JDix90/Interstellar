@@ -3,6 +3,7 @@ import { DEFAULT_LIVERY, ORBIT, RELICS, RISEN_HULL, generateGalaxy, systemDetail
 import { alertsOf } from '../src/hud.ts';
 import { missionOf } from '../src/mission.ts';
 import { GameStore } from '../src/store.ts';
+import { yardStep } from '../src/building.ts';
 import { RELIC, YARD, worldFacts } from '../src/world.ts';
 
 const galaxy = generateGalaxy(7, 200);
@@ -11,7 +12,7 @@ const detail = systemDetail(7, place);
 const main = detail.bodies.findIndex((body) => body.main);
 const pilot = (id: string, name: string): Player => ({ id, name, color: '#fff', livery: { ...DEFAULT_LIVERY }, online: true, credits: 500, income: 5, stock: { ore: 200, fuel: 200, food: 200 }, output: { ore: 0, fuel: 0, food: 0 }, asOf: 0, capital: home.id, watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [] });
 const ship: Ship = { id: 's1', owner: 'p1', at: place.id, journey: null, claim: null, order: { kind: 'guard' }, fit: 'cutter' };
-const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', paused: false, login: null, admin: 'no', map: 0, season: null, found: [], you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada')], ships: [ship], builds: [], holdings: [], rifts: [], relics: [], chronicle: [], natives: true, dangers: true, works: [], greats: [], riggers: [], freighters: [], piles: [], signals: [], governors: [], readings: [], scans: [], missed: [], piracy: { offer: null, mine: null, known: [] }, wardens: [], raiders: [], unrest: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000_000, startAt: 70_000_000, strikes: [], last: null } };
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', paused: false, login: null, admin: 'no', map: 0, season: null, found: [], you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada')], ships: [ship], builds: [], holdings: [], rifts: [], relics: [], chronicle: [], natives: true, dangers: true, works: [], greats: [], riggers: [], freighters: [], piles: [], signals: [], governors: [], readings: [], scans: [], dispatches: false, prototypes: false, foresight: null, pleas: [], log: [], left: null, piracy: { offer: null, mine: null, known: [] }, wardens: [], raiders: [], unrest: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000_000, startAt: 70_000_000, strikes: [], last: null } };
 const mine = [home.id, place.id].map((system) => ({ system, owner: 'p1', defence: 0, darkAt: null }));
 const work = (body: number, kind: Work['kind'], more: Partial<Work> = {}): Work => ({ body, kind, level: 1, doneAt: null, hurt: false, mendsAt: null, ...more });
 const built = (...works: Work[]) => [{ system: place.id, works, guards: 0, returnsAt: null }];
@@ -78,6 +79,40 @@ describe('where ships are built', () => {
     const store = storeOf({ holdings: mine, works: built(work(main, 'city'), work(ORBIT, 'shipyard')) });
     expect([facts(store, ORBIT).slip, facts(store, YARD).slip]).toEqual(['button', 'here']);
     expect(facts(store, YARD).works.map(({ kind }) => kind)).toEqual(['shipyard']);
+  });
+});
+
+describe('the way to a shipyard', () => {
+  const step = (more: Partial<typeof welcome>) => yardStep(storeOf({ holdings: mine, ...more }), 7, place);
+  const city = work(main, 'city');
+
+  it('begins with a city where there is no spaceport, and goes to where that is built', () => {
+    expect(step({})).toEqual({ label: 'Build a city first', enabled: true, why: expect.stringContaining('spaceport'), visit: main });
+    expect(step({ works: built({ ...city, level: 0, doneAt: Date.now() + 9_500, site: { left: 0, whole: 1, since: 0, speed: 1, by: 'people' } }) })).toMatchObject({ label: expect.stringMatching(/^City ready in 0:/), enabled: false });
+  });
+
+  it('is one button with its price once there is one, and says what is missing', () => {
+    const store = storeOf({ holdings: mine, works: built(city) });
+    expect(yardStep(store, 7, place)).toEqual({ label: 'Build shipyard · 120 credits, 60 ore, 20 fuel', enabled: true, why: '', visit: null });
+    store.players.get('p1')!.stock!.ore = 0;
+    expect(yardStep(store, 7, place)).toMatchObject({ enabled: false, why: 'You still need 60 ore.' });
+  });
+
+  it('follows it while it goes up, and is over once it works', () => {
+    const going = { site: { left: 0, whole: 1, since: 0, speed: 1, by: 'people' as const } };
+    expect(step({ works: built(city, work(ORBIT, 'shipyard', { level: 0, doneAt: Date.now() + 9_500, ...going })) })).toMatchObject({ label: expect.stringMatching(/^Shipyard ready in 0:/), enabled: false });
+    expect(step({ works: built(city, work(ORBIT, 'shipyard', { hurt: true })) })).toMatchObject({ label: 'Shipyard out of action', enabled: false });
+    expect(step({ works: built(city, work(ORBIT, 'shipyard')) })).toBeNull();
+    expect(yardStep(storeOf({ holdings: mine }), 7, home)).toBeNull();
+    expect(yardStep(storeOf({ holdings: [{ system: place.id, owner: 'p2', defence: 0, darkAt: null }] }), 7, place)).toBeNull();
+  });
+
+  it('is on the card of the main world too, under its spaceport', () => {
+    const row = facts(storeOf({ holdings: mine, works: built(city) }), main).works.find(({ kind }) => kind === 'shipyard');
+    expect([row?.body, row?.offer?.label]).toEqual([ORBIT, 'Build']);
+    expect(facts(storeOf({ holdings: mine }), main).works.some(({ kind }) => kind === 'shipyard')).toBe(false);
+    const done = facts(storeOf({ holdings: mine, works: built(city, work(ORBIT, 'shipyard')) }), main);
+    expect([done.slip, done.works.some(({ kind }) => kind === 'shipyard')]).toEqual(['button', false]);
   });
 });
 

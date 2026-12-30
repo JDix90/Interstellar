@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LIVERY, PART_CREDITS, PART_STOCK, newGreatWork, type GreatWork, type Player, type ServerMessage, type Work } from '@galaxy/shared';
+import { DEFAULT_LIVERY, PART_CREDITS, PART_STOCK, SHARE_FROM, newGreatWork, type GreatWork, type Player, type ServerMessage, type Work } from '@galaxy/shared';
 import { freightCard } from '../src/freight.ts';
 import { greatAlerts, greatNote, greatPanel, letsMeThrough } from '../src/greatworks.ts';
 import { GameStore } from '../src/store.ts';
@@ -8,7 +8,7 @@ const none = { ore: 0, fuel: 0, food: 0 };
 const pilot = (id: string, name: string, more: Partial<Player> = {}): Player => ({ id, name, color: '#fff', livery: { ...DEFAULT_LIVERY }, online: true, credits: 1000, income: 0, stock: none, output: none, asOf: 0, capital: 'home', watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [], ...more });
 const holding = (system: string, owner: string) => ({ system, owner, defence: 0, darkAt: null });
 const city = (level: number): Work => ({ body: 0, kind: 'city', level, doneAt: null, hurt: false, mendsAt: null });
-const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', paused: false, login: null, admin: 'no', map: 0, season: null, found: [], you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob', { capital: 'theirs' })], ships: [], builds: [], holdings: [holding('home', 'p1'), holding('far', 'p1'), holding('theirs', 'p2')], rifts: [], relics: [], chronicle: [], natives: true, dangers: false, works: [{ system: 'home', works: [city(3)], guards: 0, returnsAt: null }, { system: 'far', works: [city(2)], guards: 0, returnsAt: null }], greats: [], riggers: [], freighters: [], piles: [], signals: [], governors: [], readings: [], scans: [], missed: [], piracy: { offer: null, mine: null, known: [] }, wardens: [], raiders: [], unrest: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 5e12, startAt: 6e12, strikes: [], last: null } };
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', paused: false, login: null, admin: 'no', map: 0, season: null, found: [], you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob', { capital: 'theirs' })], ships: [], builds: [], holdings: [holding('home', 'p1'), holding('far', 'p1'), holding('theirs', 'p2')], rifts: [], relics: [], chronicle: [], natives: true, dangers: false, works: [{ system: 'home', works: [city(3)], guards: 0, returnsAt: null }, { system: 'far', works: [city(2)], guards: 0, returnsAt: null }], greats: [], riggers: [], freighters: [], piles: [], signals: [], governors: [], readings: [], scans: [], dispatches: false, prototypes: false, foresight: null, pleas: [], log: [], left: null, piracy: { offer: null, mine: null, known: [] }, wardens: [], raiders: [], unrest: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 5e12, startAt: 6e12, strikes: [], last: null } };
 const storeOf = (greats: GreatWork[] = [], more: Partial<typeof welcome> = {}): GameStore => {
   const store = new GameStore();
   store.apply({ ...welcome, now: Date.now(), greats, ...more });
@@ -24,6 +24,16 @@ describe('great works in the details of a system', () => {
     expect(labels(storeOf(), 'home')).toEqual(['Gate', 'Lighthouse', 'Great yard']);
     expect(greatPanel(storeOf(), 'far', friendly)).toBeNull();
     expect(greatPanel(storeOf([great({}, 'far')]), 'home', friendly)?.buttons.some(({ act }) => act.do === 'begin')).toBe(false);
+  });
+
+  it('offer an observatory only while it is being tried out, and say who shares its view', () => {
+    expect(labels(storeOf([], { prototypes: true }), 'home')).toEqual(['Gate', 'Lighthouse', 'Great yard', 'Observatory']);
+    const theirs = { ...newGreatWork('theirs', 'observatory', 'p2', 'Bob'), parts: 2, givers: ['p1'], shares: { p1: SHARE_FROM - 50 } };
+    const text = (work: GreatWork) => greatPanel(storeOf([work]), 'theirs', () => true)!.text;
+    expect(text(theirs)).toContain('You share its view once you have sent 50 more of anything.');
+    expect(text({ ...theirs, shares: { p1: SHARE_FROM } })).toContain('You share its view.');
+    const mine = great({ kind: 'observatory', parts: 5 });
+    expect(greatPanel(storeOf([mine], { foresight: 'far', tide: { n: 4 } as never }), 'home', friendly)!.text).toContain('It sees Tide 4 coming from far.');
   });
 
   it('say what the next part needs, and offer to send it', () => {

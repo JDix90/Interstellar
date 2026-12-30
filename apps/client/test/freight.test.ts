@@ -13,7 +13,7 @@ const holding = (system: string, owner: string) => ({ system, owner, defence: 0,
 const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', paused: false, login: null, admin: 'no', map: 0, season: null, found: [], you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob')], ships: [], builds: [], holdings: [holding('home', 'p1'), holding('mine', 'p1'), holding('theirs', 'p2')], rifts: [], relics: [], chronicle: [], natives: true, dangers: false, works: [], greats: [], riggers: [], freighters: [], piles: [],
   signals: [],
   governors: [],
-  readings: [], scans: [], missed: [], piracy: { offer: null, mine: null, known: [] }, wardens: [], raiders: [], unrest: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 5e12, startAt: 6e12, strikes: [], last: null } };
+  readings: [], scans: [], dispatches: false, prototypes: false, foresight: null, pleas: [], log: [], left: null, piracy: { offer: null, mine: null, known: [] }, wardens: [], raiders: [], unrest: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 5e12, startAt: 6e12, strikes: [], last: null } };
 const storeOf = (more: Partial<typeof welcome> = {}): GameStore => {
   const store = new GameStore();
   store.apply({ ...welcome, now: Date.now(), ...more });

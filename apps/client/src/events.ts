@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { LIGHT_RANGE, PARTS, greatInAction, isFinished, PATROL_MS, RAID_WARNING_MS, REACHES, SACK_MS, gridToWorld, paced, type RouteGraph } from '@galaxy/shared';
+import { RESISTANCE_WARNING_MS, LIGHT_RANGE, PARTS, greatInAction, isFinished, PATROL_MS, RAID_WARNING_MS, REACHES, SACK_MS, gridToWorld, paced, type RouteGraph } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 import { clearBelow, type Placed } from './place.ts';
-import { PATROL_COLOR, RAIDER_COLOR, drawGreat } from './glyphs.ts';
+import { PATROL_COLOR, REBEL_COLOR, RAIDER_COLOR, drawGreat } from './glyphs.ts';
 import { GREAT_COLOR, works } from './greatworks.ts';
 import type { RouteHop } from './overlays.ts';
 import type { GameStore } from './store.ts';
@@ -216,7 +216,9 @@ export class EventLayer {
   private drawTide(camera: THREE.Camera, store: GameStore, now: number, beat: number, width: number, height: number): void {
     const { ctx } = this;
     const { tide } = store;
-    const start = tide?.origin ? this.indexById.get(tide.origin) : undefined;
+    // Before the tremor only those who share an observatory's view see where it gathers.
+    const origin = tide?.origin ?? store.foresight;
+    const start = origin ? this.indexById.get(origin) : undefined;
     if (!tide || start === undefined) return;
     ctx.strokeStyle = TIDE_COLOR;
     ctx.fillStyle = TIDE_COLOR;
@@ -237,10 +239,10 @@ export class EventLayer {
       const p = this.project(this.positions[index]!, camera, width, height);
       if (!p) continue;
       const gathered = strike.breakers !== null;
-      const origin = this.project(this.positions[start]!, camera, width, height, 4000);
-      if (!gathered && origin && index !== start) {
+      const source = this.project(this.positions[start]!, camera, width, height, 4000);
+      if (!gathered && source && index !== start) {
         const t = Math.min(1, Math.max(0, (now - tide.tremorAt) / (strike.gathersAt - tide.tremorAt)));
-        const head = { x: origin.x + (p.x - origin.x) * t, y: origin.y + (p.y - origin.y) * t };
+        const head = { x: source.x + (p.x - source.x) * t, y: source.y + (p.y - source.y) * t };
         ctx.lineWidth = 1;
         ctx.globalAlpha = 0.35;
         ctx.setLineDash([2, 6]);
@@ -252,7 +254,7 @@ export class EventLayer {
         ctx.lineWidth = 2;
         ctx.globalAlpha = 0.6;
         ctx.beginPath();
-        ctx.moveTo(origin.x, origin.y);
+        ctx.moveTo(source.x, source.y);
         ctx.lineTo(head.x, head.y);
         ctx.stroke();
         ctx.globalAlpha = 1;
@@ -395,7 +397,7 @@ export class EventLayer {
     const { patrol, raid } = store.me ?? {};
     const marks = [
       ...(patrol ? [{ at: patrol.system, color: PATROL_COLOR, share: patrol.fighting ? 1 : (patrol.until - now) / paced(PATROL_MS, store.pace), text: patrol.fighting ? 'Fighting a patrol' : `Patrol · ${formatCountdown(Math.max(0, patrol.until - now))}` }] : []),
-      ...(raid ? [{ at: raid.system, color: RAIDER_COLOR, share: ((raid.here ? raid.until : raid.comesAt) - now) / paced(raid.here ? SACK_MS : RAID_WARNING_MS, store.pace), text: raid.here ? 'Raiders are here' : `Raiders in ${formatCountdown(Math.max(0, raid.comesAt - now))}` }] : []),
+      ...(raid ? [{ at: raid.system, color: raid.rebels ? REBEL_COLOR : RAIDER_COLOR, share: ((raid.here ? raid.until : raid.comesAt) - now) / paced(raid.here ? SACK_MS : raid.rebels ? RESISTANCE_WARNING_MS : RAID_WARNING_MS, store.pace), text: `${raid.rebels ? 'Rebels' : 'Raiders'} ${raid.here ? 'are here' : `in ${formatCountdown(Math.max(0, raid.comesAt - now))}`}` }] : []),
     ];
     const { ctx } = this;
     for (const { at, color, share, text } of marks) {

@@ -381,20 +381,23 @@ describe('news for a pilot who is away', () => {
     (world as unknown as { completeClaim(ship: Ship, t: number): void }).completeClaim(inside.ships.get(sent[0]!)!, clock.now);
     world.tick();
     expect(news.filter(({ to }) => to === ada)).toEqual([]);
-    const missed = world.takeMissed(ada);
+    const missed = world.logFor(ada).log.filter((entry) => entry.unread);
     expect(missed.filter(({ text }) => text.startsWith('Raiders took'))).toEqual([expect.objectContaining({ times: 2 })]);
     expect(missed.at(-1)!.text).toMatch(/^Bob took .* from you\.$/);
-    expect(world.takeMissed(ada)).toEqual([]);
+    // It stays unread, however often they come and go, until they say that they have read it.
+    world.readLog(ada);
+    expect(world.logFor(ada).log.some((entry) => entry.unread)).toBe(false);
+    expect(world.logFor(ada).log.at(-1)!.text).toMatch(/^Bob took .* from you\.$/);
   });
 
   it('is saved, and gone with the pilot', () => {
     for (const store of [new MemoryStore(), new SqliteStore(':memory:')]) {
       const { ada, world } = line(store);
-      const news = [{ text: 'Something happened.', topic: 'x', at: 5, times: 2 }];
-      store.saveMissed({ player: ada, news });
-      expect(store.load().missed).toEqual([{ player: ada, news }]);
+      const log = { player: ada, entries: [{ id: 3, text: 'Something happened.', topic: 'x', at: 5, times: 2, system: null, tone: 'bad' as const, unread: true }], count: 3, left: null };
+      store.saveLog(log);
+      expect(store.load().logs).toEqual([log]);
       world.remove(ada);
-      expect(store.load().missed).toEqual([]);
+      expect(store.load().logs).toEqual([]);
     }
   });
 });

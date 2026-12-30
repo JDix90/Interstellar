@@ -9,11 +9,20 @@ import { WORK_YIELDS, inAction } from './works.ts';
 // How they feel about their pilot is their loyalty; without any, they leave and
 // take the system with them. A rival who takes the system takes them captive.
 //
+// Beside those who offer to serve there is always one who would rule: they get
+// more out of a system than its people would give, and the people come to hate
+// their pilot for it (see unrest.ts). What they bring they bring only while
+// their pilot is there to see it, and none of them would do for a capital.
+//
 // Everything here is the same for the server and the map, down to who can be
 // appointed where: nobody has to be sent a list of strangers.
 
 export const GOVERNOR_STRENGTHS = ['builder', 'marshal', 'envoy', 'mender', 'pathfinder'] as const;
-export type GovernorStrength = (typeof GOVERNOR_STRENGTHS)[number];
+/** The strengths of those who rule by fear. */
+export const CRUEL_STRENGTHS = ['taskmaster', 'pressganger', 'enforcer'] as const;
+export type CruelStrength = (typeof CRUEL_STRENGTHS)[number];
+export type GovernorStrength = (typeof GOVERNOR_STRENGTHS)[number] | CruelStrength;
+export const isCruel = (strength: GovernorStrength): strength is CruelStrength => (CRUEL_STRENGTHS as readonly string[]).includes(strength);
 export const CREEDS = ['people', 'strength', 'wealth'] as const;
 export type Creed = (typeof CREEDS)[number];
 
@@ -35,11 +44,13 @@ export interface Governor {
   leavesAt: number | null;
   /** When what they are good at begins to tell where they are: sent from one system to another, they need time to get there. */
   startsAt: number;
+  /** For a press-ganger, how far they are towards the next crew, of PRESS_TURNS. */
+  pressed?: number;
 }
 
 /** What a player is told of a governor. How content they are and what they ask is known only to whoever they serve, or who holds them. */
 export const governorSeenBy = (governor: Governor, player: string | null): Governor =>
-  player !== null && (governor.owner === player || governor.captor === player) ? governor : { ...governor, creed: 'people', loyalty: MAX_LOYALTY, dilemma: null, leavesAt: null };
+  player !== null && (governor.owner === player || governor.captor === player) ? governor : { ...governor, creed: 'people', loyalty: MAX_LOYALTY, dilemma: null, leavesAt: null, pressed: undefined };
 
 /** Systems held for each governor, and the most governors of all. */
 export const SYSTEMS_EACH = 3;
@@ -74,12 +85,31 @@ export const MARSHAL_TIME = 1 / 3;
 export const MENDER_TIME = 1 / 3;
 export const ENVOY_PRICE = 0.5;
 
+/** What a taskmaster gets out of what is built in their system, and what its cities eat, as shares of the usual. */
+export const DRIVEN_YIELD = 2;
+export const DRIVEN_HUNGER = 2;
+/** What the cities of a press-ganger's system still pay, and how many turns of UNREST_EVERY_MS each crew takes them. */
+export const PRESSED_PAY = 0.5;
+export const PRESS_TURNS = 5;
+/** What free peoples near a system think less of whoever has it ruled by fear. It never makes an enemy of them, or ends an alliance. */
+export const CRUEL_TRUST = 5;
+export const CRUEL_STEPS = 2;
+
 export const STRENGTH_INFO: Record<GovernorStrength, { name: string; text: string }> = {
   builder: { name: 'Builder', text: 'Everything built in their system takes half as long.' },
   marshal: { name: 'Marshal', text: 'Their system replaces lost wardens three times as fast, and its batteries mend by themselves.' },
   envoy: { name: 'Envoy', text: 'Allied peoples everywhere ask half as much to join you.' },
   mender: { name: 'Mender', text: 'What is damaged in their system is working again three times as soon.' },
   pathfinder: { name: 'Pathfinder', text: "Raiders never find their system's freighter." },
+  taskmaster: { name: 'Taskmaster', text: 'Mines, farms and skimmers in their system make twice as much.' },
+  pressganger: { name: 'Press-ganger', text: 'Every so often a crew is pressed into service: a free Cutter, while your fleet has room.' },
+  enforcer: { name: 'Enforcer', text: 'A restless system never rises while they run it.' },
+};
+/** What each of those who rule by fear costs. */
+export const CRUEL_COST: Record<CruelStrength, string> = {
+  taskmaster: 'Its cities eat twice as much, and its people grow to hate you.',
+  pressganger: 'Its cities cannot grow and pay half, and its people grow to hate you.',
+  enforcer: 'Its anger builds unseen, and breaks out when they leave.',
 };
 export const CREED_INFO: Record<Creed, { name: string; text: string }> = {
   people: { name: 'People first', text: 'Kindness pleases them.' },
@@ -111,6 +141,14 @@ export function candidatesAt(seed: number, player: string, system: string, turn:
     strength: strengths.splice(rng.int(strengths.length), 1)[0]!,
     creed: CREEDS[rng.int(CREEDS.length)]!,
   }));
+}
+
+/** The one beside them who would rule it by fear. An enforcer is only of use where people are restless, and there they are the likeliest to come. */
+export function tyrantAt(seed: number, player: string, system: string, turn: number, restless: boolean): Candidate {
+  const rng = createRng((hashString(`tyrant|${player}|${system}|${turn}|${restless}`) ^ seed) >>> 0);
+  const name = `${FIRST[rng.int(FIRST.length)]} ${LAST[rng.int(LAST.length)]}`;
+  const strength = restless && rng.int(2) === 0 ? 'enforcer' : rng.int(2) === 0 ? 'taskmaster' : 'pressganger';
+  return { name, strength, creed: rng.int(2) === 0 ? 'strength' : 'wealth' };
 }
 
 // Dilemmas.

@@ -236,7 +236,7 @@ export class ShipLayer {
     }
 
     // Wild systems: a broken blue ring, with the sign of a wreck above it while that is there to recover.
-    for (const { system, taken, worth } of store.wild.values()) {
+    for (const { system, taken, worth, survivors } of store.wild.values()) {
       const index = this.indexById.get(system);
       const p = index === undefined ? null : this.project(this.positions[index]!, camera, width, height);
       if (!p) continue;
@@ -249,7 +249,8 @@ export class ShipLayer {
           ctx.stroke();
         }
       }
-      if (worth > 0) drawSite(ctx, 'wreck', p.x, p.y - 21, 7, false);
+      if (worth > 0) drawSite(ctx, 'wreck', p.x - (survivors ? 9 : 0), p.y - 21, 7, false);
+      if (survivors) drawSite(ctx, 'survivors', p.x + (worth > 0 ? 9 : 0), p.y - 21, 7, false);
     }
 
     // Systems raiders hold: a broken ring in their colour, in two pieces.

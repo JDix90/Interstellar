@@ -19,7 +19,7 @@ import {
   type Work,
 } from '@galaxy/shared';
 import { MemoryStore, type Store, type Troubles } from '../src/store.ts';
-import { World, type Delta } from '../src/world.ts';
+import { World, type Delta, type Extras } from '../src/world.ts';
 
 /** The usual map, without economies, so that everything takes and earns the same. */
 export const galaxy = (() => {
@@ -59,9 +59,9 @@ export interface Inside {
 }
 
 /** Ada with her capital at one end of the line and a mine of level 3 at the other, where her one ship is not. No raids until asked for. */
-export function line(store: Store = new MemoryStore(), roll: () => number = () => 0, signals = false, dangers = false, tides: boolean | number = false, story: boolean | number | null = false) {
+export function line(store: Store = new MemoryStore(), roll: () => number = () => 0, signals = false, dangers = false, tides: boolean | number = false, story: boolean | number | null = false, extras: Extras = {}) {
   const clock = { now: 1_000_000 };
-  const world = new World(galaxy, store, () => clock.now, roll, 1, tides, false, true, signals, dangers, story);
+  const world = new World(galaxy, store, () => clock.now, roll, 1, tides, false, true, signals, dangers, story, extras);
   const inside = world as unknown as Inside;
   const deltas: Delta[] = [];
   world.onDelta = (delta) => deltas.push(structuredClone(delta));

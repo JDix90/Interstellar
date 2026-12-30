@@ -1,4 +1,4 @@
-import { chronicleFor, type Odds, type Reader, type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type Missed, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, FIT_PART, type Fit, addStock, isLaden, pileAt, type Freighter, type Rigger, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, empireUpkeep, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
+import { isCruel, cityPays, PRESSED_PAY, DRIVEN_HUNGER, chronicleFor, type Plea, type Odds, type Reader, type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type LogEntry, type Snapshot, type Tally, withEntry, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, FIT_PART, type Fit, addStock, isLaden, pileAt, type Freighter, type Rigger, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, empireUpkeep, fleetUpkeep, noCosts, sumCosts, upkeepAt, type Costs } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -87,6 +87,12 @@ export class GameStore {
   readonly yields = new Map<string, number>();
   /** Signals there are now, and what each is where this player knows. */
   readonly signals = new Map<string, Signal>();
+  /** Whether this game has dispatches, and the peoples who ask for help now, by their system. */
+  dispatches = false;
+  /** Whether what is still being tried out is there, and where an observatory sees the next Tide coming from, for whoever shares its view. */
+  prototypes = false;
+  foresight: string | null = null;
+  readonly pleas = new Map<string, Plea>();
   /** Everyone who runs a system for somebody, waits to, or is held captive. */
   readonly governors = new Map<string, Governor>();
   readonly readings = new Map<string, SignalKind>();
@@ -142,8 +148,17 @@ export class GameStore {
   readonly battleLog: { battle: Battle; at: number }[] = [];
   /** News for this player, the oldest first. What was said last is `notice`. */
   news: { id: number; text: string; at: number }[] = [];
-  /** What happened while this player was away, until they have read it. One thing alone is news like any other. */
-  missed: Missed[] = [];
+  /** This player's own log, the oldest first. What happened while they were away is unread. */
+  log: LogEntry[] = [];
+  /** What they had when they left, until they have read what has happened since. */
+  left: Snapshot | null = null;
+  /** What this player had done when this page was opened. */
+  beganWith: Tally | null = null;
+  /** This player has looked at what happened while they were away. */
+  haveRead(): void {
+    this.log = this.log.map((entry) => ({ ...entry, unread: false }));
+    this.left = null;
+  }
   private newsCount = 0;
   get notice(): string | null {
     return this.news.at(-1)?.text ?? null;
@@ -229,7 +244,7 @@ export class GameStore {
   get myUpkeep(): Costs {
     if (!this.natives || !this.me || this.me.pirate) return noCosts();
     const held = [...this.holdings].filter(([system, owner]) => owner === this.you && this.supplyOf(system) !== 'dark');
-    return sumCosts([empireUpkeep(held.length), fleetUpkeep(shipsWorth(this.myShips)), ...[...this.greats.values()].filter((great) => greatInAction(great) && this.holdings.get(great.system) === this.you && this.supplyOf(great.system) !== 'dark').map(() => GREAT_USES), ...held.map(([system]) => upkeepAt(this.worksAt(system), this.defences.get(system) ?? 0, this.me!.short))]);
+    return sumCosts([empireUpkeep(held.length), fleetUpkeep(shipsWorth(this.myShips)), ...[...this.greats.values()].filter((great) => greatInAction(great) && this.holdings.get(great.system) === this.you && this.supplyOf(great.system) !== 'dark').map(() => GREAT_USES), ...held.map(([system]) => upkeepAt(this.worksAt(system), this.defences.get(system) ?? 0, this.me!.short, this.runs(system, 'taskmaster') ? DRIVEN_HUNGER : 1))]);
   }
 
   /** What waits in a system to be carried off right now. */
@@ -275,7 +290,7 @@ export class GameStore {
   /** The freighter that carries for a system, if one does, or takes materials from there to a great work with `any`. */
   freighterOf(system: string, any = false): Freighter | null {
     const owner = this.holdings.get(system);
-    return [...this.freighters.values()].find((freighter) => freighter.home === system && freighter.owner === owner && (any || !freighter.to)) ?? null;
+    return [...this.freighters.values()].find((freighter) => freighter.home === system && freighter.owner === owner && !freighter.gift && (any || !freighter.to)) ?? null;
   }
 
   /** The freighters lying at a system, those with something aboard first. */
@@ -391,6 +406,23 @@ export class GameStore {
   runs(system: string, strength: GovernorStrength): boolean {
     const governor = this.governorAt(system);
     return governor?.strength === strength && governor.startsAt <= this.now() && this.supplyOf(system) !== 'dark';
+  }
+
+  /** Who rules a system by fear, if someone does. Its people feel it from the day they get there. */
+  rulerAt(system: string): Governor | null {
+    const governor = this.governorAt(system);
+    return governor && isCruel(governor.strength) && governor.startsAt <= this.now() ? governor : null;
+  }
+
+  /** What the cities of a system pay a second at pace 1, given who runs it. */
+  cityPaysAt(system: string): number {
+    return cityPays(this.worksAt(system)) * (this.runs(system, 'pressganger') ? PRESSED_PAY : 1);
+  }
+
+  /** Whether those after something in a system are no raiders, but have come to help its people against whoever holds it. */
+  rebelsAt(system: string | null): boolean {
+    const raid = this.players.get(this.holdings.get(system ?? '') ?? '')?.raid;
+    return raid?.system === system && raid?.rebels === true && raid.here === true;
   }
 
   /** Whether a system is a watch post that is working. */
@@ -560,6 +592,11 @@ export class GameStore {
         this.yields.clear();
         this.helpComing.clear();
         for (const wardens of message.wardens) this.guard(wardens);
+        this.dispatches = message.dispatches;
+        this.prototypes = message.prototypes;
+        this.foresight = message.foresight;
+        this.pleas.clear();
+        for (const plea of message.pleas) this.pleas.set(plea.system, plea);
         this.signals.clear();
         for (const signal of message.signals) this.signals.set(signal.id, signal);
         this.governors.clear();
@@ -576,8 +613,9 @@ export class GameStore {
         this.piracy = message.piracy;
         this.chronicle = [...message.chronicle];
         this.battleLog.length = 0;
-        if (message.missed.length > 1) this.missed = message.missed;
-        else if (message.missed.length === 1) this.notice = `While you were away: ${message.missed[0]!.text}`;
+        this.log = [...message.log];
+        this.left = message.left;
+        this.beganWith ??= message.players.find(({ id }) => id === message.you)?.tally ?? {};
         for (const relic of message.relics) this.relics.set(relic.id, relic);
         this.tide = message.tide;
         for (const rift of message.rifts) this.rifts.set(rift.id, rift);
@@ -661,6 +699,8 @@ export class GameStore {
         this.battleLog.splice(0, Math.max(0, this.battleLog.length - 24));
         if (message.chronicle?.length) this.chronicle = chronicleFor([...this.chronicle, ...message.chronicle], this.reader);
         for (const wardens of message.wardens ?? []) this.guard(wardens);
+        for (const plea of message.pleas ?? []) this.pleas.set(plea.system, plea);
+        for (const system of message.answered ?? []) if (!message.pleas?.some((plea) => plea.system === system)) this.pleas.delete(system);
         for (const signal of message.signals ?? []) this.signals.set(signal.id, signal);
         if (message.season) this.enterSeason(message.season);
         for (const id of message.faded ?? []) {
@@ -712,6 +752,9 @@ export class GameStore {
         this.readings.set(message.id, message.kind);
         if (message.hazard) this.hazards.set(message.id, message.hazard);
         break;
+      case 'foresight':
+        this.foresight = message.origin;
+        break;
       case 'found':
         this.found.add(message.fragment);
         this.freshFind = message.fragment;
@@ -731,6 +774,9 @@ export class GameStore {
         break;
       case 'trust':
         this.trust.set(message.system, message.trust);
+        break;
+      case 'log':
+        this.log = withEntry(this.log, message.entry);
         break;
       case 'news':
         this.notice = message.text;
@@ -964,7 +1010,7 @@ export class GameStore {
 
   /** Takes note of how things stand in a system that is restless, or no longer is. */
   private stir(unrest: Unrest): void {
-    if (unrest.level === 0 && unrest.worlds === null) this.unrest.delete(unrest.system);
+    if (unrest.level === 0 && unrest.worlds === null && unrest.hushed === undefined) this.unrest.delete(unrest.system);
     else this.unrest.set(unrest.system, unrest);
   }
 

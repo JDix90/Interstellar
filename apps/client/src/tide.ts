@@ -1,4 +1,4 @@
-import { BREAKER, BATTERY, FITS, RECOVER_MS, breakersFor, fleetText, holdAgainst, inWords, strikeOn, tidePhase, type Fighter, type WardenKind, WARDENS, type Ship, type Strike, type Wild } from '@galaxy/shared';
+import { BREAKER, BATTERY, FITS, BOARD_MS, RECOVER_MS, breakersFor, fleetText, holdAgainst, inWords, strikeOn, tidePhase, type Fighter, type WardenKind, WARDENS, type Ship, type Strike, type Wild } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 import type { GameStore } from './store.ts';
 
@@ -26,26 +26,60 @@ export interface Threat {
   left: number;
 }
 
-/** The strike on a held system that is still to be settled, and how it looks from here. Null if there is none. */
-export function threatTo(store: GameStore, system: string, friendly: Friendly): Threat | null {
-  const strike = strikeOn(store.tide, system);
-  const holder = store.holdings.get(system);
-  if (!strike || holder === undefined) return null;
-  const now = store.now();
-  const breakers = strike.breakers ?? breakersFor(store.systemsOf(holder), store.relicsOf(holder).some((relic) => relic.id === 'anchor'), store.season?.after === 'leave', store.tide?.strength);
+/** What there is at a held system to meet the Tide with, as far as can be seen from here. */
+interface Stand extends Pick<Threat, 'ships' | 'batteries' | 'fort' | 'guards'> {
+  /** Whether it would beat so many breakers if nobody flew it. */
+  against(breakers: number): boolean;
+}
+
+function standAt(store: GameStore, system: string, holder: string, friendly: Friendly): Stand {
   // An enemy's system is defended by whoever is a friend of theirs, which only they can be sure of.
   const defends = (ship: Ship) => (friendly(holder, system) ? friendly(ship.owner, system) : ship.owner === holder);
   const ships = [...store.ships.values()].filter((ship) => !ship.journey && ship.at === system && defends(ship));
   const hullOf = (ship: Ship) => (store.field?.system === system ? store.field.units.get(ship.id)?.hull : undefined) ?? FITS[ship.fit].hull;
   const batteries = store.supplyOf(system) === 'dark' ? 0 : store.defences.get(system) ?? 0;
   const guns = Array.from({ length: batteries }, (_, i): Fighter => ({ id: `b${i}`, fit: 'battery', hull: store.batteryHulls.get(system)?.[i] ?? BATTERY.hull }));
-  const kind = store.wardenKindAt(system);
-  const guards = Array<WardenKind>(store.guardsAt(system)).fill(kind);
+  const guards = Array<WardenKind>(store.guardsAt(system)).fill(store.wardenKindAt(system));
   const fort = store.stationAt(system, 'fortress');
   const defenders: Fighter[] = [...(fort ? [{ id: 'fort', fit: 'fortress' as const, hull: store.fortHull(system) }] : []), ...ships.map((ship): Fighter => ({ id: ship.id, fit: ship.fit, hull: hullOf(ship) })), ...guns, ...guards.map((fit, i): Fighter => ({ id: `c${i}`, fit, hull: WARDENS[fit].hull }))];
-  const wouldHold = defenders.length > 0 && holdAgainst(defenders, Array.from({ length: breakers }, (_, i): Fighter => ({ id: `t${i}`, fit: 'breaker', hull: BREAKER.hull }))).held;
+  return { ships, batteries, fort, guards, against: (breakers) => defenders.length > 0 && holdAgainst(defenders, Array.from({ length: breakers }, (_, i): Fighter => ({ id: `t${i}`, fit: 'breaker', hull: BREAKER.hull }))).held };
+}
+
+/** How many breakers would come for a system of a player's, by how many they hold now. */
+const breakersAgainst = (store: GameStore, holder: string): number => breakersFor(store.systemsOf(holder), store.relicsOf(holder).some((relic) => relic.id === 'anchor'), store.season?.after === 'leave', store.tide?.strength);
+
+/** The strike on a held system that is still to be settled, and how it looks from here. Null if there is none. */
+export function threatTo(store: GameStore, system: string, friendly: Friendly): Threat | null {
+  const strike = strikeOn(store.tide, system);
+  const holder = store.holdings.get(system);
+  if (!strike || holder === undefined) return null;
+  const now = store.now();
+  const breakers = strike.breakers ?? breakersAgainst(store, holder);
+  const { ships, batteries, fort, guards, against } = standAt(store, system, holder, friendly);
   const stage = strike.breakers === null ? 'coming' : now < strike.landsAt ? 'gathering' : 'in';
-  return { strike, stage, breakers, ships, batteries, fort, guards, wouldHold, left: Math.max(0, (stage === 'coming' ? strike.gathersAt : strike.landsAt) - now) };
+  return { strike, stage, breakers, ships, batteries, fort, guards, wouldHold: against(breakers), left: Math.max(0, (stage === 'coming' ? strike.gathersAt : strike.landsAt) - now) };
+}
+
+/** How a system of this player's would do if the Tide came for it as things are, with nobody flying. */
+export interface Readiness {
+  system: string;
+  holds: boolean;
+  /** Whether nothing at all is there. */
+  bare: boolean;
+}
+
+/** Every system this player holds, those that would fall first. It is only a reckoning: what comes, and what is there by then, may differ. */
+export function readiness(store: GameStore, friendly: Friendly): Readiness[] {
+  const { you } = store;
+  if (you === null) return [];
+  const breakers = breakersAgainst(store, you);
+  return [...store.holdings]
+    .filter(([, owner]) => owner === you)
+    .map(([system]) => {
+      const { ships, batteries, fort, guards, against } = standAt(store, system, you, friendly);
+      return { system, holds: against(breakers), bare: ships.length + batteries + guards.length + Number(fort) === 0 };
+    })
+    .sort((a, b) => Number(a.holds) - Number(b.holds) || Number(b.bare) - Number(a.bare) || Number(b.system === store.me?.capital) - Number(a.system === store.me?.capital) || a.system.localeCompare(b.system));
 }
 
 /** Who says when the Tide comes, in a season after one that gave the Heart a master. */
@@ -104,16 +138,17 @@ export function tideStatus(store: GameStore, friendly: Friendly): { text: string
 }
 
 /** What is wild about a system, as a note for the details panel, or null if nothing is. */
-export function wildNote({ tide, taken, worth, breakers }: Wild): string | null {
+export function wildNote({ tide, taken, worth, breakers, survivors }: Wild): string | null {
   const wreck = worth > 0 ? `a wreck worth ${worth} credits in its outskirts${breakers > 0 ? `, guarded by ${breakersText(breakers)}` : ''}` : null;
-  return [taken ? null : `wild since Tide ${tide} took it`, wreck].filter((part) => part !== null).join(', with ') || null;
+  return [taken ? null : `wild since Tide ${tide} took it`, inWords([wreck, survivors ? 'survivors waiting to be fetched' : null].filter((part) => part !== null))].filter(Boolean).join(', with ') || null;
 }
 
 /** The same in the system view, as sentences: what there is to recover, and how. */
 export function wreckText(wild: Wild | undefined): string {
-  if (!wild || wild.worth === 0) return '';
+  const people = wild?.survivors ? ` People got away from here, and wait in the outskirts: keep a ship beside them for ${BOARD_MS / 1000} seconds to take them to a city of yours.` : '';
+  if (!wild || wild.worth === 0) return people;
   const guard = wild.breakers > 0 ? ` ${breakersText(wild.breakers)} ${wild.breakers === 1 ? 'guards' : 'guard'} it, and ${wild.breakers === 1 ? 'goes' : 'go'} for ships inside the blue ring.` : ' Nothing guards it.';
-  return ` The wreck in the outskirts is what the Tide carried off: hold a ship beside it for ${RECOVER_MS / 1000} seconds to recover ${wild.worth} credits.${guard}`;
+  return ` The wreck in the outskirts is what the Tide carried off: hold a ship beside it for ${RECOVER_MS / 1000} seconds to recover ${wild.worth} credits.${guard}${people}`;
 }
 
 /** Tells this player what the Tide has done between two states of the game, or null if nothing that concerns them. `mine` says what they held before, and `earned` the Renown they have gained. */

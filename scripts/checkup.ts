@@ -44,7 +44,7 @@ function play(file: string, start: number): void {
   let from = performance.now();
   const store = new SqliteStore(file);
   const galaxy = store.galaxy() ?? validateGalaxy(JSON.parse(readFileSync(join(root, 'apps/client/public/galaxy.json'), 'utf8')));
-  const world = new World(galaxy, store, () => now, Math.random, 1, SLOW_TIDE_PACE, true, true, true, true, process.env.GALAXY_SEASONS === 'on');
+  const world = new World(galaxy, store, () => now, Math.random, 1, SLOW_TIDE_PACE, true, true, true, true, process.env.GALAXY_SEASONS === 'on', { dispatches: true, prototypes: process.env.GALAXY_PROTOTYPES === 'on' });
   const { players, ships, holdings, freighters } = world.snapshot();
   say(`  loaded in ${(performance.now() - from).toFixed(0)} ms: ${players.length} pilots, ${ships.length} ships, ${holdings.length} systems held, ${freighters.length} freighters`);
   const orders = new Map<string, number>();

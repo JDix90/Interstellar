@@ -42,6 +42,8 @@ export function worldFacts(store: GameStore, seed: number, system: StarSystem, d
   const body = detail.bodies[index];
   // What is added to a shipyard is on the card of the shipyard.
   const works = index < ORBIT ? [] : workRows(store, seed, system, index).filter(({ kind }) => !isPart(kind));
+  // A shipyard is fixed to the spaceport over the main world, so that is where people look for the way to build one.
+  if (body?.main) works.push(...workRows(store, seed, system, ORBIT).filter(({ kind, level }) => kind === 'shipyard' && !level));
   const room = index < ORBIT ? '' : roomText(store, seed, system, index);
   const stock = room ? stockText(store) : '';
   const holder = store.holdings.get(system.id);
@@ -85,7 +87,7 @@ export function worldFacts(store: GameStore, seed: number, system: StarSystem, d
   const under = scans?.scanning?.body === index ? scans.scanning : null;
   const cutter = store.myShips.some((ship) => !ship.journey && ship.at === system.id && ship.fit === 'cutter');
   const city = store.worksAt(system.id).some((work) => work.body === index && work.kind === 'city');
-  const facts: WorldFacts = { title: body.name, kind: BODY_LABEL[body.kind], rows, verdict: '', good: false, scan: null, progress: null, works, room, stock };
+  const facts: WorldFacts = { title: body.name, kind: BODY_LABEL[body.kind], rows, verdict: '', good: false, scan: null, progress: null, works, room, stock, ...(body.main && holder !== undefined && store.buildsShipsAt(system.id) && { slip: 'button' as const }) };
 
   const risen = store.risenAt(system.id)?.find((world) => world.body === index);
   if (risen) {
@@ -115,9 +117,6 @@ export function worldFacts(store: GameStore, seed: number, system: StarSystem, d
   else facts.verdict = 'Terrestrial, and people could live there: whoever holds this system can build a city on it.';
   return facts;
 }
-
-/** Where what is on a card is built: the shipyard has a card of its own, but stands in orbit. */
-const placeOf = (index: number): number => (index === YARD ? ORBIT : index);
 
 export interface WorldCard {
   /** Which card is open, or null. */
@@ -154,7 +153,7 @@ export function setupWorldCard(store: GameStore, seed: number, handlers: { onSca
     if (key !== listed) {
       listed = key;
       sure = null;
-      list.replaceChildren(...rows.map(({ kind }) => {
+      list.replaceChildren(...rows.map(({ kind, body }) => {
         const item = document.createElement('li');
         const [head, pips, raze, text, effect, note, act, why] = [document.createElement('b'), document.createElement('span'), document.createElement('button'), document.createElement('p'), document.createElement('p'), document.createElement('small'), document.createElement('button'), document.createElement('small')];
         pips.className = 'pips';
@@ -165,12 +164,12 @@ export function setupWorldCard(store: GameStore, seed: number, handlers: { onSca
         raze.addEventListener('click', () => {
           if (!shown) return;
           if (sure?.kind === kind && sure.until > Date.now()) {
-            handlers.onRaze(shown.system.id, placeOf(shown.index), kind);
+            handlers.onRaze(shown.system.id, body, kind);
             sure = null;
           } else sure = { kind, until: Date.now() + 4000 };
           update();
         });
-        act.addEventListener('click', () => shown && (act.dataset.deed === 'rig' ? handlers.onRig : handlers.onRaise)(shown.system.id, placeOf(shown.index), kind));
+        act.addEventListener('click', () => shown && (act.dataset.deed === 'rig' ? handlers.onRig : handlers.onRaise)(shown.system.id, body, kind));
         effect.className = 'effect';
         item.append(head, pips, raze, text, effect, note, act, why);
         return item;

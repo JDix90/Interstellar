@@ -66,10 +66,10 @@ const add = (total: Costs, uses: Partial<Costs>, share = 1): void => {
   for (const resource of RESOURCES) total[resource] += (uses[resource] ?? 0) * share;
 };
 
-/** What a system uses up each second: everything built there that is working, at the pace it is working at, and its batteries. */
-export function upkeepAt(works: readonly Work[], batteries: number, short: readonly Resource[] = []): Costs {
+/** What a system uses up each second: everything built there that is working, at the pace it is working at, and its batteries. `hunger` is what its cities eat, as a share of the usual. */
+export function upkeepAt(works: readonly Work[], batteries: number, short: readonly Resource[] = [], hunger = 1): Costs {
   const total = noCosts();
-  for (const work of works) if (inAction(work)) add(total, usesOf(work.kind, work.level), paceWhen(short, work.kind));
+  for (const work of works) if (inAction(work)) add(total, usesOf(work.kind, work.level), paceWhen(short, work.kind) * (work.kind === 'city' ? hunger : 1));
   add(total, BATTERY_USES, batteries);
   return perSecond(total);
 }
