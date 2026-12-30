@@ -1,5 +1,5 @@
 import {
-  HAVEN_RADIUS, HOME_RAIDERS, fleetText, ORBIT, REACHES, RESOURCES, WORK_INFO, WORK_YIELDS, cityAt, isBeginners, roomTaken, hasGreatCity, inWords, isLaden, mostLevels, planJourney, resourcesAt, roomAt, shipCost, shortOf,
+  HAVEN_RADIUS, HOME_RAIDERS, fleetText, ORBIT, REACHES, RESOURCES, WORK_INFO, WORK_YIELDS, cityAt, isBeginners, roomTaken, isKnown, unscanned, hasGreatCity, inWords, isLaden, mostLevels, planJourney, resourcesAt, roomAt, shipCost, shortOf,
   systemDetail, workKindsAt, workPrice, workersOf, workersUsed, type Resource, type RouteGraph, type StarSystem, type WorkKind, isRising, rigLimit, RIGGER_CREDITS, type Work, CRAFT_GIFT, GIFT_COST, GIFT_TRUST, ALLY_TRUST, MS_PER_TRAVEL_HOUR, fortifyCost, hopHours } from '@galaxy/shared';
 import { openingSteps, workTime } from './building.ts';
 import { about, lasts, runsLow } from './dangers.ts';
@@ -81,17 +81,19 @@ export function firstTarget(store: GameStore, atlas: Atlas): string | null {
 
 const stillFree = (store: GameStore, id: string): boolean => !store.holdings.has(id) && !store.isWild(id) && !store.enemiesAt(id) && store.peopleAt(id)?.stance !== 'ally';
 
-/** What a system could make that is not being made there, with the world for it: the first there is room and hands for. */
-export function openWork(store: GameStore, atlas: Atlas, id: string, of?: Resource): { kind: WorkKind; body: number; name: string } | null {
+/** What a system could make that is not being made there, with the world for it: the first there is room and hands for, those that have been scanned before the rest. */
+export function openWork(store: GameStore, atlas: Atlas, id: string, of?: Resource): { kind: WorkKind; body: number; name: string; known: boolean } | null {
   const system = atlas.find(id);
   if (!system || store.holdings.get(id) !== store.you) return null;
   const works = store.worksAt(id);
   if (works.some((work) => work.doneAt !== null) || workersOf(store.populationAt(id), works) <= workersUsed(works)) return null;
   const detail = systemDetail(atlas.seed, system);
-  for (let body = 0; body <= detail.bodies.length; body++) {
+  const scanned = store.scans.get(id)?.bodies;
+  const order = Array.from({ length: detail.bodies.length + 1 }, (_, body) => body).sort((a, b) => Number(isKnown(detail, b, scanned)) - Number(isKnown(detail, a, scanned)) || a - b);
+  for (const body of order) {
     if (roomTaken(works, body) >= roomAt(detail, body, works)) continue;
     const kind = workKindsAt(atlas.seed, system, body).find((other) => WORK_YIELDS[other] !== null && (of === undefined || WORK_YIELDS[other] === of) && !works.some((work) => work.body === body && work.kind === other));
-    if (kind) return { kind, body, name: detail.bodies[body] ? `on ${detail.bodies[body]!.name}` : 'in the belt' };
+    if (kind) return { kind, body, name: detail.bodies[body] ? `on ${detail.bodies[body]!.name}` : 'in the belt', known: isKnown(detail, body, scanned) };
   }
   return null;
 }
@@ -185,7 +187,7 @@ export function stepNow(progress: Progress, store: GameStore, atlas: Atlas): (Po
       if (busy) return { ...at, title: 'Put it to work', text: isRising(busy.work) ? `Being built at ${store.nameOfSystem(busy.system)}, ${workTime(store, busy.system, busy.work, 'done in ')}.` : `Your Rigger is on its way to ${store.nameOfSystem(busy.system)} to build it.`, lead: null };
       const site = heldBy(store).filter((system) => system !== home).map((system) => ({ system, work: firstWork(store, atlas, system) })).find(({ work }) => work !== null);
       if (!site) return { ...at, title: 'Put it to work', text: 'Take a system with worlds to build on, and build a mine, a farm or a skimmer there.', lead: null };
-      return { ...at, title: 'Put it to work', text: `Enter ${store.nameOfSystem(site.system)} and build a ${nameOf(site.work!.kind)} ${site.work!.name}.${because(store, site.work!.kind)}`, lead: enter(site.system) };
+      return { ...at, title: 'Put it to work', text: `${site.work!.known ? `Enter ${store.nameOfSystem(site.system)}` : `Enter ${store.nameOfSystem(site.system)}, have a Cutter scan its worlds,`} and build a ${nameOf(site.work!.kind)} ${site.work!.name}.${because(store, site.work!.kind)}`, lead: enter(site.system) };
     }
     case 'freight': {
       const mine = [...store.freighters.values()].filter((freighter) => freighter.owner === store.you);
@@ -202,7 +204,7 @@ const goal = (text: string, value: string, state: Goal['state']): Goal => ({ tex
 export function stepMission(progress: Progress, store: GameStore, atlas: Atlas, system: string, touch: boolean): Mission | null {
   const step = progress.over ? undefined : STEP_IDS.find((id) => !progress.done.includes(id));
   // Raiders at the door come before any lesson.
-  if (!step || !store.me || store.enemiesAt(system) || store.me.raid?.system === system) return null;
+  if (!step || !store.me || store.enemiesAt(system) || store.me.raid?.system === system || store.wokenAt(system) > 0) return null;
   if (system === store.me.capital && (step === 'fly' || step === 'fight')) {
     if (docked(store, system).length === 0) return null;
     const out = step === 'fight';
@@ -228,11 +230,13 @@ export function stepMission(progress: Progress, store: GameStore, atlas: Atlas, 
     const busy = store.worksAt(system).find((work) => work.doneAt !== null);
     const work = firstWork(store, atlas, system);
     if (!busy && !work) return null;
+    const unseen = unscanned(systemDetail(atlas.seed, atlas.find(system)!), store.scans.get(system)?.bodies).length;
+    const blind = !busy && unseen > 0 && docked(store, system).some(({ fit }) => fit === 'cutter');
     return {
       title: 'Put it to work',
-      line: busy ? 'You can go back to the map: it goes on by itself.' : `${store.nameOfSystem(system)} is yours, and joined to your home. ${touch ? 'Tap' : 'Click'} the world, and press "Build".`,
+      line: blind ? 'Have your Cutter look over its worlds first. Nothing can be built on one it has not scanned, and some hide something.' : busy ? 'You can go back to the map: it goes on by itself.' : `${store.nameOfSystem(system)} is yours, and joined to your home. ${touch ? 'Tap' : 'Click'} the world, and press "Build".`,
       tone: 'good',
-      goals: [goal('Take the system', '', 'done'), goal(`Build a ${nameOf(busy?.kind ?? work!.kind)}`, busy ? workTime(store, system, busy) : work!.name, 'now')],
+      goals: [goal('Take the system', '', 'done'), goal('Scan its worlds', unseen > 0 ? `${unseen} left` : '', unseen === 0 ? 'done' : blind ? 'now' : 'extra'), goal(`Build a ${nameOf(busy?.kind ?? work!.kind)}`, busy ? workTime(store, system, busy) : work!.name, blind ? 'next' : 'now')],
     };
   }
   return null;
@@ -314,7 +318,7 @@ function* goals(store: GameStore, atlas: Atlas): Generator<Pointer, void> {
     for (const system of supplied) {
       const site = openWork(store, atlas, system, resource);
       if (!site || afford(kind, 1).length > 0) continue;
-      return { id: `make|${resource}|${system}`, title: `Build a ${nameOf(kind)}`, text: `${why} There is room for one at ${name(system)}, ${site.name}.`, lead: enter(system) };
+      return { id: `make|${resource}|${system}`, title: `Build a ${nameOf(kind)}`, text: `${why} There is room for one at ${name(system)}, ${site.name}.${site.known ? '' : ' A Cutter has to scan it first.'}`, lead: enter(system) };
     }
     const there = free.find(({ system, ships }) => (urgent || ships <= fleet) && resourcesAt(atlas.seed, system).includes(resource));
     return there ? { id: `seek|${resource}|${there.system.id}`, title: `Find ${resource}`, text: `${why} ${takeText(store, there, fleet)}`, lead: show(there.system.id) } : null;
@@ -338,7 +342,8 @@ function* goals(store: GameStore, atlas: Atlas): Generator<Pointer, void> {
   if (opening && opening.text !== 'Take another system' && !store.worksAt(home).some((work) => work.doneAt !== null)) {
     const kind: WorkKind = opening.text.includes('farm') ? 'farm' : opening.text.includes('mine') ? 'mine' : 'city';
     const missing = afford(kind, kind === 'city' ? 2 : 1);
-    if (missing.length === 0) yield { id: kind === 'city' ? 'home|city' : `make|${WORK_YIELDS[kind]}|${home}`, title: opening.text, text: `${kind === 'farm' ? 'Cities eat, and food pays for larger ones.' : kind === 'mine' ? 'Nearly everything larger takes ore.' : `It brings ${cityAt(2).workers} workers and room for more ships.`} There is a place for it ${opening.value}.`, lead: enter(home) };
+    const blind = kind !== 'city' && openWork(store, atlas, home, WORK_YIELDS[kind]!)?.known === false;
+    if (missing.length === 0) yield { id: kind === 'city' ? 'home|city' : `make|${WORK_YIELDS[kind]}|${home}`, title: opening.text, text: `${kind === 'farm' ? 'Cities eat, and food pays for larger ones.' : kind === 'mine' ? 'Nearly everything larger takes ore.' : `It brings ${cityAt(2).workers} workers and room for more ships.`} There is a place for it ${opening.value}.${blind ? ' A Cutter has to scan it first.' : ''}`, lead: enter(home) };
   }
 
   for (const resource of RESOURCES) {

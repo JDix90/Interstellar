@@ -117,7 +117,9 @@ export type ClientMessage =
   | { type: 'attack'; at: string }
   /** Have a cutter of mine scan one of the worlds of the system it is at, by its place among them. If none is near, the nearest flies there first. */
   | { type: 'scan'; at: string; body: number }
-  /** Build something on a world of a system I hold, or in its belt, or its next level. A city on any world but the main one needs a scan of it first. */
+  /** Have a cutter of mine go round all the worlds there that nobody could build on yet, scanning one after another. */
+  | { type: 'survey'; at: string }
+  /** Build something on a world of a system I hold, or in its belt, or its next level. On any world but the main one something new needs a scan of it first. */
   | { type: 'raise'; at: string; body: number; kind: WorkKind }
   /** Send another of my Riggers to something they are building. */
   | { type: 'rig'; at: string; body: number; kind: WorkKind }
@@ -385,6 +387,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'capital':
     case 'gift':
     case 'invite':
+    case 'survey':
     case 'abandon':
     case 'dismantle':
     case 'attack':

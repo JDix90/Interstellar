@@ -9,6 +9,7 @@ export * from './system.ts';
 export * from './belt.ts';
 export * from './surveys.ts';
 export * from './works.ts';
+export * from './finds.ts';
 export * from './upkeep.ts';
 export * from './stations.ts';
 export * from './signals.ts';

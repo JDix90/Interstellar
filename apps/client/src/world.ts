@@ -1,5 +1,5 @@
-import { isPart, onPort, BODY_LABEL, ORBIT, hasPort, mostLevels, SCAN_MS, canSettle, hasSettlers, populationOf, surveyOf, type StarSystem, type SystemDetail, type WorkKind } from '@galaxy/shared';
-import { yardText, roomText, stockText, workRows, type Offer, type WorkRow } from './building.ts';
+import { isPart, onPort, BODY_LABEL, ORBIT, hasPort, mostLevels, SCAN_MS, canSettle, hasSettlers, isRich, unscanned, populationOf, surveyOf, type StarSystem, type SystemDetail, type WorkKind } from '@galaxy/shared';
+import { scanStep, yardText, roomText, stockText, workRows, type Offer, type WorkRow } from './building.ts';
 import { RELIC_COLOR } from './glyphs.ts';
 import { relicFacts } from './relics.ts';
 import type { GameStore } from './store.ts';
@@ -27,6 +27,8 @@ export interface WorldFacts {
   verdict: string;
   good: boolean;
   scan: Offer | null;
+  /** The way to have all the others scanned too, where there are any. */
+  scanAll?: Offer;
   /** How far along a scan is, from 0 to 1, or null if none is under way. */
   progress: number | null;
   /** What is built there, and what could be. */
@@ -95,13 +97,15 @@ export function worldFacts(store: GameStore, seed: number, system: StarSystem, d
     return facts;
   }
   if (!known) {
-    facts.verdict = body.main || city ? '' : 'A Cutter close to it can scan it, to find out what it is like and whether people could settle there.';
+    facts.verdict = body.main || city ? '' : mine ? 'Nothing new can be built here until a Cutter has scanned it.' : 'A Cutter can scan it, to find out what it is like and what could be built there.';
     if (under && under.doneAt === null) facts.scan = { label: 'Cutter on its way', enabled: false, why: '' };
     else if (under && under.doneAt !== null) {
       const left = Math.max(0, under.doneAt - store.now());
       facts.progress = Math.min(1, 1 - left / SCAN_MS);
       facts.scan = { label: left > 0 ? `Scanning, ${Math.ceil(left / 1000)} s` : 'Scanning', enabled: false, why: '' };
     } else facts.scan = { label: 'Scan', enabled: cutter && store.link === 'online', why: cutter ? '' : 'You need a Cutter in this system.' };
+    const all = scanStep(store, seed, system);
+    if (all && !body.main && unscanned(detail, scans?.bodies).length > 1) facts.scanAll = { ...all, why: '' };
     return facts;
   }
 
@@ -111,10 +115,12 @@ export function worldFacts(store: GameStore, seed: number, system: StarSystem, d
   if (!body.main) rows.push(['Temperature', `${survey.temperature} °C`]);
   rows.push(['Day', `${survey.day} hours`]);
   if (body.main || city) return facts;
-  facts.good = canSettle(seed, system, index);
-  if (!facts.good) facts.verdict = `${survey.terrestrial ? 'Terrestrial, but it cannot be settled' : 'Not terrestrial, and it cannot be settled'}: ${survey.hostile}.`;
+  const rich = isRich(seed, system, index);
+  facts.good = canSettle(seed, system, index) || rich;
+  if (!canSettle(seed, system, index)) facts.verdict = `${survey.terrestrial ? 'Terrestrial, but it cannot be settled' : 'Not terrestrial, and it cannot be settled'}: ${survey.hostile}.`;
   else if (!hasSettlers(system, store.worksAt(system.id))) facts.verdict = 'Terrestrial, and people could live there. Too few live in this system to send any: that takes millions, or a city of level 2.';
   else facts.verdict = 'Terrestrial, and people could live there: whoever holds this system can build a city on it.';
+  if (rich) facts.verdict = `It is rich: whatever is made here is doubled. ${facts.verdict}`;
   return facts;
 }
 
@@ -126,7 +132,7 @@ export interface WorldCard {
   readonly showing: boolean;
 }
 
-export function setupWorldCard(store: GameStore, seed: number, handlers: { onScan(system: string, body: number): void; onRaise(system: string, body: number, kind: WorkKind): void; onRig(system: string, body: number, kind: WorkKind): void; onRaze(system: string, body: number, kind: WorkKind): void; /** Asks for the shipyard's card. */ onYard(): void }): WorldCard {
+export function setupWorldCard(store: GameStore, seed: number, handlers: { onScan(system: string, body: number): void; onScanAll(system: string): void; onRaise(system: string, body: number, kind: WorkKind): void; onRig(system: string, body: number, kind: WorkKind): void; onRaze(system: string, body: number, kind: WorkKind): void; /** Asks for the shipyard's card. */ onYard(): void }): WorldCard {
   const card = el<HTMLDialogElement>('world');
   let shown: { system: StarSystem; detail: SystemDetail; index: number } | null = null;
   let built = '';
@@ -228,6 +234,7 @@ export function setupWorldCard(store: GameStore, seed: number, handlers: { onSca
     showWorks(facts.works, facts.room);
     say(el('worldStock'), facts.stock);
     button('worldScan', facts.scan);
+    button('worldScanAll', facts.scanAll ?? null);
     const why = facts.scan?.why ?? '';
     el('worldWhy').textContent = why;
     el('worldWhy').hidden = why === '';
@@ -258,6 +265,7 @@ export function setupWorldCard(store: GameStore, seed: number, handlers: { onSca
   el('worldClose').addEventListener('click', close);
   el('worldYard').addEventListener('click', () => handlers.onYard());
   el('worldScan').addEventListener('click', () => shown && handlers.onScan(shown.system.id, shown.index));
+  el('worldScanAll').addEventListener('click', () => shown && handlers.onScanAll(shown.system.id));
   store.subscribe(update);
   // Countdowns, credits and scans move on without a message to say so.
   setInterval(update, 200);

@@ -1,6 +1,7 @@
 import { MAX_DEFENCE } from './game.ts';
 import type { Population } from './population.ts';
 import type { StarSystem } from './schema.ts';
+import { isKnown, isRich } from './finds.ts';
 import { systemDetail } from './system.ts';
 import { MAX_LEVEL, RESOURCES, hasSettlers, roomAt, workKindsAt, workersOf, workersUsed, type GroundKind, type Price, type Resource, type Stock, type Work } from './works.ts';
 
@@ -31,17 +32,17 @@ export function rolesAt(seed: number, system: StarSystem): Role[] {
   return ROLES.filter((role) => role === 'watch' || kinds.has(DIGS[role]));
 }
 
-/** What a system with a role would build next on its worlds, or null if it wants nothing more. A watch post builds nothing there. */
+/** What a system with a role would build next on its worlds, or null if it wants nothing more, or nothing more on those that have been scanned. Rich ground comes first. A watch post builds nothing there. */
 export function nextForRole(seed: number, system: StarSystem, population: Population, works: readonly Work[], role: Role, scanned: readonly number[] = []): { body: number; kind: GroundKind; level: number } | null {
   if (role === 'watch') return null;
   const detail = systemDetail(seed, system);
   const kind = DIGS[role];
-  const places = Array.from({ length: detail.bodies.length + 1 }, (_, body) => body);
+  const places = Array.from({ length: detail.bodies.length + 1 }, (_, body) => body).filter((body) => isKnown(detail, body, scanned)).sort((a, b) => Number(isRich(seed, system, b)) - Number(isRich(seed, system, a)) || a - b);
   /** The least built of what stands, or a new one where there is room: those come first, being cheapest. */
   const best = (of: GroundKind): { body: number; kind: GroundKind; level: number } | null => {
     const free = places.find((body) => {
       if (!workKindsAt(seed, system, body).includes(of) || works.some((work) => work.body === body && work.kind === of)) return false;
-      if (of === 'city' && !detail.bodies[body]!.main && !(scanned.includes(body) && hasSettlers(system, works))) return false;
+      if (of === 'city' && !detail.bodies[body]!.main && !hasSettlers(system, works)) return false;
       // The main world keeps a place for a city.
       const here = works.filter((work) => work.body === body);
       const kept = of !== 'city' && detail.bodies[body]?.main && !here.some((work) => work.kind === 'city') ? 1 : 0;

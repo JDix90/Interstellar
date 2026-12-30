@@ -132,7 +132,15 @@ export const TOPICS: readonly Topic[] = [
   },
   {
     id: 'building', group: 'Your empire', title: 'Building on worlds',
-    text: () => `Enter a system of yours and click a world. Farms make food, mines ore, and skimmers fuel. Each needs a worker, and cities bring more of them, along with credits and room for ships (${BASE_FLEET} without any, ${MOST_FLEET} at most). A Rigger does the building, or the people of a city on its own world.`,
+    text: () => `Enter a system of yours and click a world. All but the main one have to be scanned by a Cutter first. Farms make food, mines ore, and skimmers fuel. Each needs a worker, and cities bring more of them, along with credits and room for ships (${BASE_FLEET} without any, ${MOST_FLEET} at most). A Rigger does the building, or the people of a city on its own world.`,
+  },
+  {
+    id: 'scans', group: 'Your empire', title: 'Scanning worlds',
+    card: 'Nothing new can be built on a world before a Cutter has scanned it. One press sends yours round all of them.',
+    text: () => 'Only the main world of a system is known from the start. Have a Cutter scan the others before you build there: press "Scan" on one, or have it go round them all. Some ground is rich, and doubles whatever is made on it. Some worlds hide a cache somebody left, and some hide raiders. The first pilot to scan a world gets what is hidden there. You can scan any system your Cutter is in, so look before you take one.',
+    view: 'system',
+    met: ({ store, inside }) => inside !== null && own(store).includes(inside) && inside !== store.me?.capital && store.myShips.some((ship) => store.isAt(ship, inside) && ship.fit === 'cutter') && (store.scans.get(inside)?.bodies.length ?? 0) === 0,
+    spot: '#sysScanAll',
   },
   {
     id: 'riggers', group: 'Your empire', title: 'Riggers',

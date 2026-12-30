@@ -38,6 +38,8 @@ import {
   SCAN_MS,
   beltOf,
   canSettle,
+  isKnown,
+  isRich,
   FIT_STOCK,
   priceText,
   resourcesAt,
@@ -102,7 +104,7 @@ import { feeling, friendsNote, patrolText, reachNote, shipUpkeepText } from './d
 import { HEART_COLOR, RAIDER_COLOR, REBEL_COLOR, RELIC_COLOR, SIGNAL_COLOR } from './glyphs.ts';
 import { callState, openHeart, setupStory } from './story.ts';
 import { placeOf, signalMission, signalName } from './signals.ts';
-import { lacking, orbitNote, planOf, worksNote, risingAt, yardStep, type YardStep } from './building.ts';
+import { lacking, orbitNote, planOf, worksNote, risingAt, scanStep, yardStep, type YardStep } from './building.ts';
 import { RELIC, YARD, setupWorldCard } from './world.ts';
 import { relicPost, wielderText } from './relics.ts';
 import { isMoment, quarryOf, specialState, type Quarry } from './quarry.ts';
@@ -240,6 +242,7 @@ function start(data: GalaxyData): void {
     onSource: () => fitSource && select(indexById.get(fitSource)!, true),
     onFortify: (system) => game.fortify(system.id),
     onRepair: (system) => game.repair(system.id),
+    onScan: (system) => game.survey(system.id),
     onCapital: (system) => game.capital(system.id),
     onAbandon: (system) => game.abandon(system.id),
     onCall: (system) => game.call(system.id),
@@ -419,6 +422,7 @@ function start(data: GalaxyData): void {
       panel.setRefit(null);
       panel.setFortify(null);
       panel.setRepair(null);
+      panel.setScan(null);
       panel.setCapital(null);
       panel.setAbandon(null);
       panel.setCall(null);
@@ -602,6 +606,7 @@ function start(data: GalaxyData): void {
       panel.setRefit(ifClear({ label: `Refit ${which} as a ${name} · ${cost} credits${withStuff}`, enabled: possible && missing.length === 0 && credits >= cost }));
     }
     panel.setRepair(null);
+    panel.setScan(holder?.id === me.id && !store.enemiesAt(selected) ? scanStep(store, data.seed, data.systems[state.selected]!) : null);
     panel.setRun(holder?.id === me.id && store.natives ? runOf(selected, works) : null);
     if (holder?.id !== me.id) {
       panel.setFortify(null);
@@ -1881,6 +1886,7 @@ function start(data: GalaxyData): void {
     if (step) takeStep(closeUp.place, step);
     else visitYard();
   });
+  el('sysScanAll').addEventListener('click', () => closeUp && !closeUp.signal && game.survey(closeUp.place.id));
   el('sysTakeDen').addEventListener('click', () => closeUp && game.den(closeUp.place.id));
   // Credits grow, and a press goes stale, without a message to say so.
   setInterval(() => {
@@ -1912,7 +1918,7 @@ function start(data: GalaxyData): void {
     el('sysHolder').querySelector('span')!.textContent = signal ? `Near ${store.nameOfSystem(signal.base)}` : 'Faded';
     updateMission(signalMission(store, signal));
     updatePeople('', null, false);
-    el('sysAuto').hidden = el('sysDen').hidden = el('sysPatrol').hidden = el('sysYard').hidden = true;
+    el('sysAuto').hidden = el('sysDen').hidden = el('sysPatrol').hidden = el('sysYard').hidden = el('sysScan').hidden = true;
     const heart = openHeart(store);
     el('sysHeart').hidden = heart?.signal.id !== id;
     el('sysChoose').classList.toggle('primary', !heart?.mine);
@@ -1984,6 +1990,13 @@ function start(data: GalaxyData): void {
     // Whoever is still being shown how things are done has something else to build first.
     const taught = coach.mission(system.id);
     el('sysYard').hidden = foe !== null || (step === null ? !store.buildsShipsAt(system.id) : taught !== null);
+    const look = foe !== null ? null : scanStep(store, data.seed, system);
+    el('sysScan').hidden = look === null;
+    const scanAll = el<HTMLButtonElement>('sysScanAll');
+    if (look && scanAll.textContent !== look.label) scanAll.textContent = look.label;
+    scanAll.disabled = !look?.enabled;
+    // It is what comes first where something is to be built and nothing can be yet.
+    scanAll.classList.toggle('primary', taught !== null);
     const open = el<HTMLButtonElement>('sysYardOpen');
     if (open.textContent !== (step?.label ?? 'Build ships')) open.textContent = step?.label ?? 'Build ships';
     open.disabled = step !== null && !step.enabled;
@@ -2043,7 +2056,7 @@ function start(data: GalaxyData): void {
     own.querySelector('span')!.textContent = holder ? (holder.id === store.you ? 'Held by you' : `Held by ${holder.name}${holder.bot ? ' · Computer' : ''}`) : lair === store.you && lair !== null ? 'Your den' : lair !== null ? `${store.players.get(lair)?.name ?? 'Another pilot'}'s den` : raided ? 'Held by raiders' : risen ? 'In revolt' : 'Nobody holds it';
     updatePeople(system.name, people, mine > 0);
     // Gifts and the rest can wait until the fight for their stores is over.
-    if (plea?.here && mine > 0) el('sysPeople').hidden = el('sysYard').hidden = true;
+    if (plea?.here && mine > 0) el('sysPeople').hidden = el('sysYard').hidden = el('sysScan').hidden = true;
     // On a phone the list of worlds gives way to the ships while there are any to fly.
     document.body.classList.toggle('commanding', mine > 0);
     el('mission').hidden = false;
@@ -2101,7 +2114,7 @@ function start(data: GalaxyData): void {
 
   store.subscribe(updateField);
 
-  const worldCard = setupWorldCard(store, data.seed, { onScan: (at, body) => game.scan(at, body), onRaise: (at, body, kind) => game.raise(at, body, kind), onRig: (at, body, kind) => game.rig(at, body, kind), onRaze: (at, body, kind) => game.raze(at, body, kind), onYard: visitYard });
+  const worldCard = setupWorldCard(store, data.seed, { onScan: (at, body) => game.scan(at, body), onScanAll: (at) => game.survey(at), onRaise: (at, body, kind) => game.raise(at, body, kind), onRig: (at, body, kind) => game.rig(at, body, kind), onRaze: (at, body, kind) => game.raze(at, body, kind), onYard: visitYard });
 
   /** Shows what is known of a world, and what can be done about it. */
   function openWorld(body: number): void {
@@ -2132,10 +2145,12 @@ function start(data: GalaxyData): void {
     const rests = store.relicAt(system.id);
     systemPanel.setRelic(rests && relicKind(rests.id).name);
     const scanned = store.scans.get(system.id)?.bodies ?? [];
-    const { bodies } = systemDetail(data.seed, system);
-    systemPanel.setMarks([...bodies, null].map((_, i) => {
+    const detail = systemDetail(data.seed, system);
+    systemPanel.setMarks([...detail.bodies, null].map((_, i) => {
       const built = worksNote(works, i);
       if (built) return { text: built, good: true };
+      if (!isKnown(detail, i, scanned)) return { text: 'not scanned', good: false };
+      if (isRich(data.seed, system, i)) return { text: 'rich', good: true };
       if (!scanned.includes(i)) return { text: '', good: false };
       return canSettle(data.seed, system, i) ? { text: 'can settle', good: true } : { text: 'scanned', good: false };
     }), store.natives && (store.holdings.get(system.id) === store.you || works.some((work) => work.body === ORBIT)) ? [store.players.get(store.holdings.get(system.id) ?? '')?.capital === system.id ? 'shipyard' : '', orbitNote(works, 2)].filter(Boolean).join(', ') : null);

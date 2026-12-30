@@ -1,6 +1,6 @@
 import {
   BOT_WAR_AFTER_MS, BOT_WAR_FROM, FIT_PART, FREE_SHIPS, MAX_DEFENCE, ORBIT,
-  hasStation, nextForRole, paced, partRoom, partsTaken, populationOf, rigLimit, roomAt, roomTaken, rolesAt, systemDetail,
+  hasStation, nextForRole, paced, partRoom, partsTaken, populationOf, rigLimit, roomAt, roomTaken, rolesAt, systemDetail, unscanned,
   type BotKind, type Build, type Fit, type GalaxyData, type PartKind, type Resource, type Role, type Ship, type SitePlan, type Point, type Stance, type StarSystem, type StationKind, type Stock, type Work, type WorkKind,
 } from '@galaxy/shared';
 import type { Account } from './store.ts';
@@ -35,6 +35,8 @@ export interface Place {
   asks: number;
   /** How close its people are to rising, from 0 to 1. */
   restless: number;
+  /** Which of its worlds they have scanned. */
+  scanned: readonly number[];
   /** What they have found in its outskirts that is still there. */
   known: SitePlan[];
 }
@@ -50,6 +52,8 @@ export interface Sight {
   /** What comes in each second. */
   output: Stock;
   held: string[];
+  /** The system one of their Cutters is scanning the worlds of. */
+  scanning: string | null;
   /** Their ships, with the share of its hull each has, the signal it is at, if any, and where it is there or in a system it could fly about in. */
   ships: { ship: Ship; share: number; camp: string | null; spot: Point | null }[];
   builds: Build[];
@@ -211,6 +215,13 @@ export class Bots {
       else return;
     }
     if (!home) return;
+    // Nothing can be built on a world nobody has scanned, so whoever is at a system of theirs sees to that before they go.
+    const unseen = (system: string) => sight.held.includes(system) && !sight.at(system).enemies && unscanned(systemDetail(this.seed, this.systems.get(system)!), sight.at(system).scanned).length > 0;
+    const site = sight.scanning ?? [...docked].find(([system, ships]) => unseen(system) && ships.some(({ fit }) => fit === 'cutter'))?.[0];
+    if (site !== undefined && docked.has(site)) {
+      if (sight.scanning === null) world.survey(id, site);
+      return;
+    }
     // Whoever is out with nothing to do there comes home.
     for (const [system, ships] of docked) {
       if (system === home || (sight.held.includes(system) && sight.at(system).enemies)) continue;
@@ -234,6 +245,10 @@ export class Bots {
     // Something of theirs is in trouble.
     const trouble = sight.held.find((system) => system !== home && (sight.at(system).enemies || sight.at(system).raided));
     if (trouble && good(trouble, 0.3) && send({ to: trouble, kind: 'help', until: now + paced(180_000, pace) })) return;
+    // A Cutter goes to look over worlds of theirs that nobody has scanned yet.
+    const [guide] = squadron.filter(({ fit }) => fit === 'cutter');
+    const next = sight.held.find((system) => system !== home && unseen(system));
+    if (guide && next && !sight.ships.some(({ ship }) => ship.journey?.stops.at(-1)!.id === next) && world.move(id, [guide.id], next).ok) return;
     // Friends are asked to join, once nothing keeps them from it.
     if (sight.held.length < temper.enough) {
       const [friend] = [...this.around(sight, 3, (system) => sight.at(system).stance === 'ally' || sight.at(system).holder === id).keys()].map(sight.at)
@@ -461,10 +476,10 @@ export class Bots {
   }
 
   /** Builds whatever there is room for in a system, the least first. */
-  private please(id: string, { system: at, works }: Place): boolean {
+  private please(id: string, { system: at, works, scanned }: Place): boolean {
     const system = this.systems.get(at)!;
     for (const role of rolesAt(this.seed, system)) {
-      const next = nextForRole(this.seed, system, populationOf(system), works, role);
+      const next = nextForRole(this.seed, system, populationOf(system), works, role, scanned);
       if (next && this.world.raise(id, at, next.body, next.kind).ok) return true;
     }
     return false;
@@ -488,14 +503,14 @@ export class Bots {
     const { world, seed } = this;
     const system = this.systems.get(capital)!;
     const detail = systemDetail(seed, system);
-    const { works } = sight.at(capital);
+    const { works, scanned } = sight.at(capital);
     const main = detail.bodies.findIndex((body) => body.main);
     const city = works.find((work) => work.body === main && work.kind === 'city');
     if (!city) return world.raise(id, capital, main, 'city').ok;
     const wishes: { body: number; kind: WorkKind }[] = [];
     const scarce = (['farming', 'mining', 'fuel'] as const).filter((role) => rolesAt(seed, system).includes(role)).sort((a, b) => this.plenty(sight, GIVES[a]) - this.plenty(sight, GIVES[b]));
     const steps = scarce.flatMap((role) => {
-      const next = nextForRole(seed, system, populationOf(system), works, role);
+      const next = nextForRole(seed, system, populationOf(system), works, role, scanned);
       return next ? [{ next, short: this.plenty(sight, GIVES[role]) < 250 }] : [];
     });
     if (steps[0]?.short) wishes.push(steps[0].next);

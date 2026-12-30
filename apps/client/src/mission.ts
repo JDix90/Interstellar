@@ -97,6 +97,12 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
     return { title, line, tone: 'danger', goals: [{ text: sack.here ? (sack.rebels ? 'Beat the rebels' : 'Destroy the raiders') : 'Be ready for them', value: `${sack.left} ${sack.here ? 'left' : 'coming'}`, state: 'now' }] };
   }
 
+  // Raiders who were hiding on a world, and are after whoever found them.
+  const woken = store.wokenAt(id);
+  if (woken > 0 && enemies.length === 0) {
+    return { title: 'Raiders were hiding here', line: 'Your scan has woken them, and they come for your ships wherever they are.', tone: 'danger', goals: [{ text: 'Destroy them', value: `${woken} left`, state: 'now' }, ...extras] };
+  }
+
   // A friend's freighter that raiders have stopped here, unless there is a worse fight to be had.
   const raid = store.raided(id).find((freighter) => friendly(freighter.owner, id));
   if (raid && enemies.length === 0 && (!holder || friendly(holder.id, id))) {

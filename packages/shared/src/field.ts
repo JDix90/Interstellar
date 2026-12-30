@@ -1223,6 +1223,11 @@ export class Field {
     this.attended.set(owner, t);
   }
 
+  /** Whether they are still taken to be. */
+  attends(owner: string, t: number): boolean {
+    return t - (this.attended.get(owner) ?? t) <= UNATTENDED_MS;
+  }
+
   private moveShip(ship: ShipBody, foes: readonly Body[], t: number, dt: number): void {
     let command = this.commands.get(ship.id)!;
     const { standoff } = FITS[ship.fit];

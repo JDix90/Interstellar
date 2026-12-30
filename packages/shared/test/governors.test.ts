@@ -64,7 +64,7 @@ describe('roles', () => {
       for (const role of rolesAt(galaxy.seed, s)) {
         const works: Work[] = [];
         for (let n = 0; ; n++) {
-          const next = nextForRole(galaxy.seed, s, population, works, role);
+          const next = nextForRole(galaxy.seed, s, population, works, role, detail.bodies.map((_, i) => i));
           if (!next) break;
           expect(n).toBeLessThan(80);
           steps++;

@@ -238,6 +238,13 @@ import {
   STOCK_CAP,
   WORK_INFO,
   WORK_YIELDS,
+  cacheOn,
+  findOn,
+  hiding,
+  isKnown,
+  richAt,
+  unscanned,
+  RAIDERS_EASE,
   cityGuards,
   cityLevels,
   cityPays,
@@ -791,7 +798,7 @@ export class World {
   private freightStale = false;
   /** The worlds each player has scanned, as `player|system`, and the scan each has under way. */
   private readonly surveys = new Map<string, number[]>();
-  private readonly scanning = new Map<string, { system: string; body: number; doneAt: number | null; ship: string }>();
+  private readonly scanning = new Map<string, { system: string; body: number; doneAt: number | null; ship: string; on: boolean }>();
   /** Players who were last sent what they see of systems they are watching, and which those are. */
   private readonly sighted = new Map<string, Set<string>>();
   /** The system each player is watching, on each device they have open. */
@@ -1517,12 +1524,14 @@ export class World {
         batteries: this.gunsAt(system).map(({ hull }) => hull),
         asks: holder === null && this.population.has(system) ? joinPrice(this.population.get(system)!, this.outskirts.get(system)?.rescuer === playerId, this.serves(playerId, 'envoy')) : 0,
         restless: this.unrest.get(system)?.level ?? 0,
+        scanned: this.surveys.get(`${playerId}|${system}`) ?? [],
         // Only what they have come across themselves.
         known: this.planOf(system).sites.filter(({ id }) => (this.charts.get(`${playerId}|${system}`) ?? []).includes(id) && !this.outskirts.get(system)?.gone.includes(id)),
       };
     };
     return {
       now, pace: this.pace, me, at,
+      scanning: this.scanning.get(playerId)?.system ?? null,
       credits: this.creditsOf(me, now),
       income: this.income.get(playerId) ?? 0,
       stock: this.stockOf(me, now),
@@ -3306,7 +3315,7 @@ export class World {
       this.rigsDue = now + RIGS_EVERY_MS;
       this.rigsStale = true;
     }
-    for (const [player, scan] of this.scanning) {
+    for (const [player, scan] of [...this.scanning]) {
       const { system, body, doneAt, ship: id } = scan;
       const ship = this.ships.get(id);
       const cutter = ship !== undefined && !ship.journey && ship.at === system && ship.fit === 'cutter';
@@ -3321,9 +3330,12 @@ export class World {
       this.scanning.delete(player);
       if (near) {
         this.discover(player, 'world', now);
+        const first = ![...this.surveys].some(([key, bodies]) => key.endsWith(`|${system}`) && bodies.includes(body));
         const bodies = [...(this.surveys.get(`${player}|${system}`) ?? []), body].sort((a, b) => a - b);
         this.surveys.set(`${player}|${system}`, bodies);
         this.store.saveSurvey({ player, system, bodies });
+        const sprung = this.turnUp(player, system, body, id, first, now);
+        if (scan.on && !sprung) this.scanNext(player, system, now, id);
       } else this.tell(player, `The scan at ${this.placeName(system)} was broken off: ${cutter ? 'the Cutter flew too far from the world' : 'the Cutter is not there any more'}.`);
       this.afterwards(() => this.onScans(player, this.scansAt(player, system)));
     }
@@ -3351,13 +3363,37 @@ export class World {
     }
   }
 
+  /** Tells a player what else a scan has turned up on a world, and gives it to them. The first to scan a world has what was hidden there, for good or ill. Says whether raiders have come out. */
+  private turnUp(player: string, system: string, body: number, ship: string, first: boolean, now: number): boolean {
+    const place = this.systems.get(system)!;
+    const find = this.natives ? findOn(this.seed, place, body) : null;
+    const { name } = systemDetail(this.seed, place).bodies[body]!;
+    if (find === 'rich') {
+      const made = workKindsAt(this.seed, place, body).flatMap((kind) => WORK_YIELDS[kind] ?? []);
+      this.tell(player, `${name} is rich in ${inWords(made)}. Whatever is made there is doubled.`, { system, tone: 'good', log: true });
+    }
+    if (find === null || find === 'rich' || !first) return false;
+    if (find === 'cache') {
+      const { credits, resource, amount } = cacheOn(this.seed, place, body);
+      this.earn(player, credits, now);
+      this.gatherStock(player, { [resource]: amount }, now);
+      this.tell(player, `Somebody hid a cache on ${name}, and never came back for it: ${credits} credits and ${amount} ${resource}.`, { system, tone: 'good', log: true });
+      return false;
+    }
+    // They lie low for a beginner, at anyone's capital, and for a Cutter with nobody there to fly it.
+    const field = this.fields.get(system);
+    const at = field?.placeOf(ship);
+    if (!field?.attends(player, this.fieldClock) || !at || this.countOf(player) < RAIDERS_EASE || [...this.accounts.values()].some(({ capital }) => capital === system)) return false;
+    const count = hiding(this.dangerOf(player, system));
+    field.spring(count, Math.max(AMBUSH_RAIDERS, ...field.sorties) + 1, at);
+    this.changeOutskirts(system, { out: field.sorties, downedAt: now });
+    this.tell(player, `Raiders were hiding on ${name}, and the scan has found them: ${count} ships.`, { system, tone: 'bad', log: true });
+    return true;
+  }
+
   /** Whether a ship docked at a system is near enough to one of its worlds to scan it. With nobody there to fly it, it is wherever it needs to be. */
   private nearWorld(shipId: string, system: string, body: number): boolean {
-    const at = this.fields.get(system)?.placeOf(shipId);
-    if (!at) return true;
-    const detail = systemDetail(this.seed, this.systems.get(system)!);
-    const world = worldPost(detail, body);
-    return Math.hypot(at.x - world.x, at.y - world.y) <= scanReach(detail.bodies[body]!);
+    return this.offWorld(shipId, system, body) <= scanReach(systemDetail(this.seed, this.systems.get(system)!).bodies[body]!);
   }
 
   private endScan(playerId: string): void {
@@ -3367,7 +3403,7 @@ export class World {
 
   private scansAt(playerId: string, system: string): Scans {
     const under = this.scanning.get(playerId);
-    return { system, bodies: [...(this.surveys.get(`${playerId}|${system}`) ?? [])], scanning: under?.system === system ? { body: under.body, doneAt: under.doneAt } : null };
+    return { system, bodies: [...(this.surveys.get(`${playerId}|${system}`) ?? [])], scanning: under?.system === system ? { body: under.body, doneAt: under.doneAt, ...(under.on && { on: true }) } : null };
   }
 
   /** Everything a player's cutters have found out, for when they join. */
@@ -3383,37 +3419,87 @@ export class World {
     const now = this.now();
     this.advance(now);
     const outcome = ((): Outcome => {
-      if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before scanning.');
       const system = this.systems.get(at);
-      if (!system) return fail('unknown-system', 'That system is not on the map.');
-      const detail = systemDetail(this.seed, system);
-      if (!detail.bodies[body]) return fail('no-world', 'There is no such world there.');
-      const cutters = this.dockedAt(at).filter((ship) => ship.owner === playerId && ship.fit === 'cutter');
-      if (cutters.length === 0) return fail('no-cutter', 'Only a Cutter can scan a world, and you have none there.');
+      if (system && !systemDetail(this.seed, system).bodies[body]) return fail('no-world', 'There is no such world there.');
+      const { refused, cutters } = this.cuttersAt(playerId, at);
+      if (refused) return refused;
       if (this.surveys.get(`${playerId}|${at}`)?.includes(body)) return { ok: true };
       const under = this.scanning.get(playerId);
       if (under?.system === at && under.body === body) return { ok: true };
       if (this.natives) this.syncFields(now);
-      const field = this.fields.get(at);
-      const world = worldPost(detail, body);
-      const off = ({ id }: Ship) => {
-        const place = field?.placeOf(id) ?? world;
-        return Math.hypot(place.x - world.x, place.y - world.y);
-      };
-      const cutter = cutters.reduce((best, ship) => (off(ship) < off(best) ? ship : best));
-      const near = this.nearWorld(cutter.id, at, body);
-      if (!near) {
-        const from = field!.placeOf(cutter.id)!;
-        const k = scanBerth(detail.bodies[body]!) / off(cutter);
-        field!.steer(playerId, world.x + (from.x - world.x) * k, world.y + (from.y - world.y) * k, [cutter.id]);
-      }
-      this.scanning.set(playerId, { system: at, body, doneAt: near ? now + SCAN_MS : null, ship: cutter.id });
-      if (under && under.system !== at) this.afterwards(() => this.onScans(playerId, this.scansAt(playerId, under.system)));
-      this.afterwards(() => this.onScans(playerId, this.scansAt(playerId, at)));
+      const [cutter] = this.byDistance(at, body, cutters);
+      this.beginScan(playerId, at, body, cutter!.id, false, now);
       return { ok: true };
     })();
     this.finish(now);
     return outcome;
+  }
+
+  /** Has a cutter of a player's go round every world of the system it is at that has to be scanned before anything can be built on it. */
+  survey(playerId: string, at: string): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      const { refused } = this.cuttersAt(playerId, at);
+      if (refused) return refused;
+      const under = this.scanning.get(playerId);
+      if (under?.system === at && under.on) return { ok: true };
+      if (this.natives) this.syncFields(now);
+      return this.scanNext(playerId, at, now) ? { ok: true } : fail('no-world', 'Every world there has been scanned already.');
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  /** The cutters a player has at a system to scan with, or why there is no scanning there. */
+  private cuttersAt(playerId: string, at: string): { refused: Outcome | null; cutters: Ship[] } {
+    const cutters = this.dockedAt(at).filter((ship) => ship.owner === playerId && ship.fit === 'cutter');
+    const refused = !this.accounts.has(playerId) ? fail('not-joined', 'Join before scanning.')
+      : !this.systems.has(at) ? fail('unknown-system', 'That system is not on the map.')
+      : cutters.length === 0 ? fail('no-cutter', 'Only a Cutter can scan a world, and you have none there.')
+      : null;
+    return { refused, cutters };
+  }
+
+  /** Has a cutter go on to the nearest world that is still to be scanned: the one that has just scanned another, or whichever is nearest to any. Says whether there was one. */
+  private scanNext(playerId: string, at: string, now: number, by?: string): boolean {
+    const detail = systemDetail(this.seed, this.systems.get(at)!);
+    const cutters = this.dockedAt(at).filter((ship) => ship.owner === playerId && ship.fit === 'cutter' && (by === undefined || ship.id === by));
+    const [next] = unscanned(detail, this.surveys.get(`${playerId}|${at}`))
+      .flatMap((body) => this.byDistance(at, body, cutters).slice(0, 1).map((ship) => ({ body, ship, off: this.offWorld(ship.id, at, body) })))
+      .sort((a, b) => a.off - b.off || a.body - b.body);
+    if (!next) return false;
+    this.beginScan(playerId, at, next.body, next.ship.id, true, now);
+    return true;
+  }
+
+  /** How far a ship docked at a system is from one of its worlds. With nobody there to fly it, it is wherever it needs to be. */
+  private offWorld(shipId: string, system: string, body: number): number {
+    const field = this.fields.get(system);
+    const at = field?.attends(this.ships.get(shipId)!.owner, this.fieldClock) ? field.placeOf(shipId) : undefined;
+    const world = worldPost(systemDetail(this.seed, this.systems.get(system)!), body);
+    return at ? Math.hypot(at.x - world.x, at.y - world.y) : 0;
+  }
+
+  private byDistance(system: string, body: number, ships: readonly Ship[]): Ship[] {
+    return [...ships].sort((a, b) => this.offWorld(a.id, system, body) - this.offWorld(b.id, system, body));
+  }
+
+  /** Sets a cutter to scan a world, or sends it there first. With `on` it goes on to the others after it. */
+  private beginScan(playerId: string, at: string, body: number, ship: string, on: boolean, now: number): void {
+    const detail = systemDetail(this.seed, this.systems.get(at)!);
+    const near = this.nearWorld(ship, at, body);
+    if (!near) {
+      const field = this.fields.get(at)!;
+      const world = worldPost(detail, body);
+      const from = field.placeOf(ship)!;
+      const k = scanBerth(detail.bodies[body]!) / this.offWorld(ship, at, body);
+      field.steer(playerId, world.x + (from.x - world.x) * k, world.y + (from.y - world.y) * k, [ship]);
+    }
+    const under = this.scanning.get(playerId);
+    this.scanning.set(playerId, { system: at, body, doneAt: near ? now + SCAN_MS : null, ship, on });
+    if (under && under.system !== at) this.afterwards(() => this.onScans(playerId, this.scansAt(playerId, under.system)));
+    this.afterwards(() => this.onScans(playerId, this.scansAt(playerId, at)));
   }
 
   /**
@@ -3456,8 +3542,8 @@ export class World {
     const busy = speed === null ? undefined : peopleBusy(detail, works, body, kind);
     if (busy) return fail('busy', `The people there are building something already: ${oneOf(busy.kind)}.`);
     if (work && work.level >= mostLevels(kind)) return fail('no-work', 'It is as large as it can be.');
+    if (!work && !isKnown(detail, body, this.surveys.get(`${playerId}|${at}`))) return fail('not-scanned', 'Have a Cutter scan that world first.');
     if (!work && kind === 'city' && !detail.bodies[body]!.main) {
-      if (!this.surveys.get(`${playerId}|${at}`)?.includes(body)) return fail('not-scanned', 'Have a Cutter scan that world first.');
       if (!hasSettlers(system, works)) return fail('no-work', 'Too few people live there to settle another world. It takes millions, or a city of level 2.');
     }
     if (WORK_YIELDS[kind] !== null && workersUsed(works) >= workersOf(this.population.get(at)!, works)) return fail('no-workers', 'There are no workers to spare there. A larger city would bring more.');
@@ -3888,6 +3974,8 @@ export class World {
         }
         continue;
       }
+      // A Cutter with nobody there to fly it looks over the worlds that nothing can be built on yet.
+      if (!this.scanning.has(account.id) && !this.fields.has(at)) this.scanNext(account.id, at, now);
       if (works.some((work) => work.doneAt !== null)) continue;
       const next = nextForRole(this.seed, this.systems.get(at)!, this.population.get(at)!, works, role, this.surveys.get(`${account.id}|${at}`));
       if (next && canSpare(workPrice(next.kind, next.level), credits, stock)) this.raiseAt(account.id, at, next.body, next.kind, now, false);
@@ -7224,7 +7312,7 @@ export class World {
   /** What a system makes each second at pace 1, given what its holder is short of. */
   private yieldsAt(owner: string, system: string): Stock {
     const driven = this.runs(system, 'taskmaster') ? DRIVEN_YIELD : 1;
-    return yieldsOf(this.population.get(system)!, this.worksAt(system), (kind) => paceWhen(this.shortOf(owner), kind) * driven);
+    return yieldsOf(this.population.get(system)!, this.worksAt(system), (kind) => paceWhen(this.shortOf(owner), kind) * driven, richAt(this.seed, this.systems.get(system)!));
   }
 
   /** The resources a player has run out of. */

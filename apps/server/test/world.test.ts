@@ -1368,7 +1368,11 @@ describe('World: wardens and flying a system by hand', () => {
       expect(world.raise(ada, at, fit[0]!, 'city')).toEqual({ ok: false, code: 'too-poor', message: 'You still need 30 food.' });
       rich();
       put(built(farm, 'farm', 3), built(skimmer, 'skimmer', 3));
-      expect(why(placeFor(at, 'mine', [farm, skimmer]), 'mine')).toBe('no-workers');
+      const dig = placeFor(at, 'mine', [farm, skimmer]);
+      // Nothing new goes up on a world nobody has been over.
+      expect(why(dig, 'mine')).toBe('not-scanned');
+      scan(dig);
+      expect(why(dig, 'mine')).toBe('no-workers');
       expect(why(farm, 'farm')).toBe('no-work');
       put(built(main, 'city', 3), built(farm, 'farm', 1, { hurt: true, mendsAt: null }));
       expect(why(farm, 'farm')).toBe('no-work');

@@ -354,6 +354,8 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
             return world.attack(playerId, message.at);
           case 'scan':
             return world.scan(playerId, message.at, message.body);
+          case 'survey':
+            return world.survey(playerId, message.at);
           case 'raise':
             return world.raise(playerId, message.at, message.body, message.kind);
           case 'rig':

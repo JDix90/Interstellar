@@ -287,6 +287,7 @@ describe('World: shipyards', () => {
 describe('World: scans', () => {
   it('need the Cutter near the world, and send it there if it is not', () => {
     const { world, inside, ada, run, until, guard, clock } = line();
+    inside.surveys.clear();
     world.view(ada, capital);
     run(400);
     const { fields } = inside as unknown as Peek;
@@ -310,6 +311,7 @@ describe('World: scans', () => {
 
   it('are broken off when the Cutter is sent somewhere else, or flies off', () => {
     const { world, inside, ada, run, until, news } = line();
+    inside.surveys.clear();
     world.view(ada, capital);
     run(400);
     expect((inside as unknown as Peek).fields.has(capital)).toBe(true);
