@@ -71,7 +71,7 @@
         <section id="tide" class="pop pop-left" aria-label="The Tide" hidden>
           <button class="icon" type="button" aria-label="Close">&times;</button>
           <h2>The Tide</h2>
-          <p id="tideText"></p>
+          <div id="tideBody" class="tide-body"></div>
           <button id="tideHeart" class="primary" type="button" hidden>Choose what to do with the Heart</button>
         </section>
         <section id="pilots" class="pop" aria-label="Pilots" hidden>
@@ -440,8 +440,19 @@
         <div class="book-foot">
           <label><input id="bookGoals" type="checkbox" /> Suggest what to do next</label>
           <label><input id="bookNews" type="checkbox" /> Explain new things as I meet them</label>
-          <button id="bookAgain" type="button">Show the first steps again</button>
+          <div class="book-again"><button id="bookPrologue" type="button">See the opening</button><button id="bookAgain" type="button">Show the first steps again</button></div>
         </div>
+      </div>
+    </dialog>
+
+    <dialog id="prologue" class="prologue" aria-labelledby="prologueText">
+      <div class="prologue-shade" aria-hidden="true"></div>
+      <button id="prologueSkip" type="button">Skip</button>
+      <div class="prologue-words">
+        <p id="prologueText" aria-live="polite"></p>
+        <ol id="prologueAims" class="prologue-aims" hidden></ol>
+        <button id="prologueGo" class="primary" type="button">Next</button>
+        <p id="prologueDots" class="prologue-dots" aria-hidden="true"></p>
       </div>
     </dialog>
 

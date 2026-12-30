@@ -29,6 +29,8 @@ const MAX_POLAR = 1.42;
 
 /** Default limits and starting view, sized for the galaxy map. */
 export const GALAXY_LIMITS: RigLimits = { minDist: 8, maxDist: 420, maxTargetRadius: 170 };
+/** How quickly a view eases to where it is going, as a rule. */
+export const HASTE = 7;
 export const HOME: RigHome = { dist: 300, polar: 0.78, azimuth: 0 };
 
 interface View extends RigHome {
@@ -45,6 +47,8 @@ export class OrbitRig {
   dragged = false;
   /** With reduced motion on, the view snaps instead of easing. */
   instant = false;
+  /** How quickly the view gets to where it is going: the share of the way left that it covers in a second, as a rate. */
+  haste = HASTE;
   /** Several rigs can share one canvas; only an enabled one reacts to input. */
   enabled = true;
   /** Whether dragging draws a box, to choose things with, and does not move the view. A mouse then turns it with the right button, or with Alt or Ctrl held. */
@@ -214,7 +218,7 @@ export class OrbitRig {
   }
 
   update(dt: number): void {
-    const k = this.instant ? 1 : 1 - Math.exp(-dt * 7);
+    const k = this.instant ? 1 : 1 - Math.exp(-dt * this.haste);
     this.view.target.lerp(this.goal.target, k);
     this.view.dist += (this.goal.dist - this.view.dist) * k;
     this.view.polar += (this.goal.polar - this.view.polar) * k;

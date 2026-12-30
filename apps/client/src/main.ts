@@ -108,7 +108,7 @@ import { RELIC, YARD, setupWorldCard } from './world.ts';
 import { relicPost, wielderText } from './relics.ts';
 import { isMoment, quarryOf, specialState, type Quarry } from './quarry.ts';
 import { EDGE_PX, EDGE_PX_COVERED, EDGE_WAIT_MS, LOOK_KEYS, edgePush } from './roam.ts';
-import { breakersText, defendersText, threatNote, threatTo, tideStatus, wildNote, wreckText, type Threat } from './tide.ts';
+import { breakersText, defendersText, threatNote, threatTo, wildNote, wreckText, type Threat } from './tide.ts';
 import { EventLayer, RIFT_COLOR, type Front } from './events.ts';
 import { LabelLayer, type LabelState } from './labels.ts';
 import { formatRate, formatCountdown, formatPay, formatSpan } from './format.ts';
@@ -130,6 +130,8 @@ import { setupCoach } from './coach.ts';
 import { fitIcon, markMore, setupChronicle, setupLayers, setupPanel, setupSearch, setupSystemPanel, type Stat, type Tag } from './ui.ts';
 import { courtFull, mood, setupCourt } from './court.ts';
 import { setupMissed } from './missed.ts';
+import { setupPrologue } from './prologue.ts';
+import { setupTidePanel } from './tidePanel.ts';
 import { pirateChoice, setupFallen } from './pirates.ts';
 import { keepPinches } from './pinch.ts';
 import { watchPage } from './watch.ts';
@@ -785,6 +787,22 @@ function start(data: GalaxyData): void {
   };
 
   const keyed = (name: string) => (profile ? `${name}.${profile}` : name);
+  /** Plays over the map, so it waits until there is one to play over. */
+  const prologue = setupPrologue(store, rig, data.systems.map((system) => system.id), (system) => galaxy.positions[indexById.get(system) ?? -1] ?? null, keyed('atlas.prologue'), {
+    onStart() {
+      popovers.close();
+      select(-1);
+    },
+    onEnd() {
+      const home = store.me?.capital ?? store.myShips[0]?.at;
+      if (home) rig.flyTo(galaxy.positions[indexById.get(home)!]!, 60);
+    },
+  });
+  el('bookPrologue').addEventListener('click', () => {
+    el<HTMLDialogElement>('handbook').close();
+    if (closeUp) exitSystem(() => prologue.play());
+    else prologue.play();
+  });
   const coach = setupCoach(store, { seed: data.seed, systems: data.systems, find: (id) => data.systems[indexById.get(id) ?? -1], graph: graphNow }, keyed('atlas.guide'), keyed('atlas.tutorial'), {
     selected: () => (state.selected >= 0 ? data.systems[state.selected]!.id : null),
     inside: () => (closeUp ? closeUp.signal ?? closeUp.place.id : null),
@@ -807,6 +825,8 @@ function start(data: GalaxyData): void {
       rig.flyTo(position, Math.min(rig.distance, 60));
     },
     pressed: () => alertsOf(store, friendly, (signal) => heeded.has(signal)).some(({ tone }) => tone === 'danger'),
+    // Somebody who follows a link to a system wants to see that.
+    onNewcomer: () => void (closeUp || state.selected >= 0 || prologue.offer()),
   });
 
   const paint = setupPaint(store, (livery) => game.paint(livery));
@@ -848,6 +868,7 @@ function start(data: GalaxyData): void {
     if (sheetsBelow()) popovers.close();
     select(indexById.get(system)!, true);
   };
+  setupTidePanel(store, friendly, go);
   setupHud(data, store, {
     onRename: (name) => game.rename(name),
     chosen: () => chosen,
@@ -860,7 +881,6 @@ function start(data: GalaxyData): void {
     place: () => (closeUp ? closeUp.signal ?? closeUp.place.id : null),
     onEnter: (system) => enterSystem(indexById.get(system)!),
     friendly,
-    tideText: () => tideStatus(store, friendly).text,
     onFind: (playerId) => flyToShip(store.shipsOf(playerId)[0]?.id),
     selectedSystem: () => (state.selected >= 0 ? data.systems[state.selected]!.id : null),
     onPact(playerId) {

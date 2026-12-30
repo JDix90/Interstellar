@@ -27,6 +27,8 @@ export interface CoachHandlers {
   onLead(lead: Lead): void;
   /** Whether something dangerous needs the player now, so that a suggestion can wait. */
   pressed(): boolean;
+  /** Somebody new has just got here, who has done nothing yet. */
+  onNewcomer(): void;
 }
 
 export interface Coach {
@@ -127,6 +129,7 @@ export function setupCoach(store: GameStore, atlas: Atlas, storageKey: string, p
     }
     memory.seen ??= metAlready(sight());
     remember();
+    if (!known && !memory.progress.over && memory.progress.done.length === 0) handlers.onNewcomer();
   }
 
   function finish(step: string): void {

@@ -1,0 +1,170 @@
+import { MAX_DEFENCE, STRIKE_SHARE, fortifyCost, inWords, tidePhase } from '@galaxy/shared';
+import { formatCountdown, formatSpan } from './format.ts';
+import type { GameStore } from './store.ts';
+import { breakersText, callerOf, defendersText, readiness, threatsToMe, tideStatus, type Friendly } from './tide.ts';
+import { plural } from './ui.ts';
+
+// The panel that says what the Tide is doing, what it means for this player,
+// and what they can do about it. What is known is said outright, and what is
+// only reckoned is called that. Why it comes is nobody's to tell here.
+
+/** A system in the list, with how it stands. */
+export interface TideRow {
+  system: string;
+  text: string;
+  /** Reckoned, and so never put as a promise. */
+  state: 'Should hold' | 'Likely to fall' | 'Undefended' | 'Under attack';
+}
+/** Something to do about it. `system` is where the button leads. */
+export interface TideDeed {
+  text: string;
+  system?: string;
+}
+
+export interface TideView {
+  /** Which of the steps along the top it is at. */
+  step: 0 | 1 | 2;
+  title: string;
+  text: string;
+  rowsTitle: string;
+  rows: TideRow[];
+  more: string;
+  deeds: TideDeed[];
+  last: string;
+  /** The wrecks left within reach, the nearest first. */
+  wrecks: { system: string; text: string }[];
+}
+
+const MOST_ROWS = 4;
+
+/** What the panel says now, or null in a game without the Tide. */
+export function tideView(store: GameStore, friendly: Friendly): TideView | null {
+  const { tide, me } = store;
+  if (!tide || !me || tide.tremorAt >= Number.MAX_SAFE_INTEGER) return null;
+  const now = store.now();
+  const name = (system: string) => store.nameOfSystem(system);
+  const held = store.systemsOf(me.id);
+  const threats = threatsToMe(store, friendly);
+  const phase = tidePhase(tide, now);
+  const known = tide.origin !== null;
+  const ready = readiness(store, friendly);
+  const weak = ready.filter(({ holds }) => !holds);
+  const most = Math.ceil(held * STRIKE_SHARE);
+
+  const rows: TideRow[] = known
+    ? threats.map((threat) => ({
+        system: threat.strike.system,
+        text: `${threat.stage === 'coming' ? `About ${breakersText(threat.breakers)}` : breakersText(threat.breakers)} ${threat.stage === 'coming' ? `in ${formatCountdown(threat.left)}` : threat.stage === 'gathering' ? `gathering. They attack in ${formatCountdown(threat.left)}` : 'attacking now'}. ${defendersText(threat) === null ? 'Nothing is there.' : `There: ${defendersText(threat)}.`}`,
+        state: threat.stage === 'in' ? 'Under attack' : defendersText(threat) === null ? 'Undefended' : threat.wouldHold ? 'Should hold' : 'Likely to fall',
+      }))
+    : weak.map(({ system, bare }) => ({ system, text: system === me.capital ? 'Your capital.' : bare ? 'Nothing is there to defend it.' : 'What is there would not be enough.', state: bare ? 'Undefended' : 'Likely to fall' }));
+
+  const deeds: TideDeed[] = [];
+  const worst = known ? threats.find(({ wouldHold, stage }) => !wouldHold && stage !== 'in')?.strike.system : weak[0]?.system;
+  if (worst !== undefined) {
+    const room = (store.defences.get(worst) ?? 0) < MAX_DEFENCE && store.supplyOf(worst) !== 'dark';
+    const price = fortifyCost(store.defenceLevelsOf(me.id), store.goodsAt(worst));
+    if (room) deeds.push({ text: store.myCredits >= price ? `Add a battery at ${name(worst)}, for ${price} credits.` : `A battery at ${name(worst)} would cost ${price} credits.`, system: worst });
+    if (known) deeds.push({ text: `Send ships to ${name(worst)}. Flown by hand they do far better than by themselves.`, system: worst });
+  }
+  // Orders are what stand in for a pilot who is not there.
+  const idle = store.myShips.filter((ship) => ship.order.kind === 'guard' && !ship.claim);
+  if (held > 1 && idle.length > 0 && !store.myShips.some((ship) => ship.order.kind === 'relieve')) deeds.push({ text: `Give some ships the order Relieve: they fly to whatever is attacked, even while you are away.` });
+  if (me.allies.length === 0 && [...store.players.values()].some((player) => player.id !== me.id && !player.pirate)) deeds.push({ text: 'Make an ally. Their ships can help hold what is yours, and earn Renown for it.' });
+
+  const caller = callerOf(store);
+  const status = tideStatus(store, friendly).text;
+  const calm = !known && caller === null;
+  const wrecks = [...store.wild.values()]
+    .filter(({ worth }) => worth > 0)
+    .map((wild) => ({ wild, off: store.offHome(store.placeOf(wild.system) ?? { gx: 0, gy: 0 }) }))
+    .sort((a, b) => a.off - b.off)
+    .slice(0, 2)
+    .map(({ wild }) => ({ system: wild.system, text: `A wreck at ${name(wild.system)}: ${wild.worth} credits${wild.breakers > 0 ? `, guarded by ${breakersText(wild.breakers)}` : ''}.` }));
+  const { last } = tide;
+  return {
+    step: calm || !known ? 0 : phase === 'striking' ? 2 : 1,
+    title: calm ? `Calm for ${formatCountdown(tide.tremorAt - now)}` : !known ? 'It waits to be called' : threats.length === 0 ? 'Not coming for you' : `Tide ${tide.n} is coming for ${inWords(threats.map(({ strike }) => name(strike.system)))}`,
+    text: calm
+      ? `Then a tremor shows where Tide ${tide.n} comes from and every system it will strike, ${formatSpan(tide.startAt - tide.tremorAt)} ahead. Until then nobody knows.${held === 0 ? '' : held === 1 ? ' It may pass you by.' : ` It can strike ${most === 1 ? 'one' : `at most ${most}`} of your ${plural(held, 'system')}.`}`
+      : !known ? status : threats.length === 0 ? `Tide ${tide.n} comes from ${name(tide.origin!)} and strikes ${plural(tide.strikes.length, 'system')}, none of them yours or an ally's.` : `It comes from ${name(tide.origin!)}. A system that holds is kept whole and earns you Renown. One that falls goes wild, and has to be won back.`,
+    rowsTitle: known ? (rows.length > 0 ? 'In its path' : '') : held === 0 ? '' : held === 1 ? `If it came now, ${name(ready[0]!.system)} ${weak.length === 0 ? 'should hold' : 'would likely fall'}` : `If it came now, ${weak.length === 0 ? 'all' : held - weak.length} of ${held} should hold`,
+    rows: rows.slice(0, MOST_ROWS),
+    more: rows.length > MOST_ROWS ? `And ${rows.length - MOST_ROWS} more.` : '',
+    deeds: rows.length === 0 ? [] : deeds.slice(0, 3),
+    last: last ? `Tide ${last.n}: ${last.held} held and ${last.fell} fell.${last.winner === null ? '' : ` ${last.winner === me.id ? 'You' : store.players.get(last.winner)?.name ?? 'Another pilot'} earned the most, ${last.renown} Renown.`}` : '',
+    wrecks,
+  };
+}
+
+const STEPS = ['Calm', 'Warning', 'Attack'];
+const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const make = (tag: string, text = '', kind = '') => Object.assign(document.createElement(tag), { textContent: text, className: kind });
+
+/** Keeps the panel up to date while it is open. `onGo` shows a system on the map. */
+export function setupTidePanel(store: GameStore, friendly: Friendly, onGo: (system: string) => void): void {
+  const panel = el('tide');
+  const box = el('tideBody');
+  let shown = '';
+  const go = (label: string, system: string) => {
+    const button = make('button', label);
+    button.setAttribute('type', 'button');
+    button.addEventListener('click', () => onGo(system));
+    return button;
+  };
+  const render = () => {
+    if (panel.hidden) return;
+    const view = tideView(store, friendly);
+    if (!view) return;
+    // Everything but the clocks says when to build it afresh, so that a button is not taken from under a finger.
+    const key = JSON.stringify([view.step, view.rowsTitle, view.rows.map(({ system, state }) => [system, state]), view.more, view.deeds, view.last, view.wrecks]);
+    if (key !== shown) {
+      shown = key;
+      const steps = make('ol', '', 'tide-steps');
+      steps.append(...STEPS.map((step, i) => {
+        const item = make('li', step, i < view.step ? 'past' : '');
+        if (i === view.step) item.setAttribute('aria-current', 'step');
+        return item;
+      }));
+      const rows = make('ul', '', 'tide-rows');
+      rows.append(...view.rows.map((row) => {
+        const item = make('li');
+        const words = make('div');
+        const head = make('b', store.nameOfSystem(row.system));
+        const state = make('span', row.state, `tide-state ${row.state === 'Should hold' ? 'good' : 'bad'}`);
+        words.append(head, state, make('small'));
+        item.append(words, go('Show', row.system));
+        return item;
+      }));
+      const deeds = make('ul', '', 'tide-deeds');
+      deeds.append(...view.deeds.map(({ text, system }) => {
+        const item = make('li');
+        item.append(make('span', text), ...(system ? [go('Show', system)] : []));
+        return item;
+      }));
+      const after = make('ul', '', 'tide-deeds');
+      after.append(...view.wrecks.map(({ text, system }) => {
+        const item = make('li');
+        item.append(make('span', text), go('Show', system));
+        return item;
+      }));
+      box.replaceChildren(
+        steps, make('h3', '', 'tide-title'), make('p', '', 'tide-text'),
+        ...(view.rowsTitle ? [make('h3', view.rowsTitle)] : []), ...(view.rows.length ? [rows] : []), ...(view.more ? [make('p', view.more)] : []),
+        ...(view.deeds.length ? [make('h3', 'What you can do'), deeds] : []),
+        ...(view.last || view.wrecks.length ? [make('h3', 'What it left behind')] : []), ...(view.last ? [make('p', view.last)] : []), ...(view.wrecks.length ? [after] : []),
+      );
+    }
+    const say = (target: Element | null | undefined, text: string) => target && target.textContent !== text && (target.textContent = text);
+    say(box.querySelector('.tide-title'), view.title);
+    say(box.querySelector('.tide-text'), view.text);
+    const notes = box.querySelectorAll('.tide-rows small');
+    view.rows.forEach((row, i) => say(notes[i], row.text));
+  };
+  panel.addEventListener('opened', () => {
+    shown = '';
+    render();
+  });
+  store.subscribe(render);
+  setInterval(render, 500);
+}

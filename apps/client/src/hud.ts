@@ -229,7 +229,7 @@ export function tideChip(store: GameStore, friendly: Friendly): string {
   if (tide.origin === null && caller !== null) return tide.tremorAt > store.now() ? `Tide rests · ${formatCountdown(tide.tremorAt - store.now())}` : caller === store.you ? 'Tide: yours to call' : `Tide: ${store.players.get(caller)?.name ?? 'another'}’s to call`;
   if (tide.origin === null) return `Calm · ${formatCountdown(tide.tremorAt - store.now())}`;
   const [first] = threatsToMe(store, friendly);
-  if (!first) return `Tide ${tide.n}: not for you`;
+  if (!first) return `Tide ${tide.n} elsewhere`;
   return first.stage === 'in' ? 'Tide attacking' : `Tide ${first.stage === 'coming' ? 'here' : 'attacks'} in ${formatCountdown(first.left)}`;
 }
 
@@ -322,8 +322,6 @@ export interface HudHandlers {
   /** "Start now" beside the watch was clicked. */
   onWatch(): void;
   friendly: Friendly;
-  /** What the Tide means for this player now, in sentences. */
-  tideText(): string;
   /** The system selected on the map, which a patrol would run to, or whose freighter an escort would go with. */
   selectedSystem(): string | null;
 }
@@ -411,7 +409,6 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
     el('tideBtn').hidden = chip === '';
     say(el('barTide'), chip);
     el('tideBtn').classList.toggle('near', threats.length > 0);
-    say(el('tideText'), handlers.tideText());
 
     if (!el('empire').hidden) {
       say(el('empireName'), me.name);
