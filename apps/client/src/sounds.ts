@@ -97,6 +97,40 @@ function loop(samples: Samples, over: number): Samples {
   return out;
 }
 
+/** How evenly spread numbers from 0 to 1 come, the same ones every time. */
+function rolls(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), state | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  };
+}
+
+/**
+ * Small hard things striking one another. Each is two rings and a knock, over
+ * so soon that there is hardly any pitch to it. `apart` says how long until
+ * the next, and `loud` how loud each is. It goes round without a seam: what
+ * runs over the end is heard at the start.
+ */
+function clicks(seconds: number, seed: number, peak: number, apart: (random: () => number) => number, loud: (random: () => number) => number): Samples {
+  const random = rolls(seed);
+  const out = new Float32Array(lengthOf(seconds));
+  const long = lengthOf(0.03);
+  for (let t = 0; t < seconds; t += apart(random)) {
+    const [pitch, knock, gain] = [1700 + 3600 * random() ** 1.5, 480 + 420 * random(), loud(random)];
+    const start = lengthOf(t);
+    for (let i = 0; i < long; i++) {
+      const s = i / SOUND_RATE;
+      const ring = sine(pitch * s) * Math.exp(-s / 0.0017) + 0.6 * sine(pitch * 1.63 * s) * Math.exp(-s / 0.0009) + 0.4 * sine(knock * s) * Math.exp(-s / 0.0045);
+      out[(start + i) % out.length] = out[(start + i) % out.length]! + ring * gain;
+    }
+  }
+  const most = out.reduce((max, x) => Math.max(max, Math.abs(x)), 0);
+  return out.map((x) => (x * peak) / most);
+}
+
 const RECIPES = {
   /** A gun's bolt: a short falling zap. */
   bolt: () => finish(shape(mix([dull(tone(0.17, slide(1250, 240, 0.12), saw), slide(5200, 900, 0.14)), 0.6], [dull(noise(0.17, 2), slide(5000, 900, 0.1)), 0.45]), struck(0.0015, 0.038)), 0.5),
@@ -169,7 +203,21 @@ const RECIPES = {
     const most = both.reduce((max, x) => Math.max(max, Math.abs(x)), 0);
     return both.map((x) => (x * 0.5) / most);
   },
+  /** The Tide close by: single clicks with waits between them, and now and then a quick run, as of something with many legs. */
+  ticks: () => {
+    let run = 0;
+    return clicks(5.3, 21, 0.6, (random) => {
+      if (run === 0 && random() < 0.3) run = 3 + Math.floor(random() * 6);
+      if (run > 0 && --run > 0) return 0.024 + random() * 0.016;
+      return 0.1 + random() ** 2 * 0.7;
+    }, (random) => 0.25 + 0.75 * random() ** 2);
+  },
+  /** All of the Tide, on every side: so many that they run together, like hail. */
+  hail: () => clicks(3.7, 22, 0.6, (random) => -Math.log(1 - random()) / 170, (random) => 0.05 + 0.95 * random() ** 5),
 };
+
+/** What goes round for as long as it is wanted, and has no end of its own. */
+export const LOOPS: ReadonlySet<SoundName> = new Set(['engine', 'ticks', 'hail']);
 
 export type SoundName = keyof typeof RECIPES;
 export const SOUND_NAMES = Object.keys(RECIPES) as SoundName[];

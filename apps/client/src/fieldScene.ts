@@ -8,6 +8,7 @@ import { GREAT_COLOR } from './greatworks.ts';
 import { buildCraft, darkLook, relicShapes, repaint, shipLook, type Craft, type CraftMesh, type Look } from './models.ts';
 import type { Ear, Playing } from './sound.ts';
 import { heardFrom, type SoundName } from './sounds.ts';
+import { clicksOf } from './omens.ts';
 import { beatAt, Swarm, type Light } from './swarm.ts';
 import { TideWave, type Coming } from './tidewave.ts';
 import type { Rising } from './building.ts';
@@ -192,6 +193,8 @@ export interface Setting {
   tide: Omit<Coming, 'left'> | null;
   /** Where breakers here come from and take what they get, in map units from the main world. */
   muster: { x: number; z: number } | null;
+  /** Those of the Tide that are on their way here and can be heard. */
+  nearing: { near: number; at: { x: number; z: number } } | null;
   /** How dark it is, from 0 to 1. */
   dark: number;
   /** What is being built here. */
@@ -481,7 +484,25 @@ export class FieldScene {
     const sun = tint(setting.sunColor);
     this.swarm.update(time, dt, sun, dark, this.effects, pxScale);
     this.breakers = tide ? Math.max(this.breakers, lights.length) : 0;
-    this.wave.update(tide && { ...tide, left: this.breakers > 0 ? lights.length / this.breakers : 1 }, time, dt, sun, dark, this.v.copy(camera.position).sub(setting.main), pxScale);
+    const left = this.breakers > 0 ? lights.length / this.breakers : 1;
+    this.wave.update(tide && { ...tide, left }, time, dt, sun, dark, this.v.copy(camera.position).sub(setting.main), pxScale);
+    this.clicking(lights, left, setting);
+  }
+
+  /** What is to be heard of the breakers here, of the wave behind them, and of those on their way. */
+  private clicking(lights: readonly Light[], left: number, { muster, tide, nearing }: Setting): void {
+    if (!this.ear || !this.hearing) return;
+    const { camera, main, distance } = this.hearing;
+    const { state } = this.wave;
+    const heard = lights.map(({ x, y, z }) => {
+      const p = this.v.set(x, y, z).add(main).project(camera);
+      return heardFrom(p.x, p.y, p.z > 1, distance).gain;
+    });
+    const how = clicksOf({ nearing: nearing?.near ?? null, wave: tide && { ...tide, round: state.round, left }, lights: heard, busy: this.swarm.busy, hushed: state.there && state.over !== null });
+    // They are heard from where they gather, as the view is turned.
+    const from = nearing?.at ?? muster;
+    const across = this.v.setFromMatrixColumn(camera.matrixWorld, 0);
+    this.ear.clicks({ ...how, pan: from ? (0.85 * (across.x * from.x + across.z * from.z)) / Math.max(1, Math.hypot(from.x, from.z)) : 0 });
   }
 
   /** The nearest thing that is built here, within so many map units. */

@@ -127,7 +127,8 @@ import { buildSpaceView, buildSystemView, type SystemView } from './systemView.t
 import { FieldLayer, unitsNow } from './field.ts';
 import { FieldScene, RELIC_ID, RELIC_SIZE, YARD_ID } from './fieldScene.ts';
 import { SoundBoard } from './sound.ts';
-import { HornWatch, duskAt, hornSound, lampsOut, musterAt, waveAt } from './omens.ts';
+import { Stain, spreadOf } from './stain.ts';
+import { HornWatch, duskAt, hornSound, lampsOut, musterAt, nearing, waveAt } from './omens.ts';
 import { setupPaint } from './paint.ts';
 import { raidText, whoseFreighter } from './freight.ts';
 import { missionOf, type Mission } from './mission.ts';
@@ -210,6 +211,9 @@ function start(data: GalaxyData): void {
   const indexById = new Map(data.systems.map((s, i) => [s.id, i]));
   const indexOf = (system: StarSystem) => indexById.get(system.id)!;
   const routeGraph = buildRouteGraph(data);
+  const stain = new Stain(routeGraph, galaxy.positions, galaxy.overlays.hopPoints, lowPower);
+  stain.animate = !reducedMotion;
+  galaxy.scene.add(stain.group);
 
   const state: LabelState = { hover: -1, selected: -1, showGrid: false, showNames: true, routeEnds: [], routeStops: [] };
   let dpr = 1;
@@ -223,6 +227,7 @@ function start(data: GalaxyData): void {
       cam.updateProjectionMatrix();
     }
     galaxy.resize(innerHeight, FOV, dpr);
+    stain.resize(innerHeight, FOV, dpr);
     labels.resize(innerWidth, innerHeight, dpr);
   };
   window.addEventListener('resize', resize);
@@ -767,6 +772,7 @@ function start(data: GalaxyData): void {
     const { out, spread } = lampsOut(routeGraph, store);
     const origin = store.tide?.origin ?? null;
     galaxy.shade(origin === null ? null : indexById.get(origin) ?? null, 0.25 + 0.75 * spread, new Set([...out].map((id) => indexById.get(id)!)));
+    stain.set(spreadOf(store));
     const here = closeUp ? data.systems[closeUp.index]! : store.home;
     for (const horn of horns.hear(store)) {
       const at = horn.from === null ? null : store.placeOf(horn.from);
@@ -2560,7 +2566,7 @@ function start(data: GalaxyData): void {
         const v = new THREE.Vector3(main.x + x * FIELD_SCALE, 0, main.z + y * FIELD_SCALE).project(systemCamera);
         return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight };
       },
-      __atlas: { data, rig, systemRig, state, select, routeGraph, enterSystem, exitSystem, chooseFreighter, enterSignal, goToSignal, focusBody, closeUp: () => closeUp, store, game, ships, labels, events, sound, fieldLayer, fieldScene, chosen: () => chosen, choose, sendTo },
+      __atlas: { data, rig, stain, systemRig, state, select, routeGraph, enterSystem, exitSystem, chooseFreighter, enterSignal, goToSignal, focusBody, closeUp: () => closeUp, store, game, ships, labels, events, sound, fieldLayer, fieldScene, chosen: () => chosen, choose, sendTo },
     });
   }
 
@@ -2618,6 +2624,7 @@ function start(data: GalaxyData): void {
         rising: units ? risingAt(store, data.seed, here) : [],
         tide: closeUp.signal ? null : waveAt(store, data.seed, here.id),
         muster: closeUp.signal ? null : musterAt(store, data.seed, here.id),
+        nearing: closeUp.signal ? null : nearing(store, data.seed, here.id),
         dark: closeUp.signal ? 0 : dusky,
       };
       fieldScene.update(store, here.id, units, setting, systemCamera, systemRig.distance, time, dt, innerWidth, innerHeight, dpr);
@@ -2657,6 +2664,7 @@ function start(data: GalaxyData): void {
     moveView(dt);
     rig.update(dt);
     galaxy.update(time, rig.distance);
+    stain.update(time, dt);
     renderer.render(galaxy.scene, camera);
     labels.draw(camera, rig.distance, state);
     events.draw(camera, store, innerWidth, innerHeight, dpr);

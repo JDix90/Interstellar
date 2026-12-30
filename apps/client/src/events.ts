@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RESISTANCE_WARNING_MS, LIGHT_RANGE, PARTS, greatInAction, isFinished, PATROL_MS, RAID_WARNING_MS, REACHES, RIPPLE_WARNING_MS, SACK_MS, gridToWorld, paced, type RouteGraph } from '@galaxy/shared';
+import { RESISTANCE_WARNING_MS, LIGHT_RANGE, PARTS, greatInAction, isFinished, PATROL_MS, RAID_WARNING_MS, REACHES, SACK_MS, gridToWorld, paced, type RouteGraph } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 import { clearBelow, type Placed } from './place.ts';
 import { PATROL_COLOR, REBEL_COLOR, RAIDER_COLOR, drawGreat } from './glyphs.ts';
@@ -210,8 +210,9 @@ export class EventLayer {
   }
 
   /**
-   * The Tide: rings at its origin, a streak on its way to each system it will
-   * strike, and a ring round each of those that tightens as breakers gather.
+   * The Tide, in words and rings: where it comes from, and round each system it
+   * will strike a ring that tightens as breakers gather. The Tide itself, and
+   * the ways it takes, are in stain.ts.
    */
   private drawTide(camera: THREE.Camera, store: GameStore, beat: number, width: number, height: number): void {
     const { ctx } = this;
@@ -222,53 +223,16 @@ export class EventLayer {
     const lone = tide?.strikes.some((strike) => strike.from !== undefined && strike.outcome === null) ?? false;
     if (!tide || (start === undefined && !lone)) return;
     const now = store.tideNow();
-    ctx.strokeStyle = TIDE_COLOR;
-    ctx.fillStyle = TIDE_COLOR;
     const from = start === undefined ? null : this.project(this.positions[start]!, camera, width, height);
-    if (from) {
-      ctx.lineWidth = 1.5;
-      for (let ring = 0; ring < 3; ring++) {
-        const phase = (beat * 0.6 + ring / 3) % 1;
-        ctx.globalAlpha = this.animate ? 1 - phase : 0.7 - ring * 0.2;
-        ctx.beginPath();
-        ctx.arc(from.x, from.y, 10 + (this.animate ? phase : (ring + 1) / 3) * 22, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
     for (const strike of tide.strikes) {
       const index = this.indexById.get(strike.system);
       if (strike.outcome !== null || index === undefined) continue;
       const p = this.project(this.positions[index]!, camera, width, height);
       if (!p) continue;
       const gathered = strike.breakers !== null;
-      // A first ripple has a way of its own to come.
-      const way = strike.from === undefined ? start : this.indexById.get(strike.from);
-      const source = way === undefined ? null : this.project(this.positions[way]!, camera, width, height, 4000);
-      if (!gathered && source && index !== way) {
-        const left = strike.from === undefined ? tide.tremorAt : strike.gathersAt - RIPPLE_WARNING_MS;
-        const t = Math.min(1, Math.max(0, (now - left) / (strike.gathersAt - left)));
-        const head = { x: source.x + (p.x - source.x) * t, y: source.y + (p.y - source.y) * t };
-        ctx.lineWidth = 1;
-        ctx.globalAlpha = 0.35;
-        ctx.setLineDash([2, 6]);
-        ctx.beginPath();
-        ctx.moveTo(head.x, head.y);
-        ctx.lineTo(p.x, p.y);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.lineWidth = 2;
-        ctx.globalAlpha = 0.6;
-        ctx.beginPath();
-        ctx.moveTo(source.x, source.y);
-        ctx.lineTo(head.x, head.y);
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-        ctx.beginPath();
-        ctx.arc(head.x, head.y, 3, 0, Math.PI * 2);
-        ctx.fill();
-      }
       const share = gathered ? Math.min(1, Math.max(0, (strike.landsAt - now) / Math.max(1, strike.landsAt - strike.gathersAt))) : 1;
       ctx.globalAlpha = gathered && this.animate ? 0.65 + 0.35 * Math.sin(beat * 6) : 0.85;
+      ctx.strokeStyle = TIDE_COLOR;
       ctx.lineWidth = gathered ? 2.25 : 1.5;
       ctx.setLineDash(gathered ? [] : [4, 4]);
       ctx.beginPath();

@@ -15,11 +15,23 @@ export interface Playing extends Partial<Heard> {
   skip?: number;
 }
 
+/** How much is to be heard of the Tide's clicking. */
+export interface Clicking {
+  /** Of the single ones, and of those beyond counting, from 0 to 1. */
+  few: number;
+  many: number;
+  /** How far round the listener they are, from 0, all in one place, to 1, and which side that place is on, from -1 to 1. */
+  wide: number;
+  pan: number;
+}
+
 /** Whatever can be told that something made a noise. */
 export interface Ear {
   play(name: SoundName, how?: Playing): void;
   /** How hard the player's engines are burning, from 0 to 1, and how high they run. Falls silent if not told again. */
   engine(level: number, rate: number): void;
+  /** The Tide's clicking. When there is none left it stops dead. Fades if not told again. */
+  clicks(how: Clicking): void;
 }
 
 export class SoundBoard implements Ear {
@@ -29,6 +41,9 @@ export class SoundBoard implements Ear {
   private readonly gate = new Gate();
   private hum: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
   private toldAt = -Infinity;
+  private hail: { ticks: GainNode; many: GainNode; dull: BiquadFilterNode; pans: [StereoPannerNode, StereoPannerNode, StereoPannerNode] } | null = null;
+  private hailAt = -Infinity;
+  private hailing = false;
   private wanted = true;
 
   constructor() {
@@ -126,5 +141,43 @@ export class SoundBoard implements Ear {
     gain.gain.setTargetAtTime(level * 0.4, now, 0.12);
     gain.gain.setTargetAtTime(0, now + 0.4, 0.15);
     source.playbackRate.setTargetAtTime(rate, now, 0.15);
+  }
+
+  clicks({ few, many, wide, pan }: Clicking): void {
+    const { context, out } = this;
+    if (!context || !out || context.state !== 'running') return;
+    const now = context.currentTime;
+    const any = few > 0.005 || many > 0.005;
+    // That they stop is heard at once, and everything else is told often enough.
+    if (any ? now - this.hailAt < 0.08 : !this.hailing) return;
+    this.hailAt = now;
+    this.hailing = any;
+    if (!this.hail) {
+      const dull = new BiquadFilterNode(context, { type: 'lowpass', frequency: 1500, Q: 0.4 });
+      const [ticks, much] = [new GainNode(context, { gain: 0 }), new GainNode(context, { gain: 0 })];
+      dull.connect(out);
+      const pans = [ticks, much, much].map((gain) => {
+        const side = new StereoPannerNode(context);
+        gain.connect(dull);
+        return side;
+      }) as [StereoPannerNode, StereoPannerNode, StereoPannerNode];
+      // Two of the many at different speeds, one to each side, so that it is never the same twice.
+      ([['ticks', 1, ticks], ['hail', 0.96, much], ['hail', 1.05, much]] as const).forEach(([name, rate, gain], i) => {
+        const source = new AudioBufferSourceNode(context, { buffer: this.buffer(name), loop: true, playbackRate: rate });
+        source.connect(pans[i]!).connect(gain);
+        source.start(now, i * 1.7);
+      });
+      this.hail = { ticks, many: much, dull, pans };
+    }
+    const { ticks, many: much, dull, pans } = this.hail;
+    for (const [{ gain }, level] of [[ticks, few * 1.5], [much, many * 1.6]] as const) {
+      gain.cancelScheduledValues(now);
+      gain.setTargetAtTime(level, now, any ? 0.25 : 0.006);
+      if (any) gain.setTargetAtTime(0, now + 0.4, 0.15);
+    }
+    if (!any) return;
+    // From far off only the dull part of it carries.
+    dull.frequency.setTargetAtTime(1900 + 3500 * few + 6000 * many, now, 0.3);
+    pans.forEach((side, i) => side.pan.setTargetAtTime(Math.max(-0.95, Math.min(0.95, pan * (1 - wide) + [0, -0.9, 0.9][i]! * wide)), now, 0.2));
   }
 }

@@ -56,6 +56,11 @@ export class WaveState {
     return this.show > 0;
   }
 
+  /** How far it has come round the system, from 0 to 1. */
+  get round(): number {
+    return this.there ? Math.max(0, Math.min(1, (this.wide - WIDE.gathered) / (WIDE.in - WIDE.gathered))) : 0;
+  }
+
   /** Moves on by `dt` seconds. With `still`, it is at once where it would come to. */
   step(coming: Coming | null, dt: number, still = false): void {
     if (!coming) return this.end(dt, still);
