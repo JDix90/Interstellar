@@ -1769,6 +1769,13 @@ describe('World: wardens and flying a system by hand', () => {
     expect(frames.some((f) => f.units.find((u) => u.id === shipId)!.hull < SHIP_HULL)).toBe(true);
     expect(frames.some((f) => f.units.some((u) => u.aim === shipId))).toBe(true);
     expect(ships(ada)).toHaveLength(1);
+    // Her first conquest is written down, and is still there for her when a hundred other things have been since.
+    const text = `Ada took ${galaxy.systems.find((s) => s.id === target)!.name}, their first beyond home.`;
+    expect(world.snapshot().chronicle.at(-1)).toMatchObject({ kind: 'conquest', text, system: target, who: ada });
+    for (let i = 0; i < 100; i++) (world as unknown as { record(kind: string, text: string, system: null, who: null): void }).record('tide', 'Something else.', null, null);
+    const bob = world.join(undefined, 'Bob').playerId;
+    expect(world.chronicleOf(ada).some((entry) => entry.text === text)).toBe(true);
+    expect(world.chronicleOf(bob).some((entry) => entry.text === text)).toBe(false);
   });
 
   it('loses a ship for good to wardens it cannot beat, and keeps their losses over a restart', () => {

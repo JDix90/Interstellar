@@ -79,6 +79,8 @@ export interface GameLink {
   explore(ships: string[], signal: string): void;
   /** Leaves this player's ships at a system to fight its enemies there by themselves. */
   autofight(at: string): void;
+  /** Asks how leaving them to it would go. The answer is in the store. */
+  odds(at: string): void;
   /** Mends the batteries of a system this player holds. */
   repair(at: string): void;
   rename(name: string): void;
@@ -407,6 +409,7 @@ export function connectGame(store: GameStore, url: string, tokenKey: string, gui
     invite: (at) => send({ type: 'invite', at }),
     explore: (ships, signal) => send({ type: 'explore', ships, signal }),
     autofight: (at) => send({ type: 'autofight', at }),
+    odds: (at) => send({ type: 'odds', at }),
     repair: (at) => send({ type: 'repair', at }),
     scan: (at, body) => send({ type: 'scan', at, body }),
     raise: (at, body, kind) => send({ type: 'raise', at, body, kind }),

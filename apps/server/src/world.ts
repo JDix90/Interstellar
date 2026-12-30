@@ -320,6 +320,7 @@ import {
   type FieldView,
   WARDENS,
   type WardenKind,
+  type Odds,
   type Outskirts,
   type Wardens,
   type Raiders,
@@ -340,6 +341,7 @@ import {
   type Trust,
   CALM_MS,
   CHRONICLE_SENT,
+  chronicleFor,
   CLAIM_MS,
   COMPASS_TIME,
   AWAY_FILL,
@@ -471,7 +473,7 @@ import {
 import type { Place, Sight } from './bots.ts';
 import { Logins, hashToken } from './logins.ts';
 import { Story, readFound } from './story.ts';
-import { CHRONICLE_KEPT, DEEDS_KEPT, noTroubles, type Turn, type Account, type Damage, type SavedOutskirts, type SavedSignal, type SavedUnrest, type SavedMissed, type SavedPirate, type SavedRift, type Store, type TideFight } from './store.ts';
+import { CHRONICLE_KEPT, DEEDS_KEPT, PAST_KEPT, noTroubles, type Turn, type Account, type Damage, type SavedOutskirts, type SavedSignal, type SavedUnrest, type SavedMissed, type SavedPirate, type SavedRift, type Store, type TideFight } from './store.ts';
 
 export type Outcome = { ok: true } | { ok: false; code: ErrorCode; message: string };
 
@@ -1423,7 +1425,7 @@ export class World {
   }
 
   /** What would come of a player's ships fighting everything hostile at a system, or only its raiders' den, as far as anyone could tell beforehand. */
-  sizeUp(playerId: string, system: string, ships: readonly Ship[], only: 'den' | null = null): { wins: boolean; left: number } {
+  sizeUp(playerId: string, system: string, ships: readonly Ship[], only: 'den' | null = null): { wins: boolean; left: number; foes: number } {
     const now = this.now();
     const reach = this.dangerOf(playerId, system);
     const holder = this.holdings.get(system);
@@ -1448,12 +1450,46 @@ export class World {
     const band = this.sackAt(system)?.troubles.raid;
     if (band) foes.push(bandOf(band).map((fit, i) => ({ id: `h${i}`, fit, hull: RAIDERS[fit].hull })));
     let mine: Fighter[] = ships.map((ship) => ({ id: ship.id, fit: ship.fit, hull: this.hullAt(ship, now) }));
+    const count = foes.reduce((sum, side) => sum + side.length, 0);
     for (const side of foes) {
       const { left, a } = settleBattle(mine, side, 'b');
       mine = mine.flatMap((ship) => (left.has(ship.id) ? [{ ...ship, hull: left.get(ship.id)! }] : []));
-      if (a.fled || mine.length === 0) return { wins: false, left: mine.length };
+      if (a.fled || mine.length === 0) return { wins: false, left: mine.length, foes: count };
     }
-    return { wins: true, left: mine.length };
+    return { wins: true, left: mine.length, foes: count };
+  }
+
+  /**
+   * How it would go if a player's ships at a system were left to fight, for whoever has to choose: whether they would win, and how many of them would be left.
+   * Only what is known beforehand goes into it, so more may turn up. Null if they have none there, or nobody to fight.
+   */
+  oddsAt(playerId: string, at: string): Odds | null {
+    const now = this.now();
+    if (!this.natives || !this.accounts.has(playerId) || !this.graph.index.has(at)) return null;
+    const ships = this.dockedAt(at).filter((ship) => ship.owner === playerId && !this.roaming(ship));
+    if (ships.length === 0) return null;
+    const mine = ships.map((ship) => ({ id: ship.id, fit: ship.fit, hull: this.hullAt(ship, now) }));
+    const reach = this.dangerOf(playerId, at);
+    const { patrol } = this.accounts.get(playerId)!.troubles;
+    if (patrol?.system === at) {
+      const { left, a } = settleBattle(mine, hardened((this.fields.get(at)?.halting ?? []).map((ship) => ({ ...ship, fit: 'patrol' as const })), reach), 'b');
+      return { wins: !a.fled && left.size > 0 && mine.some(({ id }) => left.has(id)), left: mine.filter(({ id }) => left.has(id)).length, of: mine.length };
+    }
+    // Against raiders after something of a friend's, everything there on that side fights too.
+    const sack = this.sackAt(at);
+    const robbed = this.raidAt(at);
+    const band = sack && !this.hostile(sack.id, playerId, at, now) ? bandOf(sack.troubles.raid!) : robbed && !this.hostile(robbed.owner, playerId, at, now) ? bandOf(robbed.raid!) : null;
+    if (band && !this.enemiesAt(playerId, at, now)) {
+      const holder = this.holdings.get(at);
+      const ours = holder !== undefined && !this.hostile(holder, playerId, at, now);
+      const friends = this.dockedAt(at).filter((ship) => ship.owner !== playerId && !this.hostile(ship.owner, playerId, at, now) && !this.roaming(ship)).map((ship) => ({ id: ship.id, fit: ship.fit, hull: this.hullAt(ship, now) }));
+      const guns = ours && !this.dark.has(at) ? this.gunsAt(at).map((gun) => ({ ...gun, fit: 'battery' as const })) : [];
+      const { left } = settleBattle(band.map((fit, i) => ({ id: `h${i}`, fit, hull: RAIDERS[fit].hull })), [...mine, ...friends, ...guns, ...(ours ? [...this.levyAt(at), ...this.fortAt(at)] : [])], 'b');
+      return { wins: [...left.keys()].some((id) => !/^h\d+$/.test(id)), left: mine.filter(({ id }) => left.has(id)).length, of: mine.length };
+    }
+    const { wins, left, foes } = this.sizeUp(playerId, at, ships);
+    const fort = this.warlordsFort(at);
+    return foes === 0 && !fort ? null : { wins: wins && !fort, left, of: ships.length };
   }
 
   /** One of a player's connections closed: the one on `device`, as given to view(). */
@@ -5313,7 +5349,7 @@ export class World {
     const begins = over.ending ? ENDING_INFO[over.ending].done : `Season ${season.n} ended with its story untold`;
     return {
       galaxy,
-      past: { n: season.n, after: season.after, startedAt: season.startedAt, endedAt: over.at, ending: over.ending, weights: over.weights, standings: over.standings, chronicle: [...this.chronicle] },
+      past: { n: season.n, after: season.after, startedAt: season.startedAt, endedAt: over.at, ending: over.ending, weights: over.weights, standings: over.standings, chronicle: this.chronicle.slice(-PAST_KEPT) },
       story: {
         season: { n: season.n + 1, after: over.ending, startedAt: now, endsAt: null, published: [], heart: null, over: null, home: null },
         found: {}, firstAt: {}, seen: state.seen, away: [...this.accounts.keys()], waveAt: 0, heldMs: 0,
@@ -7040,6 +7076,10 @@ export class World {
     }
     if (loser?.capital === ship.at) this.record('capital', `${taker} took ${this.placeName(ship.at)}, ${loser.name}'s capital.`, ship.at, ship.owner);
     else if (loser && this.tierOf.get(ship.at) === 1) this.record('conquest', `${taker} took ${this.placeName(ship.at)} from ${loser.name}.`, ship.at, ship.owner);
+    // The computer's pilots take so many that nothing else would be left to read.
+    else if (!loser && !resting && !(wild && !wild.taken) && this.accounts.get(ship.owner)!.bot === null && this.heldBy(ship.owner) > 1) {
+      this.record('conquest', `${taker} took ${this.placeName(ship.at)}${this.heldBy(ship.owner) === 2 ? ', their first beyond home' : ''}.`, ship.at, ship.owner);
+    }
     if (resting) this.record('relic', `${taker} took ${this.placeName(ship.at)}, where ${relicKind(resting.id).name} rests.`, ship.at, ship.owner);
     if (loser) this.keepNews(loser.id, `${taker} took ${this.placeName(ship.at)}${loser.capital === ship.at ? ', your capital' : ' from you'}.`);
     if (loser?.capital === ship.at) loser.capital = null;
@@ -7219,6 +7259,12 @@ export class World {
 
   private placeName(system: string | null): string {
     return (system && this.systemName.get(system)) ?? 'an unknown system';
+  }
+
+  /** The chronicle as a player who joins is sent it: the latest, and more of what is about them. */
+  chronicleOf(playerId: string): ChronicleEntry[] {
+    const account = this.accounts.get(playerId);
+    return chronicleFor(this.chronicle, account ? { id: playerId, name: account.name, allies: account.allies, holds: (system) => this.holdings.get(system) === playerId } : null);
   }
 
   /** Writes an entry in the chronicle: saved for good, and sent with the next delta. */

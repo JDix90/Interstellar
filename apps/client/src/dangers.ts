@@ -1,5 +1,5 @@
-import { fleetText, bandOf, FREE_SHIPS, NEEDS, REACHES, SHIP_USES, SHORT_MEANS, friendsOf, inWords, paced, priceText, readDepot, runningCost, usesOf, usesText, WORK_INFO, type Costs, type Player, type Raid, type Resource, type RouteGraph, type WorkKind } from '@galaxy/shared';
-import { formatCountdown } from './format.ts';
+import { RESOURCES, fleetText, bandOf, FREE_SHIPS, NEEDS, REACHES, SHIP_USES, SHORT_MEANS, friendsOf, inWords, paced, priceText, readDepot, runningCost, usesOf, usesText, WORK_INFO, type Costs, type Player, type Raid, type Resource, type RouteGraph, type WorkKind } from '@galaxy/shared';
+import { formatCountdown, formatRate, formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
 
 // What a player has to reckon with, in words: how far from home a place is,
@@ -83,5 +83,23 @@ export function shortText(me: Player): { title: string; text: string } | null {
   return { title: `You are out of ${inWords([...short])}`, text: [...short.map((resource) => SHORT_MEANS[resource]), outlook].join(' ') };
 }
 
+/** How long a store lasts at the rate it is going, in milliseconds, or null if it is not going down. */
+export const lasts = (amount: number, rate: number): number | null => (rate < -1e-9 ? (Math.max(0, amount) / -rate) * 1000 : null);
 /** Whether a store runs dry before long at the rate it is going. */
-export const runsLow = (amount: number, rate: number, pace: number): boolean => rate < 0 && (amount / -rate) * 1000 < paced(3 * 60_000, pace);
+export const runsLow = (amount: number, rate: number, pace: number): boolean => (lasts(amount, rate) ?? Infinity) < paced(LOW_MS, pace);
+const LOW_MS = 6 * 60_000;
+
+/** A length of time as near as anyone needs it: "about 4 minutes". */
+export const about = (ms: number): string => (ms < 90_000 ? 'about a minute' : `about ${formatSpan(ms < 90 * 60_000 ? Math.round(ms / 60_000) * 60_000 : ms)}`);
+
+/** What this player is about to run out of and when, the soonest first, or null. What is out already is told by shortText(). */
+export function lowText(store: GameStore): { title: string; text: string } | null {
+  const [stock, making] = [store.myStock, store.myMaking];
+  const low = RESOURCES.filter((resource) => !store.me?.short?.includes(resource) && runsLow(stock[resource], making[resource], store.pace)).sort((a, b) => lasts(stock[a], making[a])! - lasts(stock[b], making[b])!);
+  const [first] = low;
+  if (!first) return null;
+  return {
+    title: `${inWords(low).replace(/^./, (c) => c.toUpperCase())} ${low.length === 1 ? 'runs' : 'run'} out in ${about(lasts(stock[first], making[first])!)}`,
+    text: `You use more than you make: ${low.map((resource) => `${resource} ${formatRate(making[resource])}`).join(', ')}.`,
+  };
+}

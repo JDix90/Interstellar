@@ -497,7 +497,7 @@ body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn) {
   font-size: 13px;
 }
 
-.pop-tabs button[aria-selected='true'] {
+.pop-tabs button:is([aria-selected='true'], [aria-pressed='true']) {
   border-color: var(--accent);
   color: var(--accent);
 }
@@ -795,12 +795,47 @@ body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn) {
   flex-direction: column;
   gap: 8px;
   min-height: 0;
+}
+
+/* What comes and goes gives way to the card below, whose buttons are never out of reach. */
+.hud-feed {
+  display: flex;
+  flex: 0 1000 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
   overflow-y: auto;
+  pointer-events: none !important;
   scrollbar-width: none;
 }
 
-.hud-left > * {
+.hud-feed:has(li) {
+  min-height: 62px;
+}
+
+.hud-feed:not(:has(> :not([hidden], :empty))) {
+  display: none;
+}
+
+.hud-feed > * {
   flex: none;
+  pointer-events: auto;
+}
+
+/* There is more below than there is room for. */
+.more-below {
+  mask-image: linear-gradient(to top, transparent, #000 34px);
+}
+
+/* Routine news keeps to a line while there is something else to read. */
+.hud-left:has(#guide:not([hidden])):has(#freight:not([hidden]), #alerts li) .news p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud-left:has(#guide:not([hidden])):has(#freight:not([hidden]), #alerts li) .news p:not(:last-child) {
+  display: none;
 }
 
 .alerts {
@@ -925,9 +960,10 @@ body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn) {
 .guide {
   position: relative;
   display: flex;
-  flex: 0 1 auto !important;
+  flex: 0 1 auto;
   flex-direction: column;
   gap: 6px;
+  min-height: 0;
   padding: 12px 14px;
   font-size: 13px;
   line-height: 1.45;
@@ -977,6 +1013,12 @@ body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn) {
 .hint.gone,
 body:has(#guide:not([hidden])) .hint {
   opacity: 0;
+}
+
+.standoff .odds {
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 /* --- The chosen system, on the right ------------------------------------------ */
@@ -1597,8 +1639,12 @@ body.barred :is(.guide, .standoff, .dock, .pop) {
 
   .hud-left {
     grid-area: 2 / 1;
-    gap: 6px;
     padding-right: 48px;
+  }
+
+  .hud-left,
+  .hud-feed {
+    gap: 6px;
   }
 
   .hud-middle {
@@ -1703,8 +1749,29 @@ body.barred :is(.guide, .standoff, .dock, .pop) {
     display: none;
   }
 
+  /* Beside the guide they leave it room for its buttons, and both keep to what matters. */
+  body:has(#panel:not([hidden])):has(#guide:not([hidden])) .panel {
+    max-height: 45dvh;
+  }
+
   body:has(#panel:not([hidden])) .guide {
-    max-height: calc(48dvh - 130px);
+    max-height: none;
+  }
+
+  body:has(#panel:not([hidden])) #guideCount {
+    display: none;
+  }
+
+  body:has(#panel:not([hidden])) #guideTitle {
+    min-height: 34px;
+  }
+
+  body:has(#panel:not([hidden])) #guideText {
+    min-height: 20px;
+  }
+
+  body:has(#panel:not([hidden])) .hud-left:has(#guide:not([hidden])) .hud-feed:has(li) {
+    min-height: 36px;
   }
 
   /* No room for passing news beside the guide, with the details open. */
@@ -1791,7 +1858,7 @@ body.barred :is(.guide, .standoff, .dock, .pop) {
     max-height: none;
   }
 
-  body:has(#panel:not([hidden])) .guide > :not(#guideText, #guideTitle) {
+  body:has(#panel:not([hidden])) #guideCount {
     display: none;
   }
 

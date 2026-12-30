@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  FIELD_RADIUS, HAVEN_RADIUS, ORBIT, POPULATIONS, SIGNAL_INFO, SIGNAL_KINDS, buildRouteGraph, detour, detourShare, fadeSooner, generateGalaxy, guardedBy, isSignal, isStronghold, joinPrice, lostFit, mostSignals, parseClientMessage,
+  Field, FIELD_RADIUS, HAVEN_RADIUS, ORBIT, POPULATIONS, SIGNAL_INFO, SIGNAL_KINDS, buildRouteGraph, detour, detourShare, fadeSooner, generateGalaxy, guardedBy, isSignal, isStronghold, joinPrice, lostFit, mostSignals, parseClientMessage,
   populationOf, redirectJourney, signalAhead, signalAt, signalHeart, signalPlan, starvers, warlordsFortress, type Journey,
 } from '../src/index.ts';
 
@@ -24,6 +24,31 @@ describe('what is at a signal', () => {
     expect(new Set(Array.from({ length: 60 }, (_, i) => lostFit(galaxy.seed, `x_${i}`))).size).toBeGreaterThan(3);
     // Never a flagship: those are only ever built.
     expect(Array.from({ length: 200 }, (_, i) => lostFit(galaxy.seed, `x_${i}`))).not.toContain('flagship');
+  });
+
+  it('is out of sight of a ship that arrives, wherever it comes in, but always heard, from roughly the right side', () => {
+    for (const kind of SIGNAL_KINDS.filter((other) => other !== 'remnant')) {
+      for (let n = 0; n < 20; n++) {
+        const plan = signalPlan(galaxy.seed, `x_${n}`, kind);
+        const { x, y } = signalHeart(galaxy.seed, `x_${n}`);
+        for (const round of [0.38, 0.5, 0.62, 0]) {
+          const field = new Field([], 0, plan);
+          field.add('s1', 'ada', 65, Math.atan2(y, x) / (Math.PI * 2) + 1 + round);
+          const { sites, echo, units } = field.view('ada', []);
+          const ship = units.find(({ id }) => id === 's1')!;
+          expect(sites).toEqual([]);
+          expect(echo, `${kind} ${n}, coming in at ${round}`).toMatchObject({ ship: 's1' });
+          expect(echo!.strength).toBeGreaterThan(0);
+          const off = Math.min(...plan.sites.map((site) => Math.abs(Math.atan2(Math.sin(echo!.bearing - Math.atan2(site.y - ship.y, site.x - ship.x)), Math.cos(echo!.bearing - Math.atan2(site.y - ship.y, site.x - ship.x))))));
+          expect(off).toBeLessThanOrEqual(Math.PI / 16 + 0.02);
+        }
+      }
+    }
+    // In a system's outskirts an echo still only carries so far.
+    const { sites, raiders } = signalPlan(galaxy.seed, 'x_1', 'vault');
+    const field = new Field([], 0, { sites, raiders });
+    field.add('s1', 'ada', 65, Math.atan2(sites[0]!.y, sites[0]!.x) / (Math.PI * 2) + 1.5);
+    expect(field.view('ada', []).echo).toBeNull();
   });
 
   it('never passes for a system, and there are only ever a few', () => {

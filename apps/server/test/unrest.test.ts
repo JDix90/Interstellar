@@ -59,6 +59,38 @@ function outside(roll: { now: number }, store: Store = new MemoryStore(), danger
   return { ...game, peek, fleet, unrest, holder, beat };
 }
 
+describe('World: how a fight would go', () => {
+  /** A system with so many wardens, enemies of Ada's, and so many of her ships there. */
+  function facing(wardens: number, fits: readonly Fit[]) {
+    const game = line(new MemoryStore(), () => 0.99, false, true);
+    game.quiet(free);
+    game.inside.setWardens(free, wardens);
+    for (const fit of fits) game.place(game.ada, free, fit);
+    game.world.attack(game.ada, free);
+    const holder = () => game.world.snapshot().holdings.find((one) => one.system === free)?.owner;
+    return { ...game, holder, left: () => game.ships(game.ada).filter((ship) => ship.at === free).length };
+  }
+
+  it('is told beforehand as it then turns out, and is nothing where there is nobody to fight', () => {
+    const { world, ada, holder, left } = facing(2, FLEET);
+    const odds = world.oddsAt(ada, free)!;
+    expect(odds).toMatchObject({ wins: true, of: FLEET.length });
+    expect(world.oddsAt(ada, capital)).toBeNull();
+    expect(world.oddsAt('p_nobody', free)).toBeNull();
+    expect(world.autofight(ada, free)).toEqual({ ok: true });
+    expect(holder()).toBe(ada);
+    expect(Math.abs(left() - odds.left)).toBeLessThanOrEqual(1);
+    expect(world.oddsAt(ada, free)).toBeNull();
+  });
+
+  it('is a loss for a ship on its own against more than it can beat', () => {
+    const { world, ada, holder } = facing(5, ['cutter']);
+    expect(world.oddsAt(ada, free)).toMatchObject({ wins: false, of: 1 });
+    expect(world.autofight(ada, free)).toEqual({ ok: true });
+    expect(holder()).toBeUndefined();
+  });
+});
+
 describe('World: worlds that rise', () => {
   it('rise about half the time a system is taken by force, and not at all for a first conquest or in a calm galaxy', () => {
     const calm = outside({ now: 0.6 });

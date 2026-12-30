@@ -23,7 +23,7 @@ import type { Wild } from './wild.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 47;
+export const PROTOCOL_VERSION = 48;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -62,6 +62,8 @@ export type ClientMessage =
    * themselves, instead of flying them. The server settles it at once.
    */
   | { type: 'autofight'; at: string }
+  /** Asks how it would go if the ships there were left to fight. */
+  | { type: 'odds'; at: string }
   /** Offer an alliance to another player, or accept the one they offered. */
   | { type: 'ally'; with: string }
   /**
@@ -259,6 +261,13 @@ export type ErrorCode =
   | 'paused'
   | 'too-fast';
 
+/** What would come of a fight, as far as anyone could tell beforehand: whether this player's ships would win it, and how many of them would be left. */
+export interface Odds {
+  wins: boolean;
+  left: number;
+  of: number;
+}
+
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
   | { type: 'welcome'; you: string; token: string; /** The name this player is saved under, or null if only browsers with a key can open them. */ login: string | null; admin: AdminStanding; now: number; /** Whether an admin has paused the game: its clock stands still. */ paused: boolean; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; wardens: Wardens[]; raiders: Raiders[]; unrest: Unrest[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; riggers: Rigger[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; missed: Missed[]; piracy: Piracy; map: number; season: Season | null; found: number[] }
@@ -295,6 +304,8 @@ export type ServerMessage =
   | ({ type: 'trust' } & Trust)
   /** Whether they can turn pirate, how they stand if they have, and the dens of others that they know of. */
   | ({ type: 'piracy' } & Piracy)
+  /** How it would go if this player's ships at a system were left to fight. Null if there is nothing to tell. */
+  | { type: 'odds'; at: string; odds: Odds | null }
   /** The key asked for, and a recovery code if the last one has been used. */
   | { type: 'signed'; token: string; name: string; recovery: string | null }
   /** This player is saved under a name. The recovery code is told once, to whoever has just saved them. */
@@ -359,6 +370,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'fortify':
     case 'repair':
     case 'autofight':
+    case 'odds':
     case 'capital':
     case 'gift':
     case 'invite':

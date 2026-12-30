@@ -18,6 +18,7 @@ import {
   wardenNames,
   gridLabel,
   searchSystems,
+  concerns,
   type ChronicleEntry,
   type ChronicleKind,
   type Fit,
@@ -887,6 +888,17 @@ export function setupChronicle(store: GameStore, seenKey: string, onGo: (entry: 
   const list = el('chronicleList');
   const button = el<HTMLButtonElement>('chronicleBtn');
   const empty = el('chronicleEmpty');
+  const tabs = { all: el('chronicleAll'), mine: el('chronicleMine') };
+  /** Whether only what is about this player, their allies and their systems is listed. */
+  let mine = false;
+  const turnTo = (only: boolean) => {
+    mine = only;
+    tabs.all.setAttribute('aria-pressed', String(!mine));
+    tabs.mine.setAttribute('aria-pressed', String(mine));
+    render();
+  };
+  tabs.all.addEventListener('click', () => turnTo(false));
+  tabs.mine.addEventListener('click', () => turnTo(true));
   let built = '';
   let seen = 0;
   try {
@@ -904,8 +916,8 @@ export function setupChronicle(store: GameStore, seenKey: string, onGo: (entry: 
   };
 
   const render = () => {
-    const entries = store.link === 'online' ? store.chronicle : [];
-    const latest = entries.at(-1)?.id ?? 0;
+    const written = store.link === 'online' ? store.chronicle : [];
+    const latest = written.at(-1)?.id ?? 0;
     const open = !panel.hidden;
     if (open && latest > seen) {
       seen = latest;
@@ -917,10 +929,13 @@ export function setupChronicle(store: GameStore, seenKey: string, onGo: (entry: 
     }
     button.classList.toggle('unread', latest > seen);
     if (!open) return;
+    const reader = mine ? store.reader : null;
+    const entries = reader ? written.filter((entry) => concerns(entry, reader)) : written;
     empty.hidden = entries.length > 0;
+    empty.textContent = mine ? 'Nothing about you, your allies or your systems yet.' : 'Nothing has happened yet.';
     const now = store.now();
     // Rows are rebuilt only when the entries change; the times beside them are brought up to date in place.
-    const key = `${entries[0]?.id ?? 0}-${latest}`;
+    const key = `${mine}|${entries.map(({ id }) => id).join()}`;
     if (key !== built) {
       built = key;
       list.replaceChildren(
@@ -951,4 +966,15 @@ export function setupChronicle(store: GameStore, seenKey: string, onGo: (entry: 
   store.subscribe(render);
   setInterval(render, 20_000);
   render();
+}
+
+/** Fades out the bottom of something that scrolls while there is more of it below, so that it can be seen to go on. */
+export function markMore(target: HTMLElement): void {
+  const mark = () => {
+    const more = target.scrollHeight - target.scrollTop - target.clientHeight > 6;
+    if (target.classList.contains('more-below') !== more) target.classList.toggle('more-below', more);
+  };
+  target.addEventListener('scroll', mark, { passive: true });
+  setInterval(mark, 400);
+  mark();
 }

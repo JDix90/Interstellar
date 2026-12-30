@@ -1,5 +1,5 @@
 import { isLaden } from '@galaxy/shared';
-import { advance, fresh, isOut, nextGoal, stepMission, stepNow, STEP_IDS, type Atlas, type Lead, type Progress } from './guide.ts';
+import { advance, fresh, isOut, nextGoal, SAVE, stepMission, stepNow, STEP_IDS, type Atlas, type Lead, type Progress } from './guide.ts';
 import type { Mission } from './mission.ts';
 import type { GameStore } from './store.ts';
 import { GROUPS, metAlready, nextTopic, topicsOf, type Sight, type Topic } from './topics.ts';
@@ -16,6 +16,8 @@ interface Memory {
   /** Whether to explain new things, and to suggest what to do next. */
   topics: boolean;
   goals: boolean;
+  /** When saving the pilot was last suggested and put aside, or 0. */
+  savedAsked: number;
 }
 
 export interface CoachHandlers {
@@ -36,6 +38,8 @@ export interface Coach {
 const TOPIC_GAP_MS = 45_000;
 /** How long a goal the player has put aside stays away, and how often the next is looked for. */
 const GOAL_REST_MS = 10 * 60_000;
+/** Saving the pilot is suggested once a day at most: it has a button of its own that is always there. */
+const SAVE_REST_MS = 24 * 60 * 60_000;
 const LOOK_MS = 2000;
 const TICK_MS = 400;
 const CHEER_MS = 1800;
@@ -47,7 +51,7 @@ const say = (target: Element, text: string) => {
 
 /** Reads what was remembered, from anywhere. */
 export function readMemory(text: string | null, playedBefore: boolean): Memory {
-  const memory: Memory = { progress: { ...fresh(), over: playedBefore }, seen: playedBefore ? null : [], topics: true, goals: true };
+  const memory: Memory = { progress: { ...fresh(), over: playedBefore }, seen: playedBefore ? null : [], topics: true, goals: true, savedAsked: 0 };
   try {
     const saved = JSON.parse(text ?? 'null') as Partial<Memory> | null;
     if (!saved || typeof saved !== 'object') return memory;
@@ -57,6 +61,7 @@ export function readMemory(text: string | null, playedBefore: boolean): Memory {
     memory.seen = strings(seen) ? seen : seen === null ? null : [];
     memory.topics = saved.topics !== false;
     memory.goals = saved.goals !== false;
+    memory.savedAsked = typeof saved.savedAsked === 'number' ? saved.savedAsked : 0;
   } catch {
     // Whatever was there, it is as if nothing was.
   }
@@ -155,7 +160,7 @@ export function setupCoach(store: GameStore, atlas: Atlas, storageKey: string, p
   function look(now: number): boolean {
     if (now - lookedAt >= LOOK_MS) {
       lookedAt = now;
-      goal = nextGoal(store, atlas, (id) => now < (resting.get(id) ?? 0));
+      goal = nextGoal(store, atlas, (id) => now < (resting.get(id) ?? 0) || (id === SAVE && (!memory.progress.over || now < memory.savedAsked + SAVE_REST_MS)));
     }
     return goal !== null;
   }
@@ -177,7 +182,7 @@ export function setupCoach(store: GameStore, atlas: Atlas, storageKey: string, p
     if (!memory.goals || handlers.pressed()) return null;
     if (!look(now)) return null;
     lead = goal!.lead;
-    return { key: `goal|${goal!.id}`, mode: 'goal', count: 'Next', title: goal!.title, text: goal!.text, go: lead?.label ?? null, other: null, close: 'Not now' };
+    return { key: `goal|${goal!.id}`, mode: 'goal', count: goal!.weight === 'urgent' ? 'Needed now' : goal!.weight === 'optional' ? 'When you like' : 'Next', title: goal!.title, text: goal!.text, go: lead?.label ?? null, other: null, close: 'Not now' };
   }
 
   function spot(selector: string | null): void {
@@ -306,12 +311,20 @@ export function setupCoach(store: GameStore, atlas: Atlas, storageKey: string, p
     render();
   });
 
+  /** Saving the pilot has been suggested, and that is enough for now. */
+  function putOff(): void {
+    memory.savedAsked = Date.now();
+    lookedAt = -Infinity;
+    remember();
+  }
+
   // --- The card's buttons ---
   el('guideGo').addEventListener('click', () => {
     if (finished) finished = false;
     else if (topic && memory.progress.over) heed();
     else if (lead) {
       watched ||= lead.kind === 'freighter';
+      if (lead.kind === 'account') putOff();
       handlers.onLead(lead);
     }
     render();
@@ -334,7 +347,8 @@ export function setupCoach(store: GameStore, atlas: Atlas, storageKey: string, p
       memory.progress = { ...memory.progress, over: true };
       remember();
     } else if (goal) {
-      resting.set(goal.id, Date.now() + GOAL_REST_MS);
+      if (goal.id === SAVE) putOff();
+      else resting.set(goal.id, Date.now() + GOAL_REST_MS);
       lookedAt = -Infinity;
     }
     render();

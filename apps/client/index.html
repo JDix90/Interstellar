@@ -90,9 +90,12 @@
             <button id="storyTab" type="button" role="tab" aria-selected="false" aria-controls="storyPage" tabindex="-1">Story</button>
           </div>
           <div id="chronicleNews">
-            <p>Newest first. Press one to go where it happened.</p>
+            <div class="pop-tabs" role="group" aria-label="Whose news">
+              <button id="chronicleAll" type="button" aria-pressed="true">Everyone</button>
+              <button id="chronicleMine" type="button" aria-pressed="false" title="You, your allies and your systems">Yours</button>
+            </div>
             <ol id="chronicleList"></ol>
-            <p id="chronicleEmpty" hidden>Nothing has happened yet.</p>
+            <p id="chronicleEmpty" hidden></p>
           </div>
           <div id="storyPage" class="story" hidden>
             <p id="storyLine"></p>
@@ -141,6 +144,7 @@
 
       <p id="alertsTold" class="visually-hidden" aria-live="polite"></p>
       <div class="hud-left">
+        <div id="feed" class="hud-feed">
         <ul id="alerts" class="alerts" aria-label="Alerts"></ul>
         <section id="freight" class="battle freight" aria-labelledby="freightTitle" hidden>
           <button id="freightClose" class="icon" type="button" aria-label="Close">&times;</button>
@@ -157,6 +161,7 @@
           <dl id="battleSides"></dl>
           <p id="battleWhy"></p>
         </section>
+        </div>
         <section id="guide" class="guide" hidden aria-label="What to do next">
           <button id="guideClose" class="icon" type="button">&times;</button>
           <p id="guideCount" class="guide-count"></p>
@@ -170,11 +175,12 @@
       </div>
 
       <div class="hud-middle">
-        <section id="standoff" class="standoff" role="alertdialog" aria-labelledby="standoffTitle" aria-describedby="standoffText" hidden>
+        <section id="standoff" class="standoff" role="alertdialog" aria-labelledby="standoffTitle" aria-describedby="standoffText standoffOdds" hidden>
       <button id="standoffClose" class="icon" type="button" aria-label="Decide later">&times;</button>
       <h2 id="standoffTitle"></h2>
       <p id="standoffText"></p>
       <p id="standoffNews" class="standoff-news" role="status" hidden></p>
+      <p id="standoffOdds" class="odds" hidden></p>
       <div class="standoff-actions">
         <button id="standoffFly" class="primary" type="button">Take command</button>
         <button id="standoffAuto" type="button">Let them fight</button>
@@ -277,6 +283,7 @@
     <div id="systemPanel" class="hud shud" hidden>
       <div class="sys-left">
         <section id="mission" class="mission" aria-label="What to do here">
+          <div id="missionBody" class="mission-body">
           <h2 id="missionTitle"></h2>
           <p id="missionLine"></p>
           <ol id="missionGoals"></ol>
@@ -285,6 +292,14 @@
             <p id="tipText"></p>
             <button id="tipOk" type="button">Got it</button>
           </div>
+          <details id="missionMore">
+            <summary>More</summary>
+            <p id="sysField"></p>
+            <p id="sysPeopleText"></p>
+            <p id="sysOut"></p>
+          </details>
+          </div>
+          <div id="missionActs" class="mission-acts">
           <div id="sysPeople" hidden>
             <p id="sysTrustRow" class="trust-row"><span>Their trust in you</span><b id="sysTrustText"></b></p>
             <div class="trust" id="sysTrust" role="meter" aria-label="Their trust in you" aria-valuemin="0"><i></i></div>
@@ -303,13 +318,8 @@
           <div id="sysHeart" class="mission-actions" hidden><button id="sysChoose" class="primary" type="button"></button></div>
           <div id="sysDen" class="mission-actions" hidden><button id="sysTakeDen" class="primary" type="button">Take over this den</button></div>
           <div id="sysLeaveBox" class="mission-actions" hidden><button id="sysLeave" type="button">Leave</button></div>
-          <div id="sysAuto" class="mission-actions" hidden><button id="sysAutoFight" type="button">Let them fight without me</button></div>
-          <details id="missionMore">
-            <summary>More</summary>
-            <p id="sysField"></p>
-            <p id="sysPeopleText"></p>
-            <p id="sysOut"></p>
-          </details>
+          <div id="sysAuto" class="mission-auto" hidden><div class="mission-actions"><button id="sysAutoFight" type="button">Let them fight without me</button></div><p id="sysOdds" class="odds"></p></div>
+          </div>
         </section>
         <section id="sysNews" class="news" role="status" hidden><div id="sysNewsText"></div><button id="sysNewsClose" class="icon" type="button" aria-label="Dismiss">&times;</button></section>
         <figure id="radar" class="radar" hidden>
@@ -354,6 +364,7 @@
           </div>
           <button id="sysPaint" type="button" title="Paint your ships" aria-label="Paint your ships"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h10v4H4zM14 5h3v4h-7v3"/><path d="M8.500 12h3v5h-3z"/></svg></button>
         </div>
+        <button id="quarry" class="quarry" type="button" title="Go for it" hidden><b></b><span class="quarry-hull"><i></i></span><small></small></button>
         <div class="flight-row">
           <div id="sysShips" class="flight-ships" role="group" aria-label="Ships that orders go to"></div>
           <button id="special" class="special" type="button"><b id="specialName"></b><small id="specialState"></small><i></i></button>

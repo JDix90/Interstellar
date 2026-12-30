@@ -263,7 +263,7 @@ export const TOPICS: readonly Topic[] = [
   },
   {
     id: 'chronicle', group: 'The galaxy', title: 'The chronicle',
-    text: () => 'Everything that matters is written down: each Tide and who earned the most in it, capitals taken, alliances made and broken, and what becomes of the relics. Its button at the top shows a dot when there is something new.',
+    text: () => 'Everything that matters is written down: each Tide and who earned the most in it, capitals taken, alliances made and broken, and what becomes of the relics. "Yours" shows only what is about you, your allies and your systems. Its button at the top shows a dot when there is something new.',
   },
 ];
 

@@ -106,7 +106,7 @@ export class Radar {
       const from = at(hears.x, hears.y);
       const to = at(hears.x + Math.cos(echo.bearing) * FIELD_RADIUS, hears.y + Math.sin(echo.bearing) * FIELD_RADIUS);
       const way = Math.atan2(to.y - from.y, to.x - from.x);
-      ctx.fillStyle = `rgba(127, 240, 220, ${(0.12 + 0.08 * Math.sin(time * 4)).toFixed(3)})`;
+      ctx.fillStyle = `rgba(127, 240, 220, ${(0.3 + 0.1 * Math.sin(time * 4)).toFixed(3)})`;
       ctx.beginPath();
       ctx.moveTo(from.x, from.y);
       ctx.arc(from.x, from.y, size, way - Math.PI / 16, way + Math.PI / 16);

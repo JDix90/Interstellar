@@ -156,7 +156,7 @@ export function setupWorldCard(store: GameStore, seed: number, handlers: { onSca
       sure = null;
       list.replaceChildren(...rows.map(({ kind }) => {
         const item = document.createElement('li');
-        const [head, pips, raze, text, note, act, why] = [document.createElement('b'), document.createElement('span'), document.createElement('button'), document.createElement('p'), document.createElement('small'), document.createElement('button'), document.createElement('small')];
+        const [head, pips, raze, text, effect, note, act, why] = [document.createElement('b'), document.createElement('span'), document.createElement('button'), document.createElement('p'), document.createElement('p'), document.createElement('small'), document.createElement('button'), document.createElement('small')];
         pips.className = 'pips';
         raze.type = act.type = 'button';
         raze.className = 'raze';
@@ -171,13 +171,14 @@ export function setupWorldCard(store: GameStore, seed: number, handlers: { onSca
           update();
         });
         act.addEventListener('click', () => shown && (act.dataset.deed === 'rig' ? handlers.onRig : handlers.onRaise)(shown.system.id, placeOf(shown.index), kind));
-        item.append(head, pips, raze, text, note, act, why);
+        effect.className = 'effect';
+        item.append(head, pips, raze, text, effect, note, act, why);
         return item;
       }));
     }
     rows.forEach((row, i) => {
       const item = list.children[i]!;
-      const [head, pips, raze, text, note, act, why] = [...item.children] as HTMLElement[];
+      const [head, pips, raze, text, effect, note, act, why] = [...item.children] as HTMLElement[];
       const { kind, name, level, tone, offer, mine } = row;
       const look = level === null ? 'empty' : tone;
       if (item.className !== look) item.className = look;
@@ -188,6 +189,9 @@ export function setupWorldCard(store: GameStore, seed: number, handlers: { onSca
       say(raze!, !mine ? '' : asked ? 'Demolish it for good?' : 'Demolish');
       raze!.classList.toggle('sure', asked);
       say(text!, row.text);
+      say(effect!, row.effect);
+      effect!.hidden = row.effect === '';
+      effect!.classList.toggle('drains', row.drains);
       say(note!, row.note);
       act!.dataset.deed = row.deed;
       say(act!, offer?.label ?? '');

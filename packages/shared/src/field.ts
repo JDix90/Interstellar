@@ -30,6 +30,7 @@ import {
   DOCK_DELAY_MS,
   DOCK_RATE,
   ECHO_RANGE,
+  FAINT_ECHO,
   HAVEN_RADIUS,
   RAIDER,
   SALVAGE_MS,
@@ -1609,11 +1610,11 @@ export class Field {
     let echo: FieldView['echo'] = null;
     for (const ship of mine) {
       for (const site of unknown) {
-        const strength = 1 - distance(ship, site) / ECHO_RANGE;
+        const strength = Math.max(1 - distance(ship, site) / ECHO_RANGE, this.plan.carries ? FAINT_ECHO * (1 - distance(ship, site) / (4 * FIELD_RADIUS)) : 0);
         if (strength <= (echo?.strength ?? 0)) continue;
         // Only to the nearest sixteenth of a turn: enough to search by, not to fly straight there.
         const step = Math.PI / 8;
-        echo = { ship: ship.id, bearing: Math.round(Math.atan2(site.y - ship.y, site.x - ship.x) / step) * step, strength: Math.round(strength * 100) / 100 };
+        echo = { ship: ship.id, bearing: Math.round(Math.atan2(site.y - ship.y, site.x - ship.x) / step) * step, strength: Math.max(0.01, Math.round(strength * 100) / 100) };
       }
     }
     return { units, shells, roused: this.wardens.length > 0 && this.foes.has(owner), truce: this.atPeace(owner), sites, hidden: unknown.length, echo };

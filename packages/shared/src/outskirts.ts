@@ -12,6 +12,8 @@ export const HAVEN_RADIUS = 80;
 export const SENSOR_RANGE = FITS.cutter.sensors;
 /** A ship hears an echo of something it has not found from this far off: a rough direction, no more. */
 export const ECHO_RANGE = 110;
+/** How strong an echo is at the least where they carry any distance, as at a signal. */
+export const FAINT_ECHO = 0.1;
 /** How close a ship must stay to a structure to use it. */
 export const SITE_REACH = 10;
 /** How long it takes to strip a derelict, or to read a beacon, in milliseconds. */
@@ -93,6 +95,8 @@ export interface Outskirts {
   sites: SitePlan[];
   /** Each raider's beat: the points it flies between, over and over. */
   raiders: Point[][];
+  /** Whether an echo is heard from any distance: so at a signal, where there is no haven to search from and little time. */
+  carries?: boolean;
 }
 
 const ring = (centre: Point, radius: number, from: number, count: number, way: 1 | -1): Point[] =>

@@ -106,6 +106,7 @@ import { placeOf, signalMission, signalName } from './signals.ts';
 import { lacking, orbitNote, planOf, worksNote, risingAt } from './building.ts';
 import { RELIC, YARD, setupWorldCard } from './world.ts';
 import { relicPost, wielderText } from './relics.ts';
+import { isMoment, quarryOf, specialState, type Quarry } from './quarry.ts';
 import { EDGE_PX, EDGE_PX_COVERED, EDGE_WAIT_MS, LOOK_KEYS, edgePush } from './roam.ts';
 import { breakersText, defendersText, threatNote, threatTo, tideStatus, wildNote, wreckText, type Threat } from './tide.ts';
 import { EventLayer, RIFT_COLOR, type Front } from './events.ts';
@@ -126,7 +127,7 @@ import { missionOf, type Mission } from './mission.ts';
 import { Radar } from './radar.ts';
 import { setupAccount, setupGate } from './account.ts';
 import { setupCoach } from './coach.ts';
-import { fitIcon, setupChronicle, setupLayers, setupPanel, setupSearch, setupSystemPanel, type Stat, type Tag } from './ui.ts';
+import { fitIcon, markMore, setupChronicle, setupLayers, setupPanel, setupSearch, setupSystemPanel, type Stat, type Tag } from './ui.ts';
 import { courtFull, mood, setupCourt } from './court.ts';
 import { setupMissed } from './missed.ts';
 import { pirateChoice, setupFallen } from './pirates.ts';
@@ -982,7 +983,10 @@ function start(data: GalaxyData): void {
     const dock = el('sysFlight');
     const beside = sheetsBelow() || innerHeight <= 500 ? 0 : (el('mission').offsetWidth + 24) * 2;
     // Upright on a phone, what there is to do is right across the top.
-    return { top: 60 + (sheetsBelow() ? Math.min(150, el('mission').offsetHeight) : 0), bottom: innerHeight - (dock.hidden ? 0 : dock.offsetHeight + 14), across: Math.max(0.4, 1 - beside / innerWidth) };
+    // Or the card of a world, which goes over that.
+    const card = el<HTMLDialogElement>('world');
+    const top = 60 + (sheetsBelow() ? Math.max(Math.min(innerHeight * 0.4, el('mission').offsetHeight), card.open ? card.offsetHeight : 0) : 0);
+    return { top, bottom: innerHeight - (dock.hidden ? 0 : dock.offsetHeight + 14), across: Math.max(0.4, 1 - beside / innerWidth) };
   }
 
   /** How far to move the subject off the middle of the screen, to the middle of that. */
@@ -1065,6 +1069,32 @@ function start(data: GalaxyData): void {
   /** What leaving ships to fight means. */
   const autoText = (count: number): string => (count === 1 ? 'it takes on everything there at once, to the end.' : 'they take on everything there at once, and fall back at half strength.');
 
+  /** How leaving them to it would go, as near as anyone can tell beforehand, or null until the server has said. */
+  function oddsText(system: string): { text: string; good: boolean } | null {
+    const odds = store.odds?.system === system ? store.odds : null;
+    if (!odds || !store.link || store.link !== 'online') return null;
+    const { wins, left, of } = odds;
+    const good = wins && left * 2 >= of;
+    if (of === 1) return { text: wins ? 'Likely a win' : left > 0 ? 'Likely beaten back' : 'Likely lost', good };
+    return { text: `Likely a ${wins ? 'win' : 'loss'}: ${left === of ? 'all' : left === 0 ? 'none' : `about ${left} of ${of}`} would survive`, good };
+  }
+  /** Asks after it, now and then, for as long as the choice is there. */
+  let askedOdds = { system: '', at: 0 };
+  function askOdds(system: string): void {
+    if (store.link !== 'online' || (askedOdds.system === system && Date.now() - askedOdds.at < 3000)) return;
+    askedOdds = { system, at: Date.now() };
+    game.odds(system);
+  }
+  function showOdds(target: HTMLElement, system: string | null, lead = ''): void {
+    if (system !== null) askOdds(system);
+    const odds = system === null ? null : oddsText(system);
+    target.hidden = odds === null;
+    if (!odds) return;
+    const text = `${lead}${lead ? odds.text.charAt(0).toLowerCase() + odds.text.slice(1) : odds.text}.`;
+    if (target.textContent !== text) target.textContent = text;
+    target.classList.toggle('good', odds.good);
+  }
+
   /** Offers the choice that ships reaching an enemy bring: fly them, or leave them to it. Until it is made they wait out of reach. */
   function updateStandoff(): void {
     standoff = null;
@@ -1092,6 +1122,7 @@ function start(data: GalaxyData): void {
     const news = standoff && leftAt?.system === standoff.system && store.news.at(-1)?.id !== leftAt.before ? store.notice : null;
     el('standoffNews').textContent = news ?? '';
     el('standoffNews').hidden = news === null;
+    showOdds(el('standoffOdds'), standoff?.system ?? null, 'Without you, ');
     const shown = standoff !== null || tideCard !== null;
     el('standoff').hidden = !shown;
     el('standoffAuto').textContent = tideCard?.empty ? 'Leave it' : 'Let them fight';
@@ -1245,6 +1276,7 @@ function start(data: GalaxyData): void {
     systemRig.flyTo(position, (HAVEN_RADIUS * FIELD_SCALE * 1.55) / narrow, ...clearOfHud());
   }
 
+  for (const id of ['feed', 'missionBody', 'guideText']) markMore(el(id));
   // The thumb control sits above the dock on a phone, however tall that is.
   new ResizeObserver(() => document.body.style.setProperty('--sheet', `${el('sysFlight').offsetHeight}px`)).observe(el('sysFlight'));
 
@@ -1395,8 +1427,8 @@ function start(data: GalaxyData): void {
       picked.clear();
       if (!alone) picked.add(id);
     }
-    seeking = true;
-    roaming = false;
+    // Wherever the view has got to, it goes to the ships that now take orders.
+    findShips();
     updateField();
   }
 
@@ -1449,12 +1481,17 @@ function start(data: GalaxyData): void {
     el('sysHint').classList.add('gone');
   }
   systemRig.onDrag = roam;
-  /** Shows something that stands in the space here, measured from the main world as ships are. */
-  function lookAt({ x, y }: { x: number; y: number }, from: number): void {
-    if (!closeUp) return;
-    const point = closeUp.view.bodyPosition(closeUp.view.mainIndex);
+  /** Where a place in the space here is in the scene, measured from the main world as ships are. */
+  function fieldPlace({ x, y }: { x: number; y: number }): THREE.Vector3 {
+    const point = closeUp!.view.bodyPosition(closeUp!.view.mainIndex);
     point.x += x * FIELD_SCALE;
     point.z += y * FIELD_SCALE;
+    return point;
+  }
+  /** Shows something that stands in the space here. */
+  function lookAt({ x, y }: { x: number; y: number }, from: number): void {
+    if (!closeUp) return;
+    const point = fieldPlace({ x, y });
     closeUp.focus = -1;
     systemPanel.setFocus(-1);
     systemPanel.fold();
@@ -1475,6 +1512,28 @@ function start(data: GalaxyData): void {
     lookToFly();
   }
   el('flightFind').addEventListener('click', findShips);
+  /** Back to how the view was on arrival: over the ships there are to fly here, or all of the system. */
+  function resetView(): void {
+    if (shipsHere().length === 0) return focusBody(-1);
+    commandView();
+    const { middle } = fieldLayer;
+    if (middle) systemRig.flyTo(fieldPlace(middle), undefined, ...clearOfHud());
+    findShips();
+  }
+  /** The shape of the screen that the view was last fitted to. */
+  let fitted = systemCamera.aspect;
+  // A page made narrower, or a phone turned round, keeps in view what was in view.
+  window.addEventListener('resize', () => {
+    const [was, is] = [fitted, systemCamera.aspect];
+    fitted = is;
+    if (!closeUp) return;
+    if (closeUp.focus !== closeUp.view.mainIndex || shipsHere().length === 0) {
+      if (closeUp.focus < 0 && !roaming && was !== is) systemOverview();
+      return;
+    }
+    systemRig.zoomBy(Math.sqrt(Math.min(1, was) / Math.min(1, is)));
+    if (!roaming) seeking = true;
+  });
 
   /** Moves the view by the keys held down: they always turn it, and move it along where there are no ships for them to fly. */
   function moveView(dt: number): void {
@@ -1525,12 +1584,19 @@ function start(data: GalaxyData): void {
     const at = fieldLayer.centre();
     if (!closeUp || !at || closeUp.focus !== closeUp.view.mainIndex || systemRig.held || roaming) return;
     if (!at.moving && !seeking) return;
+    // From outside the view there is no telling on the screen how far they are, so it goes straight to them.
+    const { middle } = fieldLayer;
+    if (middle && (at.x < 0 || at.y < 0 || at.x > innerWidth || at.y > innerHeight || systemRig.behind(fieldPlace(middle)))) {
+      seeking = true;
+      return systemRig.flyTo(fieldPlace(middle), undefined, ...clearOfHud());
+    }
     const { top, bottom } = clearSpace();
     const margin = 0.36;
     const x = THREE.MathUtils.clamp(at.x, innerWidth * margin, innerWidth * (1 - margin));
     const y = THREE.MathUtils.clamp(at.y, top + (bottom - top) * margin, bottom - (bottom - top) * margin);
     if (Math.hypot(x - at.x, y - at.y) < 1) {
-      seeking = false;
+      // They may be in view only until the camera gets to where it is going.
+      if (systemRig.settled) seeking = false;
       return;
     }
     const [from, to] = [systemRig.groundAt(at.x, at.y), systemRig.groundAt(x, y)];
@@ -1602,12 +1668,24 @@ function start(data: GalaxyData): void {
     if (button.hidden) return;
     // The latest word of each wait, less the time since it came.
     const since = (Date.now() - field!.at) / 1000;
-    const waits = units.map((unit) => (unit.wait > 0 ? Math.max(0.1, unit.wait - since) : 0));
-    const ready = waits.filter((wait) => wait === 0).length;
-    const kinds = [...new Set(units.map((unit) => SPECIALS[store.ships.get(unit.id)?.fit ?? 'cutter']))];
+    const mine = new Set(shipsHere());
+    const shot = new Set([...field!.units.values()].map(({ aim }) => aim));
+    const hurt = [...field!.units.values()].some((unit) => mine.has(unit.id) && unit.hull < unit.max * 0.85);
+    const each = units.map((unit) => {
+      const fit = store.ships.get(unit.id)?.fit ?? 'cutter';
+      return { fit, ...specialState(fit, unit.wait > 0 ? Math.max(0.1, unit.wait - since) : 0), hit: shot.has(unit.id) };
+    });
+    const ready = each.filter(({ state }) => state === 'ready');
+    const active = each.filter(({ state }) => state === 'active');
+    const now = ready.some(({ fit, hit }) => isMoment(fit, quarry, hit, hurt));
+    const kinds = [...new Set(each.map(({ fit }) => SPECIALS[fit]))];
     const name = kinds.length === 1 ? kinds[0]!.name : 'Specials';
-    const next = Math.min(...waits);
-    const state = ready === 0 ? `in ${Math.ceil(next)} s` : units.length === 1 ? 'ready' : `${ready} of ${units.length} ready`;
+    const next = Math.min(...each.map(({ seconds }) => seconds));
+    const state = active.length > 0 ? `on, ${Math.ceil(Math.max(...active.map(({ seconds }) => seconds)))} s left`
+      : ready.length === 0 ? `ready in ${Math.ceil(next)} s`
+      : now ? 'use it now'
+      : units.length === 1 || ready.length === units.length ? 'ready'
+      : `${ready.length} of ${units.length} ready`;
     if (el('specialName').textContent !== name) el('specialName').textContent = name;
     if (el('specialState').textContent !== state) el('specialState').textContent = state;
     const title = kinds.map((kind) => `${kind.name}: ${kind.text}`).join('\n');
@@ -1615,10 +1693,36 @@ function start(data: GalaxyData): void {
       button.title = title;
       button.setAttribute('aria-label', `Use ${name === 'Specials' ? 'specials' : name}. ${kinds.map((kind) => `${kind.name}: ${kind.text}`).join(' ')}`);
     }
-    button.classList.toggle('waiting', ready === 0);
+    button.classList.toggle('waiting', ready.length === 0 && active.length === 0);
+    button.classList.toggle('active', active.length > 0);
+    button.classList.toggle('now', active.length === 0 && now);
     const longest = Math.max(...kinds.map((kind) => kind.waitMs)) / 1000;
-    button.querySelector('i')!.style.transform = `scaleX(${ready > 0 ? 1 : 1 - Math.min(1, next / longest)})`;
+    const share = active.length > 0 ? Math.max(...active.map(({ fit, seconds }) => (seconds * 1000) / SPECIALS[fit].lastsMs)) : ready.length > 0 ? 1 : 1 - Math.min(1, next / longest);
+    button.querySelector('i')!.style.transform = `scaleX(${Math.min(1, share)})`;
   }
+
+  /** What the ships chosen are up against, for the line above them. */
+  let quarry: Quarry | null = null;
+  let quarryAt = 0;
+  function updateQuarry(): void {
+    // Several times a second is as often as anyone can read it.
+    if (Date.now() - quarryAt < 250) return;
+    quarryAt = Date.now();
+    const field = closeUp && store.field?.system === closeUp.place.id && store.field.over === null ? store.field : null;
+    quarry = field && quarryOf(store, fieldLayer.enemies, new Set(chosenShips()), wardenKindOf(closeUp!.place));
+    const box = el('quarry');
+    box.hidden = quarry === null;
+    if (!quarry) return;
+    const [name, bar, state] = [...box.children] as HTMLElement[];
+    const say = (target: HTMLElement, text: string) => target.textContent !== text && (target.textContent = text);
+    say(name!, quarry.name);
+    say(state!, quarry.text);
+    box.dataset.state = quarry.state;
+    bar!.style.setProperty('--hull', String(Math.max(0, Math.min(1, quarry.hull / quarry.max))));
+    box.setAttribute('aria-label', `${quarry.name}, hull ${Math.ceil(quarry.hull)} of ${quarry.max}. ${quarry.text}. Go for it.`);
+    box.title = `Hull ${Math.ceil(quarry.hull)} of ${quarry.max}. Press to go for it.`;
+  }
+  el('quarry').addEventListener('click', () => quarry && goFor(quarry.id));
 
   function useSpecials(): void {
     const field = closeUp && store.field?.system === closeUp.place.id ? store.field : null;
@@ -1793,6 +1897,7 @@ function start(data: GalaxyData): void {
     el('sysAuto').hidden = foe === null && !(act && mine > 0 && store.raidersOf(system.id).left > 0) && !(raid && mine > 0);
     el('sysYard').hidden = foe !== null || !store.buildsShipsAt(system.id);
     el('sysAutoFight').title = `Without you, ${autoText(mine)}`;
+    showOdds(el('sysOdds'), el('sysAuto').hidden ? null : system.id);
     // What can be done with its worlds, once it is this player's.
     const settling = store.natives ? ` ${tap} a world to see what can be built on it.` : '';
     let text: string;
@@ -2110,7 +2215,7 @@ function start(data: GalaxyData): void {
     if (e.code !== 'KeyM' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || document.activeElement instanceof HTMLInputElement) return;
     switchSound();
   });
-  el('resetBtn').addEventListener('click', () => (closeUp ? focusBody(-1) : rig.reset()));
+  el('resetBtn').addEventListener('click', () => (closeUp ? resetView() : rig.reset()));
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || document.activeElement instanceof HTMLInputElement || document.querySelector('dialog:modal')) return;
     if (systemRig.dropBox() || rig.dropBox() || popovers.close()) return;
@@ -2118,7 +2223,7 @@ function start(data: GalaxyData): void {
     if (!closeUp && ships.signal) return chooseSignal(null);
     if (!closeUp && ships.freighter) return chooseFreighter(null);
     if (!closeUp) select(-1);
-    else if (closeUp.focus >= 0) focusBody(-1);
+    else if (closeUp.focus >= 0 && !closeUp.signal) focusBody(-1);
     else exitSystem();
   });
 
@@ -2290,6 +2395,7 @@ function start(data: GalaxyData): void {
         updateShipButtons();
         el('flightFind').hidden = !roaming;
       }
+      updateQuarry();
       updateSpecial();
       return;
     }
