@@ -598,6 +598,15 @@ interface Note {
   log?: boolean;
 }
 
+/** Whether a fleet flying in would see off the one it meets, if only by going down with it. */
+const beats = (coming: readonly Fighter[], there: readonly Fighter[]): boolean => {
+  const { left, a } = settleBattle(there, coming, 'b');
+  return a.fled || !there.some(({ id }) => left.has(id));
+};
+
+/** Ships told to relieve gather before they fly to a siege that has longer than this to go. */
+const MUSTER_TIME_MS = 60 * 60_000;
+
 /** Coming back this soon after leaving is loading the page again, and not an absence. */
 const REFRESH_MS = 60_000;
 
@@ -6434,7 +6443,8 @@ export class World {
    * Sends ships whose standing order is to relieve sieges. Each siege of a
    * system gets at least as many as there are besiegers, less any friendly
    * ships already on their way, from the nearest place that has enough of them
-   * to be a match for whoever is there. Systems the Tide
+   * to be a match for whoever is there; failing that they gather, if there is
+   * time to. Systems the Tide
    * is about to come in on are relieved in the same way, and so are freighters
    * that raiders have stopped.
    */
@@ -6490,36 +6500,28 @@ export class World {
         for (const from of new Set(sent.map((ship) => ship.at))) this.depart(sent.filter((ship) => !ship.journey && ship.at === from), system, t);
         continue;
       }
-      // Against another pilot's fleet they go only if as many as are in one place are a match for it: coming one by one they would only be lost one by one.
-      const theirs = (besieged.get(system) ?? []).map((ship) => ({ id: ship.id, fit: ship.fit, hull: this.hullAt(ship, t) }));
-      const standing = [
-        ...this.dockedAt(system).filter((ship) => willFight(ship.owner)).map((ship) => ({ id: ship.id, fit: ship.fit, hull: this.hullAt(ship, t) })),
-        ...(this.dark.has(system) ? [] : this.gunsAt(system).map((gun) => ({ ...gun, fit: 'battery' as const }))),
-        ...this.levyAt(system),
-        ...this.fortAt(system),
-      ];
-      for (const from of new Set(free.map((ship) => ship.at))) {
-        const group = free.filter((ship) => ship.at === from);
-        let sent = group.slice(0, needed);
-        while (!this.isMatch(sent.map((ship) => ({ id: ship.id, fit: ship.fit, hull: this.hullAt(ship, t) })), standing, theirs)) {
-          if (sent.length === group.length) {
-            sent = [];
-            break;
-          }
-          sent = group.slice(0, sent.length + 1);
-        }
-        if (sent.length === 0) continue;
+      // Against another pilot's fleet they go only if those in one place are a match for it by themselves: coming one by one they would only be lost one by one, and what guards the system may be gone before they get there.
+      const fighter = (ship: Ship): Fighter => ({ id: ship.id, fit: ship.fit, hull: this.hullAt(ship, t) });
+      const besiegers = besieged.get(system) ?? [];
+      const theirs = besiegers.map(fighter);
+      const places = [...new Set(free.map((ship) => ship.at))];
+      const enough = (group: readonly Ship[]): Ship[] | null => {
+        for (let n = Math.min(needed, group.length); n <= group.length; n++) if (beats(group.slice(0, n).map(fighter), theirs)) return group.slice(0, n);
+        return null;
+      };
+      const sent = places.map((from) => enough(free.filter((ship) => ship.at === from))).find((group) => group !== null);
+      if (sent) {
         this.depart(sent, system, t);
-        break;
+        continue;
       }
+      // Where there is time, those who would be a match for it together gather first, where most of them are.
+      const together = places.length > 1 && endOf(besiegers) - t > MUSTER_TIME_MS ? enough(free) : null;
+      if (!together) continue;
+      const count = (at: string) => together.filter((ship) => ship.at === at).length;
+      const rally = [...new Set(together.map((ship) => ship.at))].sort((x, y) => count(y) - count(x) || x.localeCompare(y))[0]!;
+      for (const from of new Set(together.map((ship) => ship.at))) if (from !== rally) this.depart(together.filter((ship) => ship.at === from), rally, t);
     }
     this.reliefStale = false;
-  }
-
-  /** Whether ships on their way to a system, with what stands there on their side, would see off those who are at it, if only by going down with them. */
-  private isMatch(coming: readonly Fighter[], standing: readonly Fighter[], enemies: readonly Fighter[]): boolean {
-    const { left, a } = settleBattle(enemies, [...coming, ...standing], 'b');
-    return a.fled || !enemies.some(({ id }) => left.has(id));
   }
 
   /**
