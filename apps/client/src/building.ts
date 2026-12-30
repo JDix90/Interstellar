@@ -264,7 +264,7 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
       : store.supplyOf(system.id) === 'dark' ? 'This system has gone dark. Link it to your capital first.'
       : kind === 'city' && ruler?.strength === 'pressganger' ? `No city grows here while ${ruler.name} takes its people for crews.`
       : store.enemiesAt(system.id) ? 'Nothing can be built while there are enemies here.'
-      : store.tide?.strikes.some((strike) => strike.system === system.id && strike.outcome === null && store.now() >= strike.landsAt) ? 'Nothing can be built while the Tide is attacking.'
+      : store.tide?.strikes.some((strike) => strike.system === system.id && strike.outcome === null && store.tideNow() >= strike.landsAt) ? 'Nothing can be built while the Tide is attacking.'
       : speed !== null && peopleBusy(detail, works, index, kind) ? 'The people here are building something already.'
       : ridden ? 'It takes a Rigger to build here. Build one at a shipyard.'
       : WORK_YIELDS[kind] !== null && idle < 1 ? 'There are no workers to spare here. A larger city brings more.'

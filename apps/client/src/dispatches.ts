@@ -110,7 +110,7 @@ export function dispatchesFor(store: GameStore, atlas: Atlas, friendly: Friendly
   }
 
   const room = [...store.holdings].some(([system, owner]) => owner === me.id && store.supplyOf(system) !== 'dark' && store.worksAt(system).some((work) => work.kind === 'city' && work.level > 0 && work.level < MAX_LEVEL && !work.hurt && work.doneAt === null));
-  const tremor = store.tide?.origin === null ? store.tide.tremorAt : 0;
+  const tremor = store.tide?.origin === null ? store.tide.tremorAt - store.tideNow() + now : 0;
   for (const wild of store.wild.values()) {
     if (!wild.survivors || tremor <= now) continue;
     const how = reachOf(store, atlas, wild.system, tremor);

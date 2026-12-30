@@ -1,4 +1,4 @@
-import { SLOW_TIDE_PACE, TIDE_STRENGTHS, type GameSettings } from '@galaxy/shared';
+import { PLAY_RHYTHM, SLOW_TIDE_PACE, TIDE_STRENGTHS, rhythmOf, type GameSettings, type TideRhythm } from '@galaxy/shared';
 import type { GameClock } from './clock.ts';
 import type { Store } from './store.ts';
 import type { Outcome, World } from './world.ts';
@@ -6,8 +6,9 @@ import type { Outcome, World } from './world.ts';
 // What an admin can change about the game itself while it runs. What they
 // choose is kept in the save, and counts over what the server was started with.
 
-/** How slow the Tide is at each setting, given the pace of the rest of the game, or null for none. */
-export const tidePaceOf = (tide: GameSettings['tide'], pace: number): number | null => (tide === 'off' ? null : tide === 'fast' ? pace : Math.max(pace, SLOW_TIDE_PACE));
+/** When the Tide comes at each setting, given the pace of the rest of the game, or null for none. */
+export const tideRhythmOf = (tide: GameSettings['tide'], pace: number): TideRhythm | null =>
+  tide === 'off' ? null : tide === 'fast' ? rhythmOf(pace) : tide === 'clock' ? rhythmOf(Math.max(pace, SLOW_TIDE_PACE)) : PLAY_RHYTHM;
 
 const no = (message: string): Outcome => ({ ok: false, code: 'bad-message', message });
 
@@ -53,7 +54,7 @@ export class Controls {
     if (!TIDE_STRENGTHS.some((each) => each.is === strength)) return no('The Tide has no such strength.');
     if (world.tideBroken && tide !== 'off') return no('The Tide was broken when the last season ended, so there is none in this one.');
     this.change({ tide, strength });
-    world.tuneTide(tidePaceOf(tide, world.pace), strength);
+    world.tuneTide(tideRhythmOf(tide, world.pace), strength);
     return { ok: true };
   }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BATTERY, BREAKER, ENTRY_RADIUS, FIELD_STEP_MS, FITS, Field, GATHER_MS, HAVEN_RADIUS, MAX_BREAKERS, MAX_DEFENCE, SPREAD_MS, batteryPosts, breakerMuster, breakersFor, buildRouteGraph, createRng, generateGalaxy,
-  holdAgainst, isBreaker, planTide, strikeOn, tideRegion, type Combatant, type FieldEvents, type Fighter, type Strike,
+  holdAgainst, isBreaker, planTide, rhythmOf, strikeOn, tideRegion, type Combatant, type FieldEvents, type Fighter, type Strike,
 } from '../src/index.ts';
 
 const galaxy = generateGalaxy(7, 200);
@@ -10,7 +10,7 @@ const start = galaxy.systems[0]!.id;
 
 describe('planning a Tide', () => {
   it('has nothing to come for when nobody holds anything', () => {
-    expect(planTide(graph, new Map(), 0, 1, () => 0)).toBeNull();
+    expect(planTide(graph, new Map(), 0, rhythmOf(1), () => 0)).toBeNull();
   });
 
   it('strikes no more than a third of what any pilot holds, near where it comes from, the nearest first', () => {
@@ -21,7 +21,7 @@ describe('planning a Tide', () => {
     for (let round = 0; round < 200; round++) {
       const holdings = new Map(near.slice(0, 1 + rng.int(10)).map((system) => [system, rng.next() < 0.5 ? 'ada' : 'bob']));
       for (let i = 0; i < 5; i++) holdings.set(rng.pick(galaxy.systems).id, rng.pick(['ada', 'bob', 'cy']));
-      const { origin, strikes } = planTide(graph, holdings, 1000, 1, () => rng.next())!;
+      const { origin, strikes } = planTide(graph, holdings, 1000, rhythmOf(1), () => rng.next())!;
       expect(strikes.length).toBeGreaterThan(0);
       const region = new Set(tideRegion(graph, origin).map((place) => place.system));
       // Only the system that drew it may lie a little outside.
@@ -39,7 +39,7 @@ describe('planning a Tide', () => {
   });
 
   it('stretches with the pace', () => {
-    const [strike] = planTide(graph, new Map([[start, 'ada']]), 0, 10, () => 0)!.strikes;
+    const [strike] = planTide(graph, new Map([[start, 'ada']]), 0, rhythmOf(10), () => 0)!.strikes;
     expect(strike!.landsAt - strike!.gathersAt).toBe(GATHER_MS * 10);
   });
 

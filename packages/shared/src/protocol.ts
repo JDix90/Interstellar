@@ -26,7 +26,7 @@ import type { Plea } from './pleas.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 52;
+export const PROTOCOL_VERSION = 53;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -90,6 +90,8 @@ export type ClientMessage =
   | { type: 'watch'; at: number }
   /** This player has looked at what happened while they were away. */
   | { type: 'read' }
+  /** The player is doing something, if only looking around: the Tide keeps time by it. Sent once in a while. */
+  | { type: 'here' }
   /** Make a system I hold my capital. */
   | { type: 'capital'; at: string }
   /** Have one of my docked ships take aboard the relic resting where it is, or set down the one it carries. */
@@ -421,6 +423,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return isShortString(message.ship, 40) && (message.action === 'load' || message.action === 'unload') ? { type: 'relic', ship: message.ship, action: message.action } : null;
     case 'read':
       return { type: 'read' };
+    case 'here':
+      return { type: 'here' };
     case 'watch':
       return typeof message.at === 'number' && Number.isFinite(message.at) && message.at >= 0 ? { type: 'watch', at: message.at } : null;
     case 'view':

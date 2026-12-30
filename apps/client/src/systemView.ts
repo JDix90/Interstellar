@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { beltMine, furniture } from './furniture.ts';
 import { BELT_HALF, FIELD_SCALE, ORBIT_START, ORBIT_STEP, bodyAngle, createRng, type Body, type BodyKind, type SystemDetail, type Work } from '@galaxy/shared';
-import { buildBackdrop } from './scene.ts';
+import { buildBackdrop, noDusk, type Dusk } from './scene.ts';
 
 // The close-up is a diagram, not a scale model: orbits are evenly spaced and
 // worlds are drawn far larger than they would be.
@@ -84,6 +84,9 @@ const PLANET_FRAGMENT = /* glsl */ `
   uniform float uLights;
   uniform float uGlow;
   uniform float uSeed;
+  uniform float uDark;
+  uniform float uLamps;
+  uniform float uOut;
   varying vec3 vObject;
   varying vec3 vNormal;
   varying vec3 vWorld;
@@ -133,11 +136,16 @@ const PLANET_FRAGMENT = /* glsl */ `
     vec3 toSun = normalize(-vWorld);
     float sun = dot(vNormal, toSun);
     float diffuse = max(sun, 0.0);
+    // Under the Tide a sun gives less light than it should, and a colder one.
+    diffuse *= 1.0 - 0.62 * uDark;
     vec3 lit = color * (0.09 + diffuse);
+    lit = mix(lit, dot(lit, vec3(0.3, 0.5, 0.2)) * vec3(0.62, 0.92, 1.08), 0.55 * uDark);
 
     lit += uGlow * (1.0 - land) * uA * 0.9;
     float night = smoothstep(0.15, -0.1, sun);
-    lit += uLights * night * vec3(1.0, 0.82, 0.5) * smoothstep(0.55, 0.75, noise(q * 14.0 + uSeed));
+    // They go out a quarter of the world at a time.
+    float lamps = max(uLights, uLamps) * step(uOut, 0.001 + 0.998 * noise(q * 3.1 + uSeed * 1.7));
+    if (lamps > 0.0 && night > 0.0) lit += 1.25 * lamps * night * vec3(1.0, 0.82, 0.5) * smoothstep(0.46, 0.7, noise(q * 11.0 + uSeed)) * smoothstep(0.42, 0.66, noise(q * 58.0 + uSeed));
 
     vec3 toCamera = normalize(cameraPosition - vWorld);
     float rim = pow(1.0 - max(dot(vNormal, toCamera), 0.0), 3.0);
@@ -147,7 +155,7 @@ const PLANET_FRAGMENT = /* glsl */ `
   }
 `;
 
-function planetMaterial(look: Look, seed: number): THREE.ShaderMaterial {
+function planetMaterial(look: Look, seed: number, dusk: Dusk): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     vertexShader: PLANET_VERTEX,
     fragmentShader: PLANET_FRAGMENT,
@@ -162,6 +170,9 @@ function planetMaterial(look: Look, seed: number): THREE.ShaderMaterial {
       uLights: { value: look.lights },
       uGlow: { value: look.glow },
       uSeed: { value: seed * 0.37 },
+      uDark: dusk.uDark,
+      uLamps: { value: 0 },
+      uOut: { value: 0 },
     },
   });
 }
@@ -187,6 +198,46 @@ function glowSprite(color: string, size: number): THREE.Sprite {
   return sprite;
 }
 
+/** What a sun turns towards under the Tide. */
+const COLD = new THREE.Color('#5f8fa0');
+/** The finest of what is in a belt. */
+const GRIT = '#9a917f';
+
+/** Lets the dark come on and lift slowly, and lamps go out. What is so when a view opens is so at once. */
+function duskFall(dusk: Dusk, animate: boolean) {
+  let [dark, out, lamps] = [0, 0, 0];
+  let [was, begun, dirty] = [-1, false, false];
+  const fall = {
+    /** How much of the light of lamps there is to be seen, and how much of it has gone out. */
+    lamps: 0,
+    out: 0,
+    toward(depth: number, from: { x: number; z: number } | null, state: 'none' | 'lit' | 'out'): void {
+      [dark, lamps, out] = [depth, state === 'none' ? 0 : 1, state === 'out' ? 1 : 0];
+      if (from) dusk.uFrom.value.set(from.x, 0.12, from.z).normalize();
+      if (!begun) [dusk.uDark.value, fall.lamps, fall.out] = [dark, lamps, out];
+      begun = dirty = true;
+    },
+    /** Lets time go by. Says whether anything has changed. */
+    pass(time: number): boolean {
+      const gone = was < 0 ? 0 : Math.min(0.25, time - was);
+      was = time;
+      if (!dirty) return false;
+      dirty = false;
+      const near = (now: number, then: number, seconds: number) => {
+        const step = animate ? gone / seconds : 1;
+        if (Math.abs(then - now) <= step) return then;
+        dirty = true;
+        return now + Math.sign(then - now) * step;
+      };
+      dusk.uDark.value = near(dusk.uDark.value, dark, 9);
+      fall.lamps = near(fall.lamps, lamps, 3);
+      fall.out = near(fall.out, out, 7);
+      return true;
+    },
+  };
+  return fall;
+}
+
 /** Colours of the clouds behind a system: most of it, and what it shades into. */
 const SKIES = [['#1b3fae', '#6a2bb8'], ['#7a2350', '#2b2f9e'], ['#0f6a80', '#1f3f9a'], ['#7a3f18', '#5a1f5f'], ['#4a2aa8', '#0f6f8a'], ['#1a6a4c', '#1b3f8a']] as const;
 
@@ -195,7 +246,7 @@ const SKIES = [['#1b3fae', '#6a2bb8'], ['#7a2350', '#2b2f9e'], ['#0f6a80', '#1f3
  * Worked out once, on a small image: they are soft, so it need not be a large
  * one, and drawing them then costs next to nothing.
  */
-function nebula(seed: number): THREE.Mesh {
+function nebula(seed: number, dusk: Dusk): THREE.Mesh {
   const rng = createRng(seed);
   const [width, height] = [192, 96];
   const [near, far] = SKIES[rng.int(SKIES.length)]!.map((color) => new THREE.Color(color)) as [THREE.Color, THREE.Color];
@@ -231,21 +282,31 @@ function nebula(seed: number): THREE.Mesh {
     side: THREE.BackSide,
     depthWrite: false,
     depthTest: false,
-    uniforms: { map: { value: map } },
+    uniforms: { map: { value: map }, uDark: dusk.uDark, uFrom: dusk.uFrom },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
+      varying vec3 vWay;
       void main() {
         vUv = uv;
+        vWay = position;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
     // A little noise, finer than one step of colour, keeps such dark shades from showing in bands.
     fragmentShader: /* glsl */ `
       uniform sampler2D map;
+      uniform float uDark;
+      uniform vec3 uFrom;
       varying vec2 vUv;
+      varying vec3 vWay;
       void main() {
         float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-        gl_FragColor = vec4(texture2D(map, vUv).rgb + (grain - 0.5) / 255.0, 1.0);
+        vec3 sky = texture2D(map, vUv).rgb;
+        // The colour goes out of it, and then the light, most on the side the dark comes from.
+        float side = dot(normalize(vWay), uFrom) * 0.5 + 0.5;
+        sky = mix(sky, dot(sky, vec3(0.33)) * vec3(0.3, 0.75, 1.0), min(1.0, uDark * 1.3));
+        sky *= 1.0 - clamp(uDark * (0.55 + 0.75 * side), 0.0, 0.94);
+        gl_FragColor = vec4(sky + (grain - 0.5) / 255.0, 1.0);
       }
     `,
   });
@@ -271,7 +332,7 @@ function circle(radius: number, color: string, opacity: number): THREE.LineLoop 
  * An asteroid belt: rocks that ships weave between, in a haze of smaller ones.
  * It is as wide as the space in which it does ships harm; see belt.ts.
  */
-function belt(radius: number, seed: number): THREE.Object3D {
+function belt(radius: number, seed: number, dusk: Dusk): THREE.Object3D {
   const rng = createRng(seed);
   const half = BELT_HALF * FIELD_SCALE;
   const group = new THREE.Group();
@@ -285,7 +346,7 @@ function belt(radius: number, seed: number): THREE.Object3D {
   }
   const dust = new THREE.BufferGeometry();
   dust.setAttribute('position', new THREE.BufferAttribute(position, 3));
-  group.add(new THREE.Points(dust, new THREE.PointsMaterial({ color: '#9a917f', size: 1.6, sizeAttenuation: false, transparent: true, opacity: 0.6, depthWrite: false })));
+  group.add(new THREE.Points(dust, new THREE.PointsMaterial({ color: GRIT, size: 1.6, sizeAttenuation: false, transparent: true, opacity: 0.6, depthWrite: false })));
 
   // One lump, with its faces flat, turned and stretched differently for each rock.
   const lump = new THREE.IcosahedronGeometry(1, 1);
@@ -298,6 +359,7 @@ function belt(radius: number, seed: number): THREE.Object3D {
   }
   lump.computeVertexNormals();
   const rocks = new THREE.InstancedMesh(lump, new THREE.ShaderMaterial({
+    uniforms: { uDark: dusk.uDark },
     vertexShader: /* glsl */ `
       varying vec3 vNormal;
       varying vec3 vWorld;
@@ -315,9 +377,10 @@ function belt(radius: number, seed: number): THREE.Object3D {
       varying vec3 vNormal;
       varying vec3 vWorld;
       varying vec3 vTone;
+      uniform float uDark;
       void main() {
-        float sun = max(dot(normalize(vNormal), normalize(-vWorld)), 0.0);
-        gl_FragColor = vec4(vTone * (0.16 + 1.05 * sun), 1.0);
+        float sun = max(dot(normalize(vNormal), normalize(-vWorld)), 0.0) * (1.0 - 0.62 * uDark);
+        gl_FragColor = vec4(mix(vTone, vTone * vec3(0.6, 0.85, 1.0), uDark) * (0.16 + 1.05 * sun), 1.0);
       }
     `,
   }), Math.round(radius * 7));
@@ -368,12 +431,16 @@ export interface SystemView {
   pick(x: number, y: number, exact?: boolean): number;
   /** Shows what is built on each world and in the belt, and cities by their lights at night. */
   furnish(works: readonly Work[]): void;
+  /** How dark the Tide has made it, from 0 to 1, which way it comes from on the map if there is telling, and whether the people who live here have lamps of their own, lit or gone out. It comes and goes slowly, but at first. */
+  darken(dark: number, from: { x: number; z: number } | null, lamps: 'none' | 'lit' | 'out'): void;
   dispose(): void;
 }
 
 export function buildSystemView(detail: SystemDetail, options: { animate: boolean }): SystemView {
   const scene = new THREE.Scene();
-  scene.add(nebula(detail.bodies[0]!.seed), buildBackdrop());
+  const dusk = noDusk();
+  const falls = duskFall(dusk, options.animate);
+  scene.add(nebula(detail.bodies[0]!.seed, dusk), buildBackdrop(dusk));
 
   const sphere = new THREE.SphereGeometry(1, 48, 24);
 
@@ -382,12 +449,13 @@ export function buildSystemView(detail: SystemDetail, options: { animate: boolea
     const radius = star.radius * STAR_SCALE * (detail.stars.length > 1 ? 0.7 : 1);
     const mesh = new THREE.Mesh(sphere, new THREE.MeshBasicMaterial({ color: star.color }));
     mesh.scale.setScalar(radius);
-    mesh.add(glowSprite(star.color, 7));
+    const glow = glowSprite(star.color, 7);
+    mesh.add(glow);
     scene.add(mesh);
-    return { mesh, radius, offset: detail.stars.length === 1 ? 0 : i === 2 ? 11 : 5.5, phase: i * Math.PI };
+    return { mesh, glow, color: new THREE.Color(star.color), radius, offset: detail.stars.length === 1 ? 0 : i === 2 ? 11 : 5.5, phase: i * Math.PI };
   });
 
-  const moonMaterial = planetMaterial(LOOKS.barren, 3);
+  const moonMaterial = planetMaterial(LOOKS.barren, 3, dusk);
   const bodies = detail.bodies.map((body, index) => {
     const orbit = ORBIT_START + index * ORBIT_STEP;
     const radius = body.radius * BODY_SCALE;
@@ -395,7 +463,7 @@ export function buildSystemView(detail: SystemDetail, options: { animate: boolea
     scene.add(circle(orbit, body.main ? '#ffcf70' : '#8ea6c9', body.main ? 0.4 : 0.16));
 
     const pivot = new THREE.Group();
-    const globe = new THREE.Mesh(sphere, planetMaterial(look, body.seed));
+    const globe = new THREE.Mesh(sphere, planetMaterial(look, body.seed, dusk));
     globe.scale.setScalar(radius);
     // A slight axial tilt, different for each world.
     const tilt = new THREE.Group();
@@ -426,9 +494,9 @@ export function buildSystemView(detail: SystemDetail, options: { animate: boolea
     return { body, orbit, radius, pivot, globe, moons, position: new THREE.Vector3(Math.cos(angle) * orbit, 0, Math.sin(angle) * orbit) };
   });
 
-  if (detail.beltAfter !== null) {
-    scene.add(belt(ORBIT_START + (detail.beltAfter + 0.5) * ORBIT_STEP, detail.bodies[0]!.seed + 17));
-  }
+  const rocks = detail.beltAfter === null ? null : belt(ORBIT_START + (detail.beltAfter + 0.5) * ORBIT_STEP, detail.bodies[0]!.seed + 17, dusk);
+  if (rocks) scene.add(rocks);
+  const grit = rocks?.children[0] as THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | undefined;
 
   // The belt's own mine stands where the belt is nearest to the main world.
   const mainAt = Math.max(0, detail.bodies.findIndex((body) => body.main));
@@ -470,8 +538,27 @@ export function buildSystemView(detail: SystemDetail, options: { animate: boolea
       return up;
     },
 
+    darken(dark, from, lamps) {
+      falls.toward(dark, from, lamps);
+    },
+
     update(time) {
       const t = options.animate ? time : 0;
+      if (falls.pass(time)) {
+        const { value } = dusk.uDark;
+        for (const { mesh, glow, color } of starMeshes) {
+          // Something comes between the sun and everything else, until only its edge is left.
+          const covered = THREE.MathUtils.smoothstep(value, 0.4, 1);
+          mesh.material.color.copy(color).lerp(COLD, value * 0.6).multiplyScalar((1 - 0.3 * value) * (1 - 0.97 * covered));
+          glow.material.color.copy(color).lerp(COLD, value * 0.45).multiplyScalar(1 - 0.35 * value);
+        }
+        grit?.material.color.set(GRIT).multiplyScalar(1 - 0.7 * value);
+        bodies.forEach(({ body, globe }) => {
+          const { uLamps, uOut } = globe.material.uniforms;
+          uLamps!.value = body.main ? falls.lamps * 0.55 : 0;
+          uOut!.value = falls.out;
+        });
+      }
       for (const star of starMeshes) {
         const a = star.phase + t * 0.25;
         star.mesh.position.set(Math.cos(a) * star.offset, 0, Math.sin(a) * star.offset);
@@ -563,7 +650,7 @@ export function buildSystemView(detail: SystemDetail, options: { animate: boolea
       bodies.forEach((item, i) => {
         const here = works.filter((work) => work.body === i);
         const city = here.find((work) => work.kind === 'city' && !work.hurt);
-        (item.globe.material as THREE.ShaderMaterial).uniforms.uLights!.value = Math.max(lookFor(item.body).lights, city ? city.level * 0.3 : 0);
+        item.globe.material.uniforms.uLights!.value = Math.max(lookFor(item.body).lights, city ? city.level * 0.3 : 0);
         if (here.length > 0) add(furniture(here, item.body.seed), item.globe);
       });
       const mine = works.find((work) => work.body === bodies.length);
@@ -609,7 +696,9 @@ export function buildSystemView(detail: SystemDetail, options: { animate: boolea
  */
 export function buildSpaceView(seed: number): SystemView {
   const scene = new THREE.Scene();
-  scene.add(nebula(seed), buildBackdrop());
+  const dusk = noDusk();
+  const falls = duskFall(dusk, true);
+  scene.add(nebula(seed, dusk), buildBackdrop(dusk));
   const rng = createRng(seed);
   // Light comes from where a system's suns would be, a long way off.
   const middle = new THREE.Vector3(260, 0, 150);
@@ -632,7 +721,8 @@ export function buildSpaceView(seed: number): SystemView {
     mainWorld: () => null,
     clearance: () => 0,
     sunColor: '#dfe9ff',
-    update: () => {},
+    darken: (dark, from) => falls.toward(dark, from, 'none'),
+    update: (time) => void falls.pass(time),
     drawLabels(canvas, _camera, dpr) {
       const ctx = canvas.getContext('2d')!;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

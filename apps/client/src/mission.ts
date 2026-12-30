@@ -77,7 +77,7 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
     const { breakers, stage, left, wouldHold } = threat;
     const alone = defendersText(threat) === null ? 'Nothing defends this system.' : wouldHold ? 'What is here would hold without you.' : 'What is here would not hold without you.';
     return {
-      title: stage === 'in' ? 'The Tide is attacking' : 'The Tide is gathering',
+      title: threat.strike.from ? (stage === 'in' ? 'The Breaker is attacking' : 'A Breaker has come') : stage === 'in' ? 'The Tide is attacking' : 'The Tide is gathering',
       line: `${stage === 'in' ? '' : `It attacks in ${formatCountdown(left)}. `}${alone}`,
       tone: 'danger',
       goals: [{ text: breakers === 1 ? 'Destroy the Breaker' : 'Destroy every Breaker', value: breakersText(breakers), state: 'now' }],

@@ -53,8 +53,8 @@ export function threatTo(store: GameStore, system: string, friendly: Friendly): 
   const strike = strikeOn(store.tide, system);
   const holder = store.holdings.get(system);
   if (!strike || holder === undefined) return null;
-  const now = store.now();
-  const breakers = strike.breakers ?? breakersAgainst(store, holder);
+  const now = store.tideNow();
+  const breakers = strike.breakers ?? (strike.from ? 1 : breakersAgainst(store, holder));
   const { ships, batteries, fort, guards, against } = standAt(store, system, holder, friendly);
   const stage = strike.breakers === null ? 'coming' : now < strike.landsAt ? 'gathering' : 'in';
   return { strike, stage, breakers, ships, batteries, fort, guards, wouldHold: against(breakers), left: Math.max(0, (stage === 'coming' ? strike.gathersAt : strike.landsAt) - now) };
@@ -105,8 +105,8 @@ export function threatsToMe(store: GameStore, friendly: Friendly): Threat[] {
 
 /** A system's part in the Tide, as a note for the details panel. */
 export function threatNote(threat: Threat): string {
-  const { stage, breakers, left, wouldHold } = threat;
-  const what = stage === 'coming' ? `the Tide strikes here in ${formatCountdown(left)} with ${breakersText(breakers)}` : stage === 'gathering' ? `${breakersText(breakers)} gathering, to attack in ${formatCountdown(left)}` : `${breakersText(breakers)} attacking`;
+  const { strike, stage, breakers, left, wouldHold } = threat;
+  const what = stage === 'coming' ? strike.from ? `a Breaker gets here in ${formatCountdown(left)}` : `the Tide strikes here in ${formatCountdown(left)} with ${breakersText(breakers)}` : stage === 'gathering' ? `${breakersText(breakers)} gathering, to attack in ${formatCountdown(left)}` : `${breakersText(breakers)} attacking`;
   return `${what}, and what is here now ${defendersText(threat) === null ? 'is nothing' : wouldHold ? 'would hold' : 'would not hold'}`;
 }
 
@@ -114,27 +114,29 @@ export function threatNote(threat: Threat): string {
 export function tideStatus(store: GameStore, friendly: Friendly): { text: string; clock: string; near: boolean } {
   const { tide } = store;
   if (!tide || tide.tremorAt >= Number.MAX_SAFE_INTEGER) return { text: '', clock: '', near: false };
-  const now = store.now();
+  const now = store.tideNow();
   const caller = callerOf(store);
-  if (tide.origin === null && caller !== null) {
-    const rests = tide.tremorAt > now;
-    return { text: `${caller === store.you ? 'You hold' : `${store.players.get(caller)?.name ?? 'Another pilot'} holds`} the Heart, so the Tide comes when ${caller === store.you ? 'you call it: select a system that somebody holds' : 'they call it'}.${rests ? ` It has to rest for ${formatCountdown(tide.tremorAt - now)} first.` : ''}`, clock: '', near: false };
-  }
-  if (tidePhase(tide, now) === 'calm' || tide.origin === null) return { text: `Calm. A tremor will show what Tide ${tide.n} is coming for in ${formatCountdown(tide.tremorAt - now)}.`, clock: ` · tremor in ${formatCountdown(tide.tremorAt - now)}`, near: false };
   const threats = threatsToMe(store, friendly);
-  const from = `Tide ${tide.n} comes from ${store.nameOfSystem(tide.origin)}.`;
-  if (threats.length === 0) {
-    const struck = tide.strikes.some((strike) => store.holdings.get(strike.system) === store.you);
-    return { text: `${from} ${struck ? 'It has done with you.' : 'It is not coming for you.'}`, clock: '', near: false };
-  }
+  const [first] = threats;
+  const clock = !first ? '' : first.stage === 'in' ? ' · Tide attacking' : ` · Tide ${first.stage === 'coming' ? 'reaches you' : 'attacks'} in ${formatCountdown(first.left)}`;
+  const near = threats.some((threat) => threat.stage !== 'coming');
   const line = (threat: Threat) => {
     const { strike, stage, breakers, left, wouldHold } = threat;
     const state = defendersText(threat) === null ? 'undefended' : wouldHold ? 'would hold' : 'would not hold';
     return `${store.nameOfSystem(strike.system)}: ${breakersText(breakers)} ${stage === 'coming' ? `in ${formatCountdown(left)}` : stage === 'gathering' ? `gathering, to attack in ${formatCountdown(left)}` : 'attacking'}, ${state}.`;
   };
-  const [first] = threats;
-  const clock = first!.stage === 'in' ? ' · Tide attacking' : ` · Tide ${first!.stage === 'coming' ? 'reaches you' : 'attacks'} in ${formatCountdown(first!.left)}`;
-  return { text: `${from} ${threats.map(line).join(' ')}`, clock, near: threats.some((threat) => threat.stage !== 'coming') };
+  if (first?.strike.from) return { text: `Something has come out of the dark at ${store.nameOfSystem(first.strike.from)}, by itself. ${line(first)}`, clock, near };
+  if (tide.origin === null && caller !== null) {
+    const rests = tide.tremorAt > now;
+    return { text: `${caller === store.you ? 'You hold' : `${store.players.get(caller)?.name ?? 'Another pilot'} holds`} the Heart, so the Tide comes when ${caller === store.you ? 'you call it: select a system that somebody holds' : 'they call it'}.${rests ? ` It has to rest for ${formatCountdown(tide.tremorAt - now)} first.` : ''}`, clock: '', near: false };
+  }
+  if (tidePhase(tide, now) === 'calm' || tide.origin === null) return { text: `Calm. A tremor will show what Tide ${tide.n} is coming for in ${formatCountdown(tide.tremorAt - now)}.`, clock: ` · tremor in ${formatCountdown(tide.tremorAt - now)}`, near: false };
+  const from = `Tide ${tide.n} comes from ${store.nameOfSystem(tide.origin)}.`;
+  if (threats.length === 0) {
+    const struck = tide.strikes.some((strike) => store.holdings.get(strike.system) === store.you);
+    return { text: `${from} ${struck ? 'It has done with you.' : 'It is not coming for you.'}`, clock: '', near: false };
+  }
+  return { text: `${from} ${threats.map(line).join(' ')}`, clock, near };
 }
 
 /** What is wild about a system, as a note for the details panel, or null if nothing is. */
@@ -157,23 +159,28 @@ export function tideNews(store: GameStore, before: GameStore['tide'], mine: (sys
   if (!tide || !before) return null;
   const names = (systems: string[]) => inWords(systems.map((system) => store.nameOfSystem(system)));
   const parts: string[] = [];
-  const pending = before.strikes.filter((strike) => strike.outcome === null && mine(strike.system)).map((strike) => strike.system);
+  const pending = before.strikes.filter((strike) => strike.outcome === null && strike.from === undefined && mine(strike.system)).map((strike) => strike.system);
+  const lone = (at: GameStore['tide']) => at!.strikes.find((strike) => strike.from !== undefined && mine(strike.system));
+  const [ripple, was] = [lone(tide), lone(before)];
   const over = tide.n > before.n;
   const now = (system: string) => (over ? null : tide.strikes.find((strike) => strike.system === system) ?? null);
   const fell = pending.filter((system) => freed.includes(system));
   if (fell.length > 0) parts.push(`The Tide took ${names(fell)}${store.me?.capital === null ? ', and your capital with it. Choose a system you hold and plant a new one.' : `. It has turned wild: its wardens are tougher than they were, but it can be won back, and what the Tide carried off lies in ${fell.length === 1 ? 'its' : 'their'} outskirts.`}`);
   const held = pending.filter((system) => (over ? !fell.includes(system) && earned > 0 : now(system)?.outcome === 'held'));
   if (held.length > 0) parts.push(`${names(held)} held against the Tide${earned > 0 ? `, and earned you ${earned} Renown` : ''}.`);
+  // The first of them that comes for anybody comes by itself.
+  if (ripple && !was) parts.push(`Something has come out of the dark at ${store.nameOfSystem(ripple.from!)}. It is on its way to ${store.nameOfSystem(ripple.system)}, and gets there in ${formatCountdown(ripple.gathersAt - store.tideNow())}. Have a ship there.`);
+  else if (ripple?.outcome === 'held' && was?.outcome === null) parts.push(`${store.nameOfSystem(ripple.system)} held${earned > 0 ? `, and earned you ${earned} Renown` : ''}. That was one Breaker. When the Tide comes, it brings more of them, to several systems at once.`);
   for (const strike of tide.strikes) {
     if (over || strike.breakers === null || strike.outcome !== null || !mine(strike.system) || before.strikes.find((other) => other.system === strike.system)?.breakers != null) continue;
-    parts.push(`${breakersText(strike.breakers)} ${strike.breakers === 1 ? 'is' : 'are'} gathering at ${store.nameOfSystem(strike.system)}, and will attack in ${formatCountdown(strike.landsAt - store.now())}.`);
+    parts.push(`${breakersText(strike.breakers)} ${strike.breakers === 1 ? 'is' : 'are'} gathering at ${store.nameOfSystem(strike.system)}, and will attack in ${formatCountdown(strike.landsAt - store.tideNow())}.`);
   }
   if (tide.origin !== null && before.origin === null) {
-    const targets = tide.strikes.filter((strike) => mine(strike.system));
+    const targets = tide.strikes.filter((strike) => strike.from === undefined && mine(strike.system));
     parts.push(
       targets.length === 0
         ? `A tremor at ${store.nameOfSystem(tide.origin)}: Tide ${tide.n} is coming, but not for you.`
-        : `A tremor at ${store.nameOfSystem(tide.origin)}: Tide ${tide.n} is coming for ${names(targets.map((strike) => strike.system))}, ${targets.length === 1 ? 'in' : 'the first in'} ${formatCountdown(targets[0]!.gathersAt - store.now())}.`,
+        : `A tremor at ${store.nameOfSystem(tide.origin)}: Tide ${tide.n} is coming for ${names(targets.map((strike) => strike.system))}, ${targets.length === 1 ? 'in' : 'the first in'} ${formatCountdown(targets[0]!.gathersAt - store.tideNow())}.`,
     );
   }
   if (over && tide.last) {

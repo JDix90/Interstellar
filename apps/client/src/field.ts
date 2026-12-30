@@ -351,7 +351,7 @@ export class FieldLayer {
     // Where breakers gather, until they come in: go inside and they come for you.
     // Those that have stayed behind at a wild system do the same.
     const strike = strikeOn(store.tide, system);
-    const gathering = strike?.breakers ? (store.now() < strike.landsAt ? store.tide!.n : null) : store.wild.get(system)?.breakers ? store.wild.get(system)!.tide : null;
+    const gathering = strike?.breakers ? (store.tideNow() < strike.landsAt ? store.tide!.n : null) : store.wild.get(system)?.breakers ? store.wild.get(system)!.tide : null;
     if (gathering !== null) {
       const muster = breakerMuster(seed, system, gathering);
       ctx.strokeStyle = TIDE_COLOR;

@@ -1690,6 +1690,10 @@ body.barred :is(.guide, .standoff, .dock, .pop) {
     padding-right: 54px;
   }
 
+  .news > div {
+    min-width: 0;
+  }
+
   .guide {
     max-height: 46dvh;
     padding: 10px 12px;
@@ -2191,6 +2195,13 @@ body:not(.in-system) .elsewhere {
   margin-top: 6px;
   padding-top: 6px;
   border-top: 1px solid rgb(255 255 255 / 10%);
+}
+
+/* The one line left of it has nothing above it to be set apart from. */
+.hud-left:has(#guide:not([hidden])):has(#freight:not([hidden]), #alerts li) .news p + p {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 
 .visually-hidden {

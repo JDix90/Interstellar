@@ -20,7 +20,7 @@ const TRAIL_S = 1.3;
 const MISSING_MS = 900;
 
 /** How large each thing is drawn: half its length, in map units. */
-const SIZE: Partial<Record<Craft, number>> = { 'site-heart': 2.6, flagship: 2.1, bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, 'raider-raider': 1, 'raider-darter': 0.9, 'raider-sniper': 1.15, 'raider-brute': 1.35, 'raider-captain': 1.7, freighter: 2, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'depot-city': 1.7, 'depot-farm': 1.6, 'depot-mine': 1.6, 'depot-skimmer': 1.6, 'depot-shipyard': 2.7, 'depot-armory': 1.8, 'depot-foundry': 1.8, 'depot-workshop': 1.8, 'depot-relay': 2.4, 'depot-fortress': 2.9, 'depot-sensors': 2.3, 'depot-drydock': 2.5, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9, 'site-survivors': 2.2 };
+const SIZE: Partial<Record<Craft, number>> = { 'site-heart': 2.6, flagship: 2.1, bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, 'raider-raider': 1, 'raider-darter': 0.9, 'raider-sniper': 1.15, 'raider-brute': 1.35, 'raider-captain': 1.7, freighter: 2, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'depot-city': 1.7, 'depot-farm': 1.6, 'depot-mine': 1.6, 'depot-skimmer': 1.6, 'depot-shipyard': 2.7, 'depot-armory': 1.8, 'depot-foundry': 1.8, 'depot-workshop': 1.8, 'depot-relay': 2.4, 'depot-fortress': 2.9, 'depot-sensors': 2.3, 'depot-drydock': 2.5, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9, 'site-ruin': 1.9, 'site-survivors': 2.2 };
 const GREAT_SIZE: Record<string, number> = { gate: 5.2, lighthouse: 5, yard: 4.6, observatory: 5, ring: 3.8 };
 export const RELIC_SIZE = RELIC_SPAN;
 /** What a raider flies, whatever its level, and how high that is. */
@@ -749,7 +749,7 @@ export class FieldScene {
     }
     const standing = going?.craft === 'site-den' && time - going.usedAt! < (this.moving ? 0.62 : 0);
     const ruined = site.kind === 'den' && site.spent && !standing;
-    const craft: Craft = ruined ? 'site-wreck' : `site-${site.kind}`;
+    const craft: Craft = ruined ? 'site-ruin' : `site-${site.kind}`;
     const actor = this.actor(id, unit, craft, darkLook(ruined ? '#6b5f58' : SITE_COLOR[site.kind]), 'none', false);
     if (unit.hull < actor.unit.hull) actor.hit = Math.max(actor.hit, 0.35);
     actor.hit *= 0.86;
@@ -760,7 +760,7 @@ export class FieldScene {
     this.scaleFor(actor, setting, camera, pxPerUnit);
     actor.mesh.position.set(actor.x, actor.y, actor.z);
     actor.mesh.scale.setScalar(actor.scale);
-    actor.mesh.rotation.set(site.kind === 'derelict' || site.kind === 'wreck' ? 0.25 : 0, -unit.heading, 0, 'YXZ');
+    actor.mesh.rotation.set(site.kind === 'derelict' || ruined ? 0.25 : 0, -unit.heading, 0, 'YXZ');
     this.light(actor.mesh, setting);
     actor.mesh.material.uniforms.uHit!.value = actor.hit * 0.4;
     // Once there is no more to be had from it, its lights are out. A beacon blinks.

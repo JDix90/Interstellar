@@ -894,7 +894,9 @@ function parseSettings(state: unknown): Partial<GameSettings> {
     const { paused, tide, strength, seasons } = JSON.parse(String(state)) as Record<string, unknown>;
     return {
       ...(typeof paused === 'boolean' && { paused }),
-      ...((tide === 'off' || tide === 'slow' || tide === 'fast') && { tide }),
+      // What was called slow, and was the usual, came before it could keep time by play.
+      ...(tide === 'slow' && { tide: 'play' as const }),
+      ...((tide === 'off' || tide === 'play' || tide === 'clock' || tide === 'fast') && { tide }),
       ...(TIDE_STRENGTHS.some(({ is }) => is === strength) && { strength: strength as number }),
       ...(typeof seasons === 'boolean' && { seasons }),
     };

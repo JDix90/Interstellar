@@ -126,6 +126,7 @@ import { buildSpaceView, buildSystemView, type SystemView } from './systemView.t
 import { FieldLayer, unitsNow } from './field.ts';
 import { FieldScene, RELIC_ID, RELIC_SIZE, YARD_ID } from './fieldScene.ts';
 import { SoundBoard } from './sound.ts';
+import { HornWatch, duskAt, hornSound, lampsOut } from './omens.ts';
 import { setupPaint } from './paint.ts';
 import { raidText, whoseFreighter } from './freight.ts';
 import { missionOf, type Mission } from './mission.ts';
@@ -154,6 +155,14 @@ const FOCUS_DIST = [0, 60, 44, 34, 26];
 const FADE_MS = 320;
 /** How long a system stays in view after the last of this player's ships there is lost: long enough to see it go. */
 const LAST_LOOK_MS = 2600;
+/** How far to the right something lies as a camera is turned, from -1 to 1, given which way it is on the map. */
+function seenRight(camera: THREE.Camera, x: number, z: number): number {
+  const across = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+  return (across.x * x + across.z * z) / Math.hypot(x, z);
+}
+
+/** How often, at most, the page tells the server that somebody is playing. */
+const HERE_MS = 60_000;
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -747,12 +756,35 @@ function start(data: GalaxyData): void {
     updateFronts();
     updateStandoff();
   });
+  // What there is to hear and see of the Tide besides what the screen says: see omens.ts.
+  const horns = new HornWatch();
+  function updateOmens(): void {
+    const { out, spread } = lampsOut(routeGraph, store);
+    const origin = store.tide?.origin ?? null;
+    galaxy.shade(origin === null ? null : indexById.get(origin) ?? null, 0.25 + 0.75 * spread, new Set([...out].map((id) => indexById.get(id)!)));
+    const here = closeUp ? data.systems[closeUp.index]! : store.home;
+    for (const horn of horns.hear(store)) {
+      const at = horn.from === null ? null : store.placeOf(horn.from);
+      // Inside a system it comes from the way it lies as the view is turned; on the map, from where it is across it.
+      let right = at && here ? (at.gx - here.gx) / 12 : 0;
+      if (closeUp && at && here && (at.gx !== here.gx || at.gy !== here.gy)) right = seenRight(systemCamera, at.gx - here.gx, at.gy - here.gy);
+      sound.play('horn', hornSound(horn, right));
+    }
+    if (!closeUp) return;
+    const { id } = data.systems[closeUp.index]!;
+    const dusk = duskAt(store, id, out);
+    const from = dusk.from === null ? null : store.placeOf(dusk.from);
+    const free = store.natives && !closeUp.signal && !store.holdings.has(id) && !store.wild.has(id);
+    closeUp.view.darken(closeUp.signal ? Math.min(0.5, dusk.dark) : dusk.dark, from && here && dusk.from !== id ? { x: from.gx - here.gx, z: from.gy - here.gy } : null, !free ? 'none' : out.has(id) ? 'out' : 'lit');
+  }
+  store.subscribe(updateOmens);
   // Credits grow between messages, so what is affordable changes on its own;
   // so do the Tide's countdown and how far a break has spread.
   setInterval(() => {
     updateSupply();
     updateOrders();
     updateFronts();
+    updateOmens();
     // Clocks run in these too, while the Tide is about.
     if (store.tide?.strikes.length) {
       updateStandoff();
@@ -1225,12 +1257,12 @@ function start(data: GalaxyData): void {
       if (!mine && !threat.ships.some((ship) => ship.owner === store.you)) continue;
       const name = data.systems[indexById.get(system)!]!.name;
       const there = defendersText(threat);
-      el('standoffTitle').textContent = `The Tide is at ${name}`;
+      el('standoffTitle').textContent = `${threat.strike.from ? 'A Breaker' : 'The Tide'} is at ${name}`;
       const when = threat.stage === 'in' ? 'They are attacking now.' : `They attack in ${formatCountdown(threat.left)}.`;
       const what = `${breakersText(threat.breakers)} ${threat.breakers === 1 ? 'has' : 'have'} gathered in its outskirts. ${when}`.replace('They attack', threat.breakers === 1 ? 'It attacks' : 'They attack').replace('They are', threat.breakers === 1 ? 'It is' : 'They are');
       el('standoffText').textContent =
         there === null
-          ? `${what} Nothing defends the system, so it falls unless you get ships there or build defences first.`
+          ? `${what} Nothing defends the system, so it ${threat.strike.from ? 'takes something you built' : 'falls'} unless you get ships there or build defences first.`
           : `${what} You have ${there} there. Take command to fight it yourself, or leave them to it: ${threat.wouldHold ? 'by themselves they would hold.' : 'by themselves they would not hold.'}`;
       return { key, system, empty: there === null };
     }
@@ -1314,6 +1346,7 @@ function start(data: GalaxyData): void {
       // With ships here, start over the main world, where they are flown.
       if (signal || store.myShips.some((ship) => store.isAt(ship, system.id))) commandView();
       systemRig.snap();
+      updateOmens();
       state.selected = index;
       state.hover = -1;
       if (!signal) setParams({ system: system.id, view: 'system' });
@@ -1613,6 +1646,14 @@ function start(data: GalaxyData): void {
   });
   document.documentElement.addEventListener('pointerleave', () => (mouse = null));
   window.addEventListener('pointerdown', () => (mouse = null));
+  // The Tide's clock runs while somebody plays, so it has to be told that they do.
+  let toldHere = -Infinity;
+  const here = () => {
+    if (store.link !== 'online' || !store.tide?.byPlay || performance.now() - toldHere < HERE_MS) return;
+    toldHere = performance.now();
+    game.here();
+  };
+  for (const kind of ['pointermove', 'pointerdown', 'wheel', 'keydown']) window.addEventListener(kind, here, { passive: true, capture: true });
 
   /** Moves the view away from the ships, to look round. */
   function roam(): void {

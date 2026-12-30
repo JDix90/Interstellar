@@ -110,7 +110,7 @@ Each can be tried by itself.
 
 *E1, as built: survivors.* When the Tide takes a system that has a city, some of its people get away and wait in the outskirts until the next tremor, in plain sight of anyone. Whoever stays beside them for 15 seconds takes them home: a city of theirs grows by a level, and the one that was left loses one. People are moved, never made, so nobody gains by giving a system up, and two friends gain nothing by it together. Taking the system back instead brings them home. So a loss leaves a choice: the people now, or the place, whose wardens are twice as tough. They show in Dispatches, in the Tide panel and in the system.
 
-*E2, as built: the observatory.* A fourth great work. It sees what every signal is, and where the next Tide will come from, about a day before the tremor. Everyone who brought at least 400 of anything shares the view with whoever holds it, and keeps it if the system changes hands. That is the reason to help with somebody else's, and to help defend it. Alone it can be built in full by one pilot, as the others can. It gives knowledge and no goods, and what it knows is sent only to those who share it.
+*E2, as built: the observatory.* A fourth great work. It sees what every signal is, and where the next Tide will come from, from the moment the one before is over. Everyone who brought at least 400 of anything shares the view with whoever holds it, and keeps it if the system changes hands. That is the reason to help with somebody else's, and to help defend it. Alone it can be built in full by one pilot, as the others can. It gives knowledge and no goods, and what it knows is sent only to those who share it.
 
 *Before either is turned on for everyone:* somebody has to have played with them. For survivors, whether anyone goes, and whether 15 seconds beside a wreck's Breakers is a risk worth taking. For the observatory, whether knowing early changes what people do, and whether 400 is a fair share.
 
@@ -187,6 +187,17 @@ Asked for: structures far larger and more impressive, a depth of story to discov
 - **The hint.** The five are the fittings of one harbour. None of the parts says so, or names the Tide. The line that does is only for whoever knows all five. It fits the story that is off by default, and gives away none of it.
 - **What was left out:** that waking one should draw the Tide. It would have been the best of all for the mood, but it would fall on neighbours who had no say.
 
+## Afterwards: the Tide arrives
+
+The first Tide used to strike after 33 hours of the game running, and then every 37. Someone who plays an hour or two in the evening could go three weeks without seeing what the game is named after.
+
+- **A clock that runs while somebody plays.** About three hours to a Tide. A shorter clock on the wall would have had Tides strike people who were asleep. With nobody there it stands still, and the notice a pilot who is away gets for a siege has its like here: struck once a day at most, and never more than three systems at a time. A galaxy that is always on can keep the old rhythm (`GALAXY_TIDE=clock`).
+- **"Playing" means pressing, clicking or typing**, not a page left open. The page says so once a minute at most. The server decides everything else.
+- **One Breaker first.** A new pilot meets one by itself, which a Cutter can beat, before the whole Tide comes. It can take something they built, so that it counts, but no system.
+- **Seen before it is read.** The horn sounds two minutes before any message. Lamps go out, stars go out from one side, and the suns are covered. It has worked if somebody says "it's coming" before the game does.
+- **Neat wreckage.** What the Tide leaves lies in rows, sorted by size. Nothing explains it.
+- **What to watch.** Whether three hours is too often once somebody has a large empire, whether twenty minutes' warning is enough to get ships there, and whether anyone feels hurried by a clock they can stop by walking away.
+
 ## Risks that remain
 
 1. **No person has played this stage.** Everything here was tried by tests, by scripts and by looking at screens. Whether it is any fun is not known.
@@ -213,4 +224,5 @@ Asked for: structures far larger and more impressive, a depth of story to discov
 | Cruel governors, the resistance, the way to a shipyard | Built, tested, played at desktop and phone size |
 | The ship queue, scans before building, raiders of five levels, entrances | Built, tested, seen at desktop and phone size |
 | Relics: size, stories, waking | Built, tested, read and woken at desktop and phone size |
+| The Tide arrives: a clock that runs by play, the first Breaker, horn, lamps, dark sky, rows of wreckage | Built, tested, seen at desktop and phone size. Not heard by anyone, and not played by a person |
 | Playing by people, on a real phone, at real length | **Not done** |

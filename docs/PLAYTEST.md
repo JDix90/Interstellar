@@ -19,7 +19,8 @@ Then open http://localhost:8899. The first lines the server prints name the save
 | To try | Add |
 |---|---|
 | The quick game, a Tide every six minutes | `GALAXY_TIDE=fast`, as above |
-| The game as it is usually played, a Tide every day and a half | leave `GALAXY_TIDE` out |
+| The game as it is usually played, a Tide after about three hours of play | leave `GALAXY_TIDE` out |
+| A galaxy that is always on, a Tide every day and a half | `GALAXY_TIDE=clock` |
 | A slow game, ten times the times | `GALAXY_PACE=10` |
 | Survivors and the observatory | `GALAXY_PROTOTYPES=on` |
 | The story, the Heart and seasons | `GALAXY_SEASONS=on` (only ever on a test save) |

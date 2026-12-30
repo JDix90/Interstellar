@@ -284,6 +284,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       const playerId = session.playerId;
       if (message.type === 'odds') return send(socket, { type: 'odds', at: message.at, odds: world.oddsAt(playerId, message.at) });
       if (message.type === 'read') return world.readLog(playerId);
+      if (message.type === 'here') return clock.paused ? undefined : world.stir(playerId);
       if (message.type === 'signout') {
         const done = world.logins.signOut(playerId, session.key!);
         return done.ok ? turnOut() : refuse(socket, done.code, done.message);

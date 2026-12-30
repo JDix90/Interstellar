@@ -1,0 +1,149 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_LIVERY, buildRouteGraph, generateGalaxy, tideRegion, type Player, type ServerMessage, type Strike, type Tide } from '@galaxy/shared';
+import { HORN_AHEAD_MS, HornWatch, duskAt, hornSound, lampsOut } from '../src/omens.ts';
+import { GameStore } from '../src/store.ts';
+import { tideNews, tideStatus } from '../src/tide.ts';
+import { tideView } from '../src/tidePanel.ts';
+import { alertsOf, tideChip } from '../src/hud.ts';
+
+const galaxy = generateGalaxy(7, 200);
+const graph = buildRouteGraph(galaxy);
+const [origin, home, other] = tideRegion(graph, galaxy.systems[0]!.id).map(({ system }) => system) as [string, string, string];
+const T = 5_000_000;
+const calm: Tide = { n: 2, origin: null, tremorAt: T + 600_000, startAt: T + 1_800_000, strikes: [], last: null, byPlay: true };
+const strike = (system: string, more: Partial<Strike> = {}): Strike => ({ system, gathersAt: T + 1_800_000, landsAt: T + 1_980_000, breakers: null, outcome: null, ...more });
+const friendly = (player: string) => player === 'ada';
+
+const pilot = (id: string, name: string, more: Partial<Player> = {}): Player => ({ id, name, color: '#fff', livery: { ...DEFAULT_LIVERY }, online: true, credits: 10, income: 5, stock: { ore: 0, fuel: 0, food: 0 }, output: { ore: 0, fuel: 0, food: 0 }, asOf: 0, capital: 'alpha', watch: 0, renown: 0, tideRenown: 0, allies: [], offers: [], ...more });
+const welcome: Extract<ServerMessage, { type: 'welcome' }> = { type: 'welcome', paused: false, login: null, admin: 'no', map: 0, season: null, found: [], you: 'p1', token: 't', now: 0, pace: 1, players: [pilot('p1', 'Ada'), pilot('p2', 'Bob', { capital: 'beta' })], ships: [], builds: [], holdings: [{ system: 'alpha', owner: 'p1', defence: 0, darkAt: null }], rifts: [], relics: [], chronicle: [], natives: true, dangers: false, works: [],
+  greats: [], riggers: [], freighters: [],
+  piles: [],
+  signals: [],
+  governors: [],
+  readings: [], scans: [], dispatches: false, prototypes: false, foresight: null, pleas: [], log: [], left: null, piracy: { offer: null, mine: null, known: [] }, wardens: [], raiders: [], unrest: [], wild: [], trust: [], tide: { n: 1, origin: null, tremorAt: 50_000, startAt: 70_000, strikes: [], last: null } };
+
+function storeOf(tide: Tide): GameStore {
+  const store = new GameStore();
+  store.apply({ ...welcome, paused: true, now: T, you: 'ada', players: [pilot('ada', 'Ada', { capital: home })], holdings: [{ system: home, owner: 'ada' }, { system: other, owner: 'ada' }] as never, wild: [], tide }, T);
+  store.link = 'online';
+  store.nameOfSystem = (id) => id;
+  return store;
+}
+/** Has the clock say something else. */
+const stop = (store: GameStore, now: number) => store.apply({ type: 'pause', paused: true, now }, now);
+
+describe('the horn', () => {
+  const at = (store: GameStore, tide: Partial<Tide>, now = T) => {
+    store.tide = { ...store.tide!, ...tide };
+    stop(store, now);
+  };
+
+  it('sounds before a tremor, at it, and as breakers gather, once each, and closer each time', () => {
+    const store = storeOf(calm);
+    const watch = new HornWatch();
+    expect(watch.hear(store)).toEqual([]);
+    at(store, {}, calm.tremorAt - HORN_AHEAD_MS + 1);
+    expect(watch.hear(store)).toEqual([{ kind: 'far', from: null }]);
+    expect(watch.hear(store)).toEqual([]);
+    at(store, { origin, strikes: [strike(home), strike('nowhere')] }, calm.tremorAt);
+    expect(watch.hear(store)).toEqual([{ kind: 'tremor', from: origin }]);
+    at(store, { strikes: [strike(home), strike('nowhere', { breakers: 3 })] });
+    expect(watch.hear(store)).toEqual([]);
+    at(store, { strikes: [strike(home, { breakers: 2 }), strike('nowhere', { breakers: 3 })] });
+    expect(watch.hear(store)).toEqual([{ kind: 'near', from: home }]);
+    expect(watch.hear(store)).toEqual([]);
+    const [far, tremor, near] = (['far', 'tremor', 'near'] as const).map((kind) => hornSound({ kind, from: null }, 1));
+    expect(far!.gain).toBeLessThan(tremor!.gain);
+    expect(tremor!.gain).toBeLessThan(near!.gain);
+    // The first says nothing of where it is.
+    expect([far!.pan, tremor!.pan > 0]).toEqual([0, true]);
+  });
+
+  it('is not sounded late for whoever opens the page after it, nor while the clock stands still', () => {
+    expect(new HornWatch().hear(storeOf({ ...calm, origin, tremorAt: T - 1, strikes: [strike(home, { breakers: 2 })] }))).toEqual([]);
+    const store = storeOf({ ...calm, still: T });
+    const watch = new HornWatch();
+    watch.hear(store);
+    at(store, {}, calm.tremorAt);
+    expect(watch.hear(store)).toEqual([]);
+    expect(store.tideNow()).toBe(T);
+  });
+
+  it('sounds for a lone breaker only to whom it comes for', () => {
+    const store = storeOf(calm);
+    const watch = new HornWatch();
+    watch.hear(store);
+    at(store, { strikes: [strike('nowhere', { from: origin })] });
+    expect(watch.hear(store)).toEqual([]);
+    at(store, { strikes: [strike(home, { from: origin })] });
+    expect(watch.hear(store)).toEqual([{ kind: 'lone', from: origin }]);
+  });
+});
+
+describe('the dark', () => {
+  const out = { ...calm, origin, tremorAt: T, startAt: T + 1_200_000 };
+
+  it('puts out the lamps of free peoples one by one, the nearest first, and lights them again', () => {
+    const store = storeOf(out);
+    expect(lampsOut(graph, store).out.size).toBe(0);
+    const seen: string[][] = [];
+    for (const share of [0.2, 0.35, 0.5, 0.8]) {
+      stop(store, T + 1_200_000 * share);
+      seen.push([...lampsOut(graph, store).out]);
+    }
+    expect(seen[0]!.length).toBeGreaterThan(0);
+    expect(seen[1]!.length).toBeGreaterThan(seen[0]!.length);
+    expect(seen[3]).toEqual(seen[2]);
+    expect(seen[2]!.slice(0, seen[0]!.length)).toEqual(seen[0]);
+    expect(seen[2]![0]).toBe(origin);
+    // Nobody's own go out.
+    expect(seen[2]).not.toContain(home);
+    store.tide = calm;
+    expect(lampsOut(graph, store)).toEqual({ out: new Set(), spread: 0 });
+  });
+
+  it('deepens at what is struck until they come in, and is lifted when it holds', () => {
+    const store = storeOf({ ...out, strikes: [strike(home, { gathersAt: T + 1_200_000, landsAt: T + 1_380_000 })] });
+    const dark = (now: number) => {
+      stop(store, now);
+      return duskAt(store, home, new Set()).dark;
+    };
+    const coming = [dark(T), dark(T + 600_000), dark(T + 1_200_000)];
+    store.tide!.strikes[0]!.breakers = 2;
+    const here = [dark(T + 1_200_001), dark(T + 1_380_000)];
+    expect([...coming, ...here]).toEqual([...coming, ...here].sort((a, b) => a - b));
+    expect(here[1]).toBe(1);
+    store.tide!.strikes[0]!.outcome = 'held';
+    expect(dark(T + 1_400_000)).toBe(0);
+    expect(duskAt(store, 'elsewhere', new Set(['elsewhere'])).dark).toBeGreaterThan(0);
+    store.wild.set('elsewhere', { system: 'elsewhere', tide: 1, worth: 0, breakers: 0, taken: false });
+    expect(duskAt(store, 'elsewhere', new Set()).dark).toBeGreaterThan(0);
+  });
+});
+
+describe('a first ripple', () => {
+  const ripple = strike(home, { from: origin, gathersAt: T + 170_000, landsAt: T + 245_000 });
+
+  it('is told of as one breaker, wherever the Tide is', () => {
+    const store = storeOf({ ...calm, strikes: [ripple] });
+    expect(tideChip(store, friendly)).toBe('Breaker here in 2:50');
+    expect(tideStatus(store, friendly).text).toContain('1 Breaker in 2:50, undefended');
+    expect(alertsOf(store, friendly, () => false)).toContainEqual(expect.objectContaining({ title: `A Breaker is coming for ${home}`, system: home }));
+    const view = tideView(store, friendly)!;
+    expect(view).toMatchObject({ step: 1, title: `A Breaker is coming for ${home}`, rows: [{ system: home, state: 'Undefended' }] });
+    expect(view.text).toContain('A whole Tide takes systems');
+    store.tide!.strikes = [];
+    expect(tideView(store, friendly)).toMatchObject({ step: 0, title: 'Calm for 10:00 of play' });
+  });
+
+  it('is news as it sets out, and when it is beaten', () => {
+    const store = storeOf({ ...calm, strikes: [ripple] });
+    const told = (before: Tide, earned = 0) => tideNews(store, before, (system) => system === home, [], earned);
+    expect(told(calm)).toBe(`Something has come out of the dark at ${origin}. It is on its way to ${home}, and gets there in 2:50. Have a ship there.`);
+    store.tide = { ...calm, strikes: [{ ...ripple, breakers: 0, outcome: 'held' }] };
+    expect(told({ ...calm, strikes: [{ ...ripple, breakers: 1 }] }, 2)).toBe(`${home} held, and earned you 2 Renown. That was one Breaker. When the Tide comes, it brings more of them, to several systems at once.`);
+    // One that got through is told of by the server.
+    store.tide = { ...calm, strikes: [{ ...ripple, breakers: 1, outcome: 'fell' }] };
+    expect(told({ ...calm, strikes: [{ ...ripple, breakers: 1 }] })).toBeNull();
+  });
+});

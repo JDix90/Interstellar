@@ -171,8 +171,8 @@ export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: 
   }
   for (const threat of threatsToMe(store, friendly)) {
     const { strike, stage, breakers, left, wouldHold } = threat;
-    const when = stage === 'coming' ? `${breakersText(breakers)} in ${formatCountdown(left)}` : stage === 'gathering' ? `${breakersText(breakers)} ${breakers === 1 ? 'attacks' : 'attack'} in ${formatCountdown(left)}` : `${breakersText(breakers)} attacking now`;
-    alerts.push({ key: `tide|${strike.system}`, tone: stage === 'coming' && wouldHold ? 'warn' : 'danger', title: `The Tide ${stage === 'coming' ? 'is coming for' : 'is at'} ${store.nameOfSystem(strike.system)}`, text: `${when}. ${defendersText(threat) === null ? 'Nothing defends it.' : wouldHold ? 'What is there would hold.' : 'What is there would not hold.'}`, system: strike.system });
+    const when = stage === 'coming' ? `${strike.from ? `From ${store.nameOfSystem(strike.from)}, there` : breakersText(breakers)} in ${formatCountdown(left)}` : stage === 'gathering' ? `${breakersText(breakers)} ${breakers === 1 ? 'attacks' : 'attack'} in ${formatCountdown(left)}` : `${breakersText(breakers)} attacking now`;
+    alerts.push({ key: `tide|${strike.system}`, tone: stage === 'coming' && wouldHold ? 'warn' : 'danger', title: `${strike.from ? 'A Breaker' : 'The Tide'} ${stage === 'coming' ? 'is coming for' : 'is at'} ${store.nameOfSystem(strike.system)}`, text: `${when}. ${defendersText(threat) === null ? 'Nothing defends it.' : wouldHold ? 'What is there would hold.' : 'What is there would not hold.'}`, system: strike.system });
   }
   alerts.push(...greatAlerts(store));
   const short = shortText(me);
@@ -239,9 +239,11 @@ export function tideChip(store: GameStore, friendly: Friendly): string {
   const { tide } = store;
   if (!tide || tide.tremorAt >= Number.MAX_SAFE_INTEGER) return '';
   const caller = callerOf(store);
-  if (tide.origin === null && caller !== null) return tide.tremorAt > store.now() ? `Tide rests · ${formatCountdown(tide.tremorAt - store.now())}` : caller === store.you ? 'Tide: yours to call' : `Tide: ${store.players.get(caller)?.name ?? 'another'}’s to call`;
-  if (tide.origin === null) return `Calm · ${formatCountdown(tide.tremorAt - store.now())}`;
+  const now = store.tideNow();
+  if (tide.origin === null && caller !== null) return tide.tremorAt > now ? `Tide rests · ${formatCountdown(tide.tremorAt - now)}` : caller === store.you ? 'Tide: yours to call' : `Tide: ${store.players.get(caller)?.name ?? 'another'}’s to call`;
   const [first] = threatsToMe(store, friendly);
+  if (first?.strike.from !== undefined) return first.stage === 'in' ? 'Breaker attacking' : `Breaker ${first.stage === 'coming' ? 'here' : 'attacks'} in ${formatCountdown(first.left)}`;
+  if (tide.origin === null) return `Calm · ${formatCountdown(tide.tremorAt - now)}`;
   if (!first) return `Tide ${tide.n} elsewhere`;
   return first.stage === 'in' ? 'Tide attacking' : `Tide ${first.stage === 'coming' ? 'here' : 'attacks'} in ${formatCountdown(first.left)}`;
 }

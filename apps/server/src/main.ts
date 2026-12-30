@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { SEASON_MS, validateGalaxy, type GameSettings } from '@galaxy/shared';
 import { Admin } from './admin.ts';
 import { GameClock } from './clock.ts';
-import { Controls, tidePaceOf } from './controls.ts';
+import { Controls, tideRhythmOf } from './controls.ts';
 import { BACKUP_EVERY_MS, backUp, backupFolder, listBackups, openSave } from './backups.ts';
 import { Gate } from './gate.ts';
 import { loadPage, mapPage } from './page.ts';
@@ -51,10 +51,11 @@ const need = <T>(get: () => T): T => {
     process.exit(1);
   }
 };
-// The Tide comes every day or two, however quick the rest of the game is, unless GALAXY_TIDE=fast has it keep
-// the game's own pace; GALAXY_TIDE=off runs a game without it. GALAXY_RELICS=off runs a game with no relics;
+// The Tide comes after about three hours of somebody playing, however quick the rest of the game is.
+// GALAXY_TIDE=clock has it come every day or two whether anyone plays or not, for a galaxy that is always on;
+// GALAXY_TIDE=fast has it keep the game's own pace, and GALAXY_TIDE=off runs a game without it. GALAXY_RELICS=off runs a game with no relics;
 // GALAXY_NATIVES=off one where free systems are unguarded and claimed by waiting, as before.
-const tide: GameSettings['tide'] = env.GALAXY_TIDE === 'off' || env.GALAXY_TIDE === 'fast' ? env.GALAXY_TIDE : 'slow';
+const tide: GameSettings['tide'] = env.GALAXY_TIDE === 'off' || env.GALAXY_TIDE === 'fast' || env.GALAXY_TIDE === 'clock' ? env.GALAXY_TIDE : 'play';
 const natives = env.GALAXY_NATIVES !== 'off';
 // While the game is being built it goes on in one galaxy for good. GALAXY_SEASONS=on gives it seasons, and the story
 // that ends them. One is over after GALAXY_SEASON_DAYS if its story has not been told by then; "off" gives it as long
@@ -78,10 +79,10 @@ async function run(): Promise<void> {
   // The game goes on from the moment it had got to.
   const alive = store.alive();
   const clock = new GameClock(alive?.at);
-  const world = new World(map, store, clock.now, Math.random, pace, tidePaceOf(set.tide, pace) ?? false, env.GALAXY_RELICS !== 'off', natives, natives && env.GALAXY_SIGNALS !== 'off', env.GALAXY_DANGERS !== 'off', story, { dispatches: env.GALAXY_DISPATCHES !== 'off', prototypes: env.GALAXY_PROTOTYPES === 'on' });
+  const world = new World(map, store, clock.now, Math.random, pace, tideRhythmOf(set.tide, pace) ?? false, env.GALAXY_RELICS !== 'off', natives, natives && env.GALAXY_SIGNALS !== 'off', env.GALAXY_DANGERS !== 'off', story, { dispatches: env.GALAXY_DISPATCHES !== 'off', prototypes: env.GALAXY_PROTOTYPES === 'on' });
   world.keepFor = keepDays === null ? null : keepDays * DAY_MS;
   if (alive) world.stoodStill(Math.max(0, Date.now() - alive.wall));
-  if (set.strength !== 1) world.tuneTide(tidePaceOf(set.tide, pace), set.strength);
+  if (set.strength !== 1) world.tuneTide(tideRhythmOf(set.tide, pace), set.strength);
   const controls = new Controls({
     store, world, clock, usual,
     reopen: natives ? (change) => again(change, 'The game could not be started again. Start the server to go on.') : null,
