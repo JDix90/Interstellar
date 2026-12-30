@@ -136,6 +136,20 @@ const RECIPES = {
   },
   /** Something very old and very large comes into view: low notes that do not quite agree. */
   relic: () => finish(shape(mix([tone(2.38, () => 65.4), 1], [tone(2.38, () => 98.3), 0.7], [tone(2.38, () => 154.6), 0.4], [tone(2.38, () => 156.4), 0.4], [tone(2.38, () => 233.4), 0.16]), (t) => Math.min(1, t / 0.7) ** 2 * Math.exp(-Math.max(0, t - 0.9) / 0.5)), 0.5),
+  /**
+   * The Tide's horn. One long note, too low for anything that size, with
+   * enough above it that a small speaker still carries it. A second voice that
+   * does not agree comes in under it, and both come back once from far away.
+   */
+  horn: () => {
+    const wave: Curve = (turns) => sine(turns) + 0.75 * sine(turns * 2) + 0.55 * sine(turns * 3) + 0.34 * sine(turns * 4) + 0.3 * sine(turns * 5) + 0.16 * sine(turns * 7) + 0.1 * sine(turns * 9);
+    // It leans into the note, holds it, and sinks a little as it lets go.
+    const bend = (pitch: number): Curve => (t) => pitch * (0.955 + 0.045 * Math.min(1, t / 0.9) - 0.03 * Math.max(0, t - 3) ** 1.5 + 0.0025 * sine(t * 3.1));
+    const swell = (rise: number, hold: number, fall: number): Curve => (t) => Math.min(1, t / rise) ** 1.6 * (t < hold ? 1 : Math.exp((hold - t) / fall));
+    const call = shape(dull(mix([tone(4.8, bend(73.4), wave), 1], [shape(tone(4.8, bend(77.9), wave), (t) => Math.max(0, Math.min(1, (t - 1.1) / 1.4))), 0.55], [dull(noise(4.8, 16), () => 420), 0.5]), (t) => 260 + 1150 * swell(1.3, 2.6, 0.7)(t)), swell(0.9, 2.9, 0.42));
+    const back = dull(call, () => 420);
+    return finish(warm(mix([call, 1], [later(back, 1.35), 0.42], [later(dull(back, () => 260), 2.3), 0.3]), 0.8), 0.8);
+  },
   /** Pierce: a beam held on, and heavy with it. */
   pierce: () => finish(warm(shape(mix([tone(1, (t) => 118 + 5 * sine(t * 23), saw), 0.5], [tone(1, slide(1450, 610, 0.7), saw), 0.25], [thin(dull(noise(1, 12), slide(9000, 2200, 0.7)), 900), 0.4]), (t) => Math.min(1, t / 0.008) * (t < 0.58 ? 1 : Math.exp((0.58 - t) / 0.09))), 1.5), 0.62),
   /** Brace: plates closing, and a ring from them. */

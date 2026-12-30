@@ -12,6 +12,9 @@ import { travelHoursFrom, type RouteGraph } from './route.ts';
 // A system that is held stays as it was, and earns its holder Renown. One that
 // falls is free again, and wild (see wild.ts). Then comes a calm, and another
 // Tide.
+//
+// As a rule it keeps time by play: see PLAY_RHYTHM. Nobody who is new meets a
+// whole Tide first: see `from` in Strike.
 
 /** From the end of one Tide to the tremor before the next. */
 export const CALM_MS = 240_000;
@@ -23,8 +26,49 @@ export const SPREAD_MS = 120_000;
 export const GATHER_MS = 40_000;
 /** With someone there to fly, how long a fight may go on once they have come in before it is settled without them. In real time, whatever the pace. */
 export const LANDFALL_LIMIT_MS = 60_000;
-/** How much slower the Tide runs than the quick one above, unless it is asked to be fast: about a day of calm, nine hours' warning and four hours to gather. */
+/** How much slower the Tide runs than the quick one above where it goes by the clock: about a day of calm, nine hours' warning and four hours to gather. */
 export const SLOW_TIDE_PACE = 360;
+
+/** When the Tide comes, and how long each part of it takes, in ms: see the times above. */
+export interface TideRhythm {
+  calm: number;
+  warning: number;
+  spread: number;
+  gather: number;
+  /** Whether its time passes only while somebody plays. */
+  byPlay?: boolean;
+  /** The most of one pilot's systems it strikes at once, if there is such a limit besides STRIKE_SHARE. */
+  most?: number;
+}
+
+/** One that goes by the clock, so many times slower than the quick one. */
+export const rhythmOf = (pace: number): TideRhythm => ({ calm: paced(CALM_MS, pace), warning: paced(WARNING_MS, pace), spread: paced(SPREAD_MS, pace), gather: paced(GATHER_MS, pace) });
+
+const MINUTE_MS = 60_000;
+/**
+ * How it usually comes: after about three hours of somebody playing, however
+ * many evenings those take, with time to get ready and few enough places
+ * struck that a pilot can fly from one fight to the next.
+ */
+export const PLAY_RHYTHM: TideRhythm = { calm: 160 * MINUTE_MS, warning: 20 * MINUTE_MS, spread: 8 * MINUTE_MS, gather: 3 * MINUTE_MS, byPlay: true, most: 3 };
+/** Where it keeps time by play: how long after anybody last did anything its clock stands still. */
+export const TIDE_IDLE_MS = 10 * MINUTE_MS;
+/** The least time breakers that had gathered still take to come in once somebody is back. */
+export const TIDE_GRACE_MS = MINUTE_MS;
+/** A pilot who is not there at the tremor is struck no more often than this. */
+export const AWAY_TIDE_MS = 24 * 60 * MINUTE_MS;
+
+// The first ripple: one breaker that comes by itself for somebody who has only
+// just begun, so that they learn what the Tide is while it is still small. It
+// cannot take a system. It takes one thing that was built there, if it can.
+/** How many systems a pilot holds when it comes for them, at the least and at the most. */
+export const RIPPLE_SYSTEMS = [2, 4] as const;
+/** How long after they hold that many. */
+export const RIPPLE_AFTER_MS = 10 * MINUTE_MS;
+export const RIPPLE_WARNING_MS = 3 * MINUTE_MS;
+export const RIPPLE_GATHER_MS = 75_000;
+/** It keeps this far away from the tremor of a whole Tide. */
+export const RIPPLE_CLEAR_MS = 15 * MINUTE_MS;
 
 /** What share of the map lies within reach of a Tide. */
 const REGION_SHARE = 0.05;
@@ -62,6 +106,8 @@ export interface Strike {
   breakers: number | null;
   /** How it came out: 'passed' if there was nobody there to strike. Null until it is over. */
   outcome: 'held' | 'fell' | 'passed' | null;
+  /** Where it comes from, if it is a pilot's first ripple and no part of a Tide. */
+  from?: string;
 }
 
 /** The Tide now coming or under way. All of it is public. */
@@ -79,9 +125,24 @@ export interface Tide {
   /** The systems it strikes, the first first. Empty until the tremor. */
   strikes: Strike[];
   last: TideResult | null;
-  /** Where it is going to come from, once an observatory has seen it, and who has been told. Only the server has this. */
+  /** Since when its clock has stood still, if nobody is playing: see `tideTime`. */
+  still?: number;
+  /** Whether it keeps time by play: see PLAY_RHYTHM. */
+  byPlay?: true;
+  // Only the server has what follows.
+  /** Where it is going to come from, once an observatory has seen it, and who has been told. */
   foreseen?: { origin: string; told: string[] };
+  /** When it last came for each pilot. */
+  met?: Record<string, number>;
+  /** When the first ripple is due for each pilot who waits for one. */
+  ripples?: Record<string, number>;
 }
+
+/** What time it is for the Tide, whose clock may be standing still. */
+export const tideTime = (tide: Pick<Tide, 'still'> | null, now: number): number => Math.min(now, tide?.still ?? now);
+
+/** The most systems the next Tide can strike of a pilot who holds so many. */
+export const mostStruck = (held: number, most = Infinity): number => Math.min(most, Math.ceil(held * STRIKE_SHARE));
 
 export type TidePhase = 'calm' | 'tremor' | 'striking';
 
@@ -106,12 +167,14 @@ export function tideRegion(graph: RouteGraph, origin: string): { system: string;
  * drawn to a held system picked at random, so the more a pilot holds the
  * likelier it comes for them, and starts somewhere near it. Null if nobody
  * holds anything. If it is `called` to a system it comes from there, and strikes it first.
+ * `towards` narrows down whose systems it is drawn to, if they hold any.
  */
-export function planTide(graph: RouteGraph, holdings: ReadonlyMap<string, string>, startAt: number, pace: number, random: () => number, called?: string): { origin: string; strikes: Strike[] } | null {
+export function planTide(graph: RouteGraph, holdings: ReadonlyMap<string, string>, startAt: number, { spread, gather, most }: TideRhythm, random: () => number, called?: string, towards?: string): { origin: string; strikes: Strike[] } | null {
   const pick = <T>(items: readonly T[]): T => items[Math.min(items.length - 1, Math.floor(random() * items.length))]!;
   const held = [...holdings.keys()].filter((system) => graph.index.has(system)).sort();
   if (held.length === 0) return null;
-  const drawn = called !== undefined && held.includes(called) ? called : pick(held);
+  const theirs = towards === undefined ? [] : held.filter((system) => holdings.get(system) === towards);
+  const drawn = called !== undefined && held.includes(called) ? called : pick(theirs.length > 0 ? theirs : held);
   const origin = called ?? pick(tideRegion(graph, drawn)).system;
   const region = tideRegion(graph, origin);
   // The nearest few to the origin may leave out the one that drew it here.
@@ -122,7 +185,7 @@ export function planTide(graph: RouteGraph, holdings: ReadonlyMap<string, string
   const struck = new Map<string, number>();
   const targets = region.filter(({ system }) => {
     const owner = holdings.get(system);
-    if (owner === undefined || (struck.get(owner) ?? 0) >= Math.ceil(count.get(owner)! * STRIKE_SHARE)) return false;
+    if (owner === undefined || (struck.get(owner) ?? 0) >= mostStruck(count.get(owner)!, most)) return false;
     struck.set(owner, (struck.get(owner) ?? 0) + 1);
     return true;
   });
@@ -130,8 +193,8 @@ export function planTide(graph: RouteGraph, holdings: ReadonlyMap<string, string
   return {
     origin,
     strikes: targets.map(({ system, hours }) => {
-      const gathersAt = startAt + (last > first ? Math.round(((hours - first) / (last - first)) * paced(SPREAD_MS, pace)) : 0);
-      return { system, gathersAt, landsAt: gathersAt + paced(GATHER_MS, pace), breakers: null, outcome: null };
+      const gathersAt = startAt + (last > first ? Math.round(((hours - first) / (last - first)) * spread) : 0);
+      return { system, gathersAt, landsAt: gathersAt + gather, breakers: null, outcome: null };
     }),
   };
 }

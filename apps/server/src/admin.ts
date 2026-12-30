@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { ANNOUNCE_MAX, BOT_INFO, isBotKind, TIDE_STRENGTHS, type AdminReport, type AdminRequest, type Tide } from '@galaxy/shared';
+import { ANNOUNCE_MAX, BOT_INFO, isBotKind, TIDE_STRENGTHS, tideTime, type AdminReport, type AdminRequest, type Tide } from '@galaxy/shared';
 import { GameClock } from './clock.ts';
 import type { Controls } from './controls.ts';
 import { MAX_WRONG, Tally, sameSecret, type Gate } from './gate.ts';
@@ -21,7 +21,7 @@ function parse(body: string): AdminRequest | null {
     const { action, id, name, on, text, tide, strength, kind } = JSON.parse(body) as Record<string, unknown>;
     if (action === 'backup' || action === 'surge' || action === 'restart') return { action };
     if (action === 'pause' || action === 'seasons') return typeof on === 'boolean' ? { action, on } : null;
-    if (action === 'tide') return (tide === 'off' || tide === 'slow' || tide === 'fast') && typeof strength === 'number' ? { action, tide, strength } : null;
+    if (action === 'tide') return (tide === 'off' || tide === 'play' || tide === 'clock' || tide === 'fast') && typeof strength === 'number' ? { action, tide, strength } : null;
     if (action === 'bot') return isBotKind(kind) ? { action, kind } : null;
     if (action === 'announce') return typeof text === 'string' && text.trim() !== '' && text.length <= ANNOUNCE_MAX ? { action, text } : null;
     if (typeof id !== 'string') return null;
@@ -45,8 +45,9 @@ export interface Host {
 }
 
 /** What the Tide is doing, for someone who may want to change it. */
-function tideNow({ n, origin, tremorAt, startAt }: Tide, now: number): NonNullable<AdminReport['game']>['tideNow'] {
+function tideNow({ n, origin, tremorAt, startAt, still }: Tide, clock: number): NonNullable<AdminReport['game']>['tideNow'] {
   if (tremorAt >= Number.MAX_SAFE_INTEGER) return { n, doing: 'none', ms: 0 };
+  const now = tideTime({ still }, clock);
   if (origin === null) return { n, doing: 'calm', ms: Math.max(0, tremorAt - now) };
   return { n, doing: startAt > now ? 'coming' : 'striking', ms: Math.max(0, startAt - now) };
 }
@@ -173,7 +174,7 @@ export class Admin {
           if (tide === asked.tide && strength === asked.strength) return { outcome: { ok: true } };
           const outcome = controls.tide(asked.tide, asked.strength);
           const named = TIDE_STRENGTHS.find(({ is }) => is === asked.strength)?.name.toLowerCase();
-          return outcome.ok ? done(asked.tide === 'off' ? 'Turned the Tide off.' : `Set the Tide to ${asked.tide}, and its strength to ${named}.`) : { outcome };
+          return outcome.ok ? done(asked.tide === 'off' ? 'Turned the Tide off.' : `Set the Tide to come ${{ play: 'by play', clock: 'by the clock', fast: 'fast' }[asked.tide]}, and its strength to ${named}.`) : { outcome };
         }
         case 'surge': {
           const outcome = controls.surge();

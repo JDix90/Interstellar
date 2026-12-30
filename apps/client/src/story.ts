@@ -88,7 +88,7 @@ export function callState(store: GameStore, system: string): { label: string; en
   const home = store.season?.home;
   if (!home || store.season!.over || store.holdings.get(home) !== store.you || store.supplyOf(home) === 'dark' || !store.holdings.has(system)) return null;
   const { tide } = store;
-  const wait = (tide?.tremorAt ?? 0) - store.now();
+  const wait = (tide?.tremorAt ?? 0) - store.tideNow();
   const mine = store.holdings.get(system) === store.you;
   const why = !tide || tide.origin !== null ? 'The Tide is out already.' : wait > 0 ? `It has to rest for ${formatCountdown(wait)} more.` : mine ? 'This is yours: it would come for you as well.' : 'It strikes others round here too, but spares you and your allies.';
   return { label: 'Call the Tide here', enabled: tide !== null && tide.origin === null && wait <= 0, why };

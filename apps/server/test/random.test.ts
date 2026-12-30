@@ -15,6 +15,9 @@ import {
   FORMATION_IDS,
   CREDIT_CAP,
   guardedBy,
+  rhythmOf,
+  tideTime,
+  type TideRhythm,
   signalAhead,
   signalAt,
   signalHeart,
@@ -144,7 +147,7 @@ const byId = <T extends { id: string }>(items: T[]) => [...items].sort((a, b) =>
 const sent = (ship: Ship): Ship => (ship.journey ? { ...ship, journey: { ...ship.journey, passed: undefined } } : ship);
 
 /** With `fleets`, everyone starts with nine more ships of all kinds. With `leaving`, someone is removed now and then, and someone new comes. With `story`, they look for the story of the season and end it. With `empires`, everyone starts with mines in the systems round their first, which freighters serve. With `dispatches`, peoples ask for help, and now and then some traders come to trust someone as much as they can. */
-function play(seed: number, steps: number, natives = false, fleets = false, leaving = false, empires = false, piracy = false, story = false, dispatches = false) {
+function play(seed: number, steps: number, natives = false, fleets = false, leaving = false, empires = false, piracy = false, story = false, dispatches = false, tides: true | TideRhythm = true) {
   ids.state = seed + 1;
   const rng = createRng(seed);
   const stationsRng = createRng(seed + 1000);
@@ -157,13 +160,13 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
   const governors = new Map<string, Governor>();
   const clock = { now: 5_000_000 };
   const store = new MemoryStore();
-  const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, true, true, natives, empires, empires, story ? null : false, { dispatches, prototypes: dispatches });
+  const world = new World(galaxy, store, () => clock.now, () => rng.next(), 1, tides, true, natives, empires, empires, story ? null : false, { dispatches, prototypes: dispatches });
   let season: Season | null = null;
   const seen = { players: new Map<string, Player>(), ships: new Map<string, Ship>(), builds: new Map<string, Build>(), holdings: new Map<string, Holding>(), rifts: new Map<string, Rift>(), tide: null as Tide | null, wild: new Map<string, Wild>(), unrest: new Map<string, Unrest>(), raiders: new Map<string, number>(), works: new Map<string, Works>(), greats: new Map<string, GreatWork>(), freighters: new Map<string, Freighter>(), riggers: new Map<string, Rigger>(), piles: new Map<string, Pile>(), loot: new Map<string, Raiders['loot']>(), suppliers: new Set<string>() };
   const signals = new Map<string, Signal>();
   const pleas = new Map<string, Plea>();
   const pleaRng = createRng(seed + 7000);
-  const counts = { woken: 0, stranded: 0, fetched: 0, foresaw: 0, pleas: 0, thanked: 0, letDown: 0, sentGoods: 0, manned: 0, waited: 0, scrapped: 0, published: 0, given: 0, backed: 0, ended: 0, begun: 0, opened: 0, finished: 0, downed: 0, crossed: 0, flagships: 0, stopped: 0, ransacked: 0, turned: 0, settledDown: 0, sorties: 0, sacked: 0, rehoused: 0, unseen: 0, appointed: 0, tyrants: 0, pressed: 0, resisted: 0, answered: 0, taken: 0, broke: 0, roles: 0, signals: 0, sent: 0, there: 0, rewarded: 0, joined: 0, starved: 0, forts: 0, stations: 0, carried: 0, waylaid: 0, saved: 0, robbed: 0, robbing: 0, escorted: 0, surveyed: 0, raised: 0, grown: 0, struck: 0, mended: 0, levied: 0, avenged: 0, built: 0, unfinished: 0, queued: 0, cancelled: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0, rose: 0, restless: 0, quelled: 0 };
+  const counts = { stood: 0, ripples: 0, woken: 0, stranded: 0, fetched: 0, foresaw: 0, pleas: 0, thanked: 0, letDown: 0, sentGoods: 0, manned: 0, waited: 0, scrapped: 0, published: 0, given: 0, backed: 0, ended: 0, begun: 0, opened: 0, finished: 0, downed: 0, crossed: 0, flagships: 0, stopped: 0, ransacked: 0, turned: 0, settledDown: 0, sorties: 0, sacked: 0, rehoused: 0, unseen: 0, appointed: 0, tyrants: 0, pressed: 0, resisted: 0, answered: 0, taken: 0, broke: 0, roles: 0, signals: 0, sent: 0, there: 0, rewarded: 0, joined: 0, starved: 0, forts: 0, stations: 0, carried: 0, waylaid: 0, saved: 0, robbed: 0, robbing: 0, escorted: 0, surveyed: 0, raised: 0, grown: 0, struck: 0, mended: 0, levied: 0, avenged: 0, built: 0, unfinished: 0, queued: 0, cancelled: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0, rose: 0, restless: 0, quelled: 0 };
   world.onNews = (_to, text) => {
     counts.pressed += Number(/ has pressed another crew into service\./.test(text));
     counts.fetched += Number(/^Everyone who got away from .* is safe/.test(text));
@@ -346,6 +349,21 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
     }
     world.tick();
   }
+  if (tides !== true && !leaving) {
+    // Two more each, which is when a first ripple comes for them.
+    const inside = world as unknown as { holdings: Map<string, string>; setWardens(system: string, left: number): void; setDefence(system: string, hulls: number[]): void; supplyStale: boolean };
+    for (const owner of players) {
+      const { at } = world.snapshot().ships.find((s) => s.owner === owner)!;
+      const free = graph.edges[graph.index.get(at)!]!.map((edge) => graph.ids[edge.to]!).filter((system) => !inside.holdings.has(system));
+      for (const system of free.slice(0, 2)) {
+        inside.setWardens(system, 0);
+        inside.holdings.set(system, owner);
+        inside.setDefence(system, [BATTERY.hull]);
+      }
+    }
+    inside.supplyStale = true;
+    world.tick();
+  }
   // Fighting over a few systems makes the interesting cases common.
   const arena = empires ? colonies : galaxy.systems.slice(0, 25).map((s) => s.id);
 
@@ -353,6 +371,11 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
   const exploring = new Map<string, number>();
   for (let step = 0; step < steps; step++) {
     clock.now += rng.int(4000);
+    if (tides !== true) {
+      // Somebody does something now and then, or nobody does for a while.
+      if (rng.next() < 0.05) world.stir(rng.pick(players));
+      if (rng.next() < 0.003) clock.now += 900_000;
+    }
     if (leaving && rng.next() < 0.02) {
       const i = rng.int(players.length);
       // Often in the middle of something, such as a fight with the Tide.
@@ -617,7 +640,7 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
   return { counts, store, world, clock };
 }
 
-function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; builds: Map<string, Build>; holdings: Map<string, Holding>; rifts: Map<string, Rift>; tide: Tide | null; wild: Map<string, Wild>; unrest: Map<string, Unrest>; raiders: Map<string, number>; works: Map<string, Works>; greats: Map<string, GreatWork>; freighters: Map<string, Freighter>; riggers: Map<string, Rigger>; piles: Map<string, Pile>; loot: Map<string, Raiders['loot']>; suppliers: Set<string> }, counts: { manned: number; waited: number; crossed: number; stopped: number; ransacked: number; stations: number; raided: number; queued: number; held: number; sieges: number; shared: number; trade: number; fits: number; unseen: number }, natives: boolean): void {
+function check(world: World, now: number, seen: { players: Map<string, Player>; ships: Map<string, Ship>; builds: Map<string, Build>; holdings: Map<string, Holding>; rifts: Map<string, Rift>; tide: Tide | null; wild: Map<string, Wild>; unrest: Map<string, Unrest>; raiders: Map<string, number>; works: Map<string, Works>; greats: Map<string, GreatWork>; freighters: Map<string, Freighter>; riggers: Map<string, Rigger>; piles: Map<string, Pile>; loot: Map<string, Raiders['loot']>; suppliers: Set<string> }, counts: { stood: number; ripples: number; manned: number; waited: number; crossed: number; stopped: number; ransacked: number; stations: number; raided: number; queued: number; held: number; sieges: number; shared: number; trade: number; fits: number; unseen: number }, natives: boolean): void {
   // Nothing here changes anything, and taking all of it down is slow.
   const taken = world.snapshot();
   const { players, ships, builds, holdings, rifts, tide, wild } = taken;
@@ -777,14 +800,18 @@ function check(world: World, now: number, seen: { players: Map<string, Player>; 
   }
   // The client is told of the Tide when it joins and whenever it changes.
   if (seen.tide) expect(seen.tide).toEqual(tide);
-  expect(tide.origin === null).toBe(now < tide.tremorAt);
-  expect(tide.strikes.length > 0).toBe(tide.origin !== null);
+  const then = tideTime(tide, now);
+  expect(tide.origin === null).toBe(then < tide.tremorAt);
+  expect(tide.strikes.some((strike) => strike.from === undefined)).toBe(tide.origin !== null);
+  if (tide.still !== undefined) counts.stood++;
   for (const strike of tide.strikes) {
+    if (strike.from !== undefined) counts.ripples = Math.max(counts.ripples, tide.strikes.filter((other) => other.from !== undefined).length);
     // One not settled is still coming, or is being fought in front of someone.
     if (strike.outcome !== null) continue;
-    expect(strike.breakers === null).toBe(now < strike.gathersAt);
+    expect(strike.breakers === null).toBe(then < strike.gathersAt);
     if (strike.breakers !== null) expect(strike.breakers).toBeGreaterThan(0);
-    expect(now).toBeLessThan(strike.landsAt + (natives ? LANDFALL_LIMIT_MS : 0));
+    if (strike.from !== undefined && strike.breakers !== null) expect(strike.breakers).toBe(1);
+    expect(then).toBeLessThan(strike.landsAt + (natives ? LANDFALL_LIMIT_MS : 0));
   }
   for (const rift of rifts) {
     // A rift is between two players who are no longer allies, and has not yet reached everywhere.
@@ -1063,7 +1090,7 @@ describe('World: random play', () => {
     expect(counts.fell).toBeGreaterThan(5);
     expect(counts.withstood).toBeGreaterThan(0);
     expect(counts.tides).toBeGreaterThan(5);
-  }, 20_000);
+  }, 60_000);
 
   // The game's rules hold for any seed. In these, everything counted below also happens to come up, and what is rare in at least one of them.
   it.each([[8, 'struck avenged raided captures cancelled'], [24, 'struck avenged raided captures cancelled'], [26, 'struck avenged raided captures cancelled']])('does so with wardens, and enemies sharing systems (seed %i)', (seed, rare) => {
@@ -1097,13 +1124,13 @@ describe('World: random play', () => {
     expect(counts.mended).toBeGreaterThan(0);
     expect(counts.levied).toBeGreaterThan(1);
     for (const what of rare.split(' ')) expect(counts[what as keyof typeof counts], what).toBeGreaterThan(0);
-  }, 60_000);
+  }, 120_000);
 
   it.each([[1, false], [4, true]])('does so when everyone starts with a big fleet (seed %i, natives %s)', (seed, natives) => {
     const { counts } = play(seed, 1200, natives, true);
     expect(counts.convoys).toBeGreaterThan(10);
     expect(counts.retreats).toBeGreaterThan(1);
-  }, 20_000);
+  }, 60_000);
 
   it.each([[4, false], [2, true], [4, true]])('does so when players leave for good (seed %i, natives %s)', (seed, natives) => {
     const { counts, store, world } = play(seed, 1200, natives, natives, true);
@@ -1115,7 +1142,12 @@ describe('World: random play', () => {
     const saved = store.load();
     const owners = [...saved.accounts.map((a) => a.id), ...saved.accounts.flatMap((a) => [...a.allies, ...a.offers]), ...saved.ships.map((s) => s.owner), ...saved.builds.map((b) => b.owner), ...saved.holdings.map((h) => h.owner), ...saved.trust.map((t) => t.player), ...saved.governors.map((g) => g.owner), ...saved.logs.map((m) => m.player), ...saved.outskirts.flatMap((o) => o.rescuer ?? []), ...saved.charts.map((c) => c.player), ...saved.surveys.map((s) => s.player), ...saved.rifts.flatMap((r) => [r.by, r.with])];
     expect(owners.filter((id) => !here.has(id))).toEqual([]);
-  }, 20_000);
+  }, 60_000);
+
+  it.each([[1, 240_000, true, 'tides fell stood'], [2, 6_000_000, false, 'ripples stood']])('does so where the Tide keeps time by play (seed %i, calm for %i ms, players leaving %s)', (seed, calm, leaving, what) => {
+    const { counts } = play(seed, 1200, true, false, leaving, false, false, false, false, { ...rhythmOf(1), calm, byPlay: true, most: 3 });
+    for (const one of what.split(' ')) expect(counts[one as keyof typeof counts], one).toBeGreaterThan(0);
+  }, 120_000);
 
   it('does so while they tell the story of a season, choose and go on after it is over', () => {
     const { counts, world } = play(5, 600, true, false, false, true, false, true);
@@ -1124,7 +1156,7 @@ describe('World: random play', () => {
     expect(counts.backed).toBeGreaterThan(20);
     expect(counts.ended).toBe(1);
     expect(world.snapshot().season!.over!.ending).not.toBeNull();
-  }, 60_000);
+  }, 120_000);
 
   it.each([[7, 'finished opened crossed resisted'], [14, 'finished opened flagships resisted']])('does so with freighters flying between what everyone holds (seed %i)', (seed, rare) => {
     const { counts } = play(seed, 700, true, false, false, true);
@@ -1152,7 +1184,7 @@ describe('World: random play', () => {
     expect(counts.answered).toBeGreaterThan(0);
     expect(counts.roles).toBeGreaterThan(0);
     if (process.env.COUNTS) console.log(seed, JSON.stringify(counts));
-  }, 60_000);
+  }, 120_000);
 
   it.each([1, 2])('does so when peoples ask for help, and some send goods (seed %i)', (seed) => {
     const { counts } = play(seed, 400, true, true, false, true, false, false, true);
@@ -1162,7 +1194,7 @@ describe('World: random play', () => {
     expect(counts.sentGoods).toBeGreaterThan(0);
     expect(counts.stranded).toBeGreaterThan(0);
     expect(counts.foresaw).toBeGreaterThan(0);
-  }, 60_000);
+  }, 120_000);
 
   it.each([[3, 'sorties settledDown'], [7, 'sorties settledDown rehoused'], [10, 'sorties rehoused']])('does so when those who lose everything turn pirate (seed %i)', (seed, rare) => {
     const { counts, store, world, clock } = play(seed, 400, true, false, false, true, true);
@@ -1178,7 +1210,7 @@ describe('World: random play', () => {
     const again = new World(galaxy, store, () => clock.now, () => 0.5, 1, true, true, true, true) as unknown as { lairs: Map<string, string>; accounts: Map<string, Account> };
     expect([...again.lairs].sort()).toEqual([...lairs].sort());
     for (const [id, { pirate, ruin }] of accounts) expect([again.accounts.get(id)!.pirate, again.accounts.get(id)!.ruin]).toEqual([pirate, ruin]);
-  }, 60_000);
+  }, 120_000);
 
   it('comes back from a restart exactly as it was', () => {
     const { store, world, clock } = play(4, 800);

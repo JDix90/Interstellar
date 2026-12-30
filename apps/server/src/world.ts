@@ -387,7 +387,6 @@ import {
   type People,
   type Stance,
   type Trust,
-  CALM_MS,
   CHRONICLE_SENT,
   chronicleFor,
   CLAIM_MS,
@@ -464,14 +463,23 @@ import {
   type LogTone,
   type Snapshot,
   BREAKER,
-  GATHER_MS,
+  AWAY_TIDE_MS,
   LANDFALL_LIMIT_MS,
+  RIPPLE_AFTER_MS,
+  RIPPLE_CLEAR_MS,
+  RIPPLE_GATHER_MS,
+  RIPPLE_SYSTEMS,
+  RIPPLE_WARNING_MS,
+  TIDE_GRACE_MS,
+  TIDE_IDLE_MS,
   WARNING_MS,
   breakerMuster,
   breakersFor,
   holdAgainst,
   inWords,
   planTide,
+  rhythmOf,
+  tideRegion,
   strikeOn,
   supplyTree,
   travelHoursFrom,
@@ -491,6 +499,7 @@ import {
   type Rift,
   type Strike,
   type Tide,
+  type TideRhythm,
   type RouteGraph,
   type Ship,
   ARK_CREDITS,
@@ -896,9 +905,11 @@ export class World {
   private readonly relics = new Map<RelicPower, Relic>();
   /** The Tide coming or under way, and how much slower than the quick one it runs. */
   private tide!: Tide;
-  private tidePace: number;
+  private rhythm: TideRhythm;
   /** Whether there are no Tides, and how many breakers come as a share of the usual. */
   private tideOff = false;
+  /** When a pilot last did anything, for a Tide that keeps time by play. */
+  private stirredAt = -Infinity;
   private tideStrength = 1;
   /** Systems where breakers have come in and are being fought by hand: when that is cut short, and the batteries there were before. */
   private readonly live = new Map<string, { until: number; stood: number[] }>();
@@ -937,9 +948,9 @@ export class World {
    * `story` is whether there is one to uncover, and then an end to the season: true for the usual
    * eight weeks at the most, a number of milliseconds for so long, and null for as long as it takes.
    */
-  constructor(galaxy: GalaxyData, store: Store, now: () => number = Date.now, random: () => number = Math.random, pace = 1, tides: boolean | number = true, relics = true, natives = false, signals = false, dangers = false, story: boolean | number | null = false, extras: Extras = {}) {
+  constructor(galaxy: GalaxyData, store: Store, now: () => number = Date.now, random: () => number = Math.random, pace = 1, tides: boolean | number | TideRhythm = true, relics = true, natives = false, signals = false, dangers = false, story: boolean | number | null = false, extras: Extras = {}) {
     this.pace = pace > 0 ? pace : 1;
-    this.tidePace = typeof tides === 'number' ? tides : this.pace;
+    this.rhythm = typeof tides === 'object' ? tides : rhythmOf(typeof tides === 'number' ? tides : this.pace);
     this.natives = natives;
     this.dangers = natives && dangers;
     this.dispatches = this.dangers && extras.dispatches === true;
@@ -1197,11 +1208,22 @@ export class World {
         if (fallen.length > 0) this.fallen.set(system, new Set(fallen));
       }
       // It waits while the server is down, and gives everyone time to come back.
-      const due = this.nextOfTide().at;
-      if (due < t) this.delayTide(t - due + paced(GATHER_MS, this.tidePace));
+      this.wakeTide(t);
+      const due = this.nextInTide().at;
+      if (due < t) this.delayTide(t - due + this.rhythm.gather);
+      // One from when it came less often comes as soon as one would now.
+      const { calm, warning } = this.rhythm;
+      if (this.tide.origin === null && this.tide.tremorAt - t > calm) [this.tide.tremorAt, this.tide.startAt] = [t + calm, t + calm + warning];
+      else if (this.tide.origin !== null && this.tide.startAt - t > warning) this.hastenTide(warning / (this.tide.startAt - t), t);
+      if (this.rhythm.byPlay) this.tide.byPlay = true;
+      else delete this.tide.byPlay;
+      // Nobody is here yet.
+      if (this.rhythm.byPlay) this.tide.still = t;
+      this.store.saveTide(this.tide);
     } else {
       // The first one, or the first since a save from when the Tide was something else.
       this.tide = this.nextTide(saved.tide?.n ?? 1, t, null);
+      if (this.rhythm.byPlay) this.tide.still = t;
       this.store.saveTide(this.tide);
     }
     this.relaunch(t, ...[...this.accounts.keys()].filter((id) => !this.story?.state.away.includes(id)));
@@ -1338,8 +1360,11 @@ export class World {
       if (governor.owner === id) this.resign(governor);
       else if (governor.captor === id) this.homeAgain(governor, `${account.name} holds nobody any more.`);
     }
+    for (const relic of this.relics.values()) if (relic.awake?.by === id) this.changeRelic(relic, { awake: null });
     this.dilemmaDue.delete(id);
     this.lastDilemma.delete(id);
+    delete this.tide.met?.[id];
+    delete this.tide.ripples?.[id];
     // The Tide has no quarrel with a system nobody holds.
     for (const strike of [...this.tide.strikes]) {
       if (strike.outcome === null && strike.breakers !== null && systems.includes(strike.system)) this.endStrike(strike, 'passed', t);
@@ -1372,12 +1397,14 @@ export class World {
     this.touched.players.delete(id);
     this.touched.left.push(id);
     if (this.connections.delete(id)) this.onRemoved(id);
+    if (!this.anyoneHere()) this.restTide(t);
     this.wakeBots(t);
   }
 
   /** Notes who is here now, and clears out whoever has been away too long. */
   private rollCall(t: number): void {
     this.rollCallDue = t + ROLL_CALL_MS;
+    this.watchRipples(t);
     this.store.saveAlive(t);
     if (this.story && this.connections.size > 0) {
       for (const id of this.connections.keys()) if (!this.accounts.get(id)?.bot) this.story.state.seen[id] = t;
@@ -1420,6 +1447,8 @@ export class World {
     this.appear(account, now);
     const open = (this.connections.get(account.id) ?? 0) + 1;
     this.connections.set(account.id, open);
+    this.stirredAt = now;
+    this.wakeTide(now);
     if (open === 1) {
       this.touched.players.add(account.id);
       this.reprice(account.id, now);
@@ -1691,8 +1720,26 @@ export class World {
     this.store.saveAccount(account);
     this.viewing.delete(playerId);
     this.touched.players.add(playerId);
+    if (!this.anyoneHere()) this.restTide(now);
     this.wakeBots(now);
     this.flush();
+  }
+
+  /** Whether any pilot is here who is not a computer's. */
+  private anyoneHere(): boolean {
+    for (const id of this.connections.keys()) if (!this.accounts.get(id)?.bot) return true;
+    return false;
+  }
+
+  /** A pilot is doing something, if only looking around. */
+  stir(playerId: string): void {
+    if (!this.connections.has(playerId)) return;
+    const now = this.now();
+    this.advance(now);
+    this.stirredAt = now;
+    if (this.tide.still === undefined) return;
+    this.wakeTide(now);
+    this.finish(now);
   }
 
   /** Paints a player's ships, those they have and those they will build. It costs nothing and changes nothing but how they look. */
@@ -6539,14 +6586,119 @@ export class World {
 
   /** The Tide that follows one ending at `t`. In a game without Tides, one that never comes. */
   private nextTide(n: number, t: number, last: Tide['last']): Tide {
-    const [tremorAt, startAt] = this.tideOff ? [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER] : [t + paced(CALM_MS, this.tidePace), t + paced(CALM_MS + WARNING_MS, this.tidePace)];
-    return { n, origin: null, tremorAt, startAt, strikes: [], last, ...(this.tideStrength !== 1 && { strength: this.tideStrength }) };
+    const { calm, warning, byPlay } = this.rhythm;
+    const [tremorAt, startAt] = this.tideOff ? [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER] : [t + calm, t + calm + warning];
+    const { still, met, ripples, strikes = [] } = this.tide ?? {};
+    return {
+      n, origin: null, tremorAt, startAt, last,
+      // A ripple goes on whatever the Tide does.
+      strikes: strikes.filter((strike) => strike.from !== undefined && strike.outcome === null),
+      ...(this.tideStrength !== 1 && { strength: this.tideStrength }), ...(byPlay && { byPlay }),
+      ...(still !== undefined && { still }), ...(met && { met }), ...(ripples && { ripples }),
+    };
   }
 
   /** The Tide as everyone may see it. */
   private openTide(): Tide {
-    const { foreseen: _, ...tide } = structuredClone(this.tide);
+    const { foreseen: _, met: __, ripples: ___, ...tide } = structuredClone(this.tide);
     return tide;
+  }
+
+  // --- A Tide that keeps time by play ---
+
+  /** Its clock stands still from `t`, as nobody is playing. A fight that has begun goes on. */
+  private restTide(t: number): void {
+    if (!this.rhythm.byPlay || this.tideOff || this.tide.still !== undefined) return;
+    this.tide.still = t;
+    this.changeTide();
+  }
+
+  /** Its clock goes on at `t`: whatever was to come comes that much later. */
+  private wakeTide(t: number): void {
+    const { still } = this.tide;
+    if (still === undefined) return;
+    delete this.tide.still;
+    this.delayTide(t - still);
+    // Nobody comes back to a fight that is lost before they have seen it.
+    for (const strike of this.tide.strikes) if (strike.breakers !== null && strike.outcome === null && !this.live.has(strike.system)) strike.landsAt = Math.max(strike.landsAt, t + Math.min(TIDE_GRACE_MS, this.rhythm.gather));
+    this.changeTide();
+  }
+
+  /** Whether a Tide has to leave a pilot alone: they are not here, and it has come for them not long ago. */
+  private sparedAway(id: string): boolean {
+    return this.rhythm.byPlay === true && !this.connections.has(id) && (this.tide.met?.[id] ?? -Infinity) + AWAY_TIDE_MS > this.clock;
+  }
+
+  /** Whom the next Tide is drawn to: whoever is playing and has waited for one the longest. */
+  private nextInLine(): string | undefined {
+    if (!this.rhythm.byPlay) return undefined;
+    const met = (id: string) => this.tide.met?.[id] ?? -Infinity;
+    return [...this.accounts.values()]
+      .filter(({ id, bot }) => !bot && this.connections.has(id) && this.countOf(id) > 0)
+      .sort((a, b) => met(a.id) - met(b.id) || a.createdAt - b.createdAt)[0]?.id;
+  }
+
+  /** Notes for whom it has come. */
+  private meets(id: string): void {
+    (this.tide.met ??= {})[id] = this.clock;
+    if (this.tide.ripples) delete this.tide.ripples[id];
+  }
+
+  /** Sees who has only just begun, and has the first ripple come for them in a while. */
+  private watchRipples(t: number): void {
+    if (!this.rhythm.byPlay || this.tideOff || !this.natives || this.tide.still !== undefined) return;
+    const [least, most] = RIPPLE_SYSTEMS;
+    for (const { id, bot, pirate, tally } of this.accounts.values()) {
+      if (bot || pirate || !this.connections.has(id) || this.tide.met?.[id] !== undefined || this.tide.ripples?.[id] !== undefined) continue;
+      const held = this.countOf(id);
+      if (held < least) continue;
+      // Whoever has come this far without one knows by now, or finds out from a whole Tide.
+      if (held > most || (tally.held ?? 0) > 0) this.meets(id);
+      else (this.tide.ripples ??= {})[id] = t + RIPPLE_AFTER_MS;
+      this.saveTide();
+    }
+  }
+
+  /** The first ripple sets out for a pilot, or waits for a better moment. */
+  private ripple(id: string, t: number): void {
+    delete this.tide.ripples![id];
+    const later = () => {
+      this.tide.ripples![id] = t + RIPPLE_WARNING_MS;
+      this.saveTide();
+    };
+    const account = this.accounts.get(id);
+    if (!account || this.countOf(id) < RIPPLE_SYSTEMS[0]) return this.saveTide();
+    if (!this.connections.has(id) || this.tide.origin !== null || this.tide.tremorAt - t < RIPPLE_CLEAR_MS) return later();
+    // Never the capital, and the nearest to it, so that there is time to be there.
+    const near = tideRegion(this.graph, account.capital ?? [...this.holdings].find(([, owner]) => owner === id)![0]);
+    const target = near.find(({ system }) => this.holdings.get(system) === id && system !== account.capital && !this.dark.has(system) && !this.sackAt(system) && !this.enemiesAt(id, system, t) && !this.unrest.has(system))?.system;
+    if (target === undefined) return later();
+    const wide = tideRegion(this.graph, target).filter(({ system }) => !this.holdings.has(system));
+    const from = (wide[Math.min(5, wide.length - 1)] ?? { system: target }).system;
+    const gathersAt = t + RIPPLE_WARNING_MS;
+    this.meets(id);
+    this.tide.strikes.push({ system: target, from, gathersAt, landsAt: gathersAt + RIPPLE_GATHER_MS, breakers: null, outcome: null });
+    this.changeTide();
+  }
+
+  /** The breaker of a first ripple has got through. It takes one thing that was built there, and goes. The system stays whose it was. */
+  private carryOff(strike: Strike, t: number): void {
+    const { system } = strike;
+    const holder = this.holdings.get(system)!;
+    const works = this.worksAt(system);
+    const taken = works.filter(({ kind, level }) => level > 0 && kind !== 'city' && kind !== 'shipyard').at(-1);
+    this.endStrike(strike, 'fell', t);
+    if (this.defences.has(system)) {
+      this.fields.get(system)?.arm(null, [], []);
+      this.setDefence(system, []);
+    }
+    if (this.works.has(system)) this.changeWorks(system, { works: works.filter((work) => work !== taken), guards: 0 }, t);
+    this.reprice(holder, t);
+    this.relaunch(t, holder);
+    const place = this.placeName(system);
+    this.tell(holder, taken
+      ? `Nothing stopped it at ${place}. The breaker took your ${WORK_INFO[taken.kind].name.toLowerCase()} apart, sorted the pieces by size and towed them away. A whole Tide would have taken the system.`
+      : `Nothing stopped it at ${place}. The breaker went over the system from end to end, found nothing to take, and left. A whole Tide would have taken the system.`, { system, tone: 'bad', log: true });
   }
 
   // --- The observatory: see greatworks.ts in the shared rules ---
@@ -6573,7 +6725,7 @@ export class World {
     const seers = this.seers();
     if (seers.size > 0 && this.tide.origin === null && this.tide.foreseen === undefined && this.tide.tremorAt !== Number.MAX_SAFE_INTEGER) {
       const lit = underLight(this.graph, this.lights());
-      const plan = planTide(this.graph, new Map([...this.holdings].filter(([system]) => !lit.has(system))), this.tide.startAt, this.tidePace, this.random);
+      const plan = planTide(this.graph, new Map([...this.holdings].filter(([system]) => !lit.has(system))), this.tide.startAt, this.rhythm, this.random, undefined, this.nextInLine());
       if (plan) this.tide.foreseen = { origin: plan.origin, told: [] };
     }
     const seen = this.tide.origin === null ? this.tide.foreseen : undefined;
@@ -6605,20 +6757,30 @@ export class World {
     return this.after === 'break';
   }
 
-  /** Changes how slow the Tide is, or does away with it (null), and how many breakers come. One on its way comes that much sooner or later. */
-  tuneTide(pace: number | null, strength: number): void {
+  /** Changes when the Tide comes, or does away with it (null), and how many breakers come. One on its way comes that much sooner or later. */
+  tuneTide(rhythm: TideRhythm | null, strength: number): void {
     const now = this.now();
     this.advance(now);
     this.tideStrength = strength;
     const wasOff = this.tideOff;
-    this.tideOff = pace === null || this.tideBroken;
-    if (pace !== null) {
-      if (!wasOff) this.hastenTide(pace / this.tidePace, now);
-      this.tidePace = pace;
+    this.tideOff = rhythm === null || this.tideBroken;
+    if (rhythm !== null) {
+      const before = this.rhythm;
+      this.wakeTide(now);
+      this.rhythm = rhythm;
+      if (!wasOff && this.tide.origin !== null) this.hastenTide(rhythm.warning / before.warning, now);
+      else if (!wasOff) {
+        this.tide.tremorAt = now + Math.max(0, this.tide.tremorAt - now) * (rhythm.calm / before.calm);
+        this.tide.startAt = this.tide.tremorAt + rhythm.warning;
+      }
+      if (rhythm.byPlay) this.tide.byPlay = true;
+      else delete this.tide.byPlay;
     }
     // Whatever it had come for is left alone.
     if (this.tideOff) for (const strike of [...this.tide.strikes]) if (strike.outcome === null) this.endStrike(strike, 'passed', now);
     if (this.tideOff !== wasOff) this.tide = this.nextTide(this.tide.n, now, this.tide.last);
+    if (this.tideOff) delete this.tide.still;
+    else if (!this.anyoneHere()) this.restTide(now);
     if (strength === 1) delete this.tide.strength;
     else this.tide.strength = strength;
     this.changeTide();
@@ -6631,7 +6793,7 @@ export class World {
     this.tide.startAt = at(this.tide.startAt);
     if (this.tide.origin === null) this.tide.tremorAt = at(this.tide.tremorAt);
     for (const strike of this.tide.strikes) {
-      if (strike.outcome !== null || this.live.has(strike.system)) continue;
+      if (strike.outcome !== null || strike.from !== undefined || this.live.has(strike.system)) continue;
       if (strike.breakers === null) strike.gathersAt = at(strike.gathersAt);
       strike.landsAt = at(strike.landsAt);
     }
@@ -6641,32 +6803,52 @@ export class World {
   surge(): Outcome {
     const now = this.now();
     this.advance(now);
+    // Whoever is here and asks for one means to see it.
+    if (this.anyoneHere()) {
+      this.stirredAt = now;
+      this.wakeTide(now);
+    }
     const outcome = ((): Outcome => {
       if (this.tideBroken) return fail('no-story', 'The Tide was broken when the last season ended, so there is none in this one.');
       if (this.tide.origin !== null) {
         // One that still has a long way to come is hurried along.
-        if (this.tide.strikes.some((strike) => strike.breakers !== null || strike.outcome !== null) || this.tide.startAt - now <= paced(WARNING_MS, this.pace)) return fail('no-story', 'A Tide is on its way already.');
+        if (this.tideHasStruck() || this.tide.startAt - now <= paced(WARNING_MS, this.pace)) return fail('no-story', 'A Tide is on its way already.');
         this.hastenTide(paced(WARNING_MS, this.pace) / (this.tide.startAt - now), now);
         this.changeTide();
         return { ok: true };
       }
       this.tide.startAt = now;
-      this.tremor(undefined, this.pace);
+      this.tremor(undefined, { ...rhythmOf(this.pace), most: this.rhythm.most });
       return this.tide.origin === null ? fail('no-story', 'There is nothing for the Tide to come for: nobody holds a system it could reach.') : { ok: true };
     })();
     this.finish(now);
     return outcome;
   }
 
-  /** What the Tide does next, and when. */
+  /** Whether any of the Tide now out has got where it was going. */
+  private tideHasStruck(): boolean {
+    return this.tide.strikes.some((strike) => strike.from === undefined && (strike.breakers !== null || strike.outcome !== null));
+  }
+
+  /** What the Tide does next, and when. Where it keeps time by play it does nothing while nobody is there. */
   private nextOfTide(): { at: number; run: () => void } {
-    // While somebody has the Heart, it comes when they say.
-    if (this.tide.origin === null && this.caller() !== null) return { at: Infinity, run: () => {} };
-    if (this.tide.origin === null) return { at: Math.max(this.tide.tremorAt, this.after === 'harness' ? this.clock : 0), run: () => this.tremor() };
+    const still = this.tide.still !== undefined;
+    const next = this.nextInTide(still);
+    if (still || !this.rhythm.byPlay || this.tideOff) return next;
+    const quiet = Math.max(this.clock, this.stirredAt + TIDE_IDLE_MS);
+    return quiet <= next.at ? { at: quiet, run: () => this.restTide(quiet) } : next;
+  }
+
+  /** The same, by its own clock. `begun` is for only fights that have. */
+  private nextInTide(begun = false): { at: number; run: () => void } {
     let next = { at: Infinity, run: () => {} };
+    // While somebody has the Heart, it comes when they say.
+    if (this.tide.origin === null && this.caller() === null && !begun) next = { at: Math.max(this.tide.tremorAt, this.after === 'harness' ? this.clock : 0), run: () => this.tremor() };
+    if (!begun) for (const [id, at] of Object.entries(this.tide.ripples ?? {})) if (at < next.at) next = { at, run: () => this.ripple(id, at) };
     for (const strike of this.tide.strikes) {
       if (strike.outcome !== null) continue;
       const live = this.live.get(strike.system);
+      if (begun && !live) continue;
       const at = strike.breakers === null ? strike.gathersAt : live ? live.until : strike.landsAt;
       if (at < next.at) next = { at, run: () => (strike.breakers === null ? this.gather(strike, at) : live ? this.settleStrike(strike, at) : this.land(strike, at)) };
     }
@@ -6730,9 +6912,10 @@ export class World {
   delayTide(ms: number): void {
     if (this.tide.tremorAt === Number.MAX_SAFE_INTEGER) return;
     this.tide.tremorAt += this.tide.origin === null ? ms : 0;
-    this.tide.startAt += this.tide.strikes.some((strike) => strike.breakers !== null || strike.outcome !== null) ? 0 : ms;
+    this.tide.startAt += this.tideHasStruck() ? 0 : ms;
+    for (const id of Object.keys(this.tide.ripples ?? {})) this.tide.ripples![id]! += ms;
     for (const strike of this.tide.strikes) {
-      if (strike.outcome !== null) continue;
+      if (strike.outcome !== null || this.live.has(strike.system)) continue;
       if (strike.breakers === null) strike.gathersAt += ms;
       strike.landsAt += ms;
     }
@@ -6740,16 +6923,17 @@ export class World {
   }
 
   /** The tremor: where the next Tide comes from and what it will strike are decided, and made known. */
-  private tremor(called?: string, pace = this.tidePace): void {
+  private tremor(called?: string, rhythm = this.rhythm): void {
+    this.tide.tremorAt = Math.min(this.tide.tremorAt, this.clock);
     // One that had to wait for whoever had the Heart gives no less warning for it.
-    this.tide.startAt = Math.max(this.tide.startAt, this.clock + paced(WARNING_MS, pace));
+    this.tide.startAt = Math.max(this.tide.startAt, this.clock + rhythm.warning);
     const caller = called === undefined ? undefined : this.accounts.get(this.caller()!)!;
     const spare = (owner: string) => caller !== undefined && this.holdings.get(called!) !== owner && (owner === caller.id || caller.allies.includes(owner));
     const lights = this.lights();
     const lit = underLight(this.graph, lights);
     const spared = [...this.holdings.keys()].some((system) => lit.has(system));
     const turned = spared ? ` The light of ${inWords(lights.map((system) => this.placeName(system)))} turns it aside from every system near ${lights.length === 1 ? 'it' : 'them'}.` : '';
-    const plan = planTide(this.graph, new Map([...this.holdings].filter(([system, owner]) => !lit.has(system) && !spare(owner))), this.tide.startAt, pace, this.random, called ?? this.tide.foreseen?.origin);
+    const plan = planTide(this.graph, new Map([...this.holdings].filter(([system, owner]) => !lit.has(system) && !spare(owner) && !this.sparedAway(owner))), this.tide.startAt, rhythm, this.random, called ?? this.tide.foreseen?.origin, called === undefined ? this.nextInLine() : undefined);
     if (!plan) {
       // Nobody holds anything for it to come for.
       if (spared) this.record('tide', `Tide ${this.tide.n} found nothing it could reach.${turned}`, lights[0]!, null);
@@ -6760,7 +6944,9 @@ export class World {
     delete this.tide.foreseen;
     // Those who got away from the last one will not wait for this one.
     for (const wild of [...this.wild.values()]) if (wild.survivors) this.changeWild({ ...wild, survivors: undefined });
-    this.tide.strikes = plan.strikes;
+    const ripples = this.tide.strikes.filter((strike) => strike.from !== undefined && strike.outcome === null);
+    this.tide.strikes = [...plan.strikes.filter(({ system }) => !ripples.some((strike) => strike.system === system)), ...ripples];
+    if (this.rhythm.byPlay) for (const { system } of plan.strikes) this.meets(this.holdings.get(system)!);
     this.changeTide();
     const places = plan.strikes.map((strike) => this.placeName(strike.system));
     this.record('tide', `${caller ? `${caller.name} has called the Tide. ` : ''}A tremor at ${this.placeName(plan.origin)}: Tide ${this.tide.n} gathers there, and will strike ${places.length > 6 ? `${places.slice(0, 5).join(', ')} and ${places.length - 5} other systems` : inWords(places)}.${turned}`, plan.origin, null);
@@ -6775,7 +6961,7 @@ export class World {
     const anchored = this.wields(holder, 'anchor');
     if (anchored && this.relics.get('anchor')!.at === system) return this.endStrike(strike, 'passed', t);
     if (this.hasAwake(holder, 'anchor') && this.relics.get('anchor')!.awake!.at === system) return this.endStrike(strike, 'passed', t);
-    strike.breakers = breakersFor([...this.holdings.values()].filter((owner) => owner === holder).length, anchored, this.after === 'leave', this.tideStrength);
+    strike.breakers = strike.from !== undefined ? 1 : breakersFor([...this.holdings.values()].filter((owner) => owner === holder).length, anchored, this.after === 'leave', this.tideStrength);
     this.fallen.delete(system);
     // Any that stayed behind from an earlier Tide are among them.
     const wild = this.wild.get(system);
@@ -7038,7 +7224,7 @@ export class World {
     const reward = (account: Account, renown: number): number => {
       const gain = this.wields(account.id, 'crown') ? Math.ceil(renown * CROWN_RENOWN) : renown;
       account.renown += gain;
-      account.tideRenown += gain;
+      if (strike.from === undefined) account.tideRenown += gain;
       this.store.saveAccount(account);
       this.touched.players.add(account.id);
       return gain;
@@ -7060,6 +7246,7 @@ export class World {
 
   /** The Tide takes a system: it has no holder and no defences, and turns wild. Ships that are left there stay. */
   private fall(strike: Strike, t: number): void {
+    if (strike.from !== undefined) return this.carryOff(strike, t);
     const { system } = strike;
     const holder = this.accounts.get(this.holdings.get(system)!)!;
     const batteries = (this.live.get(system)?.stood ?? this.defences.get(system) ?? []).length;
@@ -7128,8 +7315,9 @@ export class World {
     this.stoodBefore.delete(strike.system);
     this.fallen.delete(strike.system);
     this.changeTide();
-    const { n, strikes } = this.tide;
-    if (strikes.some((other) => other.outcome === null)) return;
+    const { n } = this.tide;
+    const strikes = this.tide.strikes.filter((other) => other.from === undefined);
+    if (strike.from !== undefined || strikes.some((other) => other.outcome === null)) return;
     const earned = [...this.accounts.values()].filter((account) => account.tideRenown > 0).sort((x, y) => y.tideRenown - x.tideRenown || x.createdAt - y.createdAt);
     const [winner, ...others] = earned;
     const count = (which: Strike['outcome']) => strikes.filter((other) => other.outcome === which).length;

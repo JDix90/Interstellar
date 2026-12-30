@@ -33,8 +33,8 @@ export interface AdminPilot {
 export interface GameSettings {
   /** Whether everything stands still, for everyone. */
   paused: boolean;
-  /** How often the Tide comes, if at all: about once a day and a half, or every few minutes. */
-  tide: 'off' | 'slow' | 'fast';
+  /** When the Tide comes, if at all: after about three hours of play, every day and a half by the clock, or every few minutes. */
+  tide: 'off' | 'play' | 'clock' | 'fast';
   /** How many breakers come, as a share of the usual: one of TIDE_STRENGTHS. */
   strength: number;
   seasons: boolean;

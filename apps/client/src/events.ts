@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RESISTANCE_WARNING_MS, LIGHT_RANGE, PARTS, greatInAction, isFinished, PATROL_MS, RAID_WARNING_MS, REACHES, SACK_MS, gridToWorld, paced, type RouteGraph } from '@galaxy/shared';
+import { RESISTANCE_WARNING_MS, LIGHT_RANGE, PARTS, greatInAction, isFinished, PATROL_MS, RAID_WARNING_MS, REACHES, RIPPLE_WARNING_MS, SACK_MS, gridToWorld, paced, type RouteGraph } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 import { clearBelow, type Placed } from './place.ts';
 import { PATROL_COLOR, REBEL_COLOR, RAIDER_COLOR, drawGreat } from './glyphs.ts';
@@ -91,7 +91,7 @@ export class EventLayer {
       this.drawFront(camera, front, now, width, height);
       this.drawOrigin(camera, front, width, height);
     }
-    this.drawTide(camera, store, now, beat, width, height);
+    this.drawTide(camera, store, beat, width, height);
     this.labels.length = 0;
     ctx.lineCap = 'butt';
 
@@ -213,16 +213,18 @@ export class EventLayer {
    * The Tide: rings at its origin, a streak on its way to each system it will
    * strike, and a ring round each of those that tightens as breakers gather.
    */
-  private drawTide(camera: THREE.Camera, store: GameStore, now: number, beat: number, width: number, height: number): void {
+  private drawTide(camera: THREE.Camera, store: GameStore, beat: number, width: number, height: number): void {
     const { ctx } = this;
     const { tide } = store;
     // Before the tremor only those who share an observatory's view see where it gathers.
     const origin = tide?.origin ?? store.foresight;
     const start = origin ? this.indexById.get(origin) : undefined;
-    if (!tide || start === undefined) return;
+    const lone = tide?.strikes.some((strike) => strike.from !== undefined && strike.outcome === null) ?? false;
+    if (!tide || (start === undefined && !lone)) return;
+    const now = store.tideNow();
     ctx.strokeStyle = TIDE_COLOR;
     ctx.fillStyle = TIDE_COLOR;
-    const from = this.project(this.positions[start]!, camera, width, height);
+    const from = start === undefined ? null : this.project(this.positions[start]!, camera, width, height);
     if (from) {
       ctx.lineWidth = 1.5;
       for (let ring = 0; ring < 3; ring++) {
@@ -239,9 +241,12 @@ export class EventLayer {
       const p = this.project(this.positions[index]!, camera, width, height);
       if (!p) continue;
       const gathered = strike.breakers !== null;
-      const source = this.project(this.positions[start]!, camera, width, height, 4000);
-      if (!gathered && source && index !== start) {
-        const t = Math.min(1, Math.max(0, (now - tide.tremorAt) / (strike.gathersAt - tide.tremorAt)));
+      // A first ripple has a way of its own to come.
+      const way = strike.from === undefined ? start : this.indexById.get(strike.from);
+      const source = way === undefined ? null : this.project(this.positions[way]!, camera, width, height, 4000);
+      if (!gathered && source && index !== way) {
+        const left = strike.from === undefined ? tide.tremorAt : strike.gathersAt - RIPPLE_WARNING_MS;
+        const t = Math.min(1, Math.max(0, (now - left) / (strike.gathersAt - left)));
         const head = { x: source.x + (p.x - source.x) * t, y: source.y + (p.y - source.y) * t };
         ctx.lineWidth = 1;
         ctx.globalAlpha = 0.35;
@@ -271,7 +276,7 @@ export class EventLayer {
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.globalAlpha = 1;
-      const label = !gathered ? `Tide in ${formatCountdown(strike.gathersAt - now)}` : share > 0 ? `${breakersText(strike.breakers!)}, in ${formatCountdown(strike.landsAt - now)}` : `${breakersText(strike.breakers!)} attacking`;
+      const label = !gathered ? `${strike.from === undefined ? 'Tide' : 'Breaker'} in ${formatCountdown(strike.gathersAt - now)}` : share > 0 ? `${breakersText(strike.breakers!)}, in ${formatCountdown(strike.landsAt - now)}` : `${breakersText(strike.breakers!)} attacking`;
       this.label(label, p.x + 22, p.y - 18, TIDE_COLOR);
     }
     if (from && !tide.strikes.some((strike) => strike.system === tide.origin && strike.outcome === null)) this.label(`Tide ${tide.n} comes from here`, from.x + 20, from.y + 16, TIDE_COLOR);

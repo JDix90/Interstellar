@@ -12,6 +12,7 @@ const everything: Craft[] = [
   ...(Object.keys(SITE_INFO) as SiteKind[]).map((kind): Craft => `site-${kind}`),
   ...WORK_KINDS.map((kind): Craft => `depot-${kind}`),
   'rising',
+  'site-ruin',
   ...RELICS.flatMap(({ power }) => Array.from({ length: relicShapes(power) }, (_, part): Craft => (part === 0 ? `relic-${power}` : `relic-${power}-${part}`))),
 ];
 

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ADMIN_PATH, AWAY_FILL, CREDIT_CAP, PROTOCOL_VERSION, STOCK_CAP, creditsAt, generateGalaxy, type AdminReport, type GameSettings, type ServerMessage } from '@galaxy/shared';
 import { Admin } from '../src/admin.ts';
 import { GameClock } from '../src/clock.ts';
-import { Controls, tidePaceOf } from '../src/controls.ts';
+import { Controls, tideRhythmOf } from '../src/controls.ts';
 import { Gate } from '../src/gate.ts';
 import { startServer, type RunningServer } from '../src/server.ts';
 import { SqliteStore } from '../src/store.ts';
@@ -13,7 +13,7 @@ import { World } from '../src/world.ts';
 
 const galaxy = generateGalaxy(7, 200);
 const HOUR = 3_600_000;
-const usual: GameSettings = { paused: false, tide: 'slow', strength: 1, seasons: false };
+const usual: GameSettings = { paused: false, tide: 'clock', strength: 1, seasons: false };
 const folders: string[] = [];
 afterEach(() => {
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
@@ -29,7 +29,7 @@ function played(seasons = false) {
     const store = new SqliteStore(file);
     const set = { ...usual, seasons, ...store.settings() };
     const clock = new GameClock(store.alive()?.at, () => wall.now);
-    const world = new World(galaxy, store, clock.now, () => 0.5, 1, tidePaceOf(set.tide, 1) ?? false, true, true, true, true, set.seasons);
+    const world = new World(galaxy, store, clock.now, () => 0.5, 1, tideRhythmOf(set.tide, 1) ?? false, true, true, true, true, set.seasons);
     const game = {
       store, clock, world, reopened: 0,
       controls: new Controls({ store, world, clock, usual: { ...usual, seasons }, reopen: (change) => (change(), game.reopened++), startOver: () => (store.turn(world.startOver()), 'nowhere') }),
@@ -153,7 +153,7 @@ describe('the Tide in the hands of an admin', () => {
     wall.now += HOUR;
     game = open();
     expect(tide()).toMatchObject({ n: 2, tremorAt: Number.MAX_SAFE_INTEGER });
-    expect(game.controls.tide('slow', 1)).toEqual({ ok: true });
+    expect(game.controls.tide('clock', 1)).toEqual({ ok: true });
     expect(tide().tremorAt - game.clock.now()).toBeCloseTo(240_000 * 360, -2);
     game.close();
   });
@@ -238,7 +238,7 @@ describe('the dashboard', () => {
     await expect.poll(() => inbox.find(({ type }) => type === 'pause')).toMatchObject({ paused: true });
     send({ type: 'capital', at: 'anywhere' });
     await expect.poll(() => inbox.find(({ type }) => type === 'error')).toMatchObject({ code: 'paused' });
-    expect((await ask()).body.game).toMatchObject({ paused: true, tide: 'slow', seasons: false, reopens: true, tideNow: { n: 1, doing: 'calm' } });
+    expect((await ask()).body.game).toMatchObject({ paused: true, tide: 'clock', seasons: false, reopens: true, tideNow: { n: 1, doing: 'calm' } });
     expect((await ask({ action: 'surge' })).status).toBe(409);
     expect((await ask({ action: 'pause', on: false })).status).toBe(200);
     await expect.poll(() => inbox.filter(({ type }) => type === 'pause').at(-1)).toMatchObject({ paused: false });
@@ -247,7 +247,7 @@ describe('the dashboard', () => {
     expect((await ask({ action: 'seasons', on: true })).status).toBe(200);
     await expect.poll(() => game.reopened).toBe(1);
     expect(game.controls.settings()).toEqual({ paused: false, tide: 'fast', strength: 1.5, seasons: true });
-    expect((await ask()).body.deeds.map(({ what }) => what)).toEqual(['Turned seasons on.', 'Set the Tide to fast, and its strength to strong.', 'Let the game go on.', 'Paused the game.']);
+    expect((await ask()).body.deeds.map(({ what }) => what)).toEqual(['Turned seasons on.', 'Set the Tide to come fast, and its strength to strong.', 'Let the game go on.', 'Paused the game.']);
     socket.close();
   });
 });

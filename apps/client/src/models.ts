@@ -427,11 +427,32 @@ const SITE: Record<SiteKind, (kit: Kit) => void> = {
     k.box([0.3, 0.2, 0.1], [0.4, 0.06, 0.1], METAL, 0.6).box([0.2, 0.5, 0.7], [0.36, 0.04, 0.24], PLATE, 0.8, 0.5).ball([0.55, 0.16, 0], [0.18, 0.08, 0.12], TRIM);
     k.pair([-1.18, 0, 0.16], [0.16, 0.18, 0.2], METAL);
   },
-  // What the Tide carried off, tangled in splinters of itself.
+  // What the Tide carried off: taken apart, sorted by size and laid out in rows, each piece with a light on it.
   wreck: (k) => {
-    k.box([0, 0, 0], [0.8, 0.55, 0.6], HULL, 0.4, 0.3).box([0, 0, 0], [0.84, 0.1, 0.64], TRIM, 0.4, 0.3).box([-0.6, -0.2, 0.5], [0.4, 0.3, 0.3], PLATE, 1, 0.5);
-    spokes(7, (a) => k.box([Math.cos(a) * 0.9, Math.sin(a * 3) * 0.14, Math.sin(a) * 0.9], [0.16, 0.1, 0.8], a > 3 ? TRIM : PLATE, a + 0.35, 0.5));
+    // Lengths of hull, then plates, then engine bells, then whatever is left.
+    const rows: [count: number, deep: number, high: number, lay: (x: number, z: number) => void][] = [
+      [3, 0.52, 0.26, (x, z) => k.tube([x, 0, z], 0.24, 0.3, 0.26, HULL, true, 6)],
+      [4, 0.34, 0.06, (x, z) => k.box([x, 0.03, z], [0.42, 0.05, 0.3], PLATE)],
+      [6, 0.22, 0.18, (x, z) => k.tube([x, 0, z], 0.16, 0.11, 0.05, METAL, true, 8)],
+      [9, 0.1, 0.1, (x, z) => k.box([x, 0.05, z], [0.1, 0.09, 0.09], HULL)],
+    ];
+    let z = -0.95;
+    for (const [count, deep, high, lay] of rows) {
+      z += deep / 2;
+      for (let i = 0; i < count; i++) {
+        const x = ((i - (count - 1) / 2) * 2.6) / count;
+        lay(x, z);
+        k.box([x, high + 0.05, z], [0.05, 0.05, 0.05], TRIM);
+      }
+      z += deep / 2 + 0.26;
+    }
   },
+};
+
+/** What is left of a den that was blown up. */
+const RUIN = (k: Kit) => {
+  k.box([0, 0, 0], [0.8, 0.55, 0.6], HULL, 0.4, 0.3).box([0, 0, 0], [0.84, 0.1, 0.64], TRIM, 0.4, 0.3).box([-0.6, -0.2, 0.5], [0.4, 0.3, 0.3], PLATE, 1, 0.5);
+  spokes(7, (a) => k.box([Math.cos(a) * 0.9, Math.sin(a * 3) * 0.14, Math.sin(a) * 0.9], [0.16, 0.1, 0.8], a > 3 ? TRIM : PLATE, a + 0.35, 0.5));
 };
 
 /** Where what a world makes is landed: a ring to dock at, with something in it that says which it is. */
@@ -904,7 +925,7 @@ function addRank(kit: Kit, kind: RaiderKind, level: number): void {
 
 // --- Geometry and paint --------------------------------------------------------
 
-export type Craft = Fit | 'freighter' | 'raider' | `raider-${RaiderCraft}` | 'breaker' | 'battery' | 'rising' | `relic-${RelicPower}` | `relic-${RelicPower}-${number}` | `warden-${WardenKind}` | `site-${SiteKind}` | `depot-${WorkKind}` | `great-${GreatKind}-${number}` | 'great-ring';
+export type Craft = Fit | 'freighter' | 'raider' | `raider-${RaiderCraft}` | 'breaker' | 'battery' | 'rising' | `relic-${RelicPower}` | `relic-${RelicPower}-${number}` | `warden-${WardenKind}` | `site-${SiteKind}` | 'site-ruin' | `depot-${WorkKind}` | `great-${GreatKind}-${number}` | 'great-ring';
 
 const made = new Map<string, THREE.BufferGeometry>();
 
@@ -918,6 +939,7 @@ export function shapeOf(craft: Craft, fins = 'none'): THREE.BufferGeometry {
       SHIPS[craft as Fit](kit);
       addFins(kit, craft as Fit, fins);
     } else if (craft.startsWith('warden-')) WARDEN[craft.slice(7) as WardenKind](kit);
+    else if (craft === 'site-ruin') RUIN(kit);
     else if (craft.startsWith('site-')) SITE[craft.slice(5) as SiteKind](kit);
     else if (craft === 'great-ring') GREAT.gate(kit, 5);
     else if (craft.startsWith('great-')) {

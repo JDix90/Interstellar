@@ -1,4 +1,4 @@
-import { MAX_DEFENCE, STRIKE_SHARE, fortifyCost, inWords, tidePhase } from '@galaxy/shared';
+import { MAX_DEFENCE, PLAY_RHYTHM, fortifyCost, inWords, mostStruck, tidePhase } from '@galaxy/shared';
 import { formatCountdown, formatSpan } from './format.ts';
 import type { GameStore } from './store.ts';
 import { breakersText, callerOf, defendersText, readiness, threatsToMe, tideStatus, type Friendly } from './tide.ts';
@@ -41,32 +41,34 @@ const MOST_ROWS = 4;
 export function tideView(store: GameStore, friendly: Friendly): TideView | null {
   const { tide, me } = store;
   if (!tide || !me || tide.tremorAt >= Number.MAX_SAFE_INTEGER) return null;
-  const now = store.now();
+  const now = store.tideNow();
   const name = (system: string) => store.nameOfSystem(system);
   const held = store.systemsOf(me.id);
   const threats = threatsToMe(store, friendly);
   const phase = tidePhase(tide, now);
   const known = tide.origin !== null;
+  // One by itself comes in the calm.
+  const lone = !known && threats[0]?.strike.from ? threats[0].strike : null;
   const ready = readiness(store, friendly);
   const weak = ready.filter(({ holds }) => !holds);
-  const most = Math.ceil(held * STRIKE_SHARE);
+  const most = mostStruck(held, tide.byPlay ? PLAY_RHYTHM.most : undefined);
 
-  const rows: TideRow[] = known
+  const rows: TideRow[] = known || lone
     ? threats.map((threat) => ({
         system: threat.strike.system,
-        text: `${threat.stage === 'coming' ? `About ${breakersText(threat.breakers)}` : breakersText(threat.breakers)} ${threat.stage === 'coming' ? `in ${formatCountdown(threat.left)}` : threat.stage === 'gathering' ? `gathering. They attack in ${formatCountdown(threat.left)}` : 'attacking now'}. ${defendersText(threat) === null ? 'Nothing is there.' : `There: ${defendersText(threat)}.`}`,
+        text: `${threat.stage === 'coming' && !lone ? `About ${breakersText(threat.breakers)}` : breakersText(threat.breakers)} ${threat.stage === 'coming' ? `in ${formatCountdown(threat.left)}` : threat.stage === 'gathering' ? `gathering. They attack in ${formatCountdown(threat.left)}` : 'attacking now'}. ${defendersText(threat) === null ? 'Nothing is there.' : `There: ${defendersText(threat)}.`}`,
         state: threat.stage === 'in' ? 'Under attack' : defendersText(threat) === null ? 'Undefended' : threat.wouldHold ? 'Should hold' : 'Likely to fall',
       }))
     : weak.map(({ system, bare }) => ({ system, text: system === me.capital ? 'Your capital.' : bare ? 'Nothing is there to defend it.' : 'What is there would not be enough.', state: bare ? 'Undefended' : 'Likely to fall' }));
 
   const deeds: TideDeed[] = [];
   if (!known && store.foresight !== null) deeds.push({ text: `Look at ${name(store.foresight)}, where it will come from.`, system: store.foresight });
-  const worst = known ? threats.find(({ wouldHold, stage }) => !wouldHold && stage !== 'in')?.strike.system : weak[0]?.system;
+  const worst = known || lone ? threats.find(({ wouldHold, stage }) => !wouldHold && stage !== 'in')?.strike.system : weak[0]?.system;
   if (worst !== undefined) {
     const room = (store.defences.get(worst) ?? 0) < MAX_DEFENCE && store.supplyOf(worst) !== 'dark';
     const price = fortifyCost(store.defenceLevelsOf(me.id), store.goodsAt(worst));
     if (room) deeds.push({ text: store.myCredits >= price ? `Add a battery at ${name(worst)}, for ${price} credits.` : `A battery at ${name(worst)} would cost ${price} credits.`, system: worst });
-    if (known) deeds.push({ text: `Send ships to ${name(worst)}. Flown by hand they do far better than by themselves.`, system: worst });
+    if (known || lone) deeds.push({ text: `Send ${lone ? 'a ship' : 'ships'} to ${name(worst)}. ${lone ? 'One Cutter is a match for one Breaker, and better flown by hand.' : 'Flown by hand they do far better than by themselves.'}`, system: worst });
   }
   // Orders are what stand in for a pilot who is not there.
   const idle = store.myShips.filter((ship) => ship.order.kind === 'guard' && !ship.claim);
@@ -75,7 +77,7 @@ export function tideView(store: GameStore, friendly: Friendly): TideView | null 
 
   const caller = callerOf(store);
   const status = tideStatus(store, friendly).text;
-  const calm = !known && caller === null;
+  const calm = !known && caller === null && !lone;
   // What an observatory has seen is certain as to where, and says nothing of whom.
   const seen = calm ? store.foresight : null;
   const wrecks = [...store.wild.values()]
@@ -87,14 +89,16 @@ export function tideView(store: GameStore, friendly: Friendly): TideView | null 
     .map(({ wild }) => ({ system: wild.system, text: `${wild.survivors ? `People who got away from ${name(wild.system)} wait to be fetched until the next tremor.` : `A wreck at ${name(wild.system)}:`}${wild.worth > 0 ? ` ${wild.survivors ? 'A wreck there holds ' : ''}${wild.worth} credits${wild.breakers > 0 ? `, guarded by ${breakersText(wild.breakers)}` : ''}.` : ''}` }));
   const { last } = tide;
   return {
-    step: calm || !known ? 0 : phase === 'striking' ? 2 : 1,
-    title: calm ? `Calm for ${formatCountdown(tide.tremorAt - now)}` : !known ? 'It waits to be called' : threats.length === 0 ? 'Not coming for you' : `Tide ${tide.n} is coming for ${inWords(threats.map(({ strike }) => name(strike.system)))}`,
-    text: calm && seen !== null
+    step: lone ? (threats[0]!.stage === 'coming' ? 1 : 2) : calm || !known ? 0 : phase === 'striking' ? 2 : 1,
+    title: lone ? `A Breaker is ${threats[0]!.stage === 'coming' ? 'coming for' : 'at'} ${name(lone.system)}` : calm ? `Calm for ${formatCountdown(tide.tremorAt - now)}${tide.byPlay ? ' of play' : ''}` : !known ? 'It waits to be called' : threats.length === 0 ? 'Not coming for you' : `Tide ${tide.n} is coming for ${inWords(threats.map(({ strike }) => name(strike.system)))}`,
+    text: lone
+      ? `It came out of the dark at ${name(lone.from!)}, by itself. If nothing stops it, it takes something you built and tows it away. A whole Tide takes systems.`
+      : calm && seen !== null
       ? `The observatory has seen that Tide ${tide.n} will come from ${name(seen)}. Which systems it strikes shows at the tremor, ${formatSpan(tide.startAt - tide.tremorAt)} ahead: those near ${name(seen)} are the likeliest.`
       : calm
-      ? `Then a tremor shows where Tide ${tide.n} comes from and every system it will strike, ${formatSpan(tide.startAt - tide.tremorAt)} ahead. Until then nobody knows.${held === 0 ? '' : held === 1 ? ' It may pass you by.' : ` It can strike ${most === 1 ? 'one' : `at most ${most}`} of your ${plural(held, 'system')}.`}`
+      ? `Then a tremor shows where Tide ${tide.n} comes from and every system it will strike, ${formatSpan(tide.startAt - tide.tremorAt)} ahead. Until then nobody knows${tide.byPlay ? ', and its clock stands still while nobody plays' : ''}.${held === 0 ? '' : held === 1 ? ' It may pass you by.' : ` It can strike ${most === 1 ? 'one' : `at most ${most}`} of your ${plural(held, 'system')}.`}`
       : !known ? status : threats.length === 0 ? `Tide ${tide.n} comes from ${name(tide.origin!)} and strikes ${plural(tide.strikes.length, 'system')}, none of them yours or an ally's.` : `It comes from ${name(tide.origin!)}. A system that holds is kept whole and earns you Renown. One that falls goes wild, and has to be won back.`,
-    rowsTitle: known ? (rows.length > 0 ? 'In its path' : '') : held === 0 ? '' : held === 1 ? `If it came now, ${name(ready[0]!.system)} ${weak.length === 0 ? 'should hold' : 'would likely fall'}` : `If it came now, ${weak.length === 0 ? 'all' : held - weak.length} of ${held} should hold`,
+    rowsTitle: known || lone ? (rows.length > 0 ? 'In its path' : '') : held === 0 ? '' : held === 1 ? `If it came now, ${name(ready[0]!.system)} ${weak.length === 0 ? 'should hold' : 'would likely fall'}` : `If it came now, ${weak.length === 0 ? 'all' : held - weak.length} of ${held} should hold`,
     rows: rows.slice(0, MOST_ROWS),
     more: rows.length > MOST_ROWS ? `And ${rows.length - MOST_ROWS} more.` : '',
     deeds: rows.length === 0 && seen === null ? [] : deeds.slice(0, 3),

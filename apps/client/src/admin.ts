@@ -155,7 +155,7 @@ function renderCard(): void {
 type Game = NonNullable<AdminReport['game']>;
 /** The choices there are for each setting, and what asks for them. */
 const PICKS: Record<'gTide' | 'gStrength' | 'gSeasons', { name: string; chosen: (game: Game) => boolean; ask: (game: Game) => AdminRequest }[]> = {
-  gTide: ([['off', 'Off'], ['slow', 'Slow'], ['fast', 'Fast']] as const).map(([tide, name]) => ({ name, chosen: (game) => game.tide === tide, ask: ({ strength }) => ({ action: 'tide', tide, strength }) })),
+  gTide: ([['off', 'Off'], ['play', 'By play'], ['clock', 'By the clock'], ['fast', 'Fast']] as const).map(([tide, name]) => ({ name, chosen: (game) => game.tide === tide, ask: ({ strength }) => ({ action: 'tide', tide, strength }) })),
   gStrength: TIDE_STRENGTHS.map(({ is, name }) => ({ name, chosen: (game) => game.strength === is, ask: ({ tide }) => ({ action: 'tide', tide, strength: is }) })),
   gSeasons: [false, true].map((on) => ({ name: on ? 'On' : 'Off', chosen: (game) => game.seasons === on, ask: () => ({ action: 'seasons', on }) })),
 };
@@ -169,7 +169,8 @@ function renderGame(): void {
   el('pause').textContent = game.paused ? 'Let it go on' : 'Pause the game';
   for (const id of picks) PICKS[id].forEach(({ chosen }, i) => el(id).children[i]!.setAttribute('aria-pressed', String(chosen(game))));
   const { n, doing, ms } = game.tideNow;
-  el('gTideNow').textContent = game.paused ? 'The game is paused.' : { none: 'There are no Tides.', calm: ms > 0 ? `Calm, with ${formatCountdown(ms)} to the next.` : 'Calm.', coming: `Tide ${n} strikes in ${formatCountdown(ms)}.`, striking: `Tide ${n} is striking.` }[doing];
+  const left = `${formatCountdown(ms)}${game.tide === 'play' ? ' of play' : ''}`;
+  el('gTideNow').textContent = game.paused ? 'The game is paused.' : { none: 'There are no Tides.', calm: ms > 0 ? `Calm, with ${left} to the next.` : 'Calm.', coming: `Tide ${n} strikes in ${left}.`, striking: `Tide ${n} is striking.` }[doing];
   el('gSeasonsBox').hidden = el('again').hidden = !game.reopens;
 }
 

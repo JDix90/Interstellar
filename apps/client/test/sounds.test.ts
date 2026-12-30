@@ -17,7 +17,8 @@ describe('sounds', () => {
     expect(peak).toBeGreaterThan(0.25);
     expect(peak).toBeLessThanOrEqual(0.901);
     expect(Math.abs(samples.reduce((sum, x) => sum + x, 0) / samples.length)).toBeLessThan(0.03);
-    expect(samples.length / SOUND_RATE).toBeLessThan(2.4);
+    // Only the horn is long.
+    expect(samples.length / SOUND_RATE).toBeLessThan(name === 'horn' ? 7.2 : 2.4);
     if (name === 'engine') return;
     expect(Math.abs(samples[0]!)).toBeLessThan(peak * 0.2);
     expect(Math.abs(samples.at(-1)!)).toBeLessThan(0.001);
