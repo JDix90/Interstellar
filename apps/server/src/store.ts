@@ -331,7 +331,9 @@ export interface Store {
 }
 
 /** How much of the chronicle is read back at start-up. All of it stays saved. */
-export const CHRONICLE_KEPT = 200;
+export const CHRONICLE_KEPT = 1000;
+/** And how much of it goes into the record of a season that is over. */
+export const PAST_KEPT = 200;
 
 /** Keeps nothing between runs. For tests. */
 export class MemoryStore implements Store {

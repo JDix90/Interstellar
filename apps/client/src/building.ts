@@ -26,6 +26,8 @@ import {
   isStation,
   mostLevels,
   RESOURCES,
+  paceWhen,
+  usesOf,
   WORK_INFO,
   WORK_YIELDS,
   YIELD,
@@ -55,12 +57,13 @@ import {
   workPrice,
   workersOf,
   workersUsed,
+  type Resource,
   type StarSystem,
   type Stock,
   type Work,
   type WorkKind,
 } from '@galaxy/shared';
-import { shortNote, usesNote } from './dangers.ts';
+import { about, lasts, shortNote, usesNote } from './dangers.ts';
 import { formatCountdown, formatRate } from './format.ts';
 import { myGreat } from './greatworks.ts';
 import type { GameStore } from './store.ts';
@@ -83,6 +86,10 @@ export interface WorkRow {
   level: number | null;
   /** What it does, or would. */
   text: string;
+  /** What building the next level of it would come to, for everything this player has. Empty where there is no telling, or nothing to tell. */
+  effect: string;
+  /** Whether something would run out before long because of it. */
+  drains: boolean;
   /** What is happening to it, or what the next level costs. */
   note: string;
   tone: 'plain' | 'busy' | 'hurt';
@@ -141,6 +148,42 @@ function gives(kind: WorkKind, level: number, pace: number): string {
   return `${workers} workers, ${formatRate(pays / pace)} credits, ${level} more ${level === 1 ? 'ship' : 'ships'}${wardens > 0 ? `, ${wardens} ${wardens === 1 ? 'warden' : 'wardens'}` : ''}`;
 }
 
+/** How many workers are free in a system. */
+const idleAt = (store: GameStore, system: string): number => workersOf(store.populationAt(system), store.worksAt(system)) - workersUsed(store.worksAt(system));
+
+/** What a player would make and use of everything a second, all told, with the next level of something built. */
+export function totalsWith(store: GameStore, kind: WorkKind, level: number): { credits: number } & Stock {
+  const now = { credits: store.me?.income ?? 0, ...store.myMaking };
+  const [uses, before] = [usesOf(kind, level), usesOf(kind, level - 1)];
+  for (const what of ['credits', ...RESOURCES] as const) now[what] -= ((uses[what] ?? 0) - (before[what] ?? 0)) / 60 / store.pace;
+  const made = WORK_YIELDS[kind];
+  if (made) now[made] += (YIELD * paceWhen(store.me?.short ?? [], kind)) / store.pace;
+  if (kind === 'city') now.credits += (cityAt(level).pays - (level > 1 ? cityAt(level - 1).pays : 0)) / store.pace;
+  return now;
+}
+
+/** What building something would come to, in words: who works there, how what it makes gets home, and what the player would then have coming in or going out of all it touches. */
+export function effectText(store: GameStore, system: string, kind: WorkKind, level: number): { text: string; drains: boolean } {
+  if (!store.me) return { text: '', drains: false };
+  const made = WORK_YIELDS[kind];
+  const idle = idleAt(store, system);
+  const parts: string[] = [];
+  if (made) {
+    if (idle > 0) parts.push(`Takes 1 of ${idle} free ${idle === 1 ? 'worker' : 'workers'}.`);
+    if (store.me.capital !== system) parts.push('A freighter carries it home.');
+  }
+  const then = totalsWith(store, kind, level);
+  const now = { credits: store.me.income, ...store.myMaking };
+  const touched = (['credits', ...RESOURCES] as const).filter((what) => Math.abs(then[what] - now[what]) > 1e-9);
+  if (touched.length > 0) parts.push(`Total after: ${touched.map((what) => `${what} ${formatRate(then[what])}`).join(', ')}.`);
+  // Only what this brings nearer: what is running out anyway has an alert of its own.
+  const dry = RESOURCES.filter((what) => then[what] < now[what] - 1e-9).map((what) => ({ what, ms: lasts(store.myStock[what], then[what]) })).filter((one): one is { what: Resource; ms: number } => one.ms !== null && one.ms < paced(WARN_MS, store.pace)).sort((a, b) => a.ms - b.ms)[0];
+  if (dry) parts.push(`${capital(dry.what)} would run out in ${about(dry.ms)}.`);
+  return { text: parts.join(' '), drains: dry !== undefined };
+}
+/** Running out of something later than this is not worth a warning. */
+const WARN_MS = 60 * 60_000;
+
 /** What there is and could be on one world, or in the belt. */
 export function workRows(store: GameStore, seed: number, system: StarSystem, index: number): WorkRow[] {
   if (!store.natives) return [];
@@ -153,7 +196,7 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
   const goods = store.goodsAt(system.id);
   // A capital has a shipyard of its own already.
   const hasYard = store.players.get(store.holdings.get(system.id) ?? '')?.capital === system.id;
-  const idle = workersOf(store.populationAt(system.id), works) - workersUsed(works);
+  const idle = idleAt(store, system.id);
   const rows: WorkRow[] = [];
   for (const kind of workKindsAt(seed, system, index)) {
     const work = here.find((other) => other.kind === kind);
@@ -162,7 +205,7 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
     if (!work && isPart(kind) && (!store.shipyardAt(system.id) || partsTaken(works) >= partRoom(detail, works))) continue;
     const { name, text } = WORK_INFO[kind];
     const level = work?.level ?? 0;
-    const row: WorkRow = { kind, name, level: work ? level : null, text: `${level > 0 && !isStation(kind) ? `${gives(kind, level, store.pace)}.` : text} ${usesNote(kind, level, store.pace)}`.trim(), note: '', tone: 'plain', offer: null, deed: 'raise', mine: mine && work !== undefined };
+    const row: WorkRow = { kind, name, level: work ? level : null, text: `${level > 0 && !isStation(kind) ? `${gives(kind, level, store.pace)}.` : `${text}${work || (WORK_YIELDS[kind] === null && kind !== 'city') ? '' : ` ${kind === 'city' ? 'Gives' : 'Makes'} ${gives(kind, 1, store.pace)}.`}`} ${usesNote(kind, level, store.pace)}`.trim(), effect: '', drains: false, note: '', tone: 'plain', offer: null, deed: 'raise', mine: mine && work !== undefined };
     rows.push(row);
     if (work?.hurt) {
       row.tone = 'hurt';
@@ -193,6 +236,9 @@ export function workRows(store: GameStore, seed: number, system: StarSystem, ind
       row.note = slow || (isStation(kind) ? 'Working.' : 'As large as it can be.');
       continue;
     }
+    const effect = effectText(store, system.id, kind, level + 1);
+    row.effect = effect.text;
+    row.drains = effect.drains;
     const price = priceAt(kind, level + 1, goods);
     const speed = peopleSpeed(detail, works, index, kind);
     const ridden = speed === null && store.myRiggers.length === 0 && !store.myBuilds.some((build) => build.fit === 'rigger');

@@ -2,7 +2,7 @@ import {
   HAVEN_RADIUS, HOME_RAIDERS, ORBIT, REACHES, RESOURCES, WORK_INFO, WORK_YIELDS, cityAt, isBeginners, roomTaken, hasGreatCity, inWords, isLaden, mostLevels, planJourney, resourcesAt, roomAt, shipCost, shortOf,
   systemDetail, workKindsAt, workPrice, workersOf, workersUsed, type Resource, type RouteGraph, type StarSystem, type WorkKind, isRising, rigLimit, RIGGER_CREDITS, type Work } from '@galaxy/shared';
 import { openingSteps, workTime } from './building.ts';
-import { runsLow } from './dangers.ts';
+import { about, lasts, runsLow } from './dangers.ts';
 import { formatCountdown } from './format.ts';
 import { myGreat } from './greatworks.ts';
 import type { Goal, Mission } from './mission.ts';
@@ -42,7 +42,11 @@ export interface Pointer {
   lead: Lead | null;
   /** The control to press, while the system it is about is selected. */
   spot?: { selector: string; system: string };
+  /** Something going wrong, or something that has nothing to do with the game. Anything else is simply the next step. */
+  weight?: 'urgent' | 'optional';
 }
+/** The suggestion to give the pilot a name and password. */
+export const SAVE = 'save';
 
 export const STEP_IDS = ['fly', 'fight', 'ship', 'take', 'work', 'freight'] as const;
 export type StepId = (typeof STEP_IDS)[number];
@@ -250,9 +254,6 @@ function* goals(store: GameStore, atlas: Atlas): Generator<Pointer, void> {
 
   if (fleet === 0) return yield { id: 'ship', title: 'Build a ship', text: `Without one you can take nothing. ${name(home)} can build a Cutter.`, lead: show(home), spot: { selector: '#pBuild', system: home } };
 
-  // Everything a pilot has hangs on one browser until they are saved.
-  if (store.login === null && held.length >= 2) yield { id: 'save', title: 'Save your pilot', text: 'Only this browser can open them. With a name and password you can play them on any device.', lead: { label: 'Save', kind: 'account' } };
-
   // What there is too little of comes first: everything else waits for it.
   const low = RESOURCES.filter((resource) => me.short?.includes(resource) || runsLow(store.myStock[resource], store.myMaking[resource], store.pace));
   const free = prizes(store, atlas);
@@ -272,9 +273,12 @@ function* goals(store: GameStore, atlas: Atlas): Generator<Pointer, void> {
     return there ? { id: `seek|${resource}|${there.system.id}`, title: `Find ${resource}`, text: `${why} ${takeText(store, there, fleet)}`, lead: show(there.system.id) } : null;
   };
   for (const resource of low) {
-    const pointer = maker(resource, me.short?.includes(resource) ? `You are out of ${resource}.` : `Your ${resource} will soon run out.`, true);
-    if (pointer) yield pointer;
+    const pointer = maker(resource, me.short?.includes(resource) ? `You are out of ${resource}.` : `Your ${resource} runs out in ${about(lasts(store.myStock[resource], store.myMaking[resource])!)}.`, true);
+    if (pointer) yield { ...pointer, weight: 'urgent' };
   }
+
+  // Everything a pilot has hangs on one browser until they are saved. That is no part of the game, so it waits until nothing is going wrong.
+  if (store.login === null && held.length >= 2 && low.length === 0) yield { id: SAVE, weight: 'optional', title: 'Save your pilot', text: 'Only this browser can open them. With a name and password you can play them on any device. Your credits at the top open the same thing later.', lead: { label: 'Save', kind: 'account' } };
 
   // Whatever waits for a Rigger goes on waiting while there is none to send.
   const waits = held.some((system) => store.worksAt(system).some((work) => work.doneAt !== null && !isRising(work) && store.crewOf(system, work).coming.length === 0));

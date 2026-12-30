@@ -82,8 +82,10 @@ export function signalHeart(seed: number, id: string): Point {
   return around({ x: 0, y: 0 }, rng.range(118, 150), rng.range(0, Math.PI * 2));
 }
 
-/** What lies at a signal: the same for everyone who goes there. */
-export function signalPlan(seed: number, id: string, kind: SignalKind): Outskirts {
+/** What lies at a signal: the same for everyone who goes there. Ships arrive out of sight of it, but always hear which way it is. */
+export const signalPlan = (seed: number, id: string, kind: SignalKind): Outskirts => ({ ...layOut(seed, id, kind), carries: true });
+
+function layOut(seed: number, id: string, kind: SignalKind): Outskirts {
   const heart = signalHeart(seed, id);
   const rng = createRng((hashString(`signal|${kind}|${id}`) ^ seed) >>> 0);
   const turn = rng.range(0, Math.PI * 2);

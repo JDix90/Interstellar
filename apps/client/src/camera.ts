@@ -97,6 +97,12 @@ export class OrbitRig {
     return this.view.azimuth;
   }
 
+  /** Whether the view has all but got to where it is easing to. */
+  get settled(): boolean {
+    const { view, goal } = this;
+    return view.target.distanceTo(goal.target) < goal.dist * 0.01 && Math.abs(view.dist - goal.dist) < goal.dist * 0.01 && Math.abs(view.azimuth - goal.azimuth) < 0.01 && Math.abs(view.polar - goal.polar) < 0.01;
+  }
+
   /** Whether a pointer is moving the view. */
   get held(): boolean {
     return this.pointers.size > 0 && this.dragged;
@@ -115,6 +121,11 @@ export class OrbitRig {
   drift(right: number, up: number, dt: number): void {
     const step = this.dom.clientHeight * 0.9 * dt;
     this.pan(-right * step, up * step);
+  }
+
+  /** Whether a point is behind the camera, where its place on the screen means nothing. */
+  behind(point: THREE.Vector3): boolean {
+    return point.clone().project(this.camera).z > 1;
   }
 
   /** Point on the ground plane under a client position, or null if the ray misses. */

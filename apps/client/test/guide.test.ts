@@ -142,8 +142,10 @@ describe('what is remembered', () => {
   });
 
   it('comes back as it was, and does without what makes no sense', () => {
-    const memory = { progress: { done: ['fly'], target: 'x', over: false }, seen: ['tide'], topics: false, goals: true };
+    const memory = { progress: { done: ['fly'], target: 'x', over: false }, seen: ['tide'], topics: false, goals: true, savedAsked: 1234 };
     expect(readMemory(JSON.stringify(memory), false)).toEqual(memory);
+    // One kept before it was noted when saving was last suggested.
+    expect(readMemory(JSON.stringify({ ...memory, savedAsked: undefined }), false)).toEqual({ ...memory, savedAsked: 0 });
     for (const junk of ['', '{', '7', '"x"', '{"progress":{"done":7},"seen":[1]}']) expect(readMemory(junk, false)).toMatchObject({ progress: { done: [], over: false }, seen: [] });
   });
 });
@@ -217,6 +219,16 @@ describe('the next goal', () => {
     expect(nextGoal(scene({ held, login: null }), atlas)).toMatchObject({ id: 'save', lead: { kind: 'account' } });
     expect(nextGoal(scene({ login: null }), atlas)?.id).not.toBe('save');
     expect(nextGoal(scene({ held }), atlas)?.id).not.toBe('save');
+  });
+
+  it('is to make more of what is running out, before saving the pilot', () => {
+    const me = { credits: 500, stock: { ore: 90, fuel: 90, food: 9 }, output: { ore: 0, fuel: 0, food: -4 / 60 } };
+    const goal = nextGoal(scene({ held: [home.id, target.id], login: null, me }), atlas)!;
+    expect(goal).toMatchObject({ weight: 'urgent' });
+    expect(goal.id).not.toBe('save');
+    expect(goal.text).toContain('food runs out in about 2 minutes');
+    // Nor is saving offered as if nothing were wrong, once that has been put off.
+    expect(nextGoal(scene({ held: [home.id, target.id], login: null, me }), atlas, (id) => id === goal.id)?.id).not.toBe('save');
   });
 
   it('is a system to take once there are ships enough for it, and ships until then', () => {

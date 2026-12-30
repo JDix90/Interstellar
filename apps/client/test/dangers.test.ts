@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LIVERY, usesOf, type Player, type ServerMessage, type Ship, type StarSystem } from '@galaxy/shared';
-import { patrolText, reachNote, runsLow, sackText, shipUpkeepText, shortNote, upkeepText, usesNote } from '../src/dangers.ts';
+import { DEFAULT_LIVERY, POPULATIONS, usesOf, type Player, type ServerMessage, type Ship, type StarSystem } from '@galaxy/shared';
+import { about, lasts, lowText, patrolText, reachNote, runsLow, sackText, shipUpkeepText, shortNote, upkeepText, usesNote } from '../src/dangers.ts';
+import { effectText, totalsWith } from '../src/building.ts';
 import { formatRate } from '../src/format.ts';
 import { alertsOf } from '../src/hud.ts';
 import { missionOf } from '../src/mission.ts';
@@ -82,5 +83,47 @@ describe('distance from home', () => {
     expect(reachNote(storeOf(), 'alpha')).toBeNull();
     expect(reachNote(storeOf(), 'far')).toMatchObject({ name: 'The far reaches', far: true });
     expect(reachNote(storeOf({}, [], { dangers: false }), 'far')).toBeNull();
+  });
+});
+
+describe('what building something would come to', () => {
+  const rates = { income: 20 / 60, stock: { ore: 20, fuel: 20, food: 20 }, output: { ore: 0, fuel: 0, food: 0 } };
+  const holding = { system: 'alpha', owner: 'p1', defence: 0, darkAt: null };
+
+  it('is what it makes less what it uses, on top of all there is already', () => {
+    const store = storeOf(rates);
+    const uses = usesOf('mine', 1);
+    const after = totalsWith(store, 'mine', 1);
+    expect(after.ore * 60).toBeCloseTo(9);
+    expect(after.fuel * 60).toBeCloseTo(-uses.fuel!);
+    expect(after.credits * 60).toBeCloseTo(20 - uses.credits!);
+    // A level more only adds what that level adds.
+    expect(totalsWith(store, 'mine', 2).fuel * 60).toBeCloseTo(-(usesOf('mine', 2).fuel! - uses.fuel!));
+  });
+
+  it('says who works there, how it gets home, and what would run out because of it', () => {
+    const store = storeOf(rates, [], { holdings: [holding] });
+    store.populationAt = () => POPULATIONS.at(-1)!;
+    const { text, drains } = effectText(store, 'alpha', 'mine', 1);
+    expect(text).toMatch(/^Takes 1 of \d+ free workers?\. A freighter carries it home\. Total after: /);
+    expect(text).toContain('ore +9/min');
+    expect(text).toContain('fuel −2/min');
+    expect(text).toContain('Fuel would run out in about 10 minutes.');
+    expect(drains).toBe(true);
+    // Nothing has to be carried where the stores are, and what is coming in faster than it is used does not run out.
+    const rich = storeOf({ ...rates, capital: 'alpha', output: { ore: 0, fuel: 1, food: 0 } }, [], { holdings: [holding] });
+    rich.populationAt = () => POPULATIONS.at(-1)!;
+    expect(effectText(rich, 'alpha', 'mine', 1)).toMatchObject({ drains: false });
+    expect(effectText(rich, 'alpha', 'mine', 1).text).not.toMatch(/freighter|run out/);
+  });
+
+  it('is told in minutes, in an alert, once something is about to run out', () => {
+    expect(lasts(20, -2 / 60)).toBeCloseTo(600_000);
+    expect(lasts(20, 0)).toBeNull();
+    expect(about(600_000)).toBe('about 10 minutes');
+    expect(lowText(storeOf(rates))).toBeNull();
+    const store = storeOf({ ...rates, output: { ore: 0, fuel: 0, food: -5 / 60 } });
+    expect(lowText(store)).toMatchObject({ title: 'Food runs out in about 4 minutes' });
+    expect(alertsOf(store, friendly).some(({ title }) => title === 'Food runs out in about 4 minutes')).toBe(true);
   });
 });

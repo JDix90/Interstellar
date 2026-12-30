@@ -184,6 +184,11 @@ export class FieldLayer {
     ctx.textAlign = 'left';
   }
 
+  /** Every enemy in sight, and where it is in the field. */
+  get enemies(): readonly { id: string; at: Point }[] {
+    return this.prey;
+  }
+
   /** The enemy to turn to after `current`, going outwards from the ships orders go to and round again. */
   nextEnemy(current: string | null): string | null {
     const { heart } = this;
@@ -202,6 +207,10 @@ export class FieldLayer {
     const target = this.prey.find((enemy) => enemy.id === this.named);
     if (!target || !this.heart || Math.hypot(target.at.x - this.heart.x, target.at.y - this.heart.y) > NEAR_ENEMY) return { ...at, moving: this.moving };
     return { x: at.x + (target.x - at.x) * 0.4, y: at.y + (target.y - at.y) * 0.4, moving: true };
+  }
+  /** The same in the field, or null. */
+  get middle(): Point | null {
+    return this.heart;
   }
   private moving = false;
   /** What the first of them with a target was told to go for. */
@@ -549,10 +558,10 @@ export class FieldLayer {
     const { ctx } = this;
     const phase = this.animate ? (time * 0.8) % 1 : 0.5;
     ctx.strokeStyle = '#7fd4f0';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 2;
     for (let i = 0; i < 3; i++) {
       const out = 8 + (i + phase) * 4;
-      ctx.globalAlpha = (0.25 + echo.strength * 0.75) * (1 - (i + phase) / 3.2);
+      ctx.globalAlpha = (0.6 + echo.strength * 0.4) * (1 - (i + phase) / 3.2);
       ctx.beginPath();
       for (let j = -4; j <= 4; j++) {
         const a = echo.bearing + j * 0.09;

@@ -131,13 +131,26 @@ kbd {
 }
 
 .mission {
+  display: flex;
   flex: 0 1 auto;
+  flex-direction: column;
   min-height: 0;
   padding: 12px 14px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   font-size: 13px;
   border-top: 3px solid var(--border);
+}
+
+/* Only what there is to read scrolls: what there is to press stays in reach. */
+.mission-body {
+  flex: 0 1 auto;
+  min-height: 44px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.mission-acts {
+  flex: none;
 }
 
 .mission[data-tone='good'] {
@@ -322,6 +335,13 @@ kbd {
 
 .sys-left > :not(.mission) {
   flex: none;
+}
+
+/* Passing news gives way to what there is to do. */
+.sys-left > .news {
+  flex: 0 1000 auto;
+  min-height: 48px;
+  overflow: hidden;
 }
 
 .radar {
@@ -592,6 +612,15 @@ kbd {
   color: var(--muted);
 }
 
+/* What it would come to, which is what there is to weigh against its price. */
+.world-works .effect {
+  color: var(--route);
+}
+
+.world-works .effect.drains {
+  color: var(--warm);
+}
+
 .world-works .hurt small {
   color: #ffb08f;
 }
@@ -602,7 +631,7 @@ kbd {
 }
 
 .world-works .primary {
-  grid-row: 2 / 4;
+  grid-row: 2 / 5;
   grid-column: 4;
   align-self: center;
 }
@@ -834,6 +863,91 @@ kbd {
   border-color: var(--border);
 }
 
+/* While it is doing what it does, and when there is something to use it on. */
+.special.active {
+  color: var(--bg);
+  background: var(--route);
+}
+
+.special.active small {
+  color: inherit;
+}
+
+.special.now {
+  color: var(--warm);
+  border-color: var(--warm);
+}
+
+.special.now small {
+  color: inherit;
+  font-weight: 650;
+}
+
+/* What they are up against: who, what it has left, and whether it can be hit yet. */
+.quarry {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  align-self: center;
+  min-height: 30px;
+  padding: 4px 12px;
+  font-size: 13px;
+  background: var(--surface);
+  border-color: var(--border);
+  pointer-events: auto;
+}
+
+.quarry b {
+  color: #ff8d8d;
+  font-weight: 650;
+}
+
+.quarry-hull {
+  width: 64px;
+  height: 5px;
+  overflow: hidden;
+  background: rgba(140, 170, 210, 0.2);
+  border-radius: 3px;
+}
+
+.quarry-hull i {
+  display: block;
+  width: calc(var(--hull, 1) * 100%);
+  height: 100%;
+  background: #ff6a5d;
+}
+
+.quarry small {
+  min-width: 82px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.quarry[data-state='closing'] small {
+  color: var(--warm);
+}
+
+.quarry:is([data-state='firing'], [data-state='near']) small {
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.mission-auto .mission-actions {
+  margin-top: 10px;
+}
+
+.odds {
+  margin-top: 6px;
+  color: #ffb08f;
+  font-size: 12px;
+}
+
+.odds.good {
+  color: var(--accent);
+}
+
 /* --- Narrower windows, and phones -------------------------------------------------------- */
 
 @media (max-width: 980px) {
@@ -911,13 +1025,28 @@ kbd {
   }
 
   .mission {
-    max-height: 44dvh;
+    max-height: 38dvh;
     padding: 8px 10px;
     font-size: 12px;
   }
 
   .mission h2 {
     font-size: 15px;
+  }
+
+  /* One piece of news at a time, and the gist of it. */
+  .sys-left > .news p:not(:last-child) {
+    display: none;
+  }
+
+  .sys-left > .news p {
+    display: -webkit-box;
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
   }
 
   /* Only the step to take now, until the rest is asked for. */
@@ -989,6 +1118,11 @@ kbd {
     display: block;
     align-self: start;
     max-height: 62dvh;
+  }
+
+  /* The card of a world lies over the list, which comes back when it is closed. */
+  body.commanding .worlds:has(+ .world[open]) {
+    display: none;
   }
 
   .world-stock:not([hidden]) {
@@ -1105,6 +1239,12 @@ kbd {
 
   .mission {
     max-height: calc(100dvh - 170px);
+  }
+
+  /* With so little height, how it would go is only on the card before going in. */
+  .mission .odds,
+  .sys-left:has(#sysAuto:not([hidden])) > .news {
+    display: none;
   }
 
   .mission-actions {

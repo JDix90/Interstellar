@@ -69,11 +69,13 @@ function signalled(kind: SignalKind, fits: Fit[] = ['cutter'], store?: Store, ba
 
 describe('World: signals', () => {
   it('shows one for everyone, says what it is only to those who go there, and takes ships back when it fades', () => {
-    const { world, id, ada, sent, ship, arrive, tough, listed, readings, clock, until, run, deltas, heart } = signalled('graves');
+    const { world, id, ada, sent, ship, arrive, tough, listed, readings, clock, until, run, deltas, heart, views } = signalled('graves');
     expect(Object.keys(listed()!).sort()).toEqual(['base', 'gx', 'gy', 'id', 'startedAt', 'until']);
     expect(deltas.flatMap((d) => d.signals ?? []).map((s) => s.id)).toEqual([id]);
     arrive();
     expect(readings).toEqual([]);
+    // They cannot see it, but they hear which way it is.
+    expect(views.at(-1)!.view).toMatchObject({ sites: [], echo: { ship: sent[0] } });
     // Nothing treats a ship at a signal as docked where it set out from.
     expect(ship().journey).not.toBeNull();
     expect(detourShare(ship().journey!, ship().journey!.stops.length - 1, clock.now)).toBe(1);

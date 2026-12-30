@@ -23,7 +23,7 @@ import {
 import { stockText } from './building.ts';
 import { freightCard, raidText, whoseFreighter } from './freight.ts';
 import type { OrderKind } from './net.ts';
-import { patrolText, runsLow, sackText, shortText, upkeepText } from './dangers.ts';
+import { about, lasts, lowText, patrolText, runsLow, sackText, shortText, upkeepText } from './dangers.ts';
 import { formatCountdown, formatRate } from './format.ts';
 import { greatAlerts } from './greatworks.ts';
 import { seenAs, standing } from './court.ts';
@@ -168,6 +168,8 @@ export function alertsOf(store: GameStore, friendly: Friendly, heeded: (signal: 
   alerts.push(...greatAlerts(store));
   const short = shortText(me);
   if (short) alerts.push({ key: `short|${short.title}`, tone: 'warn', ...short });
+  const low = me.pirate ? null : lowText(store);
+  if (low) alerts.push({ key: 'low', tone: 'warn', ...low });
   if (me.capital === null && store.systemsOf(me.id) > 0) alerts.push({ key: 'capital', tone: 'danger', title: 'You have no capital', text: 'Nothing pays you until you do. Choose a system you hold, and plant a new one there.' });
   const cut = [...store.darkAt].filter(([system]) => store.holdings.get(system) === me.id).sort((a, b) => a[1] - b[1]);
   if (cut.length > 0 && me.capital !== null) {
@@ -393,7 +395,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
       const short = me.short?.includes(resource) ?? false;
       box.classList.toggle('short', short);
       box.classList.toggle('falling', !short && runsLow(stock[resource], rate, store.pace));
-      const title = `${WHERE_FROM[resource]}. ${short ? 'You are out of it' : rate < 0 ? 'You use more than you make' : 'You make more than you use'}: ${formatRate(rate)} in all`;
+      const title = `${WHERE_FROM[resource]}. ${short ? 'You are out of it' : rate < 0 ? 'You use more than you make' : 'You make more than you use'}: ${formatRate(rate)} in all${short || lasts(stock[resource], rate) === null ? '' : `. It lasts ${about(lasts(stock[resource], rate)!)}`}`;
       if (box.title !== title) box.title = title;
     }
     say(el('barSystems'), String(held));
@@ -446,7 +448,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
 
     if (!el('pilots').hidden) {
       const online = [...store.players.values()].filter((p) => p.online && !p.bot).length;
-      say(el('pilotsOnline'), online <= 1 ? 'Only you are here so far.' : `${online} pilots are here now.`);
+      say(el('pilotsOnline'), online <= 1 ? 'Only you are online.' : `${online} pilots are online.`);
       // Everyone who holds something, has banked Renown or is here now: most Renown first, then biggest holdings.
       const ranked = [...store.players.values()]
         .map((p) => ({ p, systems: store.systemsOf(p.id) }))
