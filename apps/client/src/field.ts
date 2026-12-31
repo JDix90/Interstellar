@@ -44,6 +44,8 @@ import {
   type Fit,
   type Point,
   type Site,
+  type SiteKind,
+  type Talk,
   type WardenKind,
 } from '@galaxy/shared';
 import { denToTake } from './pirates.ts';
@@ -64,6 +66,8 @@ const NEAR_ENEMY = 70;
 const SMALL_PX = 9;
 const CROWDED_PX = 21;
 const DANGER = '#ff6a4d';
+/** What is said of a structure there is no more to be had from, where it is not that it was stripped. */
+const SPENT: Partial<Record<SiteKind, string>> = { den: 'destroyed', beacon: 'read', ark: 'awake', vault: 'open', post: 'heard', door: 'shut' };
 
 /** Turns a point in the field into a place on the screen. `up` is how far above the plane it is, in map units. */
 export type Project = (x: number, y: number, up?: number) => Point;
@@ -300,7 +304,7 @@ export class FieldLayer {
     for (const ship of mine) {
       if (Math.hypot(ship.x, ship.y) > HAVEN_RADIUS) this.ring(project, ship.x, ship.y, FITS[fitOf(ship)].sensors);
     }
-    this.drawSites(field.sites, project, solid);
+    this.drawSites(field.sites, store.talks.get(field.system), project, solid);
     const fallen = store.greats.get(system);
     if (fallen?.hurt) this.drawRuin(fallen, project, solid);
     if (field.echo && placed.has(field.echo.ship)) this.drawEcho(field.echo, placed.get(field.echo.ship)!.unit, project, time);
@@ -550,7 +554,7 @@ export class FieldLayer {
   }
 
   /** Structures this player has found: a name, and how far along they are with using it. */
-  private drawSites(sites: readonly Site[], project: Project, solid: FieldScene): void {
+  private drawSites(sites: readonly Site[], talk: Talk | undefined, project: Project, solid: FieldScene): void {
     const { ctx } = this;
     for (const site of sites) {
       if (site.kind === 'heart') this.drawReach(site, HEART_REACH, HEART_COLOR, project);
@@ -560,7 +564,9 @@ export class FieldLayer {
       ctx.font = `500 11px ${FONT_FAMILY}`;
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
-      const name = `${SITE_INFO[site.kind].name}${site.spent ? (site.kind === 'den' ? ', destroyed' : ', stripped') : ''}`;
+      // Whoever has said who they are is called by their name.
+      const who = talk?.lines.find(({ at }) => at === site.id)?.who;
+      const name = who ?? `${SITE_INFO[site.kind].name}${site.spent ? `, ${SPENT[site.kind] ?? 'stripped'}` : ''}`;
       ctx.strokeText(name, p.x, p.y + r + 12);
       ctx.fillStyle = SITE_COLOR[site.kind];
       ctx.fillText(name, p.x, p.y + r + 12);

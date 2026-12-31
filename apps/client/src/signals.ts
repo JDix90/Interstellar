@@ -1,7 +1,7 @@
 import { AMBUSH_RAIDERS, ARK_MS, HAZARD_TEXT, ENDING_INFO, HOLD_MOST, LOST_MS, SIGNAL_INFO, fleetText, isBreaker, signalAhead, signalAt, type Ship, type Signal, type SignalKind, type StarSystem } from '@galaxy/shared';
 import { reachNote } from './dangers.ts';
 import { formatCountdown } from './format.ts';
-import type { Mission } from './mission.ts';
+import type { Goal, Mission } from './mission.ts';
 import { holdingText, weightsNow, weightsText } from './story.ts';
 import type { GameStore } from './store.ts';
 
@@ -68,7 +68,54 @@ const GOAL: Record<SignalKind, string> = {
   muster: 'Destroy the den',
   remnant: 'Destroy the Breakers',
   heart: 'Beat its Breakers',
+  adrift: 'Bring a ship beside it',
+  rivals: 'Hear both crews',
+  door: 'Bring one ship beside it, alone',
+  post: 'Keep every ship still, one of them beside it',
+  market: 'Bring a ship beside it',
+  courier: 'Catch the courier',
 };
+
+/** What there is to do where it is not won by fighting: get near enough to hear, and then choose. */
+function talkMission(store: GameStore, signal: Signal, kind: SignalKind, left: string): Mission | null {
+  const field = store.field?.system === signal.id ? store.field : null;
+  if (!field) return null;
+  const { name } = SIGNAL_INFO[kind];
+  const talk = store.talks.get(signal.id);
+  const { lines: said = [], replies = [] } = talk ?? {};
+  const now = (text: string, value = ''): Goal => ({ text, value, state: 'now' });
+  const calm = (goals: Goal[]): Mission => ({ title: name, line: left, tone: 'calm', goals, said, replies });
+  const near = field.sites.find((site) => !site.spent && site.progress > 0);
+  const working = near ? `${Math.round(near.progress * 100)}%` : '';
+  const settled = field.hidden === 0 && field.sites.every((site) => site.spent);
+  switch (kind) {
+    case 'adrift':
+      return settled ? null : calm(talk ? [now('Help them, or strip the ship')] : [now(GOAL.adrift, working)]);
+    case 'rivals': {
+      if (settled) return null;
+      const looked = said.some(({ who }) => who === 'The wreck');
+      const met = said.length - Number(looked);
+      return calm([
+        { text: GOAL.rivals, value: met < 2 ? `${met} of 2` : '', state: met < 2 ? 'now' : 'done' },
+        { text: 'Look the wreck over', value: !looked && near?.kind === 'claim' ? working : '', state: looked ? 'done' : 'extra' },
+        { text: 'Back one of them', value: '', state: met < 2 ? 'next' : 'now' },
+      ]);
+    }
+    case 'door':
+      if (settled) return null;
+      return calm(said.length > 0 ? [now('Wait for it to come out')] : replies.length > 0 ? [now('Go in, or leave it shut')] : [now(GOAL.door)]);
+    case 'post':
+      return settled ? null : calm([now(GOAL.post, working)]);
+    case 'market':
+      return calm(said.length === 0 ? [now(GOAL.market, working)] : replies.length > 0 ? [now('Make one trade')] : [{ text: 'Make one trade', value: '', state: 'done' }]);
+    case 'courier': {
+      const running = [...field.units.values()].some((unit) => /^[rh]\d+$/.test(unit.id));
+      return running ? { title: name, line: left, tone: 'danger', goals: [now(GOAL.courier, 'it tires, and slows')] } : null;
+    }
+    default:
+      return null;
+  }
+}
 
 /** What there is to do beside the Heart: say what for, beat its Breakers and hold it. */
 function heartMission(store: GameStore, signal: Signal): Mission {
@@ -106,7 +153,9 @@ export function signalMission(store: GameStore, signal: Signal | undefined): Mis
   const sites = field?.sites ?? [];
   const open = sites.filter((site) => !site.spent);
   const beset = units.filter((unit) => /^r\d+$/.test(unit.id) && Number(unit.id.slice(1)) >= AMBUSH_RAIDERS).length;
-  const over = kind === 'remnant' ? breakers === 0 && !open.some((site) => site.kind === 'wreck') : sites.length > 0 && open.length === 0;
+  const over = kind === 'remnant' ? breakers === 0 && !open.some((site) => site.kind === 'wreck') : kind === 'courier' ? raiders === 0 : open.length === 0 && (sites.length > 0 || field?.hidden === 0);
+  const quiet = talkMission(store, signal, kind, left);
+  if (quiet) return quiet;
   const danger = kind === 'muster' || kind === 'remnant' || raiders > 0;
   const { name } = SIGNAL_INFO[kind];
   if (field && beset > 0) return { title: 'Ambushed', line: `Beat them all for what they carry, or leave. ${left}`, tone: 'danger', goals: [{ text: 'Destroy the raiders', value: `${beset} in sight`, state: 'now' }, { text: GOAL[kind], value: '', state: over ? 'done' : 'next' }] };

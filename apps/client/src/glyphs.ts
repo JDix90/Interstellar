@@ -15,7 +15,7 @@ export const PATROL_COLOR = '#d4f06a';
 export const STANCE_COLOR: Record<Stance, string> = { ally: '#7fe0a0', neutral: '#a9b8cf', enemy: '#ff5d5d' };
 /** The Heart of the Tide, and whatever else is of the story. */
 export const HEART_COLOR = '#ff9ec7';
-export const SITE_COLOR: Record<SiteKind, string> = { derelict: '#b9c4d6', beacon: '#7fd4f0', drydock: '#8fe3a5', den: RAIDER_COLOR, wreck: '#7fd8ff', survivors: '#ffd98a', ark: '#a8f0c0', vault: '#ffd27a', hulk: '#c9d4ff', heart: HEART_COLOR };
+export const SITE_COLOR: Record<SiteKind, string> = { derelict: '#b9c4d6', beacon: '#7fd4f0', drydock: '#8fe3a5', den: RAIDER_COLOR, wreck: '#7fd8ff', survivors: '#ffd98a', ark: '#a8f0c0', vault: '#ffd27a', hulk: '#c9d4ff', heart: HEART_COLOR, adrift: '#ffc98a', claim: '#b9c4d6', crew: '#f0b98f', door: '#d9ccff', post: '#7fd4f0', market: '#ffd27a' };
 /** Signals on the map, before anyone knows what they are and after. */
 export const SIGNAL_COLOR = '#c7a6ff';
 const OUTLINE = 'rgba(4, 6, 12, 0.9)';
@@ -299,6 +299,37 @@ export function drawSite(ctx: CanvasRenderingContext2D, kind: SiteKind, x: numbe
       break;
     case 'hulk':
       path([[1.1, 0], [-0.7, 0.65], [-0.35, 0], [-0.7, -0.65]]);
+      break;
+    case 'adrift':
+    case 'crew':
+      // A hull with its lamp lit.
+      path([[1.1, 0], [0.4, 0.5], [-0.9, 0.5], [-0.9, -0.5], [0.4, -0.5]]);
+      ctx.beginPath();
+      ctx.arc(u * 0.3, 0, u * 0.18, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    case 'claim':
+      // Half a hull, broken off short.
+      path([[1, -0.55], [1, 0.55], [-0.5, 0.55], [-0.1, 0.2], [-0.7, 0], [-0.2, -0.25], [-0.6, -0.55]]);
+      break;
+    case 'door':
+      path([[-0.65, -1], [0.65, -1], [0.65, 1], [-0.65, 1]]);
+      path([[-0.3, -0.65], [0.3, -0.65], [0.3, 0.65], [-0.3, 0.65]]);
+      break;
+    case 'post':
+      // A dish on its mast.
+      path([[-0.4, 1], [0, 0.1], [0.4, 1]], false);
+      ctx.beginPath();
+      ctx.arc(0, -0.35 * u, u * 0.7, 0.1, Math.PI - 0.1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      path([[0, 0.2], [0, -0.8]], false);
+      break;
+    case 'market':
+      // An awning over a stall.
+      path([[-1, -0.2], [-0.7, -0.8], [0.7, -0.8], [1, -0.2]]);
+      path([[-0.75, -0.2], [-0.75, 0.8], [0.75, 0.8], [0.75, -0.2]], false);
       break;
     case 'den':
       // A spiked rock.

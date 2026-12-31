@@ -456,6 +456,65 @@ const SITE: Record<SiteKind, (kit: Kit) => void> = {
       z += deep / 2 + 0.26;
     }
   },
+  // A ship with nobody at the helm: whole, dark but for one lamp in its cabin, and a door left open.
+  adrift: (k) => {
+    k.loft([[1.2, 0.08, 0.08, 0.06], [0.8, 0.26, 0.22, 0.16], [-0.5, 0.32, 0.26, 0.2], [-0.95, 0.22, 0.18, 0.14]], HULL, 0.62);
+    k.loft([[0.98, 0.12, 0.05, 0], [0.76, 0.19, 0.1, 0], [0.5, 0.15, 0.03, 0]], GLASS, 0.6, 0, 0.16).ball([0.62, 0.32, 0], [0.09, 0.08, 0.09], TRIM);
+    k.box([-0.2, 0.02, 0.33], [0.34, 0.26, 0.03], METAL).box([0.04, 0.02, 0.5], [0.06, 0.26, 0.34], PLATE, 0.5);
+    k.pair([-0.6, 0, 0.44], [0.7, 0.18, 0.2], PLATE).pair([-0.98, 0, 0.44], [0.1, 0.14, 0.15], METAL).box([-0.5, 0.3, 0], [0.5, 0.1, 0.12], PLATE);
+    // What was let out of it, on a line.
+    k.box([-0.2, 0.02, 0.92], [0.02, 0.02, 1.1], METAL).box([-0.2, 0.02, 1.5], [0.14, 0.2, 0.12], TRIM);
+  },
+  // What the two crews are arguing over: half a hauler, its hold open and full.
+  claim: (k) => {
+    k.loft([[1.3, 0.34, 0.3, 0.26], [0.2, 0.38, 0.32, 0.28], [-0.7, 0.34, 0.28, 0.26], [-0.95, 0.2, 0.12, 0.2]], HULL, 0.5, 0.05, -0.06);
+    for (const x of [0.95, 0.45, -0.05]) k.box([x, 0.3, 0], [0.34, 0.06, 0.44], METAL).box([x, 0.36, 0.05], [0.26, 0.14, 0.3], TRIM, 0.1);
+    k.box([-1.25, 0.12, 0.3], [0.34, 0.05, 0.26], PLATE, 0.7, 0.5).box([-1.35, -0.1, -0.35], [0.22, 0.2, 0.2], TRIM, 0.4, 0.3).box([-1.05, 0, 0], [0.4, 0.04, 0.04], METAL, 0.4);
+  },
+  // A crew's own ship: a squat tug with a grab held out ahead of it.
+  crew: (k) => {
+    k.loft([[0.7, 0.2, 0.16, 0.12], [0.35, 0.4, 0.3, 0.2], [-0.5, 0.42, 0.3, 0.22], [-0.85, 0.3, 0.2, 0.16]], HULL, 0.64);
+    k.loft([[0.62, 0.15, 0.06, 0], [0.38, 0.26, 0.14, 0], [0.12, 0.2, 0.04, 0]], GLASS, 0.6, 0, 0.2).box([-0.3, 0.34, 0], [0.5, 0.1, 0.5], PLATE).box([-0.3, 0.41, 0], [0.4, 0.03, 0.12], TRIM);
+    k.pair([0.95, 0, 0.34], [0.7, 0.1, 0.1], METAL, -0.1).pair([1.34, 0, 0.26], [0.16, 0.14, 0.2], TRIM, -0.5).pair([-0.2, 0, 0.56], [0.8, 0.2, 0.2], PLATE);
+    for (const z of [0.3, -0.3]) k.tube([-0.92, 0, z], 0.16, 0.16, 0.13, METAL);
+  },
+  // A frame round nothing at all, far too large for a door, and what it opens on is not the space behind it.
+  door: (k) => {
+    for (const side of [-1, 1]) {
+      k.box([0, 0, side * 1.05], [0.3, 2.3, 0.26], HULL).box([0, 0, side * 0.9], [0.12, 2, 0.05], TRIM);
+      for (const y of [-0.75, 0, 0.75]) k.box([0, y, side * 1.24], [0.42, 0.2, 0.16], PLATE);
+    }
+    k.box([0, 1.15, 0], [0.34, 0.3, 2.5], HULL).box([0, -1.15, 0], [0.34, 0.3, 2.5], HULL).box([0, 0.97, 0], [0.12, 0.05, 1.8], TRIM).box([0, -0.97, 0], [0.12, 0.05, 1.8], TRIM);
+    k.box([0, 1.36, 0], [0.2, 0.14, 1.4], PLATE).box([0, 0, 0], [0.02, 1.9, 1.78], GLASS);
+  },
+  // A great ear: a dish turned to nothing in particular, on a mast of cabins.
+  post: (k) => {
+    k.tube([0, -0.5, 0], 1.3, 0.16, 0.12, PLATE, true, 6);
+    for (const y of [-0.95, -0.55]) k.tube([0, y, 0], 0.26, 0.4, 0.4, HULL, true, 8).tube([0, y, 0], 0.07, 0.42, 0.42, TRIM, true, 8);
+    // The dish, by its ribs and rings.
+    for (const [r, x] of [[0.45, 0.1], [0.85, 0.26], [1.25, 0.52]] as const) {
+      const at = (i: number, out = 0): V3 => [x + 0.12 + out, 0.5 + Math.cos((i / 14) * Math.PI * 2) * r, Math.sin((i / 14) * Math.PI * 2) * r];
+      for (let i = 0; i < 14; i++) k.quad(at(i), at(i + 1), at(i + 1, 0.06), at(i, 0.06), r > 1 ? TRIM : PLATE);
+    }
+    for (let i = 0; i < 7; i++) {
+      const [c, s] = [Math.cos((i / 7) * Math.PI * 2), Math.sin((i / 7) * Math.PI * 2)];
+      const [c2, s2] = [Math.cos(((i + 1) / 7) * Math.PI * 2), Math.sin(((i + 1) / 7) * Math.PI * 2)];
+      k.quad([0.04, 0.5, 0], [0.38, 0.5 + c * 0.85, s * 0.85], [0.64, 0.5 + c * 1.25, s * 1.25], [0.5, 0.5 + (c + c2) * 0.42, (s + s2) * 0.42], HULL);
+    }
+    k.box([0.62, 0.5, 0], [1.1, 0.04, 0.04], METAL).ball([1.18, 0.5, 0], [0.1, 0.1, 0.1], TRIM);
+  },
+  // Three boats tied up together under strings of lamps.
+  market: (k) => {
+    for (const [z, x] of [[0, 0.1], [0.85, -0.2], [-0.85, -0.1]] as const) {
+      k.loft([[x + 1, 0.08, 0.06, 0.08], [x + 0.6, 0.26, 0.12, 0.16], [x - 0.8, 0.28, 0.12, 0.18], [x - 1, 0.2, 0.1, 0.14]], HULL, 0.6, z);
+      k.box([x - 0.05, 0.02, z], [1.2, 0.12, 0.5], PLATE);
+      for (const at of [-0.45, 0, 0.45]) k.box([x + at, 0.24, z], [0.3, 0.05, 0.56], at === 0 ? PILOT : METAL, 0, 0.12).box([x + at, 0.12, z + 0.2], [0.2, 0.1, 0.12], TRIM);
+    }
+    for (const x of [-0.7, 0.55]) k.box([x, 0.45, 0], [0.05, 0.9, 0.05], METAL);
+    for (let i = 0; i < 9; i++) k.box([-0.7 + (i / 8) * 1.25, 0.86 - Math.sin((i / 8) * Math.PI) * 0.18, 0], [0.07, 0.07, 0.07], TRIM);
+    for (const x of [-0.7, 0.55]) for (let i = 1; i < 5; i++) k.pair([x, 0.86 - i * 0.13, i * 0.2], [0.06, 0.06, 0.06], TRIM);
+    k.box([-0.3, 0, 0.43], [0.1, 0.05, 0.6], METAL).box([-0.3, 0, -0.43], [0.1, 0.05, 0.6], METAL);
+  },
 };
 
 /** What is left of a den that was blown up. */

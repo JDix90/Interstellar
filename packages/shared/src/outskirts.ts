@@ -56,9 +56,10 @@ export const RAIDER_RETURN_MS = 5 * 60_000;
  * drydock: mends any ship beside it, quickly, for ever.
  * den: where raiders come from. Destroy it and no more come.
  * ark, vault, hulk: only found at signals (see signals.ts).
+ * adrift, claim, crew, door, post, market: and so are these (see encounters.ts).
  * wreck: what the Tide carried off from a system it took (see wild.ts). Never seeded.
  */
-export type SiteKind = 'survivors' | 'derelict' | 'beacon' | 'drydock' | 'den' | 'wreck' | 'ark' | 'vault' | 'hulk' | 'heart';
+export type SiteKind = 'survivors' | 'derelict' | 'beacon' | 'drydock' | 'den' | 'wreck' | 'ark' | 'vault' | 'hulk' | 'heart' | 'adrift' | 'claim' | 'crew' | 'door' | 'post' | 'market';
 
 /** The number the wreck goes by, clear of those of seeded structures. */
 export const WRECK_SITE = 99;
@@ -81,6 +82,12 @@ export const SITE_INFO: Record<SiteKind, { name: string; use: string }> = {
   ark: { name: 'Ark', use: 'Keep a ship beside it until the settlers wake.' },
   vault: { name: 'Vault', use: 'Hold a Cutter beside it to scan it open.' },
   hulk: { name: 'Lost ship', use: 'Keep a ship beside it to bring it back to life.' },
+  adrift: { name: 'Ship adrift', use: 'Bring a ship beside it to hear them.' },
+  claim: { name: 'Wreck', use: 'Keep a ship beside it to look it over.' },
+  crew: { name: 'Crew', use: 'Bring a ship beside them to hear them.' },
+  door: { name: 'The door', use: 'Bring one ship beside it, and send the rest away.' },
+  post: { name: 'Listening post', use: 'Bring a ship beside it, and keep all of them still.' },
+  market: { name: 'Market', use: 'Bring a ship beside it to see what they have.' },
   heart: { name: 'The Heart', use: 'Keep ships beside it, with nobody else’s about, to hold it.' },
   survivors: { name: 'Survivors', use: 'Keep a ship beside them until they are all aboard. They make their home in a city of yours.' },
   wreck: { name: 'Tidewreck', use: 'What the Tide carried off. Hold a ship beside it to recover it.' },
@@ -102,6 +109,10 @@ export interface Outskirts {
   pack?: number;
   /** Whether an echo is heard from any distance: so at a signal, where there is no haven to search from and little time. */
   carries?: boolean;
+  /** Whether its raiders see only what moves, so that ships keeping still are safe from them: see Field.still(). */
+  hush?: boolean;
+  /** Whether its raiders run from ships rather than go for them. */
+  flees?: boolean;
 }
 
 export const packOf = (seed: number, place: string): number => (hashString(`pack|${place}`) ^ seed) >>> 0;

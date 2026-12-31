@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BREAKER, RELIC_SPAN, STUDY_REACH, RAIDERS, type WorkKind, onPort, isRebel, isRisen, risenBody, type RelicPower, FITS, GREAT_ID, PARTS, RING_ID, type GreatKind, type GreatWork, isPatrol, isFreighter, isRigger, RIGGER_HULL, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
+import { BREAKER, DOOR, RELIC_SPAN, STUDY_REACH, RAIDERS, type WorkKind, onPort, isRebel, isRisen, risenBody, type RelicPower, FITS, GREAT_ID, PARTS, RING_ID, type GreatKind, type GreatWork, isPatrol, isFreighter, isRigger, RIGGER_HULL, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
 import { Effects, tint } from './effects.ts';
 import { TIDE_COLOR } from './events.ts';
 import { PATROL_COLOR, RAIDER_COLOR, REBEL_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
@@ -24,9 +24,12 @@ const FEED_REACH = BREAKER.range * FIELD_SCALE * 1.7;
 const WHITE = new THREE.Color('#ffffff');
 /** How long to wait, when a ship drops out of sight, for word of whether it was destroyed. */
 const MISSING_MS = 900;
+/** Who flies off once they are done here, and for how many seconds they can be seen to. */
+const LEAVERS: ReadonlySet<Craft> = new Set<Craft>(['site-adrift', 'site-crew', 'site-claim']);
+const DEPART_S = 4;
 
 /** How large each thing is drawn: half its length, in map units. */
-const SIZE: Partial<Record<Craft, number>> = { 'site-heart': 2.6, flagship: 2.1, bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, 'raider-raider': 1, 'raider-darter': 0.9, 'raider-sniper': 1.15, 'raider-brute': 1.35, 'raider-captain': 1.7, freighter: 2, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'depot-city': 1.7, 'depot-farm': 1.6, 'depot-mine': 1.6, 'depot-skimmer': 1.6, 'depot-shipyard': 2.7, 'depot-armory': 1.8, 'depot-foundry': 1.8, 'depot-workshop': 1.8, 'depot-relay': 2.4, 'depot-fortress': 2.9, 'depot-sensors': 2.3, 'depot-drydock': 2.5, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9, 'site-ruin': 1.9, 'site-survivors': 2.2 };
+const SIZE: Partial<Record<Craft, number>> = { 'site-heart': 2.6, flagship: 2.1, bulwark: 1.15, lance: 1.05, runner: 0.95, raider: 1, 'raider-raider': 1, 'raider-darter': 0.9, 'raider-sniper': 1.15, 'raider-brute': 1.35, 'raider-captain': 1.7, freighter: 2, battery: 1.4, breaker: 1.2, 'warden-hulk': 1.35, 'warden-longeye': 1.15, 'warden-lurker': 1.15, 'warden-sentry': 1.1, 'warden-skimmer': 1.15, 'depot-city': 1.7, 'depot-farm': 1.6, 'depot-mine': 1.6, 'depot-skimmer': 1.6, 'depot-shipyard': 2.7, 'depot-armory': 1.8, 'depot-foundry': 1.8, 'depot-workshop': 1.8, 'depot-relay': 2.4, 'depot-fortress': 2.9, 'depot-sensors': 2.3, 'depot-drydock': 2.5, 'site-den': 2.6, 'site-derelict': 2.6, 'site-drydock': 2.8, 'site-beacon': 2, 'site-wreck': 1.9, 'site-ruin': 1.9, 'site-survivors': 2.2, 'site-adrift': 1.5, 'site-claim': 2.2, 'site-crew': 1.7, 'site-door': 3.4, 'site-post': 2.6, 'site-market': 2.6 };
 const GREAT_SIZE: Record<string, number> = { gate: 5.2, lighthouse: 5, yard: 4.6, observatory: 5, ring: 3.8 };
 export const RELIC_SIZE = RELIC_SPAN;
 /** What a raider flies, whatever its level, and how high that is. */
@@ -410,6 +413,7 @@ export class FieldScene {
       this.trail(actor, time);
       this.scrape(actor, setting.belt, store.field!, dt);
       if (fresh) this.sortie(actor, sites);
+      if (fresh && settled && unit.owner !== null && this.doorBy(actor)) this.pass(actor);
     }
     for (const site of sites) this.placeSite(site, seen, setting, camera, pxPerUnit, time);
     if (units && setting.ruin && !seen.has(GREAT_ID)) {
@@ -540,6 +544,36 @@ export class FieldScene {
     if (isRebel(unit.id) ? ![...this.actors.values()].some((world) => world.craft === 'rising' && Math.hypot(world.x - actor.x, world.z - actor.z) < world.scale * 1.6) : actor.craft !== 'raider' || !sites.some((site) => site.kind === 'den' && Math.hypot(site.x - unit.x, site.y - unit.y) < 6)) return;
     this.effects.shockwave({ x: actor.x, y: actor.y, z: actor.z }, actor.color, 3 * actor.scale, 0.45);
     this.sound('surge', actor.mesh.position, 0.8, { rate: 0.8 });
+  }
+
+  /** The door, if something is right in it. */
+  private doorBy(actor: Actor): Actor | undefined {
+    return [...this.actors.values()].find((door) => door.craft === 'site-door' && Math.hypot(door.x - actor.x, door.z - actor.z) <= DOOR.reach * FIELD_SCALE);
+  }
+
+  /** A ship goes in at the door, or comes out of it. */
+  private pass(actor: Actor): void {
+    const door = this.doorBy(actor)!;
+    this.effects.streak(actor.x, actor.y, actor.z, door.x, door.y, door.z, 0.5, tint(SITE_COLOR.door), 0.1, 0.9, 1, 0.6);
+    this.effects.burst(door.mesh.position, SITE_COLOR.door, 26, 5, 0.2, 1.1);
+    this.effects.shockwave(door.mesh.position, SITE_COLOR.door, 2.2 * door.scale, 0.9);
+    this.sound('surge', door.mesh.position, 0.9, { rate: 0.55 });
+  }
+
+  /** Whoever was here and has what they came for turns about and flies out into the dark. */
+  private depart(actor: Actor, now: number): boolean {
+    const gone = (now - (actor.missing ??= now)) / 1000;
+    if (!this.moving || gone > DEPART_S) return false;
+    const out = Math.atan2(actor.unit.y, actor.unit.x);
+    const turn = Math.atan2(Math.sin(out - actor.unit.heading), Math.cos(out - actor.unit.heading));
+    const heading = actor.unit.heading + turn * THREE.MathUtils.smoothstep(gone, 0, 1.6);
+    const run = Math.max(0, gone - 1) ** 2 * 5;
+    actor.x = actor.unit.x * FIELD_SCALE + Math.cos(out) * run;
+    actor.z = actor.unit.y * FIELD_SCALE + Math.sin(out) * run;
+    actor.mesh.position.set(actor.x, actor.y, actor.z);
+    actor.mesh.rotation.set(0, -heading, 0, 'YXZ');
+    if (gone > 1) this.effects.glow(actor.x - Math.cos(heading) * actor.scale, actor.y, actor.z - Math.sin(heading) * actor.scale, actor.scale * 0.9, tint(actor.color), 0.8);
+    return true;
   }
 
   private light(mesh: CraftMesh, setting: Setting): void {
@@ -861,6 +895,8 @@ export class FieldScene {
     this.light(actor.mesh, setting);
     actor.mesh.material.uniforms.uHit!.value = actor.hit * 0.4;
     // Once there is no more to be had from it, its lights are out. A beacon blinks.
+    // Light from somewhere else falls through the door.
+    if (site.kind === 'door' && !site.spent) this.effects.glow(actor.x, actor.y, actor.z, actor.scale * (this.moving ? 1.5 + 0.25 * Math.sin(time * 0.9) : 1.5), tint(SITE_COLOR.door), 0.4);
     actor.mesh.material.uniforms.uLit!.value = standing ? 1.4 : site.spent ? 0.12 : site.kind === 'beacon' && this.moving ? 0.5 + 0.7 * Math.max(0, Math.sin(time * 3)) : 0.9;
   }
 
@@ -1140,6 +1176,7 @@ export class FieldScene {
       // Word of what it is to do can come a moment before it is seen at it.
       if (showing && rigger && !rigger.journey && rigger.at === this.system && now - (actor.missing ??= now) <= MISSING_MS) continue;
       this.rigs.delete(id);
+      if (showing && LEAVERS.has(actor.craft) && this.depart(actor, now)) continue;
       if (!showing || id === RUIN_ID || id === YARD_ID || id === PORT_ID || id === RELIC_ID || actor.craft.startsWith('site-') || actor.craft === 'battery' && !actor.shotAt) {
         this.drop(id);
         continue;
@@ -1173,6 +1210,11 @@ export class FieldScene {
           this.effects.burst(actor.mesh.position, '#ffd9a0', 26, 5, 0.22, 1.1);
           this.sound('surge', actor.mesh.position, 1, { rate: 0.7 });
         }
+        this.drop(id);
+        continue;
+      }
+      if (store.ships.has(id) && this.doorBy(actor)) {
+        this.pass(actor);
         this.drop(id);
         continue;
       }

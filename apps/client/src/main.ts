@@ -2226,7 +2226,8 @@ function start(data: GalaxyData): void {
   el('sysHint').textContent = matchMedia('(pointer: coarse)').matches ? 'Tap where to fly, or push the round control. Drag to look round.' : 'Click where to fly, or hold W A S D. Arrow keys look round.';
 
   /** Shows what there is to do here, building its steps afresh only when there are others. */
-  function updateMission({ title, line, tone, goals }: Mission): void {
+  let saidNow = '';
+  function updateMission({ title, line, tone, goals, said = [], replies = [] }: Mission): void {
     const say = (target: Element, text: string) => {
       if (target.textContent !== text) target.textContent = text;
     };
@@ -2242,6 +2243,39 @@ function start(data: GalaxyData): void {
           return item;
         }),
       );
+    }
+    // What has been said, and what can be answered, change seldom, and a button must not move from under a finger.
+    const place = closeUp?.place.id ?? '';
+    const heard = JSON.stringify([place, said, replies]);
+    if (heard !== saidNow) {
+      saidNow = heard;
+      el('missionSaid').hidden = said.length === 0;
+      el('missionSaid').replaceChildren(...said.map(({ who, text }) => {
+        const line = document.createElement('p');
+        line.append(document.createElement('b'), document.createElement('span'));
+        line.children[0]!.textContent = who;
+        line.children[1]!.textContent = text;
+        return line;
+      }));
+      el('missionReplies').hidden = replies.length === 0;
+      el('missionReplies').replaceChildren(...replies.map(({ id, label, note, not }) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.disabled = not !== undefined;
+        button.append(document.createElement('b'), document.createElement('small'));
+        button.children[0]!.textContent = label;
+        button.children[1]!.textContent = note ?? '';
+        button.addEventListener('click', () => {
+          // Once it is done the answers change. If it could not be, this one can be given again.
+          button.disabled = true;
+          setTimeout(() => { button.disabled = false; }, 2500);
+          game.reply(place, id);
+        });
+        return button;
+      }));
+      const why = [...new Set(replies.flatMap(({ not }) => not ?? []))].join(' ');
+      el('missionWhy').hidden = why === '';
+      el('missionWhy').textContent = why;
     }
     goals.forEach((goal, i) => {
       const item = list.children[i]!;

@@ -17,9 +17,21 @@ import { createRng, hashString } from './rng.ts';
  * muster: a trap. A den with guns and a full crew.
  * remnant: something the Tide left, with breakers round it.
  * heart: the Heart of the Tide, at the end of a season (see story.ts). It is not picked up like the others.
+ *
+ * And those that are not won by fighting. What is said and chosen there is in encounters.ts.
+ * adrift: a ship out of fuel, whose crew ask for some.
+ * rivals: two crews and one wreck. Each says it is theirs.
+ * door: it lets one ship in, alone.
+ * post: a listening post, which can be heard only by keeping quite still.
+ * market: traders who are never in one place twice.
+ * courier: a raider who does not fight, but runs.
  */
-export type SignalKind = 'graves' | 'ark' | 'vault' | 'lost' | 'muster' | 'remnant' | 'heart';
-export const SIGNAL_KINDS: readonly SignalKind[] = ['graves', 'ark', 'vault', 'lost', 'muster', 'remnant'];
+export type SignalKind = 'graves' | 'ark' | 'vault' | 'lost' | 'muster' | 'remnant' | 'heart' | 'adrift' | 'rivals' | 'door' | 'post' | 'market' | 'courier';
+export const SIGNAL_KINDS: readonly SignalKind[] = ['graves', 'ark', 'vault', 'lost', 'muster', 'remnant', 'adrift', 'rivals', 'door', 'post', 'market', 'courier'];
+/** How many others are picked up before one kind comes round again, at the least. */
+export const SIGNAL_VARIETY = 7;
+/** Those where there is something to choose. */
+export const TALKING_SIGNALS: ReadonlySet<SignalKind> = new Set<SignalKind>(['adrift', 'rivals', 'door', 'market']);
 
 export interface Signal {
   id: string;
@@ -47,6 +59,8 @@ export const mostSignals = (players: number): number => Math.min(4, 1 + Math.flo
 export const ARK_MS = 20_000;
 export const VAULT_MS = 5000;
 export const LOST_MS = 10_000;
+/** And how long all of a pilot's ships have to keep still, with one of them beside a listening post. */
+export const POST_MS = 14_000;
 
 /** What an ark brings when none of a pilot's cities can grow. */
 export const ARK_CREDITS = 250;
@@ -70,6 +84,12 @@ export const SIGNAL_INFO: Record<SignalKind, { name: string; text: string }> = {
   lost: { name: 'Lost ship', text: 'A ship without a crew. Keep a ship beside it to bring it back to life, and it is yours.' },
   muster: { name: 'Raider muster', text: 'A trap: a den with guns and a full crew. Destroy it for what they have hoarded.' },
   heart: { name: 'The Heart of the Tide', text: 'Everything the Tide does begins here. Beat its Breakers and keep ships beside it to add weight to the ending you back.' },
+  adrift: { name: 'Ship adrift', text: 'One lamp is lit, and somebody is calling. Bring a ship beside it to hear them.' },
+  rivals: { name: 'Two crews', text: 'Each says the wreck is theirs. Hear them both, look the wreck over, and back one.' },
+  door: { name: 'The door', text: 'It lets one ship in, alone. Most come back mended, and changed or carrying something. About one in eight does not come back.' },
+  post: { name: 'Listening post', text: 'From here you can hear everything nearby, if nothing of yours is moving. Keep still, and the raiders flying past will not see you either.' },
+  market: { name: 'Drifting market', text: 'Traders who are never in one place twice. Bring a ship beside them for one trade.' },
+  courier: { name: 'Raider courier', text: 'It will not fight. It runs. Catch it for what it is carrying, and where it was taking it.' },
   remnant: { name: 'Tide remnant', text: 'Breakers round something the Tide left. Recover it for credits and Renown.' },
 };
 
@@ -109,6 +129,20 @@ function layOut(seed: number, id: string, kind: SignalKind): Outskirts {
       return { sites: [site(0, 'heart', heart)], raiders: [] };
     case 'remnant':
       return { sites: [], raiders: [] };
+    case 'adrift':
+      return { sites: [site(0, 'adrift', heart)], raiders: [] };
+    case 'rivals':
+      // The wreck lies between them, a little to one side, so that nobody is on the way to it.
+      return { sites: [site(0, 'claim', heart), site(1, 'crew', around(heart, 32, turn)), site(2, 'crew', around(heart, 32, turn + 2.4))], raiders: [] };
+    case 'door':
+      return { sites: [site(0, 'door', heart)], raiders: [] };
+    case 'market':
+      return { sites: [site(0, 'market', heart)], raiders: [] };
+    case 'post':
+      // They come by it at the end of each round, one from either side.
+      return { sites: [site(0, 'post', heart)], raiders: [loop(around(heart, 46, turn), 40, turn, 8), loop(around(heart, 46, turn + Math.PI), 40, turn + Math.PI, 8)], hush: true };
+    case 'courier':
+      return { sites: [], raiders: [loop(heart, 50, turn, 8)], flees: true };
   }
 }
 

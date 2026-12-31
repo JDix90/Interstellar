@@ -248,6 +248,63 @@ kbd {
   margin-top: 12px;
 }
 
+/* What somebody met out there has to say, and what can be answered. */
+.said {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.said[hidden],
+.replies[hidden] {
+  display: none;
+}
+
+.said p {
+  padding-left: 9px;
+  line-height: 1.4;
+  border-left: 2px solid var(--border);
+}
+
+.said b {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.replies {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.replies button {
+  padding: 7px 8px;
+  font-size: 13px;
+}
+
+.replies button:only-child {
+  grid-column: 1 / -1;
+}
+
+.replies b,
+.replies small {
+  display: block;
+  font-weight: 500;
+}
+
+.replies small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.replies small:empty {
+  display: none;
+}
+
 /* Something met for the first time, explained where the player is looking. */
 .mission-tip {
   display: grid;
@@ -1128,6 +1185,24 @@ kbd {
 
   .mission h2 {
     font-size: 15px;
+  }
+
+  /* While somebody waits for an answer, what they said and the answers come before the rest. */
+  .mission:has(#missionReplies:not([hidden])) {
+    max-height: 58dvh;
+  }
+
+  .sys-left:has(#missionReplies:not([hidden])) > .news {
+    display: none;
+  }
+
+  .replies {
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .replies button {
+    padding: 5px 6px;
   }
 
   /* One piece of news at a time, and the gist of it. */

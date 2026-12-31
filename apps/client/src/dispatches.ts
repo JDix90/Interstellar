@@ -146,7 +146,7 @@ export function dispatchesFor(store: GameStore, atlas: Atlas, friendly: Friendly
     list.push({
       key: `signal|${signal.id}`, kind: 'signal', mine: false, tone: 'info', system: signal.base, until: signal.until,
       title: kind ? SIGNAL_INFO[kind].name : 'A signal from empty space', text: `Near ${base.name}. It fades in ${formatCountdown(Math.max(0, signal.until - now))}.`,
-      stake: kind ? SIGNAL_INFO[kind].text : 'A wreck, a sealed vault or a trap: nobody knows until somebody goes.', reach: how.reach, late: false, lead: { label: 'Show', kind: 'signal', id: signal.id },
+      stake: kind ? SIGNAL_INFO[kind].text : 'A wreck, a voice or a trap: nobody knows until somebody goes.', reach: how.reach, late: false, lead: { label: 'Show', kind: 'signal', id: signal.id },
     });
   }
   return list.sort((a, b) => Number(b.mine) - Number(a.mine) || ORDER[a.tone] - ORDER[b.tone] || a.until - b.until);

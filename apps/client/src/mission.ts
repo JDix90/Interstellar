@@ -1,4 +1,4 @@
-import { HUSH_WORDS, risenId, systemDetail, unrestWord, GREAT_INFO, PARTS, isFinished, starvers, isStation, isLaden, stockWords, inAction, CRAFT_GIFT, WARDENS, fleetText, inWords, wardenKindOf, wardenNames, type StarSystem } from '@galaxy/shared';
+import { type Reply, HUSH_WORDS, risenId, systemDetail, unrestWord, GREAT_INFO, PARTS, isFinished, starvers, isStation, isLaden, stockWords, inAction, CRAFT_GIFT, WARDENS, fleetText, inWords, wardenKindOf, wardenNames, type StarSystem } from '@galaxy/shared';
 import { openingSteps, spareGoals } from './building.ts';
 import { patrolText, sackText } from './dangers.ts';
 import { formatCountdown } from './format.ts';
@@ -24,6 +24,10 @@ export interface Mission {
   line: string;
   tone: 'calm' | 'good' | 'danger';
   goals: Goal[];
+  /** What has been said to this player here, by whom. */
+  said?: { who: string; text: string }[];
+  /** What they can answer, or do. */
+  replies?: Reply[];
 }
 
 /** Steps in the order they are taken: those with nothing left are done, and the first of the others is the one to do now. */

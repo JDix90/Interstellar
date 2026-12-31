@@ -15,7 +15,6 @@ import {
   peopleOf,
   signalAhead,
   signalAt,
-  signalHeart,
   signalPlan,
   economyOf,
   AMBUSH_RAIDERS,
@@ -24,48 +23,14 @@ import {
   ambushFor,
   followersFor,
   type Fit,
-  type Reading,
-  type Ship,
-  type SignalKind,
   type Work,
 } from '@galaxy/shared';
-import { MemoryStore, SqliteStore, type Store } from '../src/store.ts';
+import { MemoryStore, SqliteStore } from '../src/store.ts';
 import { World, type Delta } from '../src/world.ts';
 import { capital, detail, galaxy, graph, line, middle, outpost, told } from './line.ts';
+import { signalled } from './signalled.ts';
 
 const plain = { level: 1, doneAt: null, hurt: false, mendsAt: null };
-
-/** Ada's line, with ships of the kinds given at her capital and a signal a short way out from it. */
-function signalled(kind: SignalKind, fits: Fit[] = ['cutter'], store?: Store, base = capital) {
-  const game = line(store);
-  const { world, inside, clock, ada, guard, place, run } = game;
-  inside.destroy(inside.ships.get(guard)!);
-  const sent = fits.map((fit) => place(ada, capital, fit));
-  const i = graph.index.get(base)!;
-  const readings: { to: string; reading: Reading }[] = [];
-  world.onReading = (to, reading) => readings.push({ to, reading });
-  const signal = world.place({ gx: graph.x[i]! + 0.2, gy: graph.y[i]!, base, kind }, clock.now);
-  world.tick();
-  const { id } = signal;
-  const heart = signalHeart(galaxy.seed, id);
-  const ship = (which = sent[0]!): Ship => world.snapshot().ships.find((s) => s.id === which)!;
-  const go = (ships = sent) => expect(world.expedition(ada, ships, id)).toEqual({ ok: true });
-  /** Sends them all, and waits until they are there. */
-  const arrive = (ships = sent) => {
-    go(ships);
-    game.until(() => ships.every((s) => signalAt(ship(s)?.journey ?? null, clock.now) === id));
-    // Ships that nobody watches come back to where they came in.
-    world.view(ada, id);
-    run(FIELD_STEP_MS);
-  };
-  /** Makes a player's ships there too tough to lose, for tests of what comes after the fighting. */
-  const tough = () => {
-    const camp = (world as unknown as { camps: Map<string, { ships: Map<string, { hull: number; max: number }> }> }).camps.get(id)!;
-    for (const unit of camp.ships.values()) unit.hull = unit.max = 1e6;
-  };
-  const listed = () => world.snapshot().signals.find((s) => s.id === id);
-  return { ...game, signal, id, sent, heart, ship, go, arrive, tough, listed, readings };
-}
 
 describe('World: signals', () => {
   it('shows one for everyone, says what it is only to those who go there, and takes ships back when it fades', () => {

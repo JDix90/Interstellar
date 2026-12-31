@@ -13,6 +13,7 @@ export * from './finds.ts';
 export * from './upkeep.ts';
 export * from './stations.ts';
 export * from './signals.ts';
+export * from './encounters.ts';
 export * from './story.ts';
 export * from './strongholds.ts';
 export * from './governors.ts';
