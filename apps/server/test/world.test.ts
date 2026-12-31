@@ -2356,8 +2356,10 @@ describe('World: wardens and flying a system by hand', () => {
     expect(world.autofight(bob, home)).toMatchObject({ ok: false, code: 'no-enemy' });
   });
 
-  it('turns a weak force back to the edge at half strength, and leaves the batteries damaged', () => {
+  it('turns a weak force back at half strength, only to the edge if it holds no other system, and leaves the batteries damaged', () => {
     const { world, run, frames, ships, holding, bob, home } = assault(3, ['cutter', 'cutter', 'cutter', 'cutter']);
+    const { holdings } = world as unknown as { holdings: Map<string, string> };
+    for (const [system, owner] of [...holdings]) if (owner === bob) holdings.delete(system);
     expect(world.autofight(bob, home)).toEqual({ ok: true });
     expect(ships(bob)).toHaveLength(2);
     expect(holding().hulls?.some((hull) => hull < BATTERY.hull) || holding().defence < 3).toBe(true);

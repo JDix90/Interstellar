@@ -105,6 +105,10 @@ describe('GameStore', () => {
     store.apply({ type: 'delta', now: 0, battles: [{ at: 'beta', attacker: 'p1', defender: 'p2', by: 'ship', passing: false, forces: { attacker, defender: { ...force, ships: ['battery'], lost: [] } } }] }, 0);
     expect(store.reports.at(-1)).toMatchObject({ title: 'Bob drove you off', where: 'At BETA, with nobody flying.' });
     expect(store.notice).toMatch(/^Bob drove you off at BETA\. .*fallen back to the edge of the system, out of reach\.$/);
+    // With somewhere to go, they are on their way there, which comes in the same message.
+    const journey = { stops: [{ id: 'beta', at: 0, lane: null }, { id: 'delta', at: 9000, lane: null }] };
+    store.apply({ type: 'delta', now: 0, ships: [{ id: 'away', owner: 'p1', at: 'beta', journey, claim: null, order: { kind: 'guard' }, fit: 'cutter' }], battles: [{ at: 'beta', attacker: 'p1', defender: 'p2', by: 'ship', passing: false, forces: { attacker, defender: { ...force, ships: ['battery'], lost: [] } } }] }, 0);
+    expect(store.notice).toMatch(/^Bob drove you off at BETA\. .*What is left is falling back to DELTA\.$/);
     store.apply({ type: 'delta', now: 0, battles: [{ at: 'gamma', attacker: 'p1', defender: '', by: 'wardens', passing: false, forces: { attacker: { ...attacker, lost: [], fled: false }, defender: { ...force, ships: ['hulk'], lost: ['hulk'] } } }] }, 0);
     expect(store.reports.at(-1)!.title).toBe('You beat the wardens');
   });

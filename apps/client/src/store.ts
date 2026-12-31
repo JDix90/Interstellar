@@ -981,9 +981,16 @@ export class GameStore {
       left === 0 ? 'Ships lost are gone for good.'
       : !mine.fled ? (mine.hullLeft < mine.hull ? (battle.between || battle.passing ? 'Damage mends once your ships dock.' : 'Damage to your ships mends while they are docked.') : '')
       : battle.between || battle.passing && attacked ? 'What is left is heading back to its last stop.'
-      : !battle.passing ? 'What is left has fallen back to the edge of the system, out of reach.'
+      : !battle.passing ? this.fellBack(battle.at)
       : 'What is left stays there, but let them pass.';
     return { title, where, sides: [{ name: 'You', force: mine }, { name: them, force: theirs }], why: [why, next].filter(Boolean).join(' ') };
+  }
+
+  /** Where what is left of this player's ships has gone from a battle at a system that they broke off. */
+  private fellBack(system: string): string {
+    const refuge = this.myShips.filter((ship) => ship.journey?.stops[0]!.id === system).sort((a, b) => b.journey!.stops[0]!.at - a.journey!.stops[0]!.at)[0]?.journey!.stops.at(-1)!.id;
+    const stayed = this.myShips.some((ship) => !ship.journey && ship.at === system);
+    return refuge && !stayed ? `What is left is falling back to ${this.systemName(refuge)}.` : 'What is left has fallen back to the edge of the system, out of reach.';
   }
 
   /** Puts the newest report away, which shows the one before it. */

@@ -20,6 +20,8 @@ import { wildWarden } from './wild.ts';
 // ship nearest to breaking, and a tender mends its worst-hurt fellow ship. A
 // convoy that is down to half its ships breaks off with what is left. A ship
 // on its own has nothing left to save, and fights on until one side is gone.
+// Ships that defend a system hold on past half if that keeps the enemy off,
+// and otherwise leave the rest to whatever cannot leave: see defend().
 
 /** How far apart two convoys are when they sight each other, and how fast they close, a second. */
 const SIGHT = 40;
@@ -80,9 +82,10 @@ export const slipsPast = (convoy: readonly Fit[], other: readonly Fit[]): boolea
 /**
  * Settles a battle. With `stand` 'both' neither side breaks off, for when
  * there is nowhere to go; with 'b' only the second fights to the end, for
- * defenders in their own system.
+ * defenders in their own system. The `leaving`, all of one side, get away once
+ * half of them are lost, and the rest of that side fights on without them.
  */
-export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand: 'both' | 'b' | null = null): BattleResult {
+export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand: 'both' | 'b' | null = null, leaving: ReadonlySet<string> = new Set()): BattleResult {
   // Toughness is worked out as hull it has more of, and taken off again at the end.
   const [before, against] = [a, b].map((side) => side.map((ship) => ({ ...ship, hull: ship.hull * (ship.tough?.hull ?? 1) }))) as [Fighter[], Fighter[]];
   const sides = [before, against].map((side) => side.map((ship) => ({ ...ship })));
@@ -90,8 +93,10 @@ export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand
   let round = 0;
   /** Those that were still inside something when it was destroyed. */
   const buried = new Set<Fighter>();
+  /** Those that have got away. */
+  const away = new Set<Fighter>();
   const waiting = (ship: Fighter) => ship.joins !== undefined && round < ship.joins.after;
-  const standing = (side: Fighter[]) => side.filter((ship) => ship.hull > 0);
+  const standing = (side: Fighter[]) => side.filter((ship) => ship.hull > 0 && !away.has(ship));
   const alive = (side: Fighter[]) => standing(side).filter((ship) => !waiting(ship));
   /** Loses whatever is inside something that has been destroyed. */
   const bury = (side: Fighter[]) => {
@@ -104,6 +109,11 @@ export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand
   /** Whether a side is out of the battle, with nobody left and nobody still to come. */
   const over = (side: Fighter[]) => alive(side).length === 0 && !standing(side).some((ship) => waiting(ship));
   const beaten = (side: Fighter[]) => alive(side).length <= side.length / 2;
+  /** Has those who may leave do so, once half of them are lost. */
+  const leave = () => {
+    const left = [...standing(first), ...standing(second)].filter((ship) => leaving.has(ship.id));
+    if (left.length <= leaving.size / 2) for (const ship of left) away.add(ship);
+  };
   let fled = [false, false];
 
   /** What one side's fire does to the other, by ship. Worked out for both before either is applied, so that they fire at once. */
@@ -111,7 +121,7 @@ export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand
     const firing = alive(from).filter((ship) => statsOf(ship.fit).range >= gap);
     let left = firing.reduce((sum, ship) => sum + damageOf(ship), 0);
     // A bulwark draws the fire of only so many. The rest goes on to the others, if there are any.
-    const drawn = to.some((ship) => ship.fit !== 'bulwark' && ship.hull > 0) ? (left / Math.max(1, firing.length)) * SCREENS : Infinity;
+    const drawn = standing(to).some((ship) => ship.fit !== 'bulwark') ? (left / Math.max(1, firing.length)) * SCREENS : Infinity;
     const hits: [Fighter, number][] = [];
     const targets = alive(to).sort((x, y) => Number(y.fit === 'bulwark') - Number(x.fit === 'bulwark') || x.hull - y.hull || x.id.localeCompare(y.id));
     for (const ship of targets) {
@@ -144,11 +154,16 @@ export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand
     for (const [ship, hit] of [...volley(first, second, gap), ...volley(second, first, gap)]) ship.hull -= hit;
     bury(first);
     bury(second);
+    leave();
     if (over(first) || over(second)) break;
-    if (stand === 'both') continue;
-    fled = [beaten(first), stand === null && beaten(second)];
-    if (round >= LONGEST) fled = [true, stand === null];
-    if (fled[0] || fled[1]) break;
+    if (stand === 'both') {
+      if (leaving.size === 0) continue;
+      if (round >= LONGEST) break;
+    } else {
+      fled = [beaten(first), stand === null && beaten(second)];
+      if (round >= LONGEST) fled = [true, stand === null];
+      if (fled[0] || fled[1]) break;
+    }
     mend(first);
     mend(second);
   }
@@ -167,24 +182,43 @@ export function settleBattle(a: readonly Fighter[], b: readonly Fighter[], stand
     };
   };
   const done = over(first) || over(second);
+  // A side whose ships got away has broken off, unless what stayed won it after all.
+  const lost = [over(first) || (!done && fled[0]!), over(second) || (!done && fled[1]!)];
+  const broke = (side: Fighter[], other: 0 | 1) => side.some((ship) => away.has(ship)) && !lost[other];
   return {
-    left: new Map([...standing(first), ...standing(second)].map((ship) => [ship.id, Math.max(0.1, Math.round((ship.hull / (ship.tough?.hull ?? 1)) * 10) / 10)])),
-    a: force(before, first, !done && fled[0]!),
-    b: force(against, second, !done && fled[1]!),
+    left: new Map([...first, ...second].filter((ship) => ship.hull > 0).map((ship) => [ship.id, Math.max(0.1, Math.round((ship.hull / (ship.tough?.hull ?? 1)) * 10) / 10)])),
+    a: force(before, first, (!done && fled[0]!) || broke(first, 1)),
+    b: force(against, second, (!done && fled[1]!) || broke(second, 0)),
   };
+}
+
+/** Those of a system's defenders who can leave it: its ships. Everything else has nowhere to go. */
+const shipsAmong = (defenders: readonly Fighter[]): Set<string> => new Set(defenders.filter(({ fit }) => isFit(fit)).map(({ id }) => id));
+
+/**
+ * Settles a system's defence against whoever attacks it, who break off at half
+ * strength. Its defenders hold on to the end if that beats them or drives them
+ * off. If it would not, their ships get away once half of them are lost, and
+ * the rest fight on. Second comes the defence.
+ */
+export function defend(attackers: readonly Fighter[], defenders: readonly Fighter[]): BattleResult {
+  const toTheEnd = settleBattle(attackers, defenders, 'b');
+  return toTheEnd.a.fled || gone(toTheEnd.a) ? toTheEnd : settleBattle(attackers, defenders, 'b', shipsAmong(defenders));
 }
 
 /**
  * Settles a system's defence, by ships and batteries, against breakers. They
  * never break off. The defenders hold on to the end if that wins it; if it
- * would not, what is left of them breaks off at half strength.
+ * would not, their ships get away once half of them are lost.
  */
 export function holdAgainst(defenders: readonly Fighter[], breakers: readonly Fighter[]): BattleResult & { held: boolean } {
   const held = (result: BattleResult) => result.b.lost.length === result.b.ships.length && result.a.lost.length < result.a.ships.length;
   const careful = settleBattle(defenders, breakers, 'b');
   if (held(careful)) return { ...careful, held: true };
   const toTheEnd = settleBattle(defenders, breakers, 'both');
-  return held(toTheEnd) ? { ...toTheEnd, held: true } : { ...careful, held: false };
+  if (held(toTheEnd)) return { ...toTheEnd, held: true };
+  const saved = settleBattle(defenders, breakers, 'both', shipsAmong(defenders));
+  return { ...saved, held: held(saved) };
 }
 
 const gone = (force: Force): boolean => force.lost.length === force.ships.length;

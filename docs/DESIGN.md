@@ -235,11 +235,21 @@ The galaxy had things to fight and things to build, and little to come upon. It 
 - **The door can cost a ship.** One in eight. The button says so before you press it, it never takes your only ship, and nothing makes you use it.
 - **What to watch.** Whether people read what is said or press the first button. Whether anybody notices the number without being told. Whether the background is turned off after an hour.
 
+## Afterwards: knowing when to leave
+
+A prepared empire used to keep its systems and lose its fleet, because ships that nobody flew fought to the last. They now leave a battle they cannot win.
+
+- **Only when nobody is flying.** By hand nothing changes: there is no new button, and no ship leaves by itself. An order to break off by hand was thought about and left out, as one more thing to manage in the middle of a fight.
+- **It still costs half.** Letting them fight stays the worse choice. A ship on its own fights to the end.
+- **Two older faults made it worse than it looked.** Ships waiting in formation at the edge had their back rows out in the outskirts, where they took no part in the battle: always, with eight or more. And ships on Relieve flew one by one into a fleet far too strong for them if raiders were robbing a freighter at the same place.
+- **What came of it.** Twelve runs of 48 hours away, with a rival: 3.0 ships left of 8 where it was 1.1, and the whole fleet gone in 2 runs where it was 8. As many systems were kept as before. The figures are in [PLAYTEST.md](PLAYTEST.md).
+- **What to watch.** Whether people trust "Let them fight" more than they should. Whether they see where their ships went.
+
 ## Risks that remain
 
 1. **No person has played this stage.** Everything here was tried by tests, by scripts and by looking at screens. Whether it is any fun is not known.
 2. **A day's notice may be too kind, or not kind enough.** Someone who is away for a long weekend can still lose what they did not prepare. It is one number (`AWAY_NOTICE_MS`).
-3. **Relieving ships fight to the last.** In all three runs a prepared empire kept its systems and lost its fleet. An order to break off might be wanted.
+3. **A fleet left to itself still wears away.** Each lost battle costs half, and nothing rebuilds it while its pilot is away. After 48 hours with a rival about, 3 ships of 8 are left.
 4. **Dispatches could turn into a list of chores.** They are capped at what is within reach, and only one alert speaks for all pleas. Watch whether people feel nagged.
 5. **The bar at the top is full.** It has six buttons on a phone. The next thing that wants one has to take another's place.
 6. **Partners send goods for nothing.** 45 of what is short, now and then, is small beside a mine, but it was judged by reckoning and not by play.
@@ -266,4 +276,5 @@ The galaxy had things to fight and things to build, and little to come upon. It 
 | The stain on the map, and the clicking | Built, tested, seen at desktop and phone size, recorded and measured. Not heard or played by a person |
 | Free worlds that fall to the Tide | Built, tested, seen at desktop and phone size. Not played by a person |
 | Voices: six signals, logs, the number, the names, the background | Built, tested, seen at desktop and phone size, the sound measured. Not heard or played by a person |
+| Ships that nobody flies fall back from a battle they cannot win | Built, tested, compared over 48 hours, seen at desktop and phone size |
 | Playing by people, on a real phone, at real length | **Not done** |

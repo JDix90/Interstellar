@@ -38,6 +38,38 @@ describe('Field', () => {
     expect(unit(field, 'w0')).toMatchObject({ x: 10, y: 0, hull: WARDENS.sentry.hull, aim: null });
   });
 
+  it('has a whole squadron wait inside the edge, out of reach, with none of it pushed out into the outskirts', () => {
+    for (const bearing of [0, 0.2, 0.45, 0.7]) {
+      for (const count of [2, 4, 8, 12]) {
+        const field = new Field(wardenPosts(7, 'alpha', 5), 5);
+        const ids = Array.from({ length: count }, (_, i) => `s${i}`);
+        // They do not all get there at once, and turn as they take their places.
+        let t = 0;
+        for (const id of ids) {
+          field.add(id, 'ada', SHIP_HULL, bearing);
+          play(field, t, 1000);
+          t += 1000;
+        }
+        expect(play(field, t, 20_000)).toEqual({ ships: [], wardens: 0 });
+        for (const id of ids) {
+          expect(field.outside(id)).toBe(false);
+          expect(unit(field, id).hull).toBe(SHIP_HULL);
+          expect(Math.hypot(unit(field, id).x, unit(field, id).y)).toBeCloseTo(ENTRY_RADIUS, 0);
+        }
+        // Formed up there by hand, the back of them still counts as being here. Sent out, they do not.
+        field.form('ada', 'wedge');
+        play(field, t + 20_000, 4000);
+        for (const id of ids) expect(field.outside(id)).toBe(false);
+        field.steer('ada', Math.cos(bearing * Math.PI * 2) * 140, Math.sin(bearing * Math.PI * 2) * 140);
+        for (let i = 0; i < 15; i++) {
+          field.attend('ada', t + 24_000 + i * 1000);
+          play(field, t + 24_000 + i * 1000, 1000);
+        }
+        for (const id of ids) expect(field.outside(id)).toBe(true);
+      }
+    }
+  });
+
   it('lets one ship beat one warden, at a cost', () => {
     const field = new Field([post], 1);
     field.add('s1', 'ada', SHIP_HULL, 0);
