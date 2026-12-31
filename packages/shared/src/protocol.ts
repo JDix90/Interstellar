@@ -5,6 +5,7 @@ import type { Freighter, Pile } from './freight.ts';
 import { isGreatKind, type GreatKind, type GreatWork } from './greatworks.ts';
 import type { Scans } from './surveys.ts';
 import type { Signal, Hazard, SignalKind } from './signals.ts';
+import type { Talk } from './encounters.ts';
 import type { Governor } from './governors.ts';
 import type { Rigger } from './riggers.ts';
 import { isRole, type Role } from './roles.ts';
@@ -17,6 +18,7 @@ import type { Trust } from './natives.ts';
 import { PATROL_ACTS, type PatrolAct } from './patrols.ts';
 import type { Piracy } from './pirates.ts';
 import { isRelicPower, type Lore } from './lore.ts';
+import type { Voice } from './voices.ts';
 import type { Relic, RelicPower } from './relics.ts';
 import { isEnding, isFragment, type Ending, type PastSeason, type Season } from './story.ts';
 import type { Tide } from './tide.ts';
@@ -26,7 +28,7 @@ import type { Plea } from './pleas.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 55;
+export const PROTOCOL_VERSION = 56;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -119,6 +121,8 @@ export type ClientMessage =
   | { type: 'invite'; at: string }
   /** Send ships of mine to a signal. */
   | { type: 'explore'; ships: string[]; signal: string }
+  /** Does one of the things there are to choose at a signal: see encounters.ts. */
+  | { type: 'reply'; signal: string; reply: string }
   | { type: 'attack'; at: string }
   /** Have a cutter of mine scan one of the worlds of the system it is at, by its place among them. If none is near, the nearest flies there first. */
   | { type: 'scan'; at: string; body: number }
@@ -200,6 +204,8 @@ export interface Reading {
   kind: SignalKind;
   /** What else is out there, for one whose sensors have made it out. */
   hazard?: Hazard;
+  /** What they have heard there, and what they can do about it. */
+  talk?: Talk;
 }
 
 /** Whether a player looks after this galaxy; `open` is while nobody does, and the code to become its admin would work. */
@@ -316,6 +322,8 @@ export type ServerMessage =
   | ({ type: 'scans' } & Scans)
   /** This player knows more of a relic's story, or has begun to read some of it or stopped. */
   | ({ type: 'lore' } & Lore)
+  /** What was in a log this player has found: where, who kept it, what they wrote, and the system it tells of. */
+  | ({ type: 'voice' } & Voice)
   /** This player has found out what a signal is. */
   | ({ type: 'reading' } & Reading)
   /** Where an observatory sees the next Tide coming from, for those who share its view. Null once it is no secret, or they no longer do. */
@@ -399,6 +407,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'dismantle':
     case 'attack':
       return isShortString(message.at, 80) ? { type: message.type, at: message.at } : null;
+    case 'reply':
+      return isShortString(message.signal, 40) && isShortString(message.reply, 20) ? { type: 'reply', signal: message.signal, reply: message.reply } : null;
     case 'patrol': {
       const act = PATROL_ACTS.find((known) => known === message.act);
       return act ? { type: 'patrol', act } : null;

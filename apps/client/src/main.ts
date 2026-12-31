@@ -126,6 +126,7 @@ import { GameStore } from './store.ts';
 import { buildSpaceView, buildSystemView, type SystemView } from './systemView.ts';
 import { FieldLayer, unitsNow } from './field.ts';
 import { FieldScene, RELIC_ID, RELIC_SIZE, YARD_ID } from './fieldScene.ts';
+import { StaticEar, aroundOf, farOff, levelsFor, soundOfName } from './ambience.ts';
 import { SoundBoard } from './sound.ts';
 import { Stain, spreadOf } from './stain.ts';
 import { HornWatch, duskAt, hornSound, lampsOut, musterAt, nearing, waveAt } from './omens.ts';
@@ -793,6 +794,43 @@ function start(data: GalaxyData): void {
     closeUp.view.darken(closeUp.signal ? Math.min(0.5, dusk.dark) : dusk.dark, from && here && dusk.from !== id ? { x: from.gx - here.gx, z: from.gy - here.gy } : null, !free ? 'none' : out.has(id) ? 'out' : 'lit');
   }
   store.subscribe(updateOmens);
+  // What is heard under everything else, and what calls from far off now and then: see ambience.ts.
+  const ear = new StaticEar(data.seed, (system) => store.near(system), {
+    last: () => {
+      try {
+        return Number(localStorage.getItem(keyed('atlas.called'))) || null;
+      } catch {
+        // Blocked storage: rather never than too often.
+        return Infinity;
+      }
+    },
+    called: (at) => {
+      try {
+        localStorage.setItem(keyed('atlas.called'), String(at));
+      } catch {
+        // Not kept.
+      }
+    },
+  });
+  let callsAt = 0;
+  function updateAmbience(): void {
+    const here = closeUp && { system: data.systems[closeUp.index]!, signal: closeUp.signal ? closeUp.place.id : null };
+    const flown = here && store.field?.system === closeUp!.place.id ? [...store.field.units.values()].filter(({ id, owner }) => owner === store.you && store.ships.has(id)) : [];
+    const around = aroundOf(store, here, flown, closeUp ? dusky : 0, closeUp !== null && troubleAt(closeUp.place.id), data.seed);
+    sound.background(levelsFor(around));
+    const now = performance.now();
+    const call = farOff(around, Math.random());
+    if (call === null || callsAt === 0) callsAt = now + 1000 * (call?.in ?? 40);
+    else if (now >= callsAt) {
+      if (sound.wants === 'on') sound.play(call.name, { gain: call.gain, pan: Math.random() * 1.4 - 0.7, rate: 0.84 + 0.3 * Math.random() });
+      callsAt = now + 1000 * call.in;
+    }
+    if (!closeUp || closeUp.place.id !== store.field?.system) return;
+    const name = ear.hear(store);
+    if (!name) return;
+    fieldLayer.whisper = { ...name, at: now };
+    sound.play(soundOfName(name.text), { gain: 0.5, rate: 0.94 + 0.12 * Math.random() });
+  }
   // Credits grow between messages, so what is affordable changes on its own;
   // so do the Tide's countdown and how far a break has spread.
   setInterval(() => {
@@ -800,6 +838,7 @@ function start(data: GalaxyData): void {
     updateOrders();
     updateFronts();
     updateOmens();
+    updateAmbience();
     // Clocks run in these too, while the Tide is about.
     if (store.tide?.strikes.length) {
       updateStandoff();
@@ -973,7 +1012,7 @@ function start(data: GalaxyData): void {
     if (sheetsBelow()) popovers.close();
     select(indexById.get(system)!, true);
   };
-  setupTidePanel(store, friendly, go);
+  setupTidePanel(store, friendly, go, () => sound.play('count', { gain: 0.5 }));
   setupHud(data, store, {
     learning: () => coach.learning(),
     onRename: (name) => game.rename(name),
@@ -2313,7 +2352,8 @@ function start(data: GalaxyData): void {
   el('sysHint').textContent = matchMedia('(pointer: coarse)').matches ? 'Tap where to fly, or push the round control. Drag to look round.' : 'Click where to fly, or hold W A S D. Arrow keys look round.';
 
   /** Shows what there is to do here, building its steps afresh only when there are others. */
-  function updateMission({ title, line, tone, goals }: Mission): void {
+  let saidNow = '';
+  function updateMission({ title, line, tone, goals, said = [], replies = [] }: Mission): void {
     const say = (target: Element, text: string) => {
       if (target.textContent !== text) target.textContent = text;
     };
@@ -2329,6 +2369,39 @@ function start(data: GalaxyData): void {
           return item;
         }),
       );
+    }
+    // What has been said, and what can be answered, change seldom, and a button must not move from under a finger.
+    const place = closeUp?.place.id ?? '';
+    const heard = JSON.stringify([place, said, replies]);
+    if (heard !== saidNow) {
+      saidNow = heard;
+      el('missionSaid').hidden = said.length === 0;
+      el('missionSaid').replaceChildren(...said.map(({ who, text }) => {
+        const line = document.createElement('p');
+        line.append(document.createElement('b'), document.createElement('span'));
+        line.children[0]!.textContent = who;
+        line.children[1]!.textContent = text;
+        return line;
+      }));
+      el('missionReplies').hidden = replies.length === 0;
+      el('missionReplies').replaceChildren(...replies.map(({ id, label, note, not }) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.disabled = not !== undefined;
+        button.append(document.createElement('b'), document.createElement('small'));
+        button.children[0]!.textContent = label;
+        button.children[1]!.textContent = note ?? '';
+        button.addEventListener('click', () => {
+          // Once it is done the answers change. If it could not be, this one can be given again.
+          button.disabled = true;
+          setTimeout(() => { button.disabled = false; }, 2500);
+          game.reply(place, id);
+        });
+        return button;
+      }));
+      const why = [...new Set(replies.flatMap(({ not }) => not ?? []))].join(' ');
+      el('missionWhy').hidden = why === '';
+      el('missionWhy').textContent = why;
     }
     goals.forEach((goal, i) => {
       const item = list.children[i]!;
@@ -2554,11 +2627,14 @@ function start(data: GalaxyData): void {
   el('zoomOut').addEventListener('click', () => activeRig().zoomBy(1 / 0.6));
   const showSound = () => {
     const button = el('soundBtn');
-    button.setAttribute('aria-pressed', String(sound.on));
-    button.title = `Sound ${sound.on ? 'on' : 'off'} (M)`;
+    const says = { on: 'everything', quiet: 'no background', off: 'off' }[sound.wants];
+    button.dataset.hears = sound.wants;
+    button.setAttribute('aria-label', `Sound: ${says}`);
+    button.title = `Sound: ${says} (M)`;
   };
   const switchSound = () => {
-    sound.on = !sound.on;
+    sound.turn();
+    updateAmbience();
     showSound();
   };
   showSound();

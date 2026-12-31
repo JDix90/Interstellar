@@ -49,6 +49,8 @@ Then open http://localhost:8899. The first lines the server prints name the save
 | 14 | The entrance does not get old | Enter five systems, two signals and a relic | The fourth system opens with the short fade; a press ends any of them | yes | no | yes | **no** |
 | 15 | A relic's story is worth following | Send a ship to a relic, read what is written on it, find the part told elsewhere, wake it | They can say afterwards what one of the relics was for; they go to a second one unasked | yes | random play | yes | **no** |
 | 16 | The Tide overruns more than you | `GALAXY_TIDE=fast`, twelve systems or so, watch the map from the tremor on | They see free worlds go dark before it reaches them, know it cost them nothing, and one day save one because they want to | yes | random play | yes | **no** |
+| 17 | Signals are worth following for more than a fight | Follow signals for an evening; answer whoever speaks | They stop to read before they choose, can say what came of one choice, and did not feel cheated by the door | yes | random play | yes | **no** |
+| 18 | Something is out there | Say nothing about it. Ask at the end what was strange | They mention the number or the names by themselves; the background was not turned off | yes | no | yes, sound measured | **no** |
 
 For 9, copy the save while the game is stopped and point `DB_FILE` at the copy.
 

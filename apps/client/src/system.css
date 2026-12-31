@@ -248,6 +248,63 @@ kbd {
   margin-top: 12px;
 }
 
+/* What somebody met out there has to say, and what can be answered. */
+.said {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.said[hidden],
+.replies[hidden] {
+  display: none;
+}
+
+.said p {
+  padding-left: 9px;
+  line-height: 1.4;
+  border-left: 2px solid var(--border);
+}
+
+.said b {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.replies {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.replies button {
+  padding: 7px 8px;
+  font-size: 13px;
+}
+
+.replies button:only-child {
+  grid-column: 1 / -1;
+}
+
+.replies b,
+.replies small {
+  display: block;
+  font-weight: 500;
+}
+
+.replies small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.replies small:empty {
+  display: none;
+}
+
 /* Something met for the first time, explained where the player is looking. */
 .mission-tip {
   display: grid;
@@ -1137,6 +1194,24 @@ kbd {
     font-size: 15px;
   }
 
+  /* While somebody waits for an answer, what they said and the answers come before the rest. */
+  .mission:has(#missionReplies:not([hidden])) {
+    max-height: 58dvh;
+  }
+
+  .sys-left:has(#missionReplies:not([hidden])) > .news {
+    display: none;
+  }
+
+  .replies {
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .replies button {
+    padding: 5px 6px;
+  }
+
   /* One piece of news at a time, and the gist of it. */
   .sys-left > .news p:not(:last-child) {
     display: none;
@@ -1342,6 +1417,46 @@ kbd {
 
   .mission {
     max-height: calc(100dvh - 170px);
+  }
+
+  /* What somebody says needs the room more than what stands at the top of the screen anyway. */
+  .sys-left:has(#missionReplies:not([hidden])) {
+    width: min(350px, 46vw);
+  }
+
+  .mission:has(#missionReplies:not([hidden])) {
+    max-height: calc(100dvh - 136px);
+    padding: 8px 10px;
+  }
+
+  .mission:has(#missionReplies:not([hidden])) :is(#missionTitle, #missionLine, #missionGoals, #missionMore) {
+    display: none;
+  }
+
+  .said {
+    gap: 5px;
+    margin-top: 6px;
+  }
+
+  .mission:has(#missionReplies:not([hidden])) .said {
+    margin-top: 0;
+  }
+
+  .said p {
+    line-height: 1.3;
+  }
+
+  .said b {
+    display: inline;
+  }
+
+  .said b::after {
+    content: ': ';
+  }
+
+  .replies button {
+    min-height: 34px;
+    padding: 2px 6px;
   }
 
   /* With so little height, how it would go is only on the card before going in. */

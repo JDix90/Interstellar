@@ -1,4 +1,4 @@
-import { createRng, hashString } from './rng.ts';
+import { createRng, hashString, type Rng } from './rng.ts';
 import type { Price, Stock, Work } from './works.ts';
 import { WORK_YIELDS, inAction } from './works.ts';
 
@@ -132,12 +132,15 @@ export interface Candidate {
 const FIRST = ['Ilse', 'Oren', 'Tavi', 'Maro', 'Senna', 'Brec', 'Yusra', 'Kellan', 'Dov', 'Amira', 'Pell', 'Rhosyn', 'Ivo', 'Nadir', 'Quill', 'Hesper', 'Joss', 'Edda', 'Corin', 'Vesna', 'Anselm', 'Ondine', 'Tibor', 'Sabe'];
 const LAST = ['Varga', 'Tolland', 'Aske', 'Merrow', 'Quist', 'Dunmore', 'Okoye', 'Halloran', 'Reyes', 'Lindqvist', 'Sorrel', 'Achterberg', 'Nakai', 'Fenwick', 'Castellane', 'Brandt', 'Osei', 'Winter', 'Marchetti', 'Thorne', 'Ibarra', 'Calloway', 'Novak', 'Hale'];
 
+/** Somebody's name. */
+export const personName = (rng: Rng): string => `${FIRST[rng.int(FIRST.length)]} ${LAST[rng.int(LAST.length)]}`;
+
 /** The three people who would run a system for a player just now, each with a different strength. */
 export function candidatesAt(seed: number, player: string, system: string, turn: number): Candidate[] {
   const rng = createRng((hashString(`court|${player}|${system}|${turn}`) ^ seed) >>> 0);
   const strengths = [...GOVERNOR_STRENGTHS];
   return Array.from({ length: 3 }, () => ({
-    name: `${FIRST[rng.int(FIRST.length)]} ${LAST[rng.int(LAST.length)]}`,
+    name: personName(rng),
     strength: strengths.splice(rng.int(strengths.length), 1)[0]!,
     creed: CREEDS[rng.int(CREEDS.length)]!,
   }));
@@ -146,7 +149,7 @@ export function candidatesAt(seed: number, player: string, system: string, turn:
 /** The one beside them who would rule it by fear. An enforcer is only of use where people are restless, and there they are the likeliest to come. */
 export function tyrantAt(seed: number, player: string, system: string, turn: number, restless: boolean): Candidate {
   const rng = createRng((hashString(`tyrant|${player}|${system}|${turn}|${restless}`) ^ seed) >>> 0);
-  const name = `${FIRST[rng.int(FIRST.length)]} ${LAST[rng.int(LAST.length)]}`;
+  const name = personName(rng);
   const strength = restless && rng.int(2) === 0 ? 'enforcer' : rng.int(2) === 0 ? 'taskmaster' : 'pressganger';
   return { name, strength, creed: rng.int(2) === 0 ? 'strength' : 'wealth' };
 }

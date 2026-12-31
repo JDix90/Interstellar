@@ -77,6 +77,8 @@ export interface GameLink {
   abandon(at: string): void;
   /** Answers the patrol that has stopped ships. */
   patrol(act: PatrolAct): void;
+  /** Does one of the things there are to choose at a signal. */
+  reply(signal: string, reply: string): void;
   /** Asks a people who are this player's allies to join them. */
   invite(at: string): void;
   /** Sends ships to a signal. */
@@ -414,6 +416,7 @@ export function connectGame(store: GameStore, url: string, tokenKey: string, gui
     attack: (at) => send({ type: 'attack', at }),
     abandon: (at) => send({ type: 'abandon', at }),
     patrol: (act) => send({ type: 'patrol', act }),
+    reply: (signal, reply) => send({ type: 'reply', signal, reply }),
     invite: (at) => send({ type: 'invite', at }),
     explore: (ships, signal) => send({ type: 'explore', ships, signal }),
     autofight: (at) => send({ type: 'autofight', at }),

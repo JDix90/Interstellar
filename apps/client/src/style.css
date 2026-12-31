@@ -774,12 +774,13 @@ p.standoff-news[hidden] {
   }
 }
 
-#soundBtn[aria-pressed='false'] {
+#soundBtn[data-hears='off'] {
   color: var(--muted);
 }
 
-#soundBtn[aria-pressed='true'] .sound-off,
-#soundBtn[aria-pressed='false'] .sound-on {
+#soundBtn:not([data-hears='off']) .sound-off,
+#soundBtn[data-hears='off'] .sound-on,
+#soundBtn:not([data-hears='on']) .sound-all {
   display: none;
 }
 

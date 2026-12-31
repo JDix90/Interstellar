@@ -27,7 +27,7 @@ describe('what is at a signal', () => {
   });
 
   it('is out of sight of a ship that arrives, wherever it comes in, but always heard, from roughly the right side', () => {
-    for (const kind of SIGNAL_KINDS.filter((other) => other !== 'remnant')) {
+    for (const kind of SIGNAL_KINDS.filter((other) => other !== 'remnant' && other !== 'courier')) {
       for (let n = 0; n < 20; n++) {
         const plan = signalPlan(galaxy.seed, `x_${n}`, kind);
         const { x, y } = signalHeart(galaxy.seed, `x_${n}`);

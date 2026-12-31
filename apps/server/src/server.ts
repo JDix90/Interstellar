@@ -188,6 +188,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
   world.onUnseen = (playerId, system) => show(playerId, system, { type: 'unseen', system });
   world.onScans = (playerId, scans) => tell(playerId, { type: 'scans', ...scans });
   world.onLore = (playerId, lore) => tell(playerId, { type: 'lore', ...lore });
+  world.onVoice = (playerId, voice) => tell(playerId, { type: 'voice', ...voice });
   world.onFound = (playerId, fragment, from) => tell(playerId, { type: 'found', fragment, from });
   world.onReading = (playerId, reading) => tell(playerId, { type: 'reading', ...reading });
   world.onForesight = (playerId, origin) => tell(playerId, { type: 'foresight', origin });
@@ -364,6 +365,8 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
             return world.raise(playerId, message.at, message.body, message.kind, message.by);
           case 'rig':
             return world.rig(playerId, message.at, message.body, message.kind, message.by);
+          case 'reply':
+            return world.reply(playerId, message.signal, message.reply);
           case 'patrol':
             return world.answerPatrol(playerId, message.act);
           case 'abandon':

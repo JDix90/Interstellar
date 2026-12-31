@@ -2613,6 +2613,19 @@ body.pirate .topbar span:has(> #barSystems) {
   color: var(--muted);
 }
 
+.tide-body .tide-count {
+  margin-top: 14px;
+  color: rgb(143 166 201 / 55%);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.35em;
+  text-align: center;
+}
+
+.tide-count:empty {
+  display: none;
+}
+
 .tide-body ol,
 .tide-body ul {
   display: flex;

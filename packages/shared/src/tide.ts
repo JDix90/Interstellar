@@ -127,6 +127,9 @@ export interface Strike {
 }
 
 /** The Tide now coming or under way. All of it is public. */
+/** A number that stands at the foot of the Tide's panel, with nothing to say what it is of. It starts at this. */
+export const EXPECTED = 3114;
+
 export interface Tide {
   /** How many breakers come, as a share of the usual, if an admin has changed that. */
   strength?: number;
@@ -143,11 +146,15 @@ export interface Tide {
   /** The free worlds it takes on its way there, the first first. Nothing of anybody's is at stake, but whoever destroys the breakers before they come in has saved one. */
   overrun?: Strike[];
   last: TideResult | null;
+  /** How many are still to come: see EXPECTED. It goes down when a Tide is over, by one for each ship it destroyed and each system it took. */
+  count?: number;
   /** Since when its clock has stood still, if nobody is playing: see `tideTime`. */
   still?: number;
   /** Whether it keeps time by play: see PLAY_RHYTHM. */
   byPlay?: true;
   // Only the server has what follows.
+  /** How many it has this time, until it is over. */
+  taken?: number;
   /** Where it is going to come from, once an observatory has seen it, and who has been told. */
   foreseen?: { origin: string; told: string[] };
   /** When it last came for each pilot. */

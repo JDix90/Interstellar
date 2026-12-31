@@ -44,6 +44,8 @@ import {
   type Fit,
   type Point,
   type Site,
+  type SiteKind,
+  type Talk,
   type WardenKind,
 } from '@galaxy/shared';
 import { denToTake } from './pirates.ts';
@@ -52,6 +54,7 @@ import type { Box } from './camera.ts';
 import { formatCountdown } from './format.ts';
 import { TIDE_COLOR } from './events.ts';
 import { RUIN_ID, YARD_ID, RELIC_ID, type FieldScene, type RelicMark } from './fieldScene.ts';
+import type { Name } from './ambience.ts';
 import type { GameStore } from './store.ts';
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
@@ -64,6 +67,10 @@ const NEAR_ENEMY = 70;
 const SMALL_PX = 9;
 const CROWDED_PX = 21;
 const DANGER = '#ff6a4d';
+/** How long a name read out in the static can be seen, in seconds. */
+const WHISPER_S = 5;
+/** What is said of a structure there is no more to be had from, where it is not that it was stripped. */
+const SPENT: Partial<Record<SiteKind, string>> = { den: 'destroyed', ark: 'awake', vault: 'open', post: 'heard', door: 'shut' };
 
 /** Turns a point in the field into a place on the screen. `up` is how far above the plane it is, in map units. */
 export type Project = (x: number, y: number, up?: number) => Point;
@@ -88,6 +95,8 @@ export class FieldLayer {
   private readonly ctx: CanvasRenderingContext2D;
   /** Where this player last sent their group, and when, with the place of each ship round it. */
   goal: (Point & { at: number; places: Point[] }) | null = null;
+  /** A name read out from a structure, and when, by the page's own clock. */
+  whisper: (Name & { at: number }) | null = null;
   /** A box being drawn on the screen to choose ships with. */
   box: Box | null = null;
   /** This player's ships that orders go to. Drawn with corner marks when they are not all of them. */
@@ -322,7 +331,8 @@ export class FieldLayer {
     for (const ship of mine) {
       if (Math.hypot(ship.x, ship.y) > HAVEN_RADIUS) this.ring(project, ship.x, ship.y, FITS[fitOf(ship)].sensors);
     }
-    this.drawSites(field.sites, project, solid);
+    this.drawSites(field.sites, store.talks.get(field.system), project, solid);
+    this.drawWhisper(project, solid);
     const fallen = store.greats.get(system);
     if (fallen?.hurt) this.drawRuin(fallen, project, solid);
     if (field.echo && placed.has(field.echo.ship)) this.drawEcho(field.echo, placed.get(field.echo.ship)!.unit, project, time);
@@ -575,8 +585,33 @@ export class FieldLayer {
     ctx.globalAlpha = 1;
   }
 
+  /** A name read out in the static, over whatever it is heard from. It comes up as it is said, and is gone before the next. */
+  private drawWhisper(project: Project, solid: FieldScene): void {
+    const { ctx, whisper } = this;
+    if (!whisper) return;
+    const t = (performance.now() - whisper.at) / 1000;
+    if (t > WHISPER_S) {
+      this.whisper = null;
+      return;
+    }
+    const p = project(whisper.x, whisper.y, solid.height(`d${whisper.site}`));
+    ctx.save();
+    ctx.globalAlpha = 0.85 * Math.max(0, Math.min(1, (t - 0.4) / 0.5, (WHISPER_S - t) / 2));
+    ctx.font = `italic 400 14px ${FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
+    ctx.fillStyle = '#cfeaf7';
+    // Clear of the ships that are listening, and of what is written over them.
+    const over = this.placed.filter(({ x, y }) => Math.abs(x - p.x) < 110 && Math.abs(y - p.y) < 110).map(({ y, r }) => y - Math.max(12, r) - 22);
+    const y = Math.min(p.y - Math.max(14, solid.reach(`d${whisper.site}`)), ...over) - 14;
+    ctx.strokeText(whisper.text, p.x, y);
+    ctx.fillText(whisper.text, p.x, y);
+    ctx.restore();
+  }
+
   /** Structures this player has found: a name, and how far along they are with using it. */
-  private drawSites(sites: readonly Site[], project: Project, solid: FieldScene): void {
+  private drawSites(sites: readonly Site[], talk: Talk | undefined, project: Project, solid: FieldScene): void {
     const { ctx } = this;
     for (const site of sites) {
       if (site.kind === 'heart') this.drawReach(site, HEART_REACH, HEART_COLOR, project);
@@ -586,7 +621,9 @@ export class FieldLayer {
       ctx.font = `500 11px ${FONT_FAMILY}`;
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
-      const name = `${SITE_INFO[site.kind].name}${site.spent ? (site.kind === 'den' ? ', destroyed' : ', stripped') : ''}`;
+      // Whoever has said who they are is called by their name.
+      const who = talk?.lines.find(({ at }) => at === site.id)?.who;
+      const name = who ?? `${SITE_INFO[site.kind].name}${site.spent ? `, ${SPENT[site.kind] ?? 'stripped'}` : ''}`;
       ctx.strokeText(name, p.x, p.y + r + 12);
       ctx.fillStyle = SITE_COLOR[site.kind];
       ctx.fillText(name, p.x, p.y + r + 12);
