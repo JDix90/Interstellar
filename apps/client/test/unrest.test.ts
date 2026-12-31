@@ -83,6 +83,16 @@ describe('where ships are built', () => {
 });
 
 describe('the way to a shipyard', () => {
+  it('comes first on the card for whoever pressed the spaceport, until there is one', () => {
+    const kinds = (port: boolean, ...works: Work[]) => worldFacts(storeOf({ holdings: mine, works: built(...works) }), 7, place, detail, main, port).works.map(({ kind }) => kind);
+    const city = work(main, 'city');
+    const rest = kinds(false, city).filter((kind) => kind !== 'shipyard');
+    expect(kinds(false, city)).toEqual([...rest, 'shipyard']);
+    expect(kinds(true, city)).toEqual(['shipyard', ...rest]);
+    expect(kinds(true, city, work(ORBIT, 'shipyard', { level: 0, doneAt: Date.now() + 9000 }))).toEqual(['shipyard', ...rest]);
+    expect(kinds(true, city, work(ORBIT, 'shipyard'))).toEqual(rest);
+  });
+
   const step = (more: Partial<typeof welcome>) => yardStep(storeOf({ holdings: mine, ...more }), 7, place);
   const city = work(main, 'city');
 

@@ -40,13 +40,13 @@ export interface WorldFacts {
   stock: string;
 }
 
-/** Everything the card says about a world, or the asteroid belt, as things stand. */
-export function worldFacts(store: GameStore, seed: number, system: StarSystem, detail: SystemDetail, index: number): WorldFacts {
+/** Everything the card says about a world, or the asteroid belt, as things stand. `port` is for whoever pressed the spaceport over it, not the world. */
+export function worldFacts(store: GameStore, seed: number, system: StarSystem, detail: SystemDetail, index: number, port = false): WorldFacts {
   const body = detail.bodies[index];
   // What is added to a shipyard is on the card of the shipyard.
   const works = index < ORBIT ? [] : workRows(store, seed, system, index).filter(({ kind }) => !isPart(kind));
-  // A shipyard is fixed to the spaceport over the main world, so that is where people look for the way to build one.
-  if (body?.main) works.push(...workRows(store, seed, system, ORBIT).filter(({ kind, level }) => kind === 'shipyard' && !level));
+  // A shipyard is fixed to the spaceport over the main world, so that is where people look for the way to build one: first of all, if it is the spaceport they pressed.
+  if (body?.main) works[port ? 'unshift' : 'push'](...workRows(store, seed, system, ORBIT).filter(({ kind, level }) => kind === 'shipyard' && !level));
   const room = index < ORBIT ? '' : roomText(store, seed, system, index);
   const stock = room ? stockText(store) : '';
   const holder = store.holdings.get(system.id);
@@ -129,14 +129,15 @@ export function worldFacts(store: GameStore, seed: number, system: StarSystem, d
 export interface WorldCard {
   /** Which card is open, or null. */
   readonly at: number | null;
-  open(system: StarSystem, detail: SystemDetail, index: number): void;
+  /** `port` is for whoever pressed the spaceport over the world. */
+  open(system: StarSystem, detail: SystemDetail, index: number, port?: boolean): void;
   close(): void;
   readonly showing: boolean;
 }
 
 export function setupWorldCard(store: GameStore, seed: number, handlers: { /** Send ships to read a part of the relic here. */ onStudy(system: StarSystem, part: number): void; onWake(relic: RelicPower, at?: string): void; onScan(system: string, body: number): void; onScanAll(system: string): void; onRaise(system: string, body: number, kind: WorkKind): void; onRig(system: string, body: number, kind: WorkKind): void; onRaze(system: string, body: number, kind: WorkKind): void; /** Asks for the shipyard's card. */ onYard(): void }): WorldCard {
   const card = el<HTMLDialogElement>('world');
-  let shown: { system: StarSystem; detail: SystemDetail; index: number } | null = null;
+  let shown: { system: StarSystem; detail: SystemDetail; index: number; port: boolean } | null = null;
   let built = '';
 
   const button = (id: string, offer: Offer | null) => {
@@ -239,8 +240,8 @@ export function setupWorldCard(store: GameStore, seed: number, handlers: { /** S
 
   const update = () => {
     if (!shown) return;
-    const { system, detail, index } = shown;
-    const facts = worldFacts(store, seed, system, detail, index);
+    const { system, detail, index, port } = shown;
+    const facts = worldFacts(store, seed, system, detail, index, port);
     el('worldName').textContent = facts.title;
     el('worldKind').textContent = facts.kind;
     el('worldSwatch').style.background = detail.bodies[index] ? bodyColor(detail.bodies[index]!) : index === ORBIT || index === YARD ? '#7ff0dc' : index === RELIC ? RELIC_COLOR : '#9a8a74';
@@ -303,9 +304,10 @@ export function setupWorldCard(store: GameStore, seed: number, handlers: { /** S
   setInterval(update, 200);
 
   return {
-    open(system, detail, index) {
-      shown = { system, detail, index };
+    open(system, detail, index, port = false) {
+      shown = { system, detail, index, port };
       update();
+      if (port) card.scrollTop = 0;
       if (card.open) return;
       const before = document.activeElement;
       card.show();
