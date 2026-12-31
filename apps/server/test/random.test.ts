@@ -1130,7 +1130,7 @@ describe('World: random play', () => {
   }, 60_000);
 
   // The game's rules hold for any seed. In these, everything counted below also happens to come up, and what is rare in at least one of them.
-  it.each([[24, 'struck avenged raided captures cancelled'], [31, 'struck avenged raided captures cancelled'], [41, 'struck raided captures cancelled']])('does so with wardens, and enemies sharing systems (seed %i)', (seed, rare) => {
+  it.each([[22, 'struck avenged raided captures cancelled'], [23, 'struck avenged raided captures cancelled'], [24, 'struck avenged raided captures cancelled']])('does so with wardens, and enemies sharing systems (seed %i)', (seed, rare) => {
     const { counts, store } = play(seed, 2500, true);
     expect(counts.settled).toBeGreaterThan(5);
     expect(counts.built).toBeGreaterThan(20);

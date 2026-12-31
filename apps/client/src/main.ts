@@ -1237,7 +1237,7 @@ function start(data: GalaxyData): void {
   let tideCard: { key: string; system: string; empty: boolean } | null = null;
 
   /** What leaving ships to fight means. */
-  const autoText = (count: number): string => (count === 1 ? 'it takes on everything there at once, to the end.' : 'they take on everything there at once, and fall back at half strength.');
+  const autoText = (count: number): string => (count === 1 ? 'it takes on everything there at once, to the end.' : 'they take on everything there at once. Once half are lost, the rest fall back to safety.');
 
   /** How leaving them to it would go, as near as anyone can tell beforehand, or null until the server has said. */
   function oddsText(system: string): { text: string; good: boolean } | null {
@@ -1246,7 +1246,7 @@ function start(data: GalaxyData): void {
     const { wins, left, of } = odds;
     const good = wins && left * 2 >= of;
     if (of === 1) return { text: wins ? 'Likely a win' : left > 0 ? 'Likely beaten back' : 'Likely lost', good };
-    return { text: `Likely a ${wins ? 'win' : 'loss'}: ${left === of ? 'all' : left === 0 ? 'none' : `about ${left} of ${of}`} would survive`, good };
+    return { text: `Likely a ${wins ? 'win' : 'loss'}: ${left === of ? 'all' : left === 0 ? 'none' : `about ${left} of ${of}`} would ${wins || left === 0 ? 'survive' : 'get away'}`, good };
   }
   /** Asks after it, now and then, for as long as the choice is there. */
   let askedOdds = { system: '', at: 0 };
@@ -1317,7 +1317,7 @@ function start(data: GalaxyData): void {
       el('standoffText').textContent =
         there === null
           ? `${what} Nothing defends the system, so it ${threat.strike.from ? 'takes something you built' : 'falls'} unless you get ships there or build defences first.`
-          : `${what} You have ${there} there. Take command to fight it yourself, or leave them to it: ${threat.wouldHold ? 'by themselves they would hold.' : 'by themselves they would not hold.'}`;
+          : `${what} You have ${there} there. Take command to fight it yourself, or leave them to it: ${threat.wouldHold ? 'by themselves they would hold.' : `by themselves they would not hold${threat.ships.length > 1 ? ', and half the ships would get away' : ''}.`}`;
       return { key, system, empty: there === null };
     }
     return null;

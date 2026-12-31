@@ -141,7 +141,7 @@ describe('what comes with a signal', () => {
       let [won, lost] = [0, 0];
       for (let game = 0; game < 6; game++) {
         const rng = createRng(ships * 100 + game);
-        const field = new Field([], 0, { sites: [], raiders: [], pack: ships * 1000 + game }, [], [], () => rng.next());
+        const field = new Field([], 0, { sites: [], raiders: [], pack: ships * 1000 + game, carries: true }, [], [], () => rng.next());
         for (let i = 0; i < ships; i++) field.add(`s${i}`, 'ada', 100, 0.1, () => false, i % 4 === 3 ? 'bulwark' : 'cutter');
         const at = field.placeOf('s0')!;
         const size = ambushFor(ships);

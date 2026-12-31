@@ -128,7 +128,7 @@ export const TOPICS: readonly Topic[] = [
   },
   {
     id: 'meeting', group: 'Fighting', title: 'Meeting enemies',
-    text: () => 'When your ships reach a system held against them, you choose. "Take command" opens the system, where you fly them yourself. "Let them fight" settles it at once by numbers, fits and damage. Until you choose they wait out of reach. Enemies that meet on the way settle it at once too, so send ships together: a group that loses half its ships turns back. Lost ships are gone for good, and you build new ones. A pilot with no ships and nowhere to build is given one.',
+    text: () => 'When your ships reach a system held against them, you choose. "Take command" opens the system, where you fly them yourself. "Let them fight" settles it at once by numbers, fits and damage. Until you choose they wait out of reach. Enemies that meet on the way settle it at once too, so send ships together: a group that loses half its ships turns back. Left to themselves in a system, ships that are losing fall back to your nearest safe system in the same way. One on its own fights to the end. Lost ships are gone for good, and you build new ones. A pilot with no ships and nowhere to build is given one.',
   },
   {
     id: 'building', group: 'Your empire', title: 'Building on worlds',

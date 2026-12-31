@@ -111,6 +111,8 @@ import {
 export const FIELD_RADIUS = 240;
 /** Ships arriving at a system appear this far out: inside the haven, and beyond where any warden wakes. */
 export const ENTRY_RADIUS = 72;
+/** How far apart ships that wait there are, in radians round the middle. */
+const EDGE_STEP = 0.1;
 /** Ships arrive at least this far from any enemy ship, where the edge has room for it. */
 export const CLEAR_ENTRY = 40;
 /** How long one step of the simulation covers, in milliseconds. */
@@ -789,10 +791,12 @@ export class Field {
     return [...this.ships.values()].some((ship) => !inHaven(ship));
   }
 
-  /** Whether a ship is out in the outskirts. */
+  /** Whether a ship is out in the outskirts. One that only has its place at the back of a formation that stands in the haven is not. */
   outside(shipId: string): boolean {
     const ship = this.ships.get(shipId);
-    return ship !== undefined && !inHaven(ship);
+    if (ship === undefined || inHaven(ship)) return false;
+    const command = this.commands.get(shipId)!;
+    return !(command.kind === 'go' && inHaven(command) && Math.hypot(ship.x, ship.y) <= HAVEN_RADIUS + SPACING * 3);
   }
 
   /** Whether raiders here and a player's ships leave each other alone. */
@@ -1085,7 +1089,7 @@ export class Field {
   /** Puts a player's ships back at the edge of the haven, out of reach, after they have broken off a battle settled elsewhere. */
   withdraw(owner: string): void {
     this.shipsOf(owner).filter(inHaven).forEach((ship, n) => {
-      const angle = Math.atan2(ship.y, ship.x) + n * 0.1;
+      const angle = Math.atan2(ship.y, ship.x) + n * EDGE_STEP;
       Object.assign(ship, { x: Math.cos(angle) * ENTRY_RADIUS, y: Math.sin(angle) * ENTRY_RADIUS, vx: 0, vy: 0, aim: null, target: null, burn: false });
       this.commands.set(ship.id, wait(ship));
     });
@@ -1116,19 +1120,41 @@ export class Field {
       at = place;
       room = nearest;
     }
-    if (mate) at = { x: mate.x + 2, y: mate.y + 2 };
+    const beside = mate && !from ? this.besideAtEdge(mate, mates) : null;
+    if (mate) at = beside ?? { x: mate.x + 2, y: mate.y + 2 };
     if (from) at = { x: from.x, y: from.y };
-    this.ships.set(shipId, { ...this.body(shipId, at, FITS[fit].hull), owner, fit, pierced: null, hull: Math.min(FITS[fit].hull, Math.max(1, hull)), heading: mate?.heading ?? Math.atan2(-at.y, -at.x) });
+    this.ships.set(shipId, { ...this.body(shipId, at, FITS[fit].hull), owner, fit, pierced: null, hull: Math.min(FITS[fit].hull, Math.max(1, hull)), heading: (beside ? undefined : mate?.heading) ?? Math.atan2(-at.y, -at.x) });
     // It takes its place in the formation it joins, if that is going or standing somewhere.
     const lead = from ? undefined : mate && this.commands.get(mate.id);
     this.commands.set(shipId, wait(at));
     this.told.set(shipId, this.orders);
-    if (lead?.kind !== 'go') return;
+    if (beside || lead?.kind !== 'go') return;
     const group = mates.filter((ship) => {
       const command = this.commands.get(ship.id)!;
       return command.kind === 'go' && distance(command, lead) < 0.1;
     });
     this.arrange([...group, this.ships.get(shipId)!], lead, lead.facing, lead.pace);
+  }
+
+  /**
+   * The free place nearest to a ship that waits at the edge of the haven, along
+   * the edge. A formation there would have its front in reach of whatever
+   * guards the system and its back out in the outskirts. Null if it is
+   * somewhere else, or going somewhere, or at a signal, which has neither.
+   */
+  private besideAtEdge(mate: ShipBody, mates: readonly ShipBody[]): Point | null {
+    const waiting = (ship: ShipBody): Point | null => {
+      const command = this.commands.get(ship.id)!;
+      return command.kind === 'go' && command.dx === 0 && command.dy === 0 && Math.abs(Math.hypot(command.x, command.y) - ENTRY_RADIUS) < 1 ? command : null;
+    };
+    const by = this.plan.carries ? null : waiting(mate);
+    if (!by) return null;
+    const taken = mates.flatMap((ship) => waiting(ship) ?? []);
+    for (let n = 1; ; n++) {
+      const angle = Math.atan2(by.y, by.x) + (n % 2 === 1 ? 1 : -1) * Math.ceil(n / 2) * EDGE_STEP;
+      const place = { x: Math.cos(angle) * ENTRY_RADIUS, y: Math.sin(angle) * ENTRY_RADIUS };
+      if (n * EDGE_STEP > Math.PI * 2 || taken.every((other) => distance(other, place) > SPACING * 0.9)) return place;
+    }
   }
 
   /** Changes a ship's fit. It is as damaged after as before. */

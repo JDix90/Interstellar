@@ -80,7 +80,17 @@ At a slower `GALAXY_PACE` the ship, the mine and the freighter take that many ti
 | Renown earned | 0 | 1, 6, 1 | 0, 2, 0 |
 | Credits, from 150 | 2,500 | 2,500 | 2,500 |
 
-Prepared means two batteries a system and eight ships on Relieve. All eight ships were lost by the end in every prepared run: they fought to the last, for one to three systems more. That is the least settled figure here.
+Prepared means two batteries a system and eight ships on Relieve. In those runs all eight ships were lost by the end: they fought to the last.
+
+**The same, now that ships nobody flies fall back** (prepared, twelve runs, seeds 1 to 12)
+
+| | Just before | Now |
+|---|---|---|
+| Systems left of 8 | 6.7 | 6.7 |
+| Ships left of 8 | 1.1 | 3.0 |
+| Runs with no ship left | 8 of 12 | 2 of 12 |
+| Batteries left of 16 | 3.5 | 7.8 |
+| The rival's ships left of 8 | 6.9 | 7.6 |
 
 **Answering something that happened while away** takes two presses: the entry in the log, then the order. A dispatch takes the same.
 
