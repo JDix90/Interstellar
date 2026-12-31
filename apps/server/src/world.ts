@@ -3805,12 +3805,14 @@ export class World {
 
   /**
    * Builds something on a world of a system a player holds, or in its belt, or
-   * its next level. It is paid for at once, and goes up in time.
+   * its next level. It is paid for at once, and goes up in time. `by` is the
+   * Rigger that is to do it, if it takes one and that one is there and free.
    */
-  raise(playerId: string, at: string, body: number, kind: WorkKind): Outcome {
+  raise(playerId: string, at: string, body: number, kind: WorkKind, by?: string): Outcome {
     const now = this.now();
     this.advance(now);
     const outcome = this.raiseAt(playerId, at, body, kind, now);
+    if (outcome.ok && by !== undefined) this.putTo(playerId, by, { system: at, body, kind });
     this.finish(now);
     return outcome;
   }
@@ -8818,6 +8820,15 @@ export class World {
     return this.worksAt(job.system).find((work) => work.body === job.body && work.kind === job.kind && work.site?.by === 'riggers');
   }
 
+  /** Has one Rigger, by its id, build something in the system it waits in. Returns whether it is free to, and there. */
+  private putTo(owner: string, id: string, job: NonNullable<Rigger['job']>): boolean {
+    const rigger = this.riggers.get(id);
+    if (!rigger || rigger.owner !== owner || rigger.job || rigger.journey || rigger.at !== job.system || !this.siteOf({ ...rigger, job })) return false;
+    rigger.job = { ...job };
+    this.changedRigger(rigger);
+    return true;
+  }
+
   /** Sends whichever of a pilot's idle Riggers can be there first to build something. */
   private sendRigger(owner: string, job: NonNullable<Rigger['job']>, t: number): boolean {
     let best: { rigger: Rigger; journey: Journey | null; at: number } | null = null;
@@ -8882,8 +8893,8 @@ export class World {
     this.rigsStale = false;
   }
 
-  /** Sends another of a player's Riggers to something they are building. */
-  rig(playerId: string, at: string, body: number, kind: WorkKind): Outcome {
+  /** Sends another of a player's Riggers to something they are building: the one named, if it is there and free, or the nearest that is. */
+  rig(playerId: string, at: string, body: number, kind: WorkKind, by?: string): Outcome {
     const now = this.now();
     this.advance(now);
     const outcome = ((): Outcome => {
@@ -8893,7 +8904,8 @@ export class World {
       if (work?.site?.by !== 'riggers') return fail('no-work', 'There is nothing there for a Rigger to build.');
       const crew = this.riggersOf(playerId).filter(({ job }) => job?.system === at && job.body === body && job.kind === kind).length;
       if (crew >= MOST_CREW) return fail('busy', 'There is no room for another Rigger there.');
-      return this.sendRigger(playerId, { system: at, body, kind }, now) ? { ok: true } : fail('no-rigger', 'You have no Rigger free.');
+      const job = { system: at, body, kind };
+      return (by !== undefined && this.putTo(playerId, by, job)) || this.sendRigger(playerId, job, now) ? { ok: true } : fail('no-rigger', 'You have no Rigger free.');
     })();
     this.finish(now);
     return outcome;

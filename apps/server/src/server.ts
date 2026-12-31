@@ -361,9 +361,9 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
           case 'survey':
             return world.survey(playerId, message.at);
           case 'raise':
-            return world.raise(playerId, message.at, message.body, message.kind);
+            return world.raise(playerId, message.at, message.body, message.kind, message.by);
           case 'rig':
-            return world.rig(playerId, message.at, message.body, message.kind);
+            return world.rig(playerId, message.at, message.body, message.kind, message.by);
           case 'patrol':
             return world.answerPatrol(playerId, message.act);
           case 'abandon':

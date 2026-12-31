@@ -787,6 +787,13 @@ kbd {
   padding-right: 6px;
 }
 
+/* What the Rigger picked is doing. */
+#flightRig:not([hidden]) {
+  display: block;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
 #sysPaint {
   display: grid;
   place-items: center;

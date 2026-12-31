@@ -81,6 +81,27 @@ describe('Riggers', () => {
     expect(work(outpost, far, 'mine')).toMatchObject({ doneAt: null, site: undefined });
   });
 
+  it('are the one that was asked for, if it is there and free', () => {
+    const { world, ada, riggers, deep } = crew(3);
+    const [first, second, third] = riggers().map(({ id }) => id) as [string, string, string];
+    const doing = (id: string) => riggers().find((rigger) => rigger.id === id)!.job?.kind ?? null;
+    const body = spotFor(capital, 'mine');
+    expect(world.raise(ada, capital, body, 'mine', third)).toEqual({ ok: true });
+    expect([first, second, third].map(doing)).toEqual([null, null, 'mine']);
+    expect(world.rig(ada, capital, body, 'mine', second)).toEqual({ ok: true });
+    expect([first, second, third].map(doing)).toEqual([null, 'mine', 'mine']);
+    // One that is busy, or somewhere else, or somebody else's, is not taken away from what it does: the nearest free one goes.
+    expect(world.raise(ada, capital, ORBIT, 'relay', second)).toEqual({ ok: true });
+    expect([first, second, third].map(doing)).toEqual(['relay', 'mine', 'mine']);
+    deep.giveRigger(ada, capital);
+    const bob = world.join(undefined, 'Bob').playerId;
+    const his = riggers(bob)[0]!;
+    const far = spotFor(middle, 'mine');
+    expect(world.raise(ada, middle, far, 'mine', his.id)).toEqual({ ok: true });
+    expect(riggers(bob)).toEqual([his]);
+    expect(riggers().map(({ job }) => job?.system)).toContain(middle);
+  });
+
   it('build several things at once in a system, and see to what waits as they come free', () => {
     const { world, ada, riggers, until, work } = crew(1);
     const [mine, other] = [spotFor(capital, 'mine'), ORBIT];
