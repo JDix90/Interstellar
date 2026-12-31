@@ -104,3 +104,6 @@ export function nameInStatic(seed: number, system: string, n: number, writers: r
   const rng = rngFor('static', seed, `${system}|${n}`);
   return writers.length > 0 && n % KNOWN_NAME === KNOWN_NAME - 1 ? rng.pick(writers) : personName(rng);
 }
+/** One in this many is that of whoever is listening, if it may be at all: see StaticEar. */
+export const OWN_NAME = 50;
+export const callsYou = (seed: number, player: string, n: number): boolean => rngFor('calls', seed, `${player}|${n}`).int(OWN_NAME) === 0;

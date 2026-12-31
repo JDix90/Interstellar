@@ -230,7 +230,7 @@ The galaxy had things to fight and things to build, and little to come upon. It 
 - **Choices, not fights.** Four of the six new signals ask for a decision and two for something other than winning: keeping still, and giving chase. What you choose comes back to you ten minutes later, by name.
 - **Logs are useful first.** Each says one thing about a real place near by that this pilot does not know yet. That is why they are worth reading, and why the mood in them is believed.
 - **The number.** It stands at the foot of the Tide's panel with no word beside it, and goes down, one by one, when you next look after a Tide. It is worked out from what the Tide really took from everyone.
-- **The names.** Heard only by staying where nothing makes you stay. Everybody who listens there at the same moment hears the same one, and some of them are people whose logs you can find.
+- **The names.** Heard only by staying where nothing makes you stay. Everybody who listens there at the same moment hears the same one, and some of them are people whose logs you can find. Very rarely it is your own, which nobody else hears. Then it waits, and reads no more.
 - **The background says what is near.** It is quiet, made in code like every other sound, and mostly there to be missed: it goes a layer at a time as a Tide comes.
 - **The door can cost a ship.** One in eight. The button says so before you press it, it never takes your only ship, and nothing makes you use it.
 - **What to watch.** Whether people read what is said or press the first button. Whether anybody notices the number without being told. Whether the background is turned off after an hour.

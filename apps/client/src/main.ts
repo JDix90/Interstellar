@@ -794,7 +794,23 @@ function start(data: GalaxyData): void {
   }
   store.subscribe(updateOmens);
   // What is heard under everything else, and what calls from far off now and then: see ambience.ts.
-  const ear = new StaticEar(data.seed, (system) => store.near(system));
+  const ear = new StaticEar(data.seed, (system) => store.near(system), {
+    last: () => {
+      try {
+        return Number(localStorage.getItem(keyed('atlas.called'))) || null;
+      } catch {
+        // Blocked storage: rather never than too often.
+        return Infinity;
+      }
+    },
+    called: (at) => {
+      try {
+        localStorage.setItem(keyed('atlas.called'), String(at));
+      } catch {
+        // Not kept.
+      }
+    },
+  });
   let callsAt = 0;
   function updateAmbience(): void {
     const here = closeUp && { system: data.systems[closeUp.index]!, signal: closeUp.signal ? closeUp.place.id : null };

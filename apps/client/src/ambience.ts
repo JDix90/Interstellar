@@ -1,4 +1,4 @@
-import { HAVEN_RADIUS, RELIC_RADIUS, nameInStatic, hasLog, logWriter, outskirtsOf, relicPost, type Point, type StarSystem } from '@galaxy/shared';
+import { HAVEN_RADIUS, RELIC_RADIUS, callsYou, nameInStatic, hasLog, logWriter, outskirtsOf, relicPost, type Point, type StarSystem } from '@galaxy/shared';
 import type { GameStore } from './store.ts';
 import type { Layer, SoundName } from './sounds.ts';
 
@@ -77,6 +77,9 @@ export const HEARS_NAMES = 24;
 const LISTEN_MS = 5000;
 /** From one name to the next: about as long as it takes to say one, and then to wait for an answer. */
 export const NAME_EVERY_MS = 9000;
+/** A listener's own name comes to nobody who has not stayed for this many others, and then not again for this long. */
+export const OWN_AFTER = 5;
+export const OWN_APART_MS = 3 * 24 * 3_600_000;
 /** Raiders this near drown it out. */
 const DROWNS = 80;
 
@@ -88,20 +91,33 @@ export interface Name {
   y: number;
 }
 
+/** When the listener last heard their own name, kept from visit to visit. */
+export interface Calls {
+  last(): number | null;
+  called(at: number): void;
+}
+
 /** Listens for names. Ask every second or so. */
 export class StaticEar {
-  private at: { key: string; since: number } | null = null;
+  /** Where the player is listening, since when, how many names they have heard there, and whether theirs was one. */
+  private at: { key: string; since: number; heard: number; called: boolean } | null = null;
   private last = -1;
 
   private readonly seed: number;
   private readonly near: (system: string) => readonly string[];
+  private readonly calls: Calls;
 
-  constructor(seed: number, near: (system: string) => readonly string[]) {
+  constructor(seed: number, near: (system: string) => readonly string[], calls: Calls) {
     this.seed = seed;
     this.near = near;
+    this.calls = calls;
   }
 
-  /** The name being read at this moment, once. Whoever listens anywhere near the same place hears the same one. */
+  /**
+   * The name being read at this moment, once. Whoever listens anywhere near
+   * the same place hears the same one, but for their own, which only they
+   * hear. After that there is only the wait, for as long as they stay.
+   */
   hear(store: GameStore, now = store.now()): Name | null {
     const { field, you } = store;
     const units = field ? [...field.units.values()] : [];
@@ -114,13 +130,22 @@ export class StaticEar {
       return null;
     }
     const key = `${field.system}|${site.id}`;
-    if (this.at?.key !== key) this.at = { key, since: now };
+    if (this.at?.key !== key) this.at = { key, since: now, heard: 0, called: false };
     const n = Math.floor(now / NAME_EVERY_MS);
     // Never from the middle of one.
     if (n * NAME_EVERY_MS < this.at.since + LISTEN_MS || n === this.last) return null;
     this.last = n;
+    if (this.at.called) return null;
+    const where = { site: site.id, x: site.x, y: site.y };
+    const [own, last] = [store.me?.name, this.calls.last()];
+    if (own && this.at.heard >= OWN_AFTER && (last === null || now - last >= OWN_APART_MS) && callsYou(this.seed, you!, n)) {
+      this.at.called = true;
+      this.calls.called(now);
+      return { text: own, ...where };
+    }
+    this.at.heard++;
     const place = store.signals.get(field.system)?.base ?? field.system;
-    return { text: nameInStatic(this.seed, place, n, this.writers(place)), site: site.id, x: site.x, y: site.y };
+    return { text: nameInStatic(this.seed, place, n, this.writers(place)), ...where };
   }
 
   /** Whoever left a log in a derelict here, or in the systems next to it. */

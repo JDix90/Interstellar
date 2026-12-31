@@ -576,7 +576,9 @@ export class FieldLayer {
     ctx.lineWidth = 3;
     ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
     ctx.fillStyle = '#cfeaf7';
-    const y = p.y - Math.max(14, solid.reach(`d${whisper.site}`)) - 14;
+    // Clear of the ships that are listening, and of what is written over them.
+    const over = this.placed.filter(({ x, y }) => Math.abs(x - p.x) < 110 && Math.abs(y - p.y) < 110).map(({ y, r }) => y - Math.max(12, r) - 22);
+    const y = Math.min(p.y - Math.max(14, solid.reach(`d${whisper.site}`)), ...over) - 14;
     ctx.strokeText(whisper.text, p.x, y);
     ctx.fillText(whisper.text, p.x, y);
     ctx.restore();

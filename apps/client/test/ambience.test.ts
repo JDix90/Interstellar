@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LIVERY, generateGalaxy, logWriter, hasLog, nameInStatic, outskirtsOf, relicPost, type FieldUnit, type FieldView, type Player, type ServerMessage } from '@galaxy/shared';
-import { HEARS_NAMES, NAME_EVERY_MS, StaticEar, aroundOf, farOff, levelsFor, soundOfName, type Around, type Mood } from '../src/ambience.ts';
+import { DEFAULT_LIVERY, OWN_NAME, callsYou, generateGalaxy, logWriter, hasLog, nameInStatic, outskirtsOf, relicPost, type FieldUnit, type FieldView, type Player, type ServerMessage } from '@galaxy/shared';
+import { HEARS_NAMES, NAME_EVERY_MS, OWN_AFTER, OWN_APART_MS, StaticEar, type Calls, aroundOf, farOff, levelsFor, soundOfName, type Around, type Mood } from '../src/ambience.ts';
 import { countFrom } from '../src/tidePanel.ts';
 import { LAYERS, type Layer } from '../src/sounds.ts';
 import { GameStore } from '../src/store.ts';
@@ -99,11 +99,13 @@ describe('where a player is, to the ear', () => {
 describe('names in the static', () => {
   const system = galaxy.systems[20]!.id;
   const near = () => [] as string[];
+  /** Somebody who has only just been called by name, and is not again. */
+  const never: Calls = { last: () => Infinity, called: () => {} };
   const beacon = { id: 3, kind: 'beacon', x: 100, y: 0, spent: false, hull: null, aim: null, progress: 0 } as FieldView['sites'][number];
   const T = 1000 * NAME_EVERY_MS;
 
   /** What is heard over a while, asking twice a second. */
-  function heard(store: GameStore, ms: number, from = T, ear = new StaticEar(galaxy.seed, near)) {
+  function heard(store: GameStore, ms: number, from = T, ear = new StaticEar(galaxy.seed, near, never)) {
     const names: { t: number; text: string }[] = [];
     for (let t = from; t < from + ms; t += 500) {
       const name = ear.hear(store, t);
@@ -132,9 +134,35 @@ describe('names in the static', () => {
     const from = galaxy.systems.map(({ id }) => id).find((id) => outskirtsOf(galaxy.seed, id).sites.some((site) => site.kind === 'derelict' && hasLog(galaxy.seed, id, site.id)))!;
     const site = outskirtsOf(galaxy.seed, from).sites.find((other) => other.kind === 'derelict' && hasLog(galaxy.seed, from, other.id))!;
     const writer = logWriter(galaxy.seed, from, site.id);
-    const names = heard(inside(system, { x: 100, y: 0 }, [beacon]), 200_000, T, new StaticEar(galaxy.seed, () => [from]));
+    const names = heard(inside(system, { x: 100, y: 0 }, [beacon]), 200_000, T, new StaticEar(galaxy.seed, () => [from], never));
     expect(names.some(({ text }) => text === writer)).toBe(true);
     expect(names.some(({ text }) => text !== writer)).toBe(true);
+  });
+
+  it('are very rarely the listener\'s own, and then nothing more is read while they stay', () => {
+    const slots = Array.from({ length: 50 * OWN_NAME }, (_, n) => 1000 + n).filter((n) => callsYou(galaxy.seed, 'p1', n));
+    expect(slots.length / 50).toBeGreaterThan(0.6);
+    expect(slots.length / 50).toBeLessThan(1.4);
+    const n = slots.find((slot, i) => i > 0 && slot - slots[i - 1]! > 20)!;
+    const store = inside(system, { x: 100, y: 0 }, [beacon]);
+    const before = (names: number) => (n - names) * NAME_EVERY_MS - 6000;
+    let last: number | null = null;
+    const calls: Calls = { last: () => last, called: (at) => (last = at) };
+    // Somebody who came too late to have heard enough of the others.
+    const early = heard(store, 120_000, before(OWN_AFTER - 1), new StaticEar(galaxy.seed, near, calls));
+    expect(early.some(({ text }) => text === 'Ada')).toBe(false);
+    expect(last).toBeNull();
+    // Somebody who stayed.
+    const ear = new StaticEar(galaxy.seed, near, calls);
+    const names = heard(store, 200_000, before(OWN_AFTER), ear).map(({ text }) => text);
+    expect(names).toHaveLength(OWN_AFTER + 1);
+    expect(names.indexOf('Ada')).toBe(OWN_AFTER);
+    expect(Math.floor(last! / NAME_EVERY_MS)).toBe(n);
+    // Not again the next time, however long they stay, until days have passed.
+    const again = heard(store, 200 * NAME_EVERY_MS, last! + 3_600_000, new StaticEar(galaxy.seed, near, calls));
+    expect(again.length).toBeGreaterThan(150);
+    expect(again.some(({ text }) => text === 'Ada')).toBe(false);
+    expect(OWN_APART_MS).toBeGreaterThan(24 * 3_600_000);
   });
 
   it('take as long to say as they are long', () => {
