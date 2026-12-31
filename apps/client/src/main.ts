@@ -2353,7 +2353,7 @@ function start(data: GalaxyData): void {
   const worldCard = setupWorldCard(store, data.seed, { onStudy: study, onWake: (relic, at) => game.wake(relic, at), onScan: (at, body) => game.scan(at, body), onScanAll: (at) => game.survey(at), onRaise: (at, body, kind) => game.raise(at, body, kind, rigFor(at)), onRig: (at, body, kind) => game.rig(at, body, kind, rigFor(at)), onRaze: (at, body, kind) => game.raze(at, body, kind), onYard: visitYard });
 
   /** Shows what is known of a world, and what can be done about it. */
-  function openWorld(body: number): void {
+  function openWorld(body: number, port = false): void {
     if (!closeUp || closeUp.signal) return;
     const system = closeUp.place;
     if (body === YARD) {
@@ -2362,7 +2362,7 @@ function start(data: GalaxyData): void {
       updateOrders();
     }
     if (sheetsBelow()) passages.hush();
-    worldCard.open(system, systemDetail(data.seed, system), body);
+    worldCard.open(system, systemDetail(data.seed, system), body, port);
   }
 
   /** The city there is to see on a world that has risen and has none on record: less of it, and then all dark, as the siege goes on. */
@@ -2495,7 +2495,7 @@ function start(data: GalaxyData): void {
       if (enemy) return goFor(enemy);
       // What stands in the space here opens the card of the world it belongs to.
       const built = field && fieldLayer.pickBuilt(e.clientX, e.clientY);
-      if (built) return openWorld(onPort(built.kind) ? YARD : built.body);
+      if (built) return openWorld(onPort(built.kind) ? YARD : built.body, built.kind === 'city');
       const mark = fieldLayer.pickMark(e.clientX, e.clientY);
       if (mark) return openWorld(mark === RELIC_ID ? RELIC : YARD);
       const world = closeUp.view.pick(e.clientX, e.clientY, shipsHere().length > 0);
