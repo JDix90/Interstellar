@@ -128,10 +128,10 @@ export type ClientMessage =
   | { type: 'scan'; at: string; body: number }
   /** Have a cutter of mine go round all the worlds there that nobody could build on yet, scanning one after another. */
   | { type: 'survey'; at: string }
-  /** Build something on a world of a system I hold, or in its belt, or its next level. On any world but the main one something new needs a scan of it first. */
-  | { type: 'raise'; at: string; body: number; kind: WorkKind }
-  /** Send another of my Riggers to something they are building. */
-  | { type: 'rig'; at: string; body: number; kind: WorkKind }
+  /** Build something on a world of a system I hold, or in its belt, or its next level. On any world but the main one something new needs a scan of it first. `by` is a Rigger of mine there that is to do it, if it is free. */
+  | { type: 'raise'; at: string; body: number; kind: WorkKind; by?: string }
+  /** Send another of my Riggers to something they are building: the one named if it is there and free, or the nearest. */
+  | { type: 'rig'; at: string; body: number; kind: WorkKind; by?: string }
   /** Say what to do about the patrol that has stopped my ships. */
   | { type: 'patrol'; act: PatrolAct }
   /** Give up a system I hold, which is not my capital. */
@@ -471,7 +471,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       if (!isShortString(at, 80) || !Number.isInteger(body) || (body as number) < ORBIT || (body as number) >= 64) return null;
       if (message.type === 'scan') return body === ORBIT ? null : { type: 'scan', at, body: body as number };
       if (!isWorkKind(kind)) return null;
-      return message.type === 'rig' ? { type: 'rig', at, body: body as number, kind } : { type: message.type, at, body: body as number, kind };
+      if (message.type === 'raze') return { type: 'raze', at, body: body as number, kind };
+      const { by } = message;
+      if (by !== undefined && !isShortString(by, 40)) return null;
+      return { type: message.type, at, body: body as number, kind, ...(by === undefined ? {} : { by }) };
     }
     case 'great':
       return isShortString(message.at, 80) && isGreatKind(message.kind) ? { type: 'great', at: message.at, kind: message.kind } : null;

@@ -105,6 +105,10 @@ export class FieldLayer {
   private placed: { id: string; x: number; y: number; r: number }[] = [];
   /** The same for what they can be sent after, with where each is in the field. */
   private prey: { id: string; x: number; y: number; r: number; at: Point }[] = [];
+  /** Where this player's Riggers were last drawn, at work or not. */
+  private rigs: { id: string; x: number; y: number; r: number }[] = [];
+  /** The one of them that is picked. */
+  rig: string | null = null;
   /** Where a capital's own shipyard and a relic were last drawn, by what each goes by in the scene. */
   private marks: { id: typeof YARD_ID | typeof RELIC_ID; x: number; y: number; r: number; /** How far down its name is. */ name: number }[] = [];
   /** Where friends' stations and depots were last drawn. */
@@ -121,6 +125,18 @@ export class FieldLayer {
   pick(x: number, y: number): string | null {
     const near = this.placed.map((ship) => ({ id: ship.id, r: ship.r, d: Math.hypot(ship.x - x, ship.y - y) })).sort((a, b) => a.d - b.d)[0];
     return near && near.d <= Math.max(16, near.r) ? near.id : null;
+  }
+
+  /** The Rigger of this player's under a point on the screen, unless one of their ships is nearer to it, or null. */
+  pickRig(x: number, y: number, reach = 16): string | null {
+    const off = (at: { x: number; y: number }) => Math.hypot(at.x - x, at.y - y);
+    const near = this.rigs.map((rig) => ({ id: rig.id, r: rig.r, d: off(rig) })).sort((a, b) => a.d - b.d)[0];
+    return near && near.d <= Math.max(reach, near.r) && !this.placed.some((ship) => off(ship) < near.d) ? near.id : null;
+  }
+
+  /** A Rigger of this player's whose middle is inside a box on the screen, or null. */
+  rigWithin({ x0, y0, x1, y1 }: Box): string | null {
+    return this.rigs.find(({ x, y }) => x >= x0 && x <= x1 && y >= y0 && y <= y1)?.id ?? null;
   }
 
   /** This player's ships inside a box on the screen, or touching it. */
@@ -152,7 +168,7 @@ export class FieldLayer {
   }
 
   /** Names what stands here that is not in the field: a capital's shipyard, a relic, and Riggers with nothing to do. `hover` is the one being pointed at. */
-  drawMarks(solid: FieldScene, names: Partial<Record<typeof YARD_ID | typeof RELIC_ID, { text: string; color: string }>>, written: readonly RelicMark[], waiting: readonly { id: string; name: string; color: string }[], hover: string | null, project: Project, dpr: number): void {
+  drawMarks(solid: FieldScene, names: Partial<Record<typeof YARD_ID | typeof RELIC_ID, { text: string; color: string }>>, written: readonly RelicMark[], waiting: readonly { id: string; name: string; color: string; own: boolean }[], hover: string | null, project: Project, dpr: number): void {
     const { ctx } = this;
     this.marks = [];
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -196,11 +212,16 @@ export class FieldLayer {
       ctx.fillStyle = '#fff1c2';
       ctx.fillText(text, p.x, p.y - 8);
     }
-    for (const { id, name, color } of waiting) {
+    for (const { id, name, color, own } of waiting) {
       const at = solid.spot(id);
       const r = solid.reach(id);
-      if (!at || r < CROWDED_PX / 2) continue;
+      if (!at) continue;
       const p = project(at.x, at.y, solid.height(id));
+      if (own) this.rigs.push({ id, ...p, r });
+      if (this.rig === id) this.drawChosen(p.x, p.y, Math.max(15, r * 0.95));
+      if (r < CROWDED_PX / 2 && this.rig !== id) continue;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
       ctx.strokeText(name, p.x, p.y + Math.max(24, r + 12));
       ctx.fillStyle = color;
       ctx.fillText(name, p.x, p.y + Math.max(24, r + 12));
@@ -256,6 +277,7 @@ export class FieldLayer {
   /** Nothing to show: there are no ships to click on either. */
   rest(): void {
     this.placed = [];
+    this.rigs = [];
     this.prey = [];
     this.heart = this.named = null;
     this.moving = false;
@@ -450,6 +472,10 @@ export class FieldLayer {
       const color = isBreaker(unit.id) ? TIDE_COLOR : isPatrol(unit.id) ? PATROL_COLOR : unit.id.startsWith('w') ? wardenColor : isRebel(unit.id) || isRisen(unit.id) || (rebels && /^h\d+$/.test(unit.id)) ? REBEL_COLOR : /^[rh]\d+$/.test(unit.id) ? RAIDER_COLOR : store.players.get(unit.owner!)?.color ?? '#ffffff';
       const r = solid.reach(unit.id);
       if (depot && (unit.owner === store.you || store.relation(unit.owner!) === 'ally')) this.built.push({ ...depot, x: at.x, y: at.y, r });
+      if (what === 'rigger' && unit.owner === store.you) {
+        this.rigs.push({ id: unit.id, x: at.x, y: at.y, r });
+        if (this.rig === unit.id) this.drawChosen(at.x, at.y, Math.max(15, r * 0.95));
+      }
       if (this.box ? boxed.has(unit.id) : this.chosen.has(unit.id) && this.chosen.size < mine.length) this.drawChosen(at.x, at.y, Math.max(15, r * 0.95));
       if (isRisen(unit.id)) this.drawHull(at.x, at.y + r + 12, unit, color, 64);
       else this.drawHull(at.x, at.y + Math.max(13, r * 0.8), unit, color);
