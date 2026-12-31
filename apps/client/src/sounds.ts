@@ -4,16 +4,20 @@
 
 /** Samples a second. Browsers fit it to whatever the speakers want. */
 export const SOUND_RATE = 32_000;
+/** The background is all low, and long: a quarter as many are enough for it, and take a quarter of the time to make. */
+export const BED_RATE = 8000;
+/** The one that whatever is being made now is made at. */
+let rate = SOUND_RATE;
 
 type Samples = Float32Array<ArrayBuffer>;
 type Curve = (t: number) => number;
 
-const lengthOf = (seconds: number) => Math.round(seconds * SOUND_RATE);
+const lengthOf = (seconds: number) => Math.round(seconds * rate);
 
 /** Samples worked out one by one from the time in seconds. */
 function make(seconds: number, at: Curve): Samples {
   const out = new Float32Array(lengthOf(seconds));
-  for (let i = 0; i < out.length; i++) out[i] = at(i / SOUND_RATE);
+  for (let i = 0; i < out.length; i++) out[i] = at(i / rate);
   return out;
 }
 
@@ -33,7 +37,7 @@ const saw = (turns: number) => 2 * (turns - Math.floor(turns)) - 1;
 function tone(seconds: number, pitch: Curve, wave: Curve = sine): Samples {
   let turns = 0;
   return make(seconds, (t) => {
-    turns += pitch(t) / SOUND_RATE;
+    turns += pitch(t) / rate;
     return wave(turns);
   });
 }
@@ -41,7 +45,7 @@ function tone(seconds: number, pitch: Curve, wave: Curve = sine): Samples {
 /** Takes off what is above a pitch, which may change as it goes. */
 function dull(samples: Samples, above: Curve): Samples {
   let y = 0;
-  return samples.map((x, i) => (y += (x - y) * (1 - Math.exp((-2 * Math.PI * above(i / SOUND_RATE)) / SOUND_RATE))));
+  return samples.map((x, i) => (y += (x - y) * (1 - Math.exp((-2 * Math.PI * above(i / rate)) / rate))));
 }
 
 /** Takes off what is below a pitch. */
@@ -51,7 +55,7 @@ function thin(samples: Samples, below: number): Samples {
 }
 
 /** Changes how loud something is as it goes. */
-const shape = (samples: Samples, by: Curve): Samples => samples.map((x, i) => x * by(i / SOUND_RATE));
+const shape = (samples: Samples, by: Curve): Samples => samples.map((x, i) => x * by(i / rate));
 
 /** Comes up over `rise` seconds and dies away: it is down to a third every `fall`. */
 const struck = (rise: number, fall: number): Curve => (t) => (t < rise ? t / rise : Math.exp((rise - t) / fall));
@@ -122,7 +126,7 @@ function clicks(seconds: number, seed: number, peak: number, apart: (random: () 
     const [pitch, knock, gain] = [1700 + 3600 * random() ** 1.5, 480 + 420 * random(), loud(random)];
     const start = lengthOf(t);
     for (let i = 0; i < long; i++) {
-      const s = i / SOUND_RATE;
+      const s = i / rate;
       const ring = sine(pitch * s) * Math.exp(-s / 0.0017) + 0.6 * sine(pitch * 1.63 * s) * Math.exp(-s / 0.0009) + 0.4 * sine(knock * s) * Math.exp(-s / 0.0045);
       out[(start + i) % out.length] = out[(start + i) % out.length]! + ring * gain;
     }
@@ -130,6 +134,58 @@ function clicks(seconds: number, seed: number, peak: number, apart: (random: () 
   const most = out.reduce((max, x) => Math.max(max, Math.abs(x)), 0);
   return out.map((x) => (x * peak) / most);
 }
+
+/** Lets through what is near a pitch, and makes it ring: `wide` is how far to either side it reaches. */
+function near(samples: Samples, pitch: number, wide: number): Samples {
+  const r = Math.exp((-Math.PI * wide) / rate);
+  const [a, b] = [2 * r * Math.cos((2 * Math.PI * pitch) / rate), -r * r];
+  let [y1, y2] = [0, 0];
+  return samples.map((x) => {
+    const y = x * (1 - r) + a * y1 + b * y2;
+    [y1, y2] = [y, y1];
+    return y;
+  });
+}
+
+/** Where a mouth rings when it says each of a few vowels. */
+const VOWELS = [[690, 1180], [410, 1980], [360, 820], [520, 1720], [590, 980]] as const;
+/**
+ * Somebody saying a name of so many beats on a radio a long way off. There are
+ * no words in it: only the rise and fall of one, with static that comes up
+ * before it and stays a little after.
+ */
+function said(beats: number, seed: number): Samples {
+  const random = rolls(seed);
+  const [lead, beat] = [0.45, 0.2];
+  const seconds = lead + beats * beat + 0.75;
+  const words = mix(...Array.from({ length: beats }, (_, i): [Samples, number] => {
+    const [low, high] = VOWELS[Math.floor(random() * VOWELS.length)]!;
+    const long = beat * (0.85 + 0.35 * random());
+    const from = 128 - (34 * i) / beats + 8 * random();
+    const throat = shape(tone(long, (t) => from * (1 - 0.18 * t / long), saw), (t) => Math.sin(Math.min(1, t / long) * Math.PI) ** 0.6);
+    const lips = shape(thin(noise(long, seed + i), 2100), struck(0.004, 0.018));
+    return [later(mix([near(throat, low, 110), 1], [near(throat, high, 150), 0.7], [lips, 0.16]), lead + i * beat), 1];
+  }));
+  const radio = warm(thin(dull(words, () => 2500), 380), 9);
+  const swell: Curve = (t) => Math.min(1, t / 0.35) * Math.min(1, Math.max(0, seconds - t) / 0.55);
+  const hiss = shape(thin(dull(noise(seconds, seed + 50), () => 3400), 900), (t) => swell(t) * (0.8 + 0.2 * sine(t * 6.3)));
+  return finish(mix([shape(radio, (t) => 0.78 + 0.22 * sine(t * 7.1)), 1], [hiss, 0.2]), 0.4);
+}
+
+/** How long each layer of the background goes on before it comes round. Every tone in one goes round a whole number of times in it, so there is no seam. */
+const BED_S = 8;
+const evenly = (pitch: number) => Math.round(pitch * BED_S) / BED_S;
+/** Tones held for as long as the layer lasts, each swelling and sinking `slow` times in it by itself. */
+const held = (...tones: [pitch: number, gain: number, slow: number][]): Samples =>
+  mix(...tones.map(([pitch, gain, slow], i): [Samples, number] => [shape(tone(BED_S, () => evenly(pitch)), (t) => 0.62 + 0.38 * sine((t / BED_S) * slow + i * 0.37)), gain]));
+/** Sets how loud a layer is, without a fade at its end: it has none. */
+function level(samples: Samples, peak: number): Samples {
+  const most = samples.reduce((max, x) => Math.max(max, Math.abs(x)), 0) || 1;
+  return samples.map((x) => (x * peak) / most);
+}
+/** Wind where there is no air: noise that comes and goes. */
+const wind = (seed: number, above: number, below: number, gusts: number): Samples =>
+  shape(loop(thin(dull(noise(BED_S + 1, seed), () => above), below), 1), (t) => 0.55 + 0.45 * sine((t / BED_S) * gusts));
 
 const RECIPES = {
   /** A gun's bolt: a short falling zap. */
@@ -212,16 +268,65 @@ const RECIPES = {
       return 0.1 + random() ** 2 * 0.7;
     }, (random) => 0.25 + 0.75 * random() ** 2);
   },
+  /** One fewer. */
+  count: () => finish(mix([shape(tone(0.12, () => 1900), struck(0.0006, 0.007)), 1], [shape(tone(0.12, () => 410), struck(0.001, 0.014)), 0.7]), 0.3),
+  /** Someone reading a name out, by how many beats it has. */
+  said2: () => said(2, 31),
+  said3: () => said(3, 32),
+  said4: () => said(4, 33),
+  said5: () => said(5, 34),
+  // The background: see ambience.ts for when each is heard.
+  /** Under everything: two low notes that do not quite agree, and enough above them for a small speaker. */
+  deep: () => level(mix([held([55, 1, 1], [55.5, 0.7, 2], [82.5, 0.5, 1], [110, 0.42, 2], [165.25, 0.16, 3]), 1], [wind(41, 150, 40, 1), 1.6]), 0.5),
+  /** Space itself: a wind that comes and goes. */
+  air: () => level(mix([wind(42, 620, 170, 1), 1], [wind(43, 1500, 700, 2), 0.3]), 0.5),
+  /** Where people live and are glad of it: an open chord, breathing. */
+  warm: () => level(held([110, 1, 1], [165, 0.75, 2], [220, 0.55, 1], [247.5, 0.35, 3], [330, 0.22, 2], [440, 0.08, 1]), 0.5),
+  /** Far from anyone: thin high notes that lean on each other. */
+  lone: () => level(mix([held([329.6, 0.7, 1], [349.25, 0.32, 2], [493.9, 0.45, 3], [523.25, 0.18, 1], [987.75, 0.08, 2]), 1], [wind(44, 2600, 1400, 1), 0.25]), 0.5),
+  /** Beside something very old: the notes a relic is met with, going on. */
+  old: () => level(held([65.4, 1, 1], [98.25, 0.7, 2], [154.6, 0.4, 1], [156.4, 0.4, 1], [233.4, 0.2, 3], [311.25, 0.08, 2]), 0.5),
+  /** Something calling, too far off to say what. */
+  far: () => {
+    const call = shape(tone(3.4, (t) => 196 * (1 + 0.06 * Math.sin(Math.min(1, t / 2.2) * Math.PI)) + 1.2 * sine(t * 4.6), (turns) => sine(turns) + 0.28 * sine(turns * 2) + 0.1 * sine(turns * 3)), (t) => Math.sin(Math.min(1, t / 3.3) * Math.PI) ** 1.5);
+    const back = dull(call, () => 300);
+    return finish(mix([dull(call, () => 700), 1], [later(back, 1.1), 0.6], [later(back, 2.3), 0.35]), 0.4);
+  },
+  /** One note, struck once, a very long way away. */
+  toll: () => {
+    const note = mix([bell(146.8, 0.75), 1], [bell(219.4, 0.5), 0.35]);
+    return finish(mix([dull(note, () => 900), 1], [later(dull(note, () => 380), 0.9), 0.45]), 0.4);
+  },
   /** All of the Tide, on every side: so many that they run together, like hail. */
   hail: () => clicks(3.7, 22, 0.6, (random) => -Math.log(1 - random()) / 170, (random) => 0.05 + 0.95 * random() ** 5),
 };
 
 /** What goes round for as long as it is wanted, and has no end of its own. */
-export const LOOPS: ReadonlySet<SoundName> = new Set(['engine', 'ticks', 'hail']);
+export const LOOPS: ReadonlySet<SoundName> = new Set(['engine', 'ticks', 'hail', 'deep', 'air', 'warm', 'lone', 'old']);
+/** The layers of the background. */
+export const LAYERS = ['deep', 'air', 'warm', 'lone', 'old'] as const satisfies readonly SoundName[];
+export type Layer = (typeof LAYERS)[number];
+/** How fast each goes round, so that no two keep step, and how many seconds it takes to grow and sink besides. Together they are never the same twice. */
+export const SWAY: Readonly<Record<Layer, { rate: number; every: number }>> = {
+  deep: { rate: 1, every: 47 },
+  air: { rate: 0.91, every: 31 },
+  warm: { rate: 1.003, every: 37 },
+  lone: { rate: 0.996, every: 29 },
+  old: { rate: 1.005, every: 41 },
+};
 
 export type SoundName = keyof typeof RECIPES;
 export const SOUND_NAMES = Object.keys(RECIPES) as SoundName[];
-export const makeSound = (name: SoundName): Samples => RECIPES[name]();
+/** How many samples a second a sound is made of. */
+export const rateOf = (name: SoundName): number => ((LAYERS as readonly SoundName[]).includes(name) ? BED_RATE : SOUND_RATE);
+export function makeSound(name: SoundName): Samples {
+  rate = rateOf(name);
+  try {
+    return RECIPES[name]();
+  } finally {
+    rate = SOUND_RATE;
+  }
+}
 
 /** How a sound comes across from somewhere in the scene. */
 export interface Heard {

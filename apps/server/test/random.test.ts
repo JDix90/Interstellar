@@ -21,6 +21,8 @@ import {
   signalAhead,
   signalAt,
   signalHeart,
+  signalPlan,
+  type SignalKind,
   isStronghold,
   type Signal,
   type Plea,
@@ -157,6 +159,7 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
   const greatRng = createRng(seed + 5000);
   const storyRng = createRng(seed + 6000);
   const wakeRng = createRng(seed + 7000);
+  const voicesRng = createRng(seed + 8000);
   const governors = new Map<string, Governor>();
   const clock = { now: 5_000_000 };
   const store = new MemoryStore();
@@ -166,8 +169,13 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
   const signals = new Map<string, Signal>();
   const pleas = new Map<string, Plea>();
   const pleaRng = createRng(seed + 7000);
-  const counts = { darkened: new Set<string>(), stood: 0, ripples: 0, woken: 0, stranded: 0, fetched: 0, foresaw: 0, pleas: 0, thanked: 0, letDown: 0, sentGoods: 0, manned: 0, waited: 0, scrapped: 0, published: 0, given: 0, backed: 0, ended: 0, begun: 0, opened: 0, finished: 0, downed: 0, crossed: 0, flagships: 0, stopped: 0, ransacked: 0, turned: 0, settledDown: 0, sorties: 0, sacked: 0, rehoused: 0, unseen: 0, appointed: 0, tyrants: 0, pressed: 0, resisted: 0, answered: 0, taken: 0, broke: 0, roles: 0, signals: 0, sent: 0, there: 0, rewarded: 0, joined: 0, starved: 0, forts: 0, stations: 0, carried: 0, waylaid: 0, saved: 0, robbed: 0, robbing: 0, escorted: 0, surveyed: 0, raised: 0, grown: 0, struck: 0, mended: 0, levied: 0, avenged: 0, built: 0, unfinished: 0, queued: 0, cancelled: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0, rose: 0, restless: 0, quelled: 0 };
+  const counts = { replied: 0, heardBack: 0, logs: 0, darkened: new Set<string>(), stood: 0, ripples: 0, woken: 0, stranded: 0, fetched: 0, foresaw: 0, pleas: 0, thanked: 0, letDown: 0, sentGoods: 0, manned: 0, waited: 0, scrapped: 0, published: 0, given: 0, backed: 0, ended: 0, begun: 0, opened: 0, finished: 0, downed: 0, crossed: 0, flagships: 0, stopped: 0, ransacked: 0, turned: 0, settledDown: 0, sorties: 0, sacked: 0, rehoused: 0, unseen: 0, appointed: 0, tyrants: 0, pressed: 0, resisted: 0, answered: 0, taken: 0, broke: 0, roles: 0, signals: 0, sent: 0, there: 0, rewarded: 0, joined: 0, starved: 0, forts: 0, stations: 0, carried: 0, waylaid: 0, saved: 0, robbed: 0, robbing: 0, escorted: 0, surveyed: 0, raised: 0, grown: 0, struck: 0, mended: 0, levied: 0, avenged: 0, built: 0, unfinished: 0, queued: 0, cancelled: 0, held: 0, refits: 0, gifts: 0, befriended: 0, trade: 1, settled: 0, fits: 0, shared: 0, guns: 0, wardens: 0, battles: 0, blockades: 0, shotDown: 0, stormed: 0, repairs: 0, left: 0, captures: 0, cutOff: 0, exiles: 0, moved: 0, rifts: 0, healed: 0, crossings: 0, convoys: 0, retreats: 0, sieges: 0, patrols: 0, fell: 0, withstood: 0, left_: 0, wild: 0, tamed: 0, tides: 0, raided: 0, rose: 0, restless: 0, quelled: 0 };
+  world.onVoice = (_to, voice) => {
+    expect(voice.text).not.toMatch(/undefined|null|NaN/);
+    counts.logs++;
+  };
   world.onNews = (_to, text) => {
+    counts.heardBack += Number(/whom you gave fuel|sitting by one lamp|telling the truth about the wreck|was a raider/.test(text));
     counts.pressed += Number(/ has pressed another crew into service\./.test(text));
     counts.fetched += Number(/^Everyone who got away from .* is safe/.test(text));
     counts.thanked += Number(/^The raiders are gone from .* trust you more/.test(text) || /^The raiders are gone from .* now your allies/.test(text));
@@ -605,12 +613,29 @@ function play(seed: number, steps: number, natives = false, fleets = false, leav
       const away = world.snapshot().ships.find((s) => s.owner === me && signalAt(s.journey, clock.now));
       if (away) {
         const id = signalAt(away.journey, clock.now)!;
-        const known = (world as unknown as { signals: Map<string, { secret: number }> }).signals.get(id);
+        const deep = world as unknown as { signals: Map<string, { secret: number; kind: SignalKind }>; camps: Map<string, { owns(player: string): boolean }> };
+        const known = deep.signals.get(id);
         expect(known, 'a ship is at a signal that is no longer there').toBeDefined();
         const heart = signalHeart((galaxy.seed ^ known!.secret) >>> 0, id);
         counts.there++;
         world.view(me, id);
         world.steer(me, id, heart.x, heart.y);
+        // Some go to whatever else is there, or send one ship ahead alone, and give any answer they are offered.
+        const { sites } = signalPlan((galaxy.seed ^ known!.secret) >>> 0, id, known!.kind);
+        if (sites.length > 1 && voicesRng.next() < 0.7) {
+          const { x, y } = voicesRng.pick(sites);
+          world.steer(me, id, x, y);
+        }
+        if (voicesRng.next() < 0.3) {
+          world.steer(me, id, -heart.x, -heart.y);
+          world.steer(me, id, heart.x, heart.y, [away.id]);
+        }
+        const replies = world.readingsOf(me).find((reading) => reading.id === id)?.talk?.replies.filter(({ not }) => !not) ?? [];
+        // One that has only just got there may not have flown in yet.
+        if (replies.length > 0 && deep.camps.get(id)?.owns(me) && voicesRng.next() < 0.7) {
+          expect(world.reply(me, id, voicesRng.pick(replies).id)).toEqual({ ok: true });
+          counts.replied++;
+        }
         if (signalsRng.next() < 0.3) world.target(me, id, 'd0');
       }
       world.tick();
@@ -1171,7 +1196,7 @@ describe('World: random play', () => {
     expect(world.snapshot().season!.over!.ending).not.toBeNull();
   }, 120_000);
 
-  it.each([[8, 'finished opened resisted'], [14, 'finished opened crossed resisted flagships']])('does so with freighters flying between what everyone holds (seed %i)', (seed, rare) => {
+  it.each([[7, 'finished opened crossed resisted replied'], [13, 'finished opened flagships replied']])('does so with freighters flying between what everyone holds (seed %i)', (seed, rare) => {
     const { counts } = play(seed, 700, true, false, false, true);
     expect(counts.carried).toBeGreaterThan(100);
     // Several Riggers at one thing, and things that waited for one.
@@ -1209,7 +1234,7 @@ describe('World: random play', () => {
     expect(counts.foresaw).toBeGreaterThan(0);
   }, 120_000);
 
-  it.each([[3, 'sorties settledDown'], [7, 'sorties settledDown rehoused'], [10, 'sorties rehoused']])('does so when those who lose everything turn pirate (seed %i)', (seed, rare) => {
+  it.each([[1, 'sorties settledDown rehoused'], [9, 'sorties settledDown rehoused'], [12, 'sorties settledDown']])('does so when those who lose everything turn pirate (seed %i)', (seed, rare) => {
     const { counts, store, world, clock } = play(seed, 400, true, false, false, true, true);
     if (process.env.COUNTS) console.log(seed, JSON.stringify(counts));
     expect(counts.turned).toBeGreaterThan(3);

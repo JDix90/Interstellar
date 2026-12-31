@@ -126,6 +126,7 @@ import { GameStore } from './store.ts';
 import { buildSpaceView, buildSystemView, type SystemView } from './systemView.ts';
 import { FieldLayer, unitsNow } from './field.ts';
 import { FieldScene, RELIC_ID, RELIC_SIZE, YARD_ID } from './fieldScene.ts';
+import { StaticEar, aroundOf, farOff, levelsFor, soundOfName } from './ambience.ts';
 import { SoundBoard } from './sound.ts';
 import { Stain, spreadOf } from './stain.ts';
 import { HornWatch, duskAt, hornSound, lampsOut, musterAt, nearing, waveAt } from './omens.ts';
@@ -792,6 +793,27 @@ function start(data: GalaxyData): void {
     closeUp.view.darken(closeUp.signal ? Math.min(0.5, dusk.dark) : dusk.dark, from && here && dusk.from !== id ? { x: from.gx - here.gx, z: from.gy - here.gy } : null, !free ? 'none' : out.has(id) ? 'out' : 'lit');
   }
   store.subscribe(updateOmens);
+  // What is heard under everything else, and what calls from far off now and then: see ambience.ts.
+  const ear = new StaticEar(data.seed, (system) => store.near(system));
+  let callsAt = 0;
+  function updateAmbience(): void {
+    const here = closeUp && { system: data.systems[closeUp.index]!, signal: closeUp.signal ? closeUp.place.id : null };
+    const flown = here && store.field?.system === closeUp!.place.id ? [...store.field.units.values()].filter(({ id, owner }) => owner === store.you && store.ships.has(id)) : [];
+    const around = aroundOf(store, here, flown, closeUp ? dusky : 0, closeUp !== null && troubleAt(closeUp.place.id), data.seed);
+    sound.background(levelsFor(around));
+    const now = performance.now();
+    const call = farOff(around, Math.random());
+    if (call === null || callsAt === 0) callsAt = now + 1000 * (call?.in ?? 40);
+    else if (now >= callsAt) {
+      if (sound.wants === 'on') sound.play(call.name, { gain: call.gain, pan: Math.random() * 1.4 - 0.7, rate: 0.84 + 0.3 * Math.random() });
+      callsAt = now + 1000 * call.in;
+    }
+    if (!closeUp || closeUp.place.id !== store.field?.system) return;
+    const name = ear.hear(store);
+    if (!name) return;
+    fieldLayer.whisper = { ...name, at: now };
+    sound.play(soundOfName(name.text), { gain: 0.5, rate: 0.94 + 0.12 * Math.random() });
+  }
   // Credits grow between messages, so what is affordable changes on its own;
   // so do the Tide's countdown and how far a break has spread.
   setInterval(() => {
@@ -799,6 +821,7 @@ function start(data: GalaxyData): void {
     updateOrders();
     updateFronts();
     updateOmens();
+    updateAmbience();
     // Clocks run in these too, while the Tide is about.
     if (store.tide?.strikes.length) {
       updateStandoff();
@@ -972,7 +995,7 @@ function start(data: GalaxyData): void {
     if (sheetsBelow()) popovers.close();
     select(indexById.get(system)!, true);
   };
-  setupTidePanel(store, friendly, go);
+  setupTidePanel(store, friendly, go, () => sound.play('count', { gain: 0.5 }));
   setupHud(data, store, {
     learning: () => coach.learning(),
     onRename: (name) => game.rename(name),
@@ -2498,11 +2521,14 @@ function start(data: GalaxyData): void {
   el('zoomOut').addEventListener('click', () => activeRig().zoomBy(1 / 0.6));
   const showSound = () => {
     const button = el('soundBtn');
-    button.setAttribute('aria-pressed', String(sound.on));
-    button.title = `Sound ${sound.on ? 'on' : 'off'} (M)`;
+    const says = { on: 'everything', quiet: 'no background', off: 'off' }[sound.wants];
+    button.dataset.hears = sound.wants;
+    button.setAttribute('aria-label', `Sound: ${says}`);
+    button.title = `Sound: ${says} (M)`;
   };
   const switchSound = () => {
-    sound.on = !sound.on;
+    sound.turn();
+    updateAmbience();
     showSound();
   };
   showSound();

@@ -140,7 +140,7 @@ export function setupPassages(store: GameStore, seed: number, inView: (relic: Re
   };
   box.addEventListener('click', next);
   store.subscribe(() => {
-    if (store.freshLore.length === 0) return;
+    if (store.freshLore.length + store.freshVoices.length === 0) return;
     const idle = box.hidden || !box.classList.contains('on');
     for (const { relic: power, part } of store.freshLore.splice(0)) {
       const relic = store.relics.get(power);
@@ -150,6 +150,8 @@ export function setupPassages(store: GameStore, seed: number, inView: (relic: Re
       queue.push({ power, part, from: `${relicKind(power).name} · ${parts.length} of ${LORE_PARTS}`, title: row.title, text: row.text });
       if (knowsAll(parts) && store.relics.size === RELICS.length && RELICS.every((kind) => knowsAll(store.lore.get(kind.power)?.parts ?? []))) queue.push({ power: null, part: LORE_PARTS, from: 'The relics', ...LORE_END });
     }
+    // A log found aboard a derelict is read the same way, by itself.
+    for (const { from, who, text } of store.freshVoices.splice(0)) queue.push({ power: null, part: 0, from, title: who, text });
     if (idle) next();
   });
   return {

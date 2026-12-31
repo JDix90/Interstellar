@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  EXPECTED,
   type PartKind,
   isStronghold,
   type Stock,
@@ -1927,11 +1928,11 @@ describe('World: wardens and flying a system by hand', () => {
       const { world, clock, deltas, home } = guarded(undefined, galaxy, true);
       clock.now = tremorAt - 1;
       world.tick();
-      expect(world.snapshot().tide).toEqual({ n: 1, origin: null, tremorAt, startAt, strikes: [], last: null });
+      expect(world.snapshot().tide).toEqual({ n: 1, origin: null, tremorAt, startAt, strikes: [], last: null, count: EXPECTED });
       deltas.length = 0;
       clock.now = tremorAt;
       world.tick();
-      const tide = { n: 1, origin: home, tremorAt, startAt, strikes: [{ system: home, gathersAt: startAt, landsAt, breakers: null, outcome: null }], last: null };
+      const tide = { n: 1, origin: home, tremorAt, startAt, strikes: [{ system: home, gathersAt: startAt, landsAt, breakers: null, outcome: null }], last: null, count: EXPECTED };
       const { overrun, ...rest } = deltas.at(-1)!.tide!;
       expect(rest).toEqual(tide);
       // So is what it takes on its way, all of it before it gets to her.
@@ -1985,6 +1986,25 @@ describe('World: wardens and flying a system by hand', () => {
       inside.wardensFell(home, 0, [ada], 0);
       run(FIELD_STEP_MS);
       expect(holder(home)).toBe(ada);
+    });
+
+    it('has that many fewer to expect once it is over: every system and every ship it had', () => {
+      const store = new SqliteStore(':memory:');
+      const { world, run, until, deltas, clock } = struck(['cutter', 'cutter'], 1, 9, store);
+      until(landsAt - 1000);
+      expect(world.snapshot().tide).toMatchObject({ n: 1, count: EXPECTED });
+      for (let i = 0; i < 200 && world.snapshot().tide.n === 1; i++) run(1000);
+      const lost = deltas.flatMap((delta) => delta.gone ?? []).length;
+      expect(lost).toBeGreaterThan(0);
+      const { count, last } = world.snapshot().tide;
+      expect(last!.fell).toBeGreaterThan(0);
+      expect(EXPECTED - count!).toBe(last!.fell + (last!.dark ?? 0) + lost);
+      // How many it has had so far is not told while it goes on.
+      expect(deltas.some((delta) => delta.tide && 'taken' in delta.tide)).toBe(false);
+      store.commit();
+      const again = new World(galaxy, store, () => clock.now, () => 0, 1, true, false, true);
+      expect(again.snapshot().tide.count).toBe(count);
+      store.close();
     });
 
     it('leaves a system it takes wild: tougher wardens who answer to nobody, and something to recover', () => {
@@ -2242,7 +2262,7 @@ describe('World: wardens and flying a system by hand', () => {
       const old = { n: 7, origin: null, tremorAt: 5, startAt: 9, last: { n: 6, winner: null, renown: 0 }, done: 0 };
       store.tide = old as unknown as NonNullable<MemoryStore['tide']>;
       const { world } = guarded(store, galaxy, true);
-      expect(world.snapshot().tide).toEqual({ n: 7, origin: null, tremorAt, startAt, strikes: [], last: null });
+      expect(world.snapshot().tide).toEqual({ n: 7, origin: null, tremorAt, startAt, strikes: [], last: null, count: EXPECTED });
     });
 
     it('can keep a slower pace than the rest of the game', () => {

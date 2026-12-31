@@ -18,6 +18,7 @@ import type { Trust } from './natives.ts';
 import { PATROL_ACTS, type PatrolAct } from './patrols.ts';
 import type { Piracy } from './pirates.ts';
 import { isRelicPower, type Lore } from './lore.ts';
+import type { Voice } from './voices.ts';
 import type { Relic, RelicPower } from './relics.ts';
 import { isEnding, isFragment, type Ending, type PastSeason, type Season } from './story.ts';
 import type { Tide } from './tide.ts';
@@ -321,6 +322,8 @@ export type ServerMessage =
   | ({ type: 'scans' } & Scans)
   /** This player knows more of a relic's story, or has begun to read some of it or stopped. */
   | ({ type: 'lore' } & Lore)
+  /** What was in a log this player has found: where, who kept it, what they wrote, and the system it tells of. */
+  | ({ type: 'voice' } & Voice)
   /** This player has found out what a signal is. */
   | ({ type: 'reading' } & Reading)
   /** Where an observatory sees the next Tide coming from, for those who share its view. Null once it is no secret, or they no longer do. */

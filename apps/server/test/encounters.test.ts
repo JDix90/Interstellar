@@ -3,6 +3,8 @@ import {
   ADRIFT,
   COURIER,
   DOOR,
+  DOOR_KEEPS,
+  EXPECTED,
   FIELD_STEP_MS,
   FITS,
   RIVALS,
@@ -169,7 +171,7 @@ describe('the door', () => {
   it('opens for one ship alone', () => {
     const { fly, talk, reply, until, sent, ship, world, ada, views, run, id } = before();
     // The other is still where they came in.
-    expect(talk()!.replies).toEqual([{ id: 'enter', label: 'Go in' }]);
+    expect(talk()!.replies).toEqual([{ id: 'enter', label: 'Go in', note: `1 in ${DOOR_KEEPS} is not seen again` }]);
     fly(0, [sent[1]!]);
     until(() => talk()!.replies[0]!.not !== undefined);
     expect(reply('enter')).toMatchObject({ ok: false });
@@ -209,6 +211,8 @@ describe('the door', () => {
     run(DOOR.insideMs + FIELD_STEP_MS);
     expect(says(/has not come out/)).toBe(1);
     expect(inside.ships.has(sent[0]!)).toBe(false);
+    // Wherever it has gone, it is no longer expected.
+    expect(world.snapshot().tide.count).toBe(EXPECTED - 1);
     expect(world.snapshot().chronicle.at(-1)!.text).toMatch(/went in at a door/);
   });
 

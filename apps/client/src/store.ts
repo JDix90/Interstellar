@@ -1,5 +1,5 @@
 import {
-  type Talk, type Lore,   AMBUSH_RAIDERS, craftOfRaider, levelsUp, packOf, raised, sameYard, isCruel, cityPays, PRESSED_PAY, DRIVEN_HUNGER, chronicleFor, type Plea, type Odds, type Reader, type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type LogEntry, type Snapshot, type Tally, withEntry, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, FIT_PART, type Fit, addStock, isLaden, pileAt, type Freighter, type Rigger, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, empireUpkeep, fleetUpkeep, noCosts, sumCosts, tideTime, upkeepAt, type Costs } from '@galaxy/shared';
+  type Talk, type Voice, type Lore,   AMBUSH_RAIDERS, craftOfRaider, levelsUp, packOf, raised, sameYard, isCruel, cityPays, PRESSED_PAY, DRIVEN_HUNGER, chronicleFor, type Plea, type Odds, type Reader, type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type LogEntry, type Snapshot, type Tally, withEntry, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, FIT_PART, type Fit, addStock, isLaden, pileAt, type Freighter, type Rigger, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, empireUpkeep, fleetUpkeep, noCosts, sumCosts, tideTime, upkeepAt, type Costs } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -77,6 +77,8 @@ export class GameStore {
   readonly lore = new Map<RelicPower, Lore>();
   /** Parts of those stories they have just learnt, for whoever shows them, who empties it. */
   readonly freshLore: { relic: RelicPower; part: number }[] = [];
+  /** Logs this player has just found, until the page has shown them. */
+  readonly freshVoices: Voice[] = [];
   /** Every freighter there is, and what waits in each system to be carried off. */
   readonly freighters = new Map<string, Freighter>();
   /** Every Rigger there is. */
@@ -594,6 +596,7 @@ export class GameStore {
         for (const scans of message.scans) this.scans.set(scans.system, scans);
         this.lore.clear();
         this.freshLore.length = 0;
+        this.freshVoices.length = 0;
         for (const lore of message.lore ?? []) this.lore.set(lore.relic, lore);
         this.wild.clear();
         for (const wild of message.wild) this.wild.set(wild.system, wild);
@@ -771,6 +774,9 @@ export class GameStore {
         if (message.hazard) this.hazards.set(message.id, message.hazard);
         if (message.talk) this.talks.set(message.id, message.talk);
         else this.talks.delete(message.id);
+        break;
+      case 'voice':
+        this.freshVoices.push({ from: message.from, who: message.who, text: message.text, system: message.system });
         break;
       case 'foresight':
         this.foresight = message.origin;

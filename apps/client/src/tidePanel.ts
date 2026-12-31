@@ -122,11 +122,46 @@ const STEPS = ['Calm', 'Warning', 'Attack'];
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const make = (tag: string, text = '', kind = '') => Object.assign(document.createElement(tag), { textContent: text, className: kind });
 
-/** Keeps the panel up to date while it is open. `onGo` shows a system on the map. */
-export function setupTidePanel(store: GameStore, friendly: Friendly, onGo: (system: string) => void): void {
+const COUNT_KEY = 'atlas.count';
+/** How fast the number at the foot goes down to where it is by now, and the most of its way there that is shown. */
+const COUNT_EVERY_MS = 170;
+const MOST_COUNTED = 40;
+
+/** Where the number at the foot starts from when the panel is opened, given what it was when it was last looked at. */
+export const countFrom = (last: number | null, now: number): number => (last === null || last <= now ? now : Math.min(last, now + MOST_COUNTED));
+
+/** Keeps the panel up to date while it is open. `onGo` shows a system on the map, and `onCount` is told each time the number at its foot goes down by one. */
+export function setupTidePanel(store: GameStore, friendly: Friendly, onGo: (system: string) => void, onCount: () => void): void {
   const panel = el('tide');
   const box = el('tideBody');
   let shown = '';
+  // What stands at the foot of it. Nothing says what it is of.
+  const foot = make('p', '', 'tide-count');
+  let counted: number | null = null;
+  const count = () => {
+    const now = store.tide?.count;
+    if (panel.hidden || now === undefined) return;
+    if (counted === null) {
+      let last: number | null = null;
+      try {
+        last = Number(localStorage.getItem(COUNT_KEY) ?? NaN) || null;
+      } catch {
+        // Blocked storage: it just stands where it is.
+      }
+      counted = countFrom(last, now);
+    } else if (counted > now) {
+      counted--;
+      onCount();
+    } else counted = now;
+    const text = counted.toLocaleString('en-US');
+    if (foot.textContent === text) return;
+    foot.textContent = text;
+    try {
+      localStorage.setItem(COUNT_KEY, String(counted));
+    } catch {
+      // Not kept.
+    }
+  };
   const go = (label: string, system: string) => {
     const button = make('button', label);
     button.setAttribute('type', 'button');
@@ -179,6 +214,7 @@ export function setupTidePanel(store: GameStore, friendly: Friendly, onGo: (syst
         ...(view.worlds.length || view.gone ? [make('h3', 'Free worlds in its way')] : []), ...(view.gone ? [make('p', view.gone)] : []),
         ...(view.worlds.length ? [make('p', 'You lose nothing if they fall. Destroy the Breakers at one in time, and its people will trust you more.'), list(view.worlds)] : []),
         ...(view.last || view.wrecks.length ? [make('h3', 'What it left behind')] : []), ...(view.last ? [make('p', view.last)] : []), ...(view.wrecks.length ? [after] : []),
+        foot,
       );
     }
     const say = (target: Element | null | undefined, text: string) => target && target.textContent !== text && (target.textContent = text);
@@ -189,8 +225,11 @@ export function setupTidePanel(store: GameStore, friendly: Friendly, onGo: (syst
   };
   panel.addEventListener('opened', () => {
     shown = '';
+    counted = null;
     render();
+    count();
   });
+  setInterval(count, COUNT_EVERY_MS);
   store.subscribe(render);
   setInterval(render, 500);
 }

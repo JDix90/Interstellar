@@ -1,9 +1,16 @@
 // Plays the sounds made in sounds.ts. Browsers allow no sound until the page
 // has been clicked, tapped or typed at, so nothing is set up before that.
-import { Gate, SOUND_NAMES, SOUND_RATE, makeSound, type Heard, type SoundName } from './sounds.ts';
+import type { Levels } from './ambience.ts';
+import { Gate, LAYERS, SOUND_NAMES, SWAY, makeSound, rateOf, type Heard, type Layer, type SoundName } from './sounds.ts';
 
 const SOUND_KEY = 'atlas.sound';
 const VOLUME = 0.6;
+/** How loud the background is beside everything else. */
+const BED_VOLUME = 0.36;
+
+/** How much a player wants to hear: everything, all but the background, or nothing. As it is stored. */
+export type Hearing = 'on' | 'quiet' | 'off';
+const NEXT: Record<Hearing, Hearing> = { on: 'quiet', quiet: 'off', off: 'on' };
 
 /** Things that go on under everything else are let through only while there is room. */
 const MATTERS: ReadonlySet<SoundName> = new Set(['blast', 'boom', 'incoming', 'warn', 'lost', 'target', 'overcharge', 'surge', 'pierce', 'brace', 'restore', 'arrive', 'relic', 'horn']);
@@ -32,6 +39,8 @@ export interface Ear {
   engine(level: number, rate: number): void;
   /** The Tide's clicking. When there is none left it stops dead. Fades if not told again. */
   clicks(how: Clicking): void;
+  /** The background, which goes on as it was last told to. */
+  background(levels: Levels): void;
 }
 
 export class SoundBoard implements Ear {
@@ -44,11 +53,13 @@ export class SoundBoard implements Ear {
   private hail: { ticks: GainNode; many: GainNode; dull: BiquadFilterNode; pans: [StereoPannerNode, StereoPannerNode, StereoPannerNode] } | null = null;
   private hailAt = -Infinity;
   private hailing = false;
-  private wanted = true;
+  private readonly bed = new Map<Layer, GainNode>();
+  private hearing: Hearing = 'on';
 
   constructor() {
     try {
-      this.wanted = localStorage.getItem(SOUND_KEY) !== 'off';
+      const kept = localStorage.getItem(SOUND_KEY);
+      if (kept === 'quiet' || kept === 'off') this.hearing = kept;
     } catch {
       // Blocked storage: on for this visit.
     }
@@ -60,18 +71,25 @@ export class SoundBoard implements Ear {
     });
   }
 
-  get on(): boolean {
-    return this.wanted;
+  /** Whether there is anything to hear. */
+  private get wanted(): boolean {
+    return this.hearing !== 'off';
   }
 
-  set on(on: boolean) {
-    this.wanted = on;
+  get wants(): Hearing {
+    return this.hearing;
+  }
+
+  /** From everything to all but the background, to nothing, and round again. */
+  turn(): void {
+    this.hearing = NEXT[this.hearing];
     try {
-      localStorage.setItem(SOUND_KEY, on ? 'on' : 'off');
+      localStorage.setItem(SOUND_KEY, this.hearing);
     } catch {
       // Not saved; it still applies for this visit.
     }
-    if (on) this.wake();
+    if (this.hearing !== 'on') for (const gain of this.bed.values()) this.ease(gain, 0, 0.15);
+    if (this.wanted) this.wake();
     else void this.context?.suspend();
   }
 
@@ -89,7 +107,7 @@ export class SoundBoard implements Ear {
     this.out = new GainNode(context, { gain: VOLUME });
     this.out.connect(limit).connect(context.destination);
     // One at a time, so that the click that started this is not held up.
-    const names = [...SOUND_NAMES];
+    const names = SOUND_NAMES.filter((name) => this.hearing === 'on' || !(LAYERS as readonly SoundName[]).includes(name));
     const next = () => {
       const name = names.pop();
       if (!name) return;
@@ -104,7 +122,7 @@ export class SoundBoard implements Ear {
     let buffer = this.buffers.get(name);
     if (!buffer) {
       const samples = makeSound(name);
-      buffer = new AudioBuffer({ length: samples.length, sampleRate: SOUND_RATE });
+      buffer = new AudioBuffer({ length: samples.length, sampleRate: rateOf(name) });
       buffer.copyToChannel(samples, 0);
       this.buffers.set(name, buffer);
     }
@@ -120,6 +138,36 @@ export class SoundBoard implements Ear {
     const source = new AudioBufferSourceNode(context, { buffer, playbackRate: rate });
     source.connect(new GainNode(context, { gain })).connect(new StereoPannerNode(context, { pan })).connect(out);
     source.start(context.currentTime + Math.max(0, -skip), Math.max(0, skip) * rate);
+  }
+
+  private ease({ gain }: GainNode, level: number, over: number): void {
+    const now = this.context!.currentTime;
+    gain.cancelScheduledValues(now);
+    gain.setTargetAtTime(level, now, over);
+  }
+
+  background(levels: Levels): void {
+    const { context, out } = this;
+    if (this.hearing !== 'on' || !context || !out || context.state !== 'running') return;
+    for (const layer of LAYERS) {
+      const level = levels[layer] * BED_VOLUME;
+      let gain = this.bed.get(layer);
+      if (!gain) {
+        if (level <= 0.005) continue;
+        const { rate, every } = SWAY[layer];
+        const source = new AudioBufferSourceNode(context, { buffer: this.buffer(layer), loop: true, playbackRate: rate });
+        gain = new GainNode(context, { gain: 0 });
+        const sway = new GainNode(context, { gain: 0.75 });
+        const swing = new OscillatorNode(context, { frequency: 1 / every });
+        swing.connect(new GainNode(context, { gain: 0.25 })).connect(sway.gain);
+        source.connect(sway).connect(gain).connect(out);
+        source.start();
+        swing.start();
+        this.bed.set(layer, gain);
+      }
+      // It steps back quickly, and comes back slowly.
+      this.ease(gain, level, level < gain.gain.value ? 0.9 : 2.6);
+    }
   }
 
   engine(level: number, rate: number): void {

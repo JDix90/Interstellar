@@ -222,6 +222,19 @@ The Tide was said to ravage the galaxy, and only ever touched pilots. The answer
 - **By hand only.** "Let them fight" is not offered for saving one. It is the same as with Breakers round a wreck.
 - **What to watch.** Whether dark worlds pile up in a small galaxy, where few people take systems back, and whether two to four is enough to feel like something is coming.
 
+## Afterwards: voices
+
+The galaxy had things to fight and things to build, and little to come upon. It was silent between fights, and every signal was one of six that a pilot had seen by the second evening.
+
+- **Three rules for anything strange.** Show it and never explain it. It is always true. Knowing it lets you do something. The handbook says nothing of the number or the names.
+- **Choices, not fights.** Four of the six new signals ask for a decision and two for something other than winning: keeping still, and giving chase. What you choose comes back to you ten minutes later, by name.
+- **Logs are useful first.** Each says one thing about a real place near by that this pilot does not know yet. That is why they are worth reading, and why the mood in them is believed.
+- **The number.** It stands at the foot of the Tide's panel with no word beside it, and goes down, one by one, when you next look after a Tide. It is worked out from what the Tide really took from everyone.
+- **The names.** Heard only by staying where nothing makes you stay. Everybody who listens there at the same moment hears the same one, and some of them are people whose logs you can find.
+- **The background says what is near.** It is quiet, made in code like every other sound, and mostly there to be missed: it goes a layer at a time as a Tide comes.
+- **The door can cost a ship.** One in eight. The button says so before you press it, it never takes your only ship, and nothing makes you use it.
+- **What to watch.** Whether people read what is said or press the first button. Whether anybody notices the number without being told. Whether the background is turned off after an hour.
+
 ## Risks that remain
 
 1. **No person has played this stage.** Everything here was tried by tests, by scripts and by looking at screens. Whether it is any fun is not known.
@@ -252,4 +265,5 @@ The Tide was said to ravage the galaxy, and only ever touched pilots. The answer
 | The swarm: splinters round every Breaker, the wave, taking apart | Built, tested, seen at desktop and phone size. Not played by a person |
 | The stain on the map, and the clicking | Built, tested, seen at desktop and phone size, recorded and measured. Not heard or played by a person |
 | Free worlds that fall to the Tide | Built, tested, seen at desktop and phone size. Not played by a person |
+| Voices: six signals, logs, the number, the names, the background | Built, tested, seen at desktop and phone size, the sound measured. Not heard or played by a person |
 | Playing by people, on a real phone, at real length | **Not done** |
