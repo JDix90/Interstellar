@@ -38,6 +38,7 @@ import { sortie } from './pirates.ts';
 import { signalCard, signalName } from './signals.ts';
 import { heartChip, openHeart, storyAlerts } from './story.ts';
 import { callerOf, breakersText, defendersText, threatsToMe, type Friendly } from './tide.ts';
+import { feelingNote } from './letters.ts';
 import { fitIcon, keyedList, plural } from './ui.ts';
 
 // What surrounds the galaxy map: the bar along the top with what this pilot
@@ -505,7 +506,8 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
         .map((p) => ({ p, systems: store.systemsOf(p.id) }))
         .filter(({ p, systems }) => !p.pirate && (systems > 0 || p.renown > 0 || p.online || store.relation(p.id) !== 'none'))
         .sort((a, b) => b.p.renown - a.p.renown || b.systems - a.systems || a.p.name.localeCompare(b.p.name))
-        .slice(0, MAX_STANDINGS);
+        // The characters are always there: how they feel about this player is nowhere else.
+        .filter(({ p }, n) => n < MAX_STANDINGS || p.character || p.id === me.id);
       standings(
         ranked.map(({ p, systems }) => {
           const relation = store.relation(p.id);
@@ -517,6 +519,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
             color: p.color,
             title: p.id === me.id ? `${p.name} (you)` : p.name,
             detail: `${p.bot ? 'Computer · ' : ''}${breaking ? 'Alliance breaking · ' : PACT_NOTE[relation]}${known ? `${callingName(known).replace(/^./, (c) => c.toUpperCase())} · ` : ''}${p.renown} Renown · ${plural(systems, 'system')} · ${plural(store.shipsOf(p.id).length, 'ship')}${relics ? ` · ${plural(relics, 'relic')}` : ''}${p.online ? '' : ' · away'}`,
+            note: feelingNote(store, p.id),
             dim: !p.online,
             // No new alliance can be made with someone while a break with them is still spreading.
             action: p.id === me.id || breaking || me.pirate ? null : PACT[relation],

@@ -47,6 +47,8 @@ export * from './outskirts.ts';
 export * from './raiders.ts';
 export * from './riggers.ts';
 export * from './bots.ts';
+export * from './characters.ts';
+export * from './letters.ts';
 export * from './natives.ts';
 export * from './pirates.ts';
 export * from './pleas.ts';

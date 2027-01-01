@@ -816,8 +816,8 @@ export function keyedList(list: HTMLElement, onPick: (id: string) => void, onAct
   let built = '';
   type Action = { label: string; hint: string } | null;
   /** `action` and `second` label small buttons beside the row; null hides one. */
-  return (rows: { id: string; color: string; title: string; detail: string; pressed?: boolean; dim?: boolean; action?: Action; second?: Action }[]) => {
-    const key = rows.map((r) => `${r.id}|${r.color}`).join('\n');
+  return (rows: { id: string; color: string; title: string; detail: string; /** A line of its own under the detail. */ note?: { text: string; tone: string } | null; pressed?: boolean; dim?: boolean; action?: Action; second?: Action }[]) => {
+    const key = rows.map((r) => `${r.id}|${r.color}|${Boolean(r.note)}`).join('\n');
     if (key !== built) {
       built = key;
       list.replaceChildren(
@@ -827,6 +827,7 @@ export function keyedList(list: HTMLElement, onPick: (id: string) => void, onAct
           const swatch = document.createElement('i');
           swatch.style.background = row.color;
           button.append(swatch, document.createElement('span'), document.createElement('small'));
+          if (row.note) button.append(document.createElement('small'));
           button.addEventListener('click', () => onPick(row.id));
           const item = document.createElement('li');
           item.append(button);
@@ -851,9 +852,13 @@ export function keyedList(list: HTMLElement, onPick: (id: string) => void, onAct
     rows.forEach((row, i) => {
       const item = list.children[i] as HTMLElement;
       const button = item.firstElementChild as HTMLButtonElement;
-      const [, title, detail] = button.children as unknown as HTMLElement[];
+      const [, title, detail, note] = button.children as unknown as HTMLElement[];
       if (title!.textContent !== row.title) title!.textContent = row.title;
       if (detail!.textContent !== row.detail) detail!.textContent = row.detail;
+      if (note && row.note) {
+        if (note.textContent !== row.note.text) note.textContent = row.note.text;
+        note.className = `feeling ${row.note.tone}`;
+      }
       if (row.pressed !== undefined) button.setAttribute('aria-pressed', String(row.pressed));
       item.classList.toggle('offline', row.dim === true);
       [row.action, row.second].forEach((wanted, n) => {

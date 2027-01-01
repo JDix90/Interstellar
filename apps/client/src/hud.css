@@ -194,12 +194,14 @@ body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn, #dispa
   color: var(--text);
 }
 
-#chronicleBtn {
+#chronicleBtn,
+#pilotsBtn {
   position: relative;
 }
 
-/* Something has been written since the chronicle was last read. */
-#chronicleBtn.unread::after {
+/* Something has been written since the chronicle, or the letters, were last read. */
+#chronicleBtn.unread::after,
+#pilotsBtn.unread::after {
   content: '';
   position: absolute;
   top: 6px;
@@ -412,6 +414,19 @@ body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn, #dispa
   font-variant-numeric: tabular-nums;
 }
 
+.rows .feeling {
+  grid-column: 2;
+  line-height: 1.35;
+}
+
+.rows .feeling.good {
+  color: #7ddba3;
+}
+
+.rows .feeling.bad {
+  color: #ff9a8a;
+}
+
 .rows li.offline {
   opacity: 0.6;
 }
@@ -420,6 +435,63 @@ body.barred .topbar :is(.bar-stats, .bar-tide, #pilotsBtn, #chronicleBtn, #dispa
   flex: none;
   padding: 4px 9px;
   font-size: 12px;
+}
+
+/* What the computer's characters have written: the latest first, each in its writer's colour. */
+.letters {
+  display: grid;
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.letters li {
+  padding: 9px 12px 10px;
+  background: rgb(255 255 255 / 4%);
+  border-left: 3px solid var(--border);
+  border-radius: 6px;
+}
+
+.letters li.fresh {
+  background: rgb(255 255 255 / 9%);
+}
+
+.letters small {
+  color: var(--muted);
+}
+
+.letters p {
+  margin: 3px 0 0;
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.letters .after {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.letters .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.letters .acts button,
+#lettersMore {
+  min-height: 40px;
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+#lettersMore {
+  margin-top: 8px;
+}
+
+#letters {
+  margin-bottom: 14px;
 }
 
 .layers button[data-layer] {

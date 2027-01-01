@@ -1,3 +1,5 @@
+import type { Regard } from './characters.ts';
+import type { Letter } from './letters.ts';
 import type { LogEntry, Snapshot } from './log.ts';
 import { type Build, NAME_MAX_LENGTH, PASSWORD_MAX, type Battle, type Holding, type Player, type Rift, type Ship } from './game.ts';
 import type { ChronicleEntry } from './chronicle.ts';
@@ -29,7 +31,7 @@ import type { Plea } from './pleas.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 58;
+export const PROTOCOL_VERSION = 59;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -158,6 +160,10 @@ export type ClientMessage =
   | { type: 'post'; governor: string; at: string }
   /** Answer the choice a governor of mine has brought: the first way out, or the second. */
   | { type: 'answer'; governor: string; choice: 0 | 1 }
+  /** Answers a letter: 0 agrees to what it asks, and 1 does not. */
+  | { type: 'writeback'; letter: number; choice: 0 | 1 }
+  /** All of this player's letters have been looked at. */
+  | { type: 'letters' }
   /** Reward or dismiss a governor of mine, or ransom one held captive; free a captive of mine, or win them over. */
   | { type: 'govern'; governor: string; act: GovernorAct }
   | { type: 'rename'; name: string }
@@ -295,7 +301,7 @@ export interface Odds {
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; /** The name this player is saved under, or null if only browsers with a key can open them. */ login: string | null; admin: AdminStanding; now: number; /** Whether an admin has paused the game: its clock stands still. */ paused: boolean; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; /** Whether there are dispatches, and what peoples ask for help with now. */ dispatches: boolean; /** Whether what is still being tried out is there. */ prototypes: boolean; foresight: string | null; pleas: Plea[]; wardens: Wardens[]; raiders: Raiders[]; unrest: Unrest[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; riggers: Rigger[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; /** What this player has agreed with raiders. */ deals?: Deal[]; /** What this player knows of the relics' stories. */ lore?: Lore[]; log: LogEntry[]; /** What this player had when they left, if they have not yet read what has happened since. */ left: Snapshot | null; piracy: Piracy; map: number; season: Season | null; found: number[] }
+  | { type: 'welcome'; you: string; token: string; /** The name this player is saved under, or null if only browsers with a key can open them. */ login: string | null; admin: AdminStanding; now: number; /** Whether an admin has paused the game: its clock stands still. */ paused: boolean; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; /** Whether there are dispatches, and what peoples ask for help with now. */ dispatches: boolean; /** Whether what is still being tried out is there. */ prototypes: boolean; foresight: string | null; pleas: Plea[]; wardens: Wardens[]; raiders: Raiders[]; unrest: Unrest[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; riggers: Rigger[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; /** What this player has agreed with raiders. */ deals?: Deal[]; /** What this player knows of the relics' stories. */ lore?: Lore[]; /** What each character thinks of this player. */ regards?: Regard[]; /** What they have written to them, the oldest first. */ letters?: Letter[]; log: LogEntry[]; /** What this player had when they left, if they have not yet read what has happened since. */ left: Snapshot | null; piracy: Piracy; map: number; season: Season | null; found: number[] }
   /**
    * `map` in a welcome is the seed of the galaxy this is played in; `season` is null in a game without a story, and `found`
    * the fragments of it this player knows that have not been published.
@@ -328,6 +334,10 @@ export type ServerMessage =
   | ({ type: 'scans' } & Scans)
   /** All that this player has agreed with raiders. */
   | { type: 'deals'; deals: Deal[] }
+  /** One of the characters has written to this player, or a letter of theirs has changed. */
+  | { type: 'letter'; letter: Letter }
+  /** What one of the characters thinks of this player has changed. */
+  | { type: 'regard'; regard: Regard }
   /** This player knows more of a relic's story, or has begun to read some of it or stopped. */
   | ({ type: 'lore' } & Lore)
   /** What was in a log this player has found: where, who kept it, what they wrote, and the system it tells of. */
@@ -502,6 +512,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return isShortString(message.at, 80) && isShortString(message.name, 60) ? { type: 'appoint', at: message.at, name: message.name } : null;
     case 'post':
       return isShortString(message.governor, 40) && isShortString(message.at, 80) ? { type: 'post', governor: message.governor, at: message.at } : null;
+    case 'writeback':
+      return Number.isSafeInteger(message.letter) && (message.choice === 0 || message.choice === 1) ? { type: 'writeback', letter: message.letter as number, choice: message.choice } : null;
+    case 'letters':
+      return { type: 'letters' };
     case 'answer':
       return isShortString(message.governor, 40) && (message.choice === 0 || message.choice === 1) ? { type: 'answer', governor: message.governor, choice: message.choice } : null;
     case 'govern':

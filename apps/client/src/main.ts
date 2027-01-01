@@ -130,6 +130,7 @@ import { StaticEar, aroundOf, farOff, levelsFor, soundOfName } from './ambience.
 import { SoundBoard } from './sound.ts';
 import { Stain, spreadOf } from './stain.ts';
 import { denDeal } from './deals.ts';
+import { setupLetters } from './letters.ts';
 import { HornWatch, dimmed, duskAt, hornSound, lampsOut, musterAt, nearing, waveAt } from './omens.ts';
 import { setupPaint } from './paint.ts';
 import { raidText, whoseFreighter } from './freight.ts';
@@ -1015,6 +1016,7 @@ function start(data: GalaxyData): void {
     select(indexById.get(system)!, true);
   };
   setupTidePanel(store, friendly, go, () => sound.play('count', { gain: 0.5 }));
+  setupLetters(store, { onAnswer: (letter, choice) => game.writeBack(letter, choice), onRead: () => game.readLetters(), onGo: go });
   setupHud(data, store, {
     learning: () => coach.learning(),
     onRename: (name) => game.rename(name),

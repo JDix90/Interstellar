@@ -1,4 +1,4 @@
-import { BOT_INFO, BOT_KINDS, ADMIN_PATH, ANNOUNCE_MAX, RESTART_WORD, TIDE_STRENGTHS, type AdminPilot, type AdminReport, type AdminRequest } from '@galaxy/shared';
+import { BOT_INFO, BOT_KINDS, CHARACTERS, ADMIN_PATH, ANNOUNCE_MAX, RESTART_WORD, TIDE_STRENGTHS, type AdminPilot, type AdminReport, type AdminRequest } from '@galaxy/shared';
 import { formatCountdown } from './format.ts';
 
 // The dashboard for whoever looks after a galaxy. It knows who is asking by
@@ -131,7 +131,7 @@ function renderCard(): void {
   }
   el('pName').textContent = pilot.name;
   const facts: [string, string][] = [
-    pilot.bot ? ['Played by', `The computer. ${BOT_INFO[pilot.bot].name}: ${BOT_INFO[pilot.bot].text}`] : ['Signs in as', pilot.login ?? 'Not saved: only their browser can open them'],
+    pilot.bot ? ['Played by', `The computer. ${BOT_INFO[pilot.bot].name}: ${BOT_INFO[pilot.bot].text}${pilot.character ? ` ${CHARACTERS[pilot.character].text}` : ''}`] : ['Signs in as', pilot.login ?? 'Not saved: only their browser can open them'],
     ['Last here', pilot.online ? 'Playing now' : ago(pilot.seenAt)],
     ['Started', ago(pilot.createdAt)],
     ...(pilot.bot ? [] : [['Opens on', some(pilot.devices, 'browser')] as [string, string]]),
@@ -246,13 +246,14 @@ async function look(): Promise<void> {
 }
 
 /** Asks for something to be done, with the button resting meanwhile, and says what came of it. */
-async function act(button: HTMLButtonElement, request: AdminRequest, say: (text: string) => void, done: string): Promise<Asked | null> {
+async function act(button: HTMLButtonElement, request: AdminRequest, say: (text: string) => void, done: string | (() => string)): Promise<Asked | null> {
   button.disabled = true;
   const answer = await ask(request);
   button.disabled = false;
   const ok = answer?.status === 200;
-  say(ok ? done : answer?.body.message ?? 'The game server cannot be reached.');
+  if (!ok || typeof done === 'string') say(ok ? done as string : answer?.body.message ?? 'The game server cannot be reached.');
   await look();
+  if (ok && typeof done === 'function') say(done());
   return ok ? answer : null;
 }
 
@@ -323,7 +324,10 @@ el('bots').append(...BOT_KINDS.map((kind) => {
   button.type = 'button';
   button.textContent = BOT_INFO[kind].name;
   button.title = BOT_INFO[kind].text;
-  button.addEventListener('click', () => void act(button, { action: 'bot', kind }, (text) => (el('botSaid').textContent = text), `Added. ${BOT_INFO[kind].text} It plays while anyone else does. To remove one, press its name below.`));
+  button.addEventListener('click', () => void act(button, { action: 'bot', kind }, (text) => (el('botSaid').textContent = text), () => {
+    const added = report!.pilots.filter(({ bot }) => bot === kind).reduce((a, b) => (b.createdAt >= a.createdAt ? b : a));
+    return `Added ${added.name}. ${added.character ? CHARACTERS[added.character].text : BOT_INFO[kind].text} They play while anyone else does. To remove one, press their name below.`;
+  }));
   return button;
 }));
 el('pRename').addEventListener('submit', async (event) => {
