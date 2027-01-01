@@ -15,7 +15,7 @@ const WRECK_WIDE = 2;
 const WRECK_HIGH = 2.3;
 /** How much of a cloud there is of each thing: what shows its body, and the specks in it. */
 const MANY = { veils: 30, specks: 380 };
-const FEW = { veils: 15, specks: 130 };
+const FEW = { veils: 11, specks: 110 };
 /** What lies in the wreck a battle has left, if nothing more is known of who was there. */
 const LOST: readonly Craft[] = ['cutter', 'lance', 'bulwark', 'cutter', 'runner', 'tender'] satisfies Fit[];
 
@@ -45,7 +45,7 @@ function puffMap(): THREE.DataTexture {
       const out = Math.hypot(x - 0.5, y - 0.5) * 2;
       const grain = noise(x * 5, y * 5) * 0.55 + noise(x * 11 + 3, y * 11) * 0.3 + noise(x * 23, y * 23 + 7) * 0.15;
       const body = soft(Math.max(0, Math.min(1, (1 - out) * 1.25))) * Math.max(0, Math.min(1, (grain - 0.22) * 1.9));
-      pixels.set([Math.round(grain * 255), 0, 0, Math.round(body * 255)], (row * size + col) * 4);
+      pixels.set([Math.round((0.6 + 0.6 * grain) ** (1 / 2.2) * 200), 0, 0, Math.round(body * 255)], (row * size + col) * 4);
     }
   }
   const map = new THREE.DataTexture(pixels, size, size, THREE.RGBAFormat);
@@ -56,14 +56,19 @@ function puffMap(): THREE.DataTexture {
 
 type Shared = Record<'uTime' | 'uSun' | 'uLight' | 'uDark' | 'uPx', { value: unknown }> & { uTime: { value: number }; uSun: { value: THREE.Vector3 }; uLight: { value: THREE.Color }; uDark: { value: number }; uPx: { value: number } };
 
-/** How much light of the star gets to somewhere in a cloud, and what colour it has there. */
+/**
+ * How much light of the star gets to somewhere in a cloud, and what colour it
+ * has there, ready for the screen. It is worked out at the corners of things
+ * and not for every pixel, as a cloud near the camera covers all of it many
+ * times over.
+ */
 const LIT = /* glsl */ `
   uniform vec3 uSun;
   uniform vec3 uLight;
   uniform float uDark;
   vec3 lit(vec3 paint, vec3 from, vec3 middle, float reach) {
     float side = dot(normalize(from - middle + vec3(0.0, 0.001, 0.0)), normalize(uSun - middle)) * min(1.0, length(from - middle) / reach);
-    return paint * (0.3 + uLight * (0.5 + 0.75 * side)) * (1.0 - 0.6 * uDark);
+    return pow(paint * (0.3 + uLight * (0.5 + 0.75 * side)) * (1.0 - 0.6 * uDark), vec3(1.0 / 2.2));
   }
 `;
 
@@ -85,37 +90,36 @@ function buildDustCloud(cloud: Dust, seed: number, map: THREE.Texture, shared: S
   const middle = { uMiddle: { value: new THREE.Vector3() }, uReach: { value: reach } };
 
   // The edge, as the rules have it. It is drawn on one flat sheet, under everything that flies.
-  const sheet = new THREE.Mesh(new THREE.PlaneGeometry(reach * 2.2, reach * 2.2).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+  const sheet = new THREE.Mesh(new THREE.PlaneGeometry(reach * 2.04, reach * 2.04, 6, 6).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     uniforms: { ...shared, ...middle, uPuffs: { value: puffs.map(({ x, z, r }) => new THREE.Vector3(x, z, r)) }, uPaint: { value: new THREE.Color(DUST_COLOR) } },
     vertexShader: /* glsl */ `
-      varying vec3 vAt;
-      varying vec3 vWorld;
+      uniform vec3 uPaint;
+      uniform vec3 uMiddle;
+      uniform float uReach;
+      varying vec2 vAt;
+      varying vec3 vColor;
+      ${LIT}
       void main() {
-        vAt = position;
+        vAt = position.xz;
         vec4 world = modelMatrix * vec4(position, 1.0);
-        vWorld = world.xyz;
+        vColor = lit(uPaint, world.xyz, uMiddle, uReach);
         gl_Position = projectionMatrix * viewMatrix * world;
       }
     `,
     fragmentShader: /* glsl */ `
       uniform vec3 uPuffs[${puffs.length}];
-      uniform vec3 uPaint;
-      uniform vec3 uMiddle;
-      uniform float uReach;
-      varying vec3 vAt;
-      varying vec3 vWorld;
-      ${LIT}
+      varying vec2 vAt;
+      varying vec3 vColor;
       void main() {
         float off = 1e5;
-        for (int i = 0; i < ${puffs.length}; i++) off = min(off, length(vAt.xz - uPuffs[i].xy) - uPuffs[i].z);
+        for (int i = 0; i < ${puffs.length}; i++) off = min(off, length(vAt - uPuffs[i].xy) - uPuffs[i].z);
         float wide = max(fwidth(off), 0.035);
         float line = 1.0 - smoothstep(0.0, wide * 1.6, abs(off));
         float body = smoothstep(0.0, -3.5, off);
         if (off > wide * 2.0) discard;
-        gl_FragColor = vec4(lit(uPaint, vWorld, uMiddle, uReach), body * 0.46 + line * 0.36);
-        #include <colorspace_fragment>
+        gl_FragColor = vec4(vColor, body * 0.46 + line * 0.36);
       }
     `,
   }));
@@ -125,14 +129,16 @@ function buildDustCloud(cloud: Dust, seed: number, map: THREE.Texture, shared: S
 
   // Its body. More of it is under the ships than over them, so that they can be seen in it.
   const veil = new THREE.InstancedBufferGeometry();
-  veil.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
-  veil.setIndex([0, 1, 2, 0, 2, 3]);
+  // Eight corners and not four, as there is nothing in the corners of a round thing.
+  const round = Array.from({ length: 8 }, (_, i) => [Math.cos(((i + 0.5) / 4) * Math.PI) * 1.08, Math.sin(((i + 0.5) / 4) * Math.PI) * 1.08, 0]);
+  veil.setAttribute('position', new THREE.Float32BufferAttribute(round.flat(), 3));
+  veil.setIndex([1, 2, 3, 4, 5, 6].flatMap((i) => [0, i, i + 1]));
   const [places, ways] = [new Float32Array(count.veils * 4), new Float32Array(count.veils * 4)];
   for (let i = 0; i < count.veils; i++) {
     const over = i % 4 === 0;
     const { x, z, r } = inside(0.38);
-    places.set([x, over ? rng.range(0.9, 2.2) : rng.range(-3.4, -0.9), z, r * (few ? 1.2 : 1) * rng.range(0.55, 0.85)], i * 4);
-    ways.set([rng.range(0, Math.PI * 2), rng.range(-1, 1) * 0.035, over ? 0.2 : 0.42, rng.range(0.75, 1.15)], i * 4);
+    places.set([x, over ? rng.range(0.9, 2.2) : rng.range(-3.4, -0.9), z, r * (few ? 1.25 : 1) * rng.range(0.55, 0.85)], i * 4);
+    ways.set([rng.range(0, Math.PI * 2), rng.range(-1, 1) * 0.035, (over ? 0.2 : 0.42) * (few ? 1.25 : 1), rng.range(0.75, 1.15)], i * 4);
   }
   veil.setAttribute('iPlace', new THREE.InstancedBufferAttribute(places, 4));
   veil.setAttribute('iWay', new THREE.InstancedBufferAttribute(ways, 4));
@@ -145,40 +151,36 @@ function buildDustCloud(cloud: Dust, seed: number, map: THREE.Texture, shared: S
       attribute vec4 iPlace;
       attribute vec4 iWay;
       uniform float uTime;
+      uniform vec3 uPaint;
+      uniform vec3 uMiddle;
+      uniform float uReach;
       varying vec2 vUv;
-      varying vec3 vWorld;
+      varying vec3 vColor;
       varying float vAlpha;
-      varying float vShade;
+      ${LIT}
       void main() {
         float turn = iWay.x + iWay.y * uTime;
         vec2 corner = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * position.xy;
         vUv = position.xy * 0.5 + 0.5;
         vec4 world = modelMatrix * vec4(iPlace.xyz, 1.0);
         vec4 seen = viewMatrix * world;
-        vWorld = world.xyz + vec3(corner.x, 0.0, -corner.y) * iPlace.w * 0.6;
+        // In the texture, what is as bright as the cloud itself is not quite white, to leave room for more.
+        vColor = lit(uPaint * iWay.w, world.xyz + vec3(corner.x, 0.0, -corner.y) * iPlace.w * 0.6, uMiddle, uReach) * 1.275;
         // From close by it thins out, or the camera would be lost in it.
-        vAlpha = iWay.z * smoothstep(4.0, 22.0, -seen.z);
-        vShade = iWay.w;
-        seen.xy += corner * iPlace.w;
+        vAlpha = iWay.z * smoothstep(9.0, 30.0, -seen.z);
+        // And what is too thin to see is not drawn at all.
+        seen.xy += corner * iPlace.w * step(0.02, vAlpha);
         gl_Position = projectionMatrix * seen;
       }
     `,
     fragmentShader: /* glsl */ `
       uniform sampler2D map;
-      uniform vec3 uPaint;
-      uniform vec3 uMiddle;
-      uniform float uReach;
       varying vec2 vUv;
-      varying vec3 vWorld;
+      varying vec3 vColor;
       varying float vAlpha;
-      varying float vShade;
-      ${LIT}
       void main() {
         vec4 puff = texture2D(map, vUv);
-        float alpha = puff.a * vAlpha;
-        if (alpha < 0.004) discard;
-        gl_FragColor = vec4(lit(uPaint * vShade * (0.6 + 0.6 * puff.r), vWorld, uMiddle, uReach), alpha);
-        #include <colorspace_fragment>
+        gl_FragColor = vec4(vColor * puff.r, puff.a * vAlpha);
       }
     `,
   }));
@@ -204,12 +206,16 @@ function buildDustCloud(cloud: Dust, seed: number, map: THREE.Texture, shared: S
       attribute float aSeed;
       uniform float uTime;
       uniform float uPx;
-      varying vec3 vWorld;
+      uniform vec3 uPaint;
+      uniform vec3 uMiddle;
+      uniform float uReach;
+      varying vec3 vColor;
       varying float vAlpha;
+      ${LIT}
       void main() {
         vec3 at = position + vec3(sin(uTime * 0.07 + aSeed * 40.0), sin(uTime * 0.11 + aSeed * 90.0) * 0.4, cos(uTime * 0.06 + aSeed * 70.0)) * 0.5;
         vec4 world = modelMatrix * vec4(at, 1.0);
-        vWorld = world.xyz;
+        vColor = lit(uPaint, world.xyz, uMiddle, uReach);
         vec4 seen = viewMatrix * world;
         gl_Position = projectionMatrix * seen;
         float size = (0.045 + aSeed * 0.07) * uPx / max(1.0, -seen.z);
@@ -218,16 +224,10 @@ function buildDustCloud(cloud: Dust, seed: number, map: THREE.Texture, shared: S
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform vec3 uPaint;
-      uniform vec3 uMiddle;
-      uniform float uReach;
-      varying vec3 vWorld;
+      varying vec3 vColor;
       varying float vAlpha;
-      ${LIT}
       void main() {
-        float soft = 1.0 - smoothstep(0.2, 1.0, length(gl_PointCoord - 0.5) * 2.0);
-        gl_FragColor = vec4(lit(uPaint, vWorld, uMiddle, uReach), vAlpha * soft);
-        #include <colorspace_fragment>
+        gl_FragColor = vec4(vColor, vAlpha * (1.0 - smoothstep(0.2, 1.0, length(gl_PointCoord - 0.5) * 2.0)));
       }
     `,
   }));

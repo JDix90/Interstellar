@@ -630,12 +630,17 @@ export class FieldLayer {
       ctx.globalAlpha = Math.min(1, (TELL_RANGE + 12 - off) / 12);
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
-      let y = top - 48;
+      const { clientWidth: wide, clientHeight: high } = ctx.canvas;
+      // Clear of the ships that are looking at it, and on a phone of the cards along the top.
+      const over = this.placed.filter(({ x, y }) => Math.abs(x - p.x) < 120 && Math.abs(y - top) < 90).map((ship) => ship.y - Math.max(12, ship.r) - 26);
+      let y = Math.max(Math.min(top - 48, ...over), wide < 600 ? high * 0.5 : 60);
       for (const [text, font, color] of [[`${wreck.lost} ships were lost here`, `500 12px ${FONT_FAMILY}`, '#d8cbbb'], [`${capital(formatAgo(Math.max(0, now - wreck.at)))}. ${capital(whoFought(wreck.who))}.`, `400 11px ${FONT_FAMILY}`, '#a89c90']] as const) {
         ctx.font = font;
-        ctx.strokeText(text, p.x, y);
+        const half = ctx.measureText(text).width / 2 + 10;
+        const x = Math.max(half, Math.min(wide - half, p.x));
+        ctx.strokeText(text, x, y);
         ctx.fillStyle = color;
-        ctx.fillText(text, p.x, y);
+        ctx.fillText(text, x, y);
         y += 15;
       }
       ctx.restore();

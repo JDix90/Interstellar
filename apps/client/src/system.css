@@ -1221,6 +1221,19 @@ kbd {
     max-height: max(48dvh, 312px);
   }
 
+  /* Something new is read once and put away, so it gets the room to be read whole. */
+  .mission:has(#missionTip:not([hidden])) {
+    max-height: max(46dvh, 300px);
+  }
+
+  .mission:has(#missionTip:not([hidden])) :is(#missionLine, #missionMore:not([open])) {
+    display: none;
+  }
+
+  .mission-tip {
+    margin-top: 8px;
+  }
+
   /* While somebody waits for an answer, what they said and the answers come before the rest. */
   .mission:has(#missionReplies:not([hidden])) {
     max-height: 58dvh;
