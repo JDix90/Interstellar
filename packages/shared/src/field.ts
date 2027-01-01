@@ -295,7 +295,12 @@ export interface FieldEvents {
   sighted: { site: number; by: string }[];
   /** Whether any ship has crossed between the haven and the outskirts. */
   crossed: boolean;
+  /** Every ship of anyone's that was destroyed: whose it was, and where. */
+  fell: { of: Fallen; x: number; y: number }[];
 }
+
+/** Whose a ship was that was destroyed: a player's, by id, or one of those who fight for nobody. */
+export type Fallen = { player: string } | 'wardens' | 'raiders' | 'tide' | 'patrol' | 'rebels';
 
 /** The field as one player sees it. */
 export interface FieldView {
@@ -1744,7 +1749,13 @@ export class Field {
       patient.hull = Math.min(patient.max, patient.hull + (t - patient.hitAt < REPAIR_DELAY_MS / 2 ? TENDER_UNDER_FIRE : TENDER_RATE) * dt);
     }
 
-    const lostShips = ships.filter((ship) => ship.hull <= 0).map((ship) => ({ id: ship.id, ...(hitBy.get(ship.id) ?? { to: 'wardens' as const, by: null }) }));
+    const gone = ships.filter((ship) => ship.hull <= 0);
+    const fell: FieldEvents['fell'] = [
+      ...gone.map(({ owner, x, y }) => ({ of: { player: owner! }, x, y })),
+      ...([['wardens', [...this.wardens, ...this.militia]], ['raiders', [...this.raiders, ...this.robbers]], ['tide', this.breakers], ['patrol', this.patrol], ['rebels', this.rebels]] as const).flatMap(([of, bodies]) =>
+        (bodies as readonly Body[]).filter(({ hull }) => hull <= 0).map(({ x, y }) => ({ of, x, y }))),
+    ];
+    const lostShips = gone.map((ship) => ({ id: ship.id, ...(hitBy.get(ship.id) ?? { to: 'wardens' as const, by: null }) }));
     for (const { id } of lostShips) this.remove(id);
     const fallen = cull(this.wardens);
     const struck = this.batteries.some((battery) => battery.hitAt === t);
@@ -1803,7 +1814,7 @@ export class Field {
     }
     const { crossed } = this;
     this.crossed = false;
-    return { lostShips, lostWardens: fallen.length, wardenKillers, struck, lostBatteries, lostGuards, lostDepots, lostHaulers, lostRiggers, lostRobbers, lostPatrol, lostRaiders, lostBreakers: stopped.length, breakerKillers, lostDen, quelled, lostRebels, rose, stirred, sortied, crossed, ...this.useSites(t, dt) };
+    return { fell, lostShips, lostWardens: fallen.length, wardenKillers, struck, lostBatteries, lostGuards, lostDepots, lostHaulers, lostRiggers, lostRobbers, lostPatrol, lostRaiders, lostBreakers: stopped.length, breakerKillers, lostDen, quelled, lostRebels, rose, stirred, sortied, crossed, ...this.useSites(t, dt) };
   }
 
   /** Whether something is fixed in its place, which a flagship hits harder. */

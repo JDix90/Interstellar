@@ -1,6 +1,19 @@
 import { randomBytes } from 'node:crypto';
 import {
   type AdminDeed,
+  BATTLE_LOSSES,
+  BATTLE_OVER_MS,
+  BATTLE_PILOTS,
+  MOST_BATTLE_WRECKS,
+  type Battlefield,
+  type Combatant as Foe,
+  type Fallen,
+  groundOf,
+  isFit,
+  type Ground,
+  signalPlaces,
+  wreckLeft,
+  wreckPost,
   BOT_NAMES,
   BOT_WAR_AFTER_MS,
   BOT_WAR_FROM,
@@ -208,7 +221,6 @@ import {
   type GovernorStrength,
   type Role,
   SCAN_MS,
-  beltOf,
   hasSettlers,
   FIT_STOCK,
   FREIGHT_TRAVEL,
@@ -635,6 +647,8 @@ export type Outcome = { ok: true } | { ok: false; code: ErrorCode; message: stri
 
 /** What changed since the last delta. */
 export interface Delta {
+  /** What battles have left in a system, where there is any more of it. */
+  battlefields?: Battlefield[];
   /** The season, when anything about it has changed. */
   season?: Season;
   governors?: Governor[];
@@ -729,6 +743,8 @@ const fail = (code: ErrorCode, message: string): Outcome => ({ ok: false, code, 
  * it directly. Every public method ends by reporting what it changed.
  */
 const lowerFirst = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1);
+/** What to call those of the dead who were nobody's. */
+const FALLEN_NAMES: Record<Exclude<Fallen, object>, string> = { wardens: 'wardens', raiders: 'raiders', tide: 'the Tide', patrol: 'a patrol', rebels: 'rebels' };
 const upperFirst = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** How often systems with a role are looked over. Not stretched: it is only how soon they notice. */
@@ -916,6 +932,10 @@ export class World {
   private readonly surveys = new Map<string, number[]>();
   /** What players have agreed with the raiders of dens, as `player|system`. */
   private readonly deals = new Map<string, SavedDeal>();
+  /** What battles have left in systems, by system. */
+  private readonly battlefields = new Map<string, Battlefield>();
+  /** What the battles going on have cost so far, by system, and who has had ships in them: not saved. */
+  private readonly tolls = new Map<string, { lost: number; pilots: number; x: number; y: number; known: number; who: Set<string>; at: number }>();
   /** What the characters think of everyone, and the letters they have written: see characters.ts. */
   private readonly characters: Characters;
   /** What pilots played by the computer were about when the game was last saved, by pilot. */
@@ -1037,7 +1057,7 @@ export class World {
   /** What has changed since the last delta went out. */
   /** Systems whose fortress the Tide has destroyed in a fight still going on. */
   private readonly shattered = new Set<string>();
-  private touched = { players: new Set<string>(), ships: new Set<string>(), builds: new Set<string>(), unbuilt: [] as string[], holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[], relics: new Set<RelicPower>(), chronicle: [] as ChronicleEntry[], wardens: new Set<string>(), raiders: new Set<string>(), unrest: new Set<string>(), wild: new Set<string>(), works: new Set<string>(), greats: new Set<string>(), dismantled: [] as string[], freighters: new Set<string>(), retired: [] as string[], riggers: new Set<string>(), scrapped: [] as string[], piles: new Set<string>(), left: [] as string[], signals: new Set<string>(), faded: [] as string[], pleas: new Set<string>(), answered: [] as string[], governors: new Set<string>(), resigned: [] as string[] };
+  private touched = { players: new Set<string>(), ships: new Set<string>(), builds: new Set<string>(), unbuilt: [] as string[], holdings: new Set<string>(), gone: [] as string[], battles: [] as Battle[], rifts: [] as Rift[], healed: [] as string[], relics: new Set<RelicPower>(), chronicle: [] as ChronicleEntry[], wardens: new Set<string>(), raiders: new Set<string>(), unrest: new Set<string>(), wild: new Set<string>(), works: new Set<string>(), greats: new Set<string>(), dismantled: [] as string[], freighters: new Set<string>(), retired: [] as string[], riggers: new Set<string>(), scrapped: [] as string[], piles: new Set<string>(), left: [] as string[], signals: new Set<string>(), faded: [] as string[], pleas: new Set<string>(), answered: [] as string[], governors: new Set<string>(), resigned: [] as string[], battlefields: new Set<string>() };
 
   /**
    * `tides` is false for a game without the Tide, true for one where it keeps
@@ -1129,6 +1149,7 @@ export class World {
     for (const { player, entries, count, left } of saved.logs) this.logs.set(player, { entries, count, left });
     for (const { player, system, bodies } of saved.surveys) this.surveys.set(`${player}|${system}`, bodies);
     for (const deal of saved.deals) if (this.systems.has(deal.system)) this.deals.set(`${deal.player}|${deal.system}`, { ...deal, until: deal.until === 0 ? 0 : deal.until + down });
+    for (const field of saved.battlefields) if (this.systems.has(field.system)) this.battlefields.set(field.system, field);
     for (const { player, relic, parts } of saved.lore) this.lore.set(`${player}|${relic}`, parts);
     for (const { player, system, found } of saved.charts) this.charts.set(`${player}|${system}`, found);
     for (const { player, system, trust } of saved.trust) {
@@ -3636,7 +3657,9 @@ export class World {
         field.reach = (player) => this.dangerOf(player, system);
         field.levels = (player) => this.levelsOf(player, this.dangerOf(player, system));
         field.refuge = (player) => this.refuge(player, system);
-        field.belt = beltOf(systemDetail(this.seed, this.systems.get(system)!));
+        field.wily = (player) => this.countOf(player) >= RAIDERS_EASE;
+        field.friends = (a, b) => this.accounts.get(a)?.allies.includes(b) === true;
+        Object.assign(field, this.groundAt(system));
         this.fields.set(system, field);
       }
       const holder = this.holdings.get(system);
@@ -3711,6 +3734,66 @@ export class World {
     if (ship && hull < FITS[ship.fit].hull) this.hulls.set(shipId, { hull, at: t });
   }
 
+  /** What there is to hide in and behind in a system: what the map has there, and what battles have left. */
+  private groundAt(system: string): Ground {
+    return groundOf(this.seed, this.systems.get(system)!, this.battlefields.get(system)?.left.map(wreckLeft));
+  }
+
+  /** Counts ships destroyed in a system, for what the battle there may leave behind. */
+  private tally(system: string, fell: readonly { of: Fallen; x: number; y: number }[], t: number): void {
+    if (fell.length === 0) return;
+    const toll = this.tolls.get(system) ?? { lost: 0, pilots: 0, x: 0, y: 0, known: 0, who: new Set<string>(), at: t };
+    this.tolls.set(system, toll);
+    toll.at = t;
+    for (const ship of this.dockedAt(system)) if (!this.roaming(ship)) toll.who.add(this.nameOf(ship.owner));
+    for (const { of, x, y } of fell) {
+      toll.lost++;
+      if (typeof of === 'object') toll.pilots++;
+      toll.who.add(typeof of === 'object' ? this.nameOf(of.player) : FALLEN_NAMES[of]);
+      if (x === 0 && y === 0) continue;
+      toll.known++;
+      toll.x += x;
+      toll.y += y;
+    }
+  }
+
+  /** The same for a battle that nobody was there to fly: the ships of pilots lost in it, and what else was, leaving out any of those ships and whatever was never a ship. */
+  private tallyUp(system: string, ships: readonly Ship[], others: readonly Foe[], of: Exclude<Fallen, object>, t: number): void {
+    const here = { x: 0, y: 0 };
+    this.tally(system, [
+      ...ships.map(({ owner }) => ({ of: { player: owner }, ...here })),
+      ...others.filter((kind) => !isFit(kind) && kind !== 'battery' && kind !== 'fortress' && kind !== 'den' && kind !== 'world').map(() => ({ of, ...here })),
+    ], t);
+  }
+
+  private setBattlefield(system: string, left: Battlefield['left']): void {
+    const field = { system, left };
+    this.battlefields.set(system, field);
+    this.store.saveBattlefield(field);
+    this.touched.battlefields.add(system);
+    const here = this.fields.get(system);
+    if (here) here.places = this.groundAt(system).places;
+  }
+
+  /** Battles that are over leave what is left of the ships lost in them, if there were enough. */
+  private settleTolls(t: number): void {
+    for (const [system, toll] of this.tolls) {
+      if (t - toll.at < BATTLE_OVER_MS) continue;
+      this.tolls.delete(system);
+      // Where a pirate hides is not given away by it.
+      if (toll.lost < BATTLE_LOSSES || toll.pilots < BATTLE_PILOTS || this.lairs.has(system)) continue;
+      const left = this.battlefields.get(system)?.left.slice(1 - MOST_BATTLE_WRECKS) ?? [];
+      const near = { x: toll.x / Math.max(1, toll.known), y: toll.y / Math.max(1, toll.known) };
+      // By a die of its own, so that nothing else turns out otherwise for it.
+      const rng = createRng(hashString(`${system}|${Math.round(toll.at)}`));
+      const at = Math.round(toll.at);
+      const who = [...toll.who];
+      left.push({ system, ...wreckPost(this.seed, this.systems.get(system)!, near, left, () => rng.next()), at, lost: toll.lost, who });
+      this.setBattlefield(system, left);
+      this.record('battle', `${toll.lost} ships were lost at ${this.placeName(system)}: ${inWords(who)} fought there. What is left of them has drifted together in its outskirts.`, system, null);
+    }
+  }
+
   /** Plays every field out to `now`, a step at a time. */
   private stepFields(now: number): void {
     // After a long pause, such as a restart, there is nothing worth replaying.
@@ -3727,6 +3810,7 @@ export class World {
         if (changed && this.raidersDue(changed, t)) this.restock(system);
         const events = field.step(t, (a, b) => this.hostile(a, b, system, t), (player) => this.stance(player, system) ?? 'enemy');
         const { lostShips, lostWardens } = events;
+        this.tally(system, events.fell, t);
         if (events.crossed) this.claimsStale = true;
         if (events.struck && !this.wear.has(system)) this.wear.set(system, t + WEAR_MS);
         if (events.lostBatteries.length > 0) this.batteriesFell(system, events.lostBatteries);
@@ -3792,6 +3876,7 @@ export class World {
       this.changeUnrest({ ...unrest, worlds: unrest.worlds.map((world) => ({ ...world, hull: world.max })), hands: denCrew(this.random), up: 0, foughtAt: null });
     }
     this.syncFields(now);
+    this.settleTolls(now);
     this.starve(now);
     this.keepDeals(now);
     this.goHungry(now);
@@ -6485,6 +6570,9 @@ export class World {
         camp.storm(signal.breakers, heart, false);
         camp.strew(signal.wreck ? heart : null);
         camp.truce = this.pirates;
+        camp.places = signalPlaces(this.seedOf(signal), id, signal.kind);
+        camp.wily = (player) => this.countOf(player) >= RAIDERS_EASE;
+        camp.friends = (a, b) => this.accounts.get(a)?.allies.includes(b) === true;
         camp.strays = true;
         if (signal.kind === 'heart') camp.vigil = heart;
         camp.reach = (player) => this.reachOf(player, signal);
@@ -7330,7 +7418,7 @@ export class World {
   }
 
   /** The whole game state, for a player who has just joined. */
-  snapshot(): { map: number; season: Season | null; signals: Signal[]; governors: Governor[]; wild: Wild[];  players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; dispatches: boolean; prototypes: boolean; pleas: Plea[]; wardens: Wardens[]; raiders: Raiders[]; unrest: Unrest[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; riggers: Rigger[]; piles: Pile[] } {
+  snapshot(): { battlefields: Battlefield[]; map: number; season: Season | null; signals: Signal[]; governors: Governor[]; wild: Wild[];  players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; dispatches: boolean; prototypes: boolean; pleas: Plea[]; wardens: Wardens[]; raiders: Raiders[]; unrest: Unrest[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; riggers: Rigger[]; piles: Pile[] } {
     return {
       map: this.seed,
       season: this.story && structuredClone(this.story.season),
@@ -7350,6 +7438,7 @@ export class World {
       wardens: this.natives ? [...new Set([...this.wardensLeft.keys(), ...this.starving.keys()])].map((system) => this.wardensOf(system)) : [],
       raiders: this.natives ? [...new Set([...this.outskirts.keys(), ...this.hungry.keys()])].map((system) => this.raidersOf(system)) : [],
       unrest: [...this.unrest.keys()].map((system) => this.unrestOf(system)),
+      battlefields: [...this.battlefields.values()].map((field) => structuredClone(field)),
       relics: [...this.relics.values()].map((relic) => structuredClone(relic)),
       chronicle: this.chronicle.slice(-CHRONICLE_SENT),
       tide: this.openTide(),
@@ -8302,6 +8391,7 @@ export class World {
     if (ships.length === 0) return this.robbed(plea, t);
     const at = this.fields.get(system)?.waylaying ?? [];
     const { left, a, b } = defend(this.bandAt(plea), this.keepersOf(system, t));
+    this.tallyUp(system, ships.filter(({ id }) => !left.has(id)), a.lost, 'raiders', t);
     const pilots = [...new Set(ships.map((ship) => ship.owner))];
     const cost = new Map(pilots.map((pilot): [string, string] => {
       const lost = ships.filter((ship) => ship.owner === pilot && !left.has(ship.id));
@@ -8395,6 +8485,7 @@ export class World {
     const defenders = [...ships.map((ship) => ({ id: ship.id, fit: ship.fit, hull: this.hullAt(ship, t) })), ...guns.map((gun) => ({ ...gun, fit: 'battery' as const })), ...guards];
     const { left, a, b, held } = holdAgainst(defenders, breakers.map((breaker) => ({ ...breaker, fit: 'breaker' as const })));
     this.touched.battles.push({ at: system, attacker: '', defender: holder, by: 'tide', passing: false, forces: { attacker: b, defender: a } });
+    this.tallyUp(system, ships.filter(({ id }) => !left.has(id)), b.lost, 'tide', t);
     if (!this.live.has(system)) this.live.set(system, { until: t, stood: this.standing(system, guns) });
     for (const ship of ships) {
       const hull = left.get(ship.id);
@@ -8472,6 +8563,9 @@ export class World {
     const batteries = (this.live.get(system)?.stood ?? this.defences.get(system) ?? []).length;
     const lostCapital = holder.capital === system;
     this.characters.settled('tide', system, [...(this.fallen.get(system) ?? [])], t);
+    // It leaves nothing behind of the ships lost there, nor of those lost before.
+    this.tolls.delete(system);
+    if (this.battlefields.has(system)) this.setBattlefield(system, []);
     const city = this.prototypes && this.worksAt(system).some((work) => work.kind === 'city' && work.level > 0);
     if (lostCapital) holder.capital = null;
     this.keepNews(holder.id, `The Tide took ${this.placeName(system)}${lostCapital ? ', your capital' : ''}.`, { system, tone: 'bad', log: true });
@@ -8705,6 +8799,10 @@ export class World {
       this.record('battle', `${this.nameOf(us)}'s ${fleetText(a.ships)} ${garrison ? 'attacked' : 'met'} ${them === '' ? 'the' : `${this.nameOf(them)}'s`} ${fleetText(b.ships)} ${place}. ${fate(us, a)}; ${fate(them, b)}.`, secret ? null : at, winner === null ? null : winner === 'a' ? us : them || null);
     }
     for (const [ships, by] of [[attackers, them], [defenders, us]] as const) if (by !== '') for (const ship of ships) if (!left.has(ship.id)) this.shotDown(ship, by, at, t);
+    if (!how.passing) {
+      const of = garrison === 'raiders' || garrison === 'den' ? 'raiders' : garrison === 'patrol' || garrison === 'rebels' ? garrison : 'wardens';
+      this.tallyUp(at, [...attackers, ...defenders].filter(({ id }) => !left.has(id)), b.lost, of, t);
+    }
     for (const ship of [...attackers, ...defenders]) {
       const hull = left.get(ship.id);
       if (hull === undefined) this.destroy(ship, at);
@@ -10373,6 +10471,7 @@ export class World {
     const here = field?.waylaying ?? [];
     const raiders = here.length === band.length ? here : band.map((craft, i) => ({ id: `h${i}`, hull: RAIDERS[craft].hull, craft }));
     const { left, a, b } = defend(raiders.map(({ id, hull, craft }) => ({ id, hull, fit: craft })), defenders);
+    this.tallyUp(at, ships.filter(({ id }) => !left.has(id)), a.lost, 'raiders', t);
     // What it cost, for each to be told of their own.
     const lost = new Map<string, string[]>();
     const lose = (player: string, what: string) => lost.set(player, [...(lost.get(player) ?? []), what]);
@@ -10786,13 +10885,13 @@ export class World {
   }
 
   private clearTouched(): void {
-    this.touched = { players: new Set(), ships: new Set(), builds: new Set(), unbuilt: [], holdings: new Set(), gone: [], battles: [], rifts: [], healed: [], relics: new Set(), chronicle: [], wardens: new Set(), raiders: new Set(), unrest: new Set(), wild: new Set(), works: new Set(), greats: new Set(), dismantled: [], freighters: new Set(), retired: [], riggers: new Set(), scrapped: [], piles: new Set(), left: [], signals: new Set(), faded: [], pleas: new Set(), answered: [], governors: new Set(), resigned: [] };
+    this.touched = { players: new Set(), ships: new Set(), builds: new Set(), unbuilt: [], holdings: new Set(), gone: [], battles: [], rifts: [], healed: [], relics: new Set(), chronicle: [], wardens: new Set(), raiders: new Set(), unrest: new Set(), wild: new Set(), works: new Set(), greats: new Set(), dismantled: [], freighters: new Set(), retired: [], riggers: new Set(), scrapped: [], piles: new Set(), left: [], signals: new Set(), faded: [], pleas: new Set(), answered: [], governors: new Set(), resigned: [], battlefields: new Set() };
   }
 
   /** Sends out everything changed since the last call, as one delta. */
   private flush(): void {
     this.watchLairs();
-    const { players, ships, builds, unbuilt, holdings, gone, battles, rifts, healed, relics, chronicle, wardens, raiders, unrest, wild, works, greats, dismantled, freighters, retired, riggers, scrapped, piles, left, signals, faded, pleas, answered, governors, resigned } = this.touched;
+    const { players, ships, builds, unbuilt, holdings, gone, battles, rifts, healed, relics, chronicle, wardens, raiders, unrest, wild, works, greats, dismantled, freighters, retired, riggers, scrapped, piles, left, signals, faded, pleas, answered, governors, resigned, battlefields } = this.touched;
     this.clearTouched();
     for (const battle of battles) this.keepBattle(battle);
     this.fellBack.clear();
@@ -10841,6 +10940,7 @@ export class World {
     if (resigned.length) delta.resigned = resigned;
     if (piles.size) delta.piles = [...piles].map((system) => structuredClone(this.piles.get(system)!));
     if (raiders.size) delta.raiders = [...raiders].map((system) => this.raidersOf(system));
+    if (battlefields.size) delta.battlefields = [...battlefields].map((system) => structuredClone(this.battlefields.get(system)!));
     if (unrest.size) delta.unrest = [...unrest].map((system) => this.unrestOf(system));
     if (Object.keys(delta).length > 0) this.onDelta(delta);
   }

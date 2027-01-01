@@ -259,23 +259,32 @@ export function signalPlaces(seed: number, id: string, kind: SignalKind): Cover[
 
 // --- What battles leave ----------------------------------------------------------
 
-/** A battle that cost at least this many ships leaves the hull of one of them behind, and a system keeps so many at most. */
+/** A battle that cost at least this many ships, so many of them pilots', leaves what is left of them behind, and a system keeps so many such wrecks at most. */
 export const BATTLE_LOSSES = 6;
+export const BATTLE_PILOTS = 2;
+/** It is over once no ship has been lost for so long. */
+export const BATTLE_OVER_MS = 45_000;
 export const MOST_BATTLE_WRECKS = 2;
 
-/** The hull a battle left: real cover from then on, until two later battles have left theirs. */
+/** What a battle left, drifted together: real cover from then on, until two later battles have left theirs. */
 export interface BattleWreck extends Point {
   system: string;
   heading: number;
   /** When it was, how many ships were lost there, and the pilots whose ships were in it. */
   at: number;
   lost: number;
+  /** By name, with what to call those there who were nobody's. */
   who: string[];
+}
+/** The ones a system has, the older first. */
+export interface Battlefield {
+  system: string;
+  left: BattleWreck[];
 }
 
 export const wreckLeft = ({ x, y, heading }: BattleWreck): GreatWreck => wreck({ x, y }, heading);
 
-/** Where the hull a battle leaves comes to rest: as near to where it was fought as there is room, but out of the haven. */
+/** Where what a battle leaves comes to rest: as near to where it was fought as there is room, but out of the haven. */
 export function wreckPost(seed: number, system: StarSystem, near: Point, others: readonly Point[], random: () => number): Point & { heading: number } {
   const r = ROOM.wreck;
   const all = [...crowd(seed, system), ...placesOf(seed, system), ...others.map(({ x, y }) => ({ x, y, r }))];

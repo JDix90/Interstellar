@@ -6,6 +6,7 @@ import type { ChronicleEntry } from './chronicle.ts';
 import type { Freighter, Pile } from './freight.ts';
 import { isGreatKind, type GreatKind, type GreatWork } from './greatworks.ts';
 import type { Deal } from './deals.ts';
+import type { Battlefield } from './places.ts';
 import type { Scans } from './surveys.ts';
 import type { Signal, Hazard, SignalKind } from './signals.ts';
 import type { Talk } from './encounters.ts';
@@ -31,7 +32,7 @@ import type { Plea } from './pleas.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 59;
+export const PROTOCOL_VERSION = 60;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -301,7 +302,7 @@ export interface Odds {
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; /** The name this player is saved under, or null if only browsers with a key can open them. */ login: string | null; admin: AdminStanding; now: number; /** Whether an admin has paused the game: its clock stands still. */ paused: boolean; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; /** Whether there are dispatches, and what peoples ask for help with now. */ dispatches: boolean; /** Whether what is still being tried out is there. */ prototypes: boolean; foresight: string | null; pleas: Plea[]; wardens: Wardens[]; raiders: Raiders[]; unrest: Unrest[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; riggers: Rigger[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; /** What this player has agreed with raiders. */ deals?: Deal[]; /** What this player knows of the relics' stories. */ lore?: Lore[]; /** What each character thinks of this player. */ regards?: Regard[]; /** What they have written to them, the oldest first. */ letters?: Letter[]; log: LogEntry[]; /** What this player had when they left, if they have not yet read what has happened since. */ left: Snapshot | null; piracy: Piracy; map: number; season: Season | null; found: number[] }
+  | { type: 'welcome'; you: string; token: string; /** The name this player is saved under, or null if only browsers with a key can open them. */ login: string | null; admin: AdminStanding; now: number; /** Whether an admin has paused the game: its clock stands still. */ paused: boolean; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; /** Whether there are dispatches, and what peoples ask for help with now. */ dispatches: boolean; /** Whether what is still being tried out is there. */ prototypes: boolean; foresight: string | null; pleas: Plea[]; wardens: Wardens[]; raiders: Raiders[]; unrest: Unrest[]; battlefields?: Battlefield[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; riggers: Rigger[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; /** What this player has agreed with raiders. */ deals?: Deal[]; /** What this player knows of the relics' stories. */ lore?: Lore[]; /** What each character thinks of this player. */ regards?: Regard[]; /** What they have written to them, the oldest first. */ letters?: Letter[]; log: LogEntry[]; /** What this player had when they left, if they have not yet read what has happened since. */ left: Snapshot | null; piracy: Piracy; map: number; season: Season | null; found: number[] }
   /**
    * `map` in a welcome is the seed of the galaxy this is played in; `season` is null in a game without a story, and `found`
    * the fragments of it this player knows that have not been published.
@@ -323,7 +324,7 @@ export type ServerMessage =
    * So does each restless system listed; one at level 0 whose worlds are not fighting is restless no more.
    * Each wild system listed replaces the client's copy of it; `tamed` lists those with nothing wild left about them.
    */
-  | { type: 'delta'; now: number; season?: Season; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; unrest?: Unrest[]; wild?: Wild[]; tamed?: string[]; left?: string[]; works?: Works[]; greats?: GreatWork[]; dismantled?: string[]; freighters?: Freighter[]; riggers?: Rigger[]; scrapped?: string[]; retired?: string[]; piles?: Pile[]; signals?: Signal[]; faded?: string[]; /** Peoples who ask for help, and systems where that is over. */ pleas?: Plea[]; answered?: string[]; governors?: Governor[]; resigned?: string[]; hidden?: string[] }
+  | { type: 'delta'; now: number; season?: Season; players?: Player[]; ships?: Ship[]; builds?: Build[]; unbuilt?: string[]; holdings?: Holding[]; gone?: string[]; battles?: Battle[]; rifts?: Rift[]; healed?: string[]; freed?: string[]; tide?: Tide; relics?: Relic[]; chronicle?: ChronicleEntry[]; wardens?: Wardens[]; raiders?: Raiders[]; unrest?: Unrest[]; battlefields?: Battlefield[]; wild?: Wild[]; tamed?: string[]; left?: string[]; works?: Works[]; greats?: GreatWork[]; dismantled?: string[]; freighters?: Freighter[]; riggers?: Rigger[]; scrapped?: string[]; retired?: string[]; piles?: Pile[]; signals?: Signal[]; faded?: string[]; /** Peoples who ask for help, and systems where that is over. */ pleas?: Plea[]; answered?: string[]; governors?: Governor[]; resigned?: string[]; hidden?: string[] }
   /** One more entry in this player's log. */
   | { type: 'log'; entry: LogEntry }
   /** What this player sees of the space round the system they are watching, ten times a second while they watch. */
