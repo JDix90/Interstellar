@@ -187,6 +187,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
   world.onLog = (playerId, entry) => tell(playerId, { type: 'log', entry });
   world.onUnseen = (playerId, system) => show(playerId, system, { type: 'unseen', system });
   world.onScans = (playerId, scans) => tell(playerId, { type: 'scans', ...scans });
+  world.onDeals = (playerId, deals) => tell(playerId, { type: 'deals', deals });
   world.onLore = (playerId, lore) => tell(playerId, { type: 'lore', ...lore });
   world.onVoice = (playerId, voice) => tell(playerId, { type: 'voice', ...voice });
   world.onFound = (playerId, fragment, from) => tell(playerId, { type: 'found', fragment, from });
@@ -274,7 +275,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         session.playerId = joined.playerId;
         session.key = hashToken(joined.token);
         const { governors, ...state } = world.snapshot();
-        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, login: world.logins.nameOf(joined.playerId), admin: world.logins.standing(joined.playerId), now: clock.now(), paused: clock.paused, pace: world.pace, ...world.seenBy(state, joined.playerId), chronicle: world.chronicleOf(joined.playerId), governors: governors.map((governor) => governorSeenBy(governor, joined.playerId)), readings: world.readingsOf(joined.playerId), foresight: world.foresightOf(joined.playerId), trust: world.trustIn(joined.playerId), scans: world.scansOf(joined.playerId), lore: world.loreFor(joined.playerId), ...world.logFor(joined.playerId), piracy: world.piracyOf(joined.playerId), found: world.foundBy(joined.playerId) });
+        return send(socket, { type: 'welcome', you: joined.playerId, token: joined.token, login: world.logins.nameOf(joined.playerId), admin: world.logins.standing(joined.playerId), now: clock.now(), paused: clock.paused, pace: world.pace, ...world.seenBy(state, joined.playerId), chronicle: world.chronicleOf(joined.playerId), governors: governors.map((governor) => governorSeenBy(governor, joined.playerId)), readings: world.readingsOf(joined.playerId), foresight: world.foresightOf(joined.playerId), trust: world.trustIn(joined.playerId), scans: world.scansOf(joined.playerId), lore: world.loreFor(joined.playerId), ...world.logFor(joined.playerId), piracy: world.piracyOf(joined.playerId), deals: world.dealsOf(joined.playerId), found: world.foundBy(joined.playerId) });
       }
 
       if (!session.playerId) return refuse(socket, 'not-joined', 'Say hello first.');
@@ -306,6 +307,10 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
             return world.rob(playerId, message.ships, message.freighter);
           case 'den':
             return world.takeDen(playerId, message.at);
+          case 'payoff':
+            return world.payOff(playerId, message.at);
+          case 'hire':
+            return world.hire(playerId, message.at, message.on);
           case 'restart':
             return world.restart(playerId);
           case 'settle':

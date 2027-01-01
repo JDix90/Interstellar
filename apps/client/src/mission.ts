@@ -6,6 +6,7 @@ import { whoseFreighter } from './freight.ts';
 import { pirateMission } from './pirates.ts';
 import { relicGoal } from './relics.ts';
 import type { GameStore } from './store.ts';
+import { hungerGoal, hungerLine } from './deals.ts';
 import { dimmed } from './omens.ts';
 import { breakersText, defendersText, doomAt, threatTo, type Friendly } from './tide.ts';
 
@@ -256,12 +257,14 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
   }
 
   // Nobody to fight for it. There may still be raiders to hunt, and worlds to settle.
-  if (raiders > 0 || den) extras.push({ text: den ? 'Clear out the raiders and their den' : 'Clear out the raiders', value: raiders > 0 ? `${raiders} left` : 'the den', state: 'extra' });
+  if ((raiders > 0 || den) && store.quietFor(id) === 0) extras.push({ text: den ? 'Clear out the raiders and their den' : 'Clear out the raiders', value: raiders > 0 ? `${raiders} left` : 'the den', state: 'extra' });
+  const hunger = hungerGoal(store, id, mine.length);
+  if (hunger) extras.push(hunger);
   if (field && field.hidden > 0) extras.push({ text: 'Explore the outskirts', value: `${field.hidden} to find`, state: 'extra' });
   if (holder?.id === store.you) {
     return own('All is quiet.');
   }
   if (holder) return { title: `${holder.name} holds this system`, line: 'They are your ally.', tone: 'good', goals: extras };
-  if (people?.stance === 'ally') return { title: `The ${people.craft} are your allies`, line: CRAFT_GIFT[people.craft], tone: 'good', goals: extras };
-  return { title: `The ${people!.craft} are neutral`, line: 'Win their trust, or fight them for the system.', tone: 'calm', goals: extras };
+  if (people?.stance === 'ally') return { title: `The ${people.craft} are your allies`, line: hungerLine(store, id) ?? CRAFT_GIFT[people.craft], tone: 'good', goals: extras };
+  return { title: `The ${people!.craft} are neutral`, line: hungerLine(store, id) ?? 'Win their trust, or fight them for the system.', tone: 'calm', goals: extras };
 }

@@ -53,6 +53,7 @@ export * from './pleas.ts';
 export * from './reach.ts';
 export * from './patrols.ts';
 export * from './raids.ts';
+export * from './deals.ts';
 export * from './unrest.ts';
 export * from './opening.ts';
 export * from './admin.ts';

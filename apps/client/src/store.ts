@@ -1,4 +1,5 @@
 import {
+  type Deal,
   type Talk, type Voice, type Lore,   AMBUSH_RAIDERS, craftOfRaider, levelsUp, packOf, raised, sameYard, isCruel, cityPays, PRESSED_PAY, DRIVEN_HUNGER, chronicleFor, type Plea, type Odds, type Reader, type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type LogEntry, type Snapshot, type Tally, withEntry, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, FIT_PART, type Fit, addStock, isLaden, pileAt, type Freighter, type Rigger, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, empireUpkeep, fleetUpkeep, noCosts, sumCosts, tideTime, upkeepAt, type Costs } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
@@ -125,6 +126,8 @@ export class GameStore {
   readonly unrest = new Map<string, Unrest>();
   /** What peoples think of this player, where that is not what the map seeds. */
   readonly trust = new Map<string, number>();
+  /** What this player has agreed with the raiders of dens, by system. */
+  readonly deals = new Map<string, Deal>();
   /** The map's seed, which says who lives where. Set once, by whoever loads the map. */
   seed = 0;
   /** What a system lives by. Set once, by whoever loads the map. */
@@ -323,10 +326,21 @@ export class GameStore {
     return this.piracy.known.find((known) => known.system === system)?.owner ?? null;
   }
 
-  /** Whether the raiders at a system leave this player alone. They do so for pirates, until fired on or until the pirate means to settle there. */
+  private setDeals(deals: readonly Deal[]): void {
+    this.deals.clear();
+    for (const deal of deals) this.deals.set(deal.system, deal);
+  }
+
+  /** How much longer the raiders of a den, paid to, leave this player alone. */
+  quietFor(system: string): number {
+    return Math.max(0, (this.deals.get(system)?.until ?? 0) - this.now());
+  }
+
+  /** Whether the raiders at a system leave this player alone. They do so for pirates, until fired on or until the pirate means to settle there, and for whoever has paid them. */
   raidersAtPeace(system: string): boolean {
     const { mine } = this.piracy;
     const lair = this.lairAt(system);
+    if (!mine && lair === null && this.quietFor(system) > 0) return this.field?.system !== system || this.field.truce;
     if (!mine || lair !== null) return mine !== null && lair === this.you;
     return mine.settling !== system && (this.field?.system !== system || this.field.truce);
   }
@@ -594,6 +608,7 @@ export class GameStore {
         for (const pile of message.piles) this.piles.set(pile.system, pile);
         this.scans.clear();
         for (const scans of message.scans) this.scans.set(scans.system, scans);
+        this.setDeals(message.deals ?? []);
         this.lore.clear();
         this.freshLore.length = 0;
         this.freshVoices.length = 0;
@@ -804,6 +819,9 @@ export class GameStore {
       }
       case 'scans':
         this.scans.set(message.system, { system: message.system, bodies: message.bodies, scanning: message.scanning });
+        break;
+      case 'deals':
+        this.setDeals(message.deals);
         break;
       case 'trust':
         this.trust.set(message.system, message.trust);

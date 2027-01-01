@@ -57,6 +57,9 @@ export interface GameLink {
   rob(ships: string[], freighter: string): void;
   /** Takes over a raider den, or turns down the offer of one and starts again. */
   den(at: string): void;
+  /** Pays the raiders of a den to leave this player alone, and sends ones who have been at somebody. */
+  payOff(at: string): void;
+  hire(at: string, on: string): void;
   restart(): void;
   /** Chooses the system a pirate means to settle at, or none. */
   settle(at: string | null): void;
@@ -405,6 +408,8 @@ export function connectGame(store: GameStore, url: string, tokenKey: string, gui
     order: (ship, order, to) => send((order === 'patrol' || order === 'escort') && to !== undefined ? { type: 'order', ship, order, to } : { type: 'order', ship, order }),
     rob: (ships, freighter) => order(ships, { type: 'rob', ships, freighter }),
     den: (at) => send({ type: 'den', at }),
+    payOff: (at) => send({ type: 'payoff', at }),
+    hire: (at, on) => send({ type: 'hire', at, on }),
     restart: () => send({ type: 'restart' }),
     settle: (at) => send({ type: 'settle', at }),
     raid: (freighter) => send({ type: 'raid', freighter }),

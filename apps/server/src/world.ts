@@ -90,6 +90,14 @@ import {
   reachFrom,
   remnantFor,
   sackGap,
+  HUNGER_MS,
+  HUNGER_TRUST,
+  QUIET_MS,
+  SEND_PRICE,
+  SENT_FROM,
+  quietPrice,
+  type Deal,
+  type Raid,
   sackShare,
   sackStrength,
   gatherBand,
@@ -608,7 +616,7 @@ import {
 import type { Place, Sight } from './bots.ts';
 import { Logins, hashToken } from './logins.ts';
 import { Story, readFound } from './story.ts';
-import { CHRONICLE_KEPT, DEEDS_KEPT, PAST_KEPT, noTroubles, type Turn, type Account, type Damage, type SavedOutskirts, type SavedSignal, type SavedUnrest, type SavedEntry, type SavedLog, type SavedPirate, type SavedRift, type Store, type TideFight } from './store.ts';
+import { CHRONICLE_KEPT, DEEDS_KEPT, PAST_KEPT, noTroubles, type Turn, type Account, type Damage, type SavedDeal, type SavedOutskirts, type SavedSignal, type SavedUnrest, type SavedEntry, type SavedLog, type SavedPirate, type SavedRift, type Store, type TideFight } from './store.ts';
 
 export type Outcome = { ok: true } | { ok: false; code: ErrorCode; message: string };
 
@@ -713,6 +721,8 @@ const upperFirst = (text: string): string => text.charAt(0).toUpperCase() + text
 /** How often systems with a role are looked over. Not stretched: it is only how soon they notice. */
 const ROLES_EVERY_MS = 1000;
 /** What of a patrol is for everyone to know. */
+/** What is told of a raid: not who paid for it. */
+const publicRaid = ({ paid: _, ...raid }: Raid): Raid => ({ ...raid, ...(raid.band && { band: [...raid.band] }) });
 const publicPatrol = ({ owner, system, region, left, size, toll, until, fighting }: Patrol): Patrol => ({ owner, system, region, left, size, toll, until, fighting });
 const INSIDE = 'That ship has gone in at the door.';
 const STOPPED = 'A patrol has stopped those ships. Pay its toll, turn back or fight it first.';
@@ -783,6 +793,7 @@ export class World {
   onPiracy: (playerId: string, piracy: Piracy) => void = () => {};
   /** Called when what a player's cutters know of a system's worlds has changed, or a scan has begun or stopped. */
   onScans: (playerId: string, scans: Scans) => void = () => {};
+  onDeals: (playerId: string, deals: Deal[]) => void = () => {};
   /** What a player knows of a relic's story has changed, or what they are reading of it. */
   onLore: (playerId: string, lore: Lore) => void = () => {};
   /** Set by whoever owns the connections, to show a player a log they have found. */
@@ -886,6 +897,10 @@ export class World {
   private freightStale = false;
   /** The worlds each player has scanned, as `player|system`, and the scan each has under way. */
   private readonly surveys = new Map<string, number[]>();
+  /** What players have agreed with the raiders of dens, as `player|system`. */
+  private readonly deals = new Map<string, SavedDeal>();
+  /** Dens whose raiders have nothing to live on, because of whom, and when the next of them goes. */
+  private readonly hungry = new Map<string, { owner: string; at: number }>();
   /** Which parts of a relic's story each player knows, by the two together. */
   private readonly lore = new Map<string, number[]>();
   /** What players are reading on a relic, by the two together. */
@@ -1089,6 +1104,7 @@ export class World {
     for (const pile of saved.piles) if (this.systems.has(pile.system)) this.piles.set(pile.system, pile);
     for (const { player, entries, count, left } of saved.logs) this.logs.set(player, { entries, count, left });
     for (const { player, system, bodies } of saved.surveys) this.surveys.set(`${player}|${system}`, bodies);
+    for (const deal of saved.deals) if (this.systems.has(deal.system)) this.deals.set(`${deal.player}|${deal.system}`, { ...deal, until: deal.until === 0 ? 0 : deal.until + down });
     for (const { player, relic, parts } of saved.lore) this.lore.set(`${player}|${relic}`, parts);
     for (const { player, system, found } of saved.charts) this.charts.set(`${player}|${system}`, found);
     for (const { player, system, trust } of saved.trust) {
@@ -1448,6 +1464,8 @@ export class World {
     for (const map of [this.accounts, this.trust, this.networks, this.feeds, this.hubs, this.income, this.output, this.viewing, this.scanning, this.sighted, this.short, this.kept]) map.delete(id);
     for (const key of [...this.charts.keys()]) if (key.startsWith(`${id}|`)) this.charts.delete(key);
     for (const [system, { owner }] of this.starving) if (owner === id) this.relent(system);
+    for (const [system, { owner }] of this.hungry) if (owner === id) this.feed(system);
+    for (const key of [...this.deals.keys()]) if (key.startsWith(`${id}|`)) this.deals.delete(key);
     for (const key of [...this.surveys.keys()]) if (key.startsWith(`${id}|`)) this.surveys.delete(key);
     for (const known of [this.lore, this.studying]) for (const key of [...known.keys()]) if (key.startsWith(`${id}|`)) known.delete(key);
     for (const fallen of this.fallen.values()) fallen.delete(id);
@@ -2280,6 +2298,8 @@ export class World {
       }
       const plea = this.stance(playerId, at) === 'enemy' ? null : this.pleaHere(at);
       if (plea) {
+        // Whoever stands up for a people has no deal with the raiders there any more.
+        if (this.paidOff(playerId, at)) this.fields.get(at)?.quarrel(playerId);
         this.settlePlea(plea, now, playerId);
         left = still(left);
       }
@@ -3179,7 +3199,8 @@ export class World {
   private raidersOf(system: string): Raiders {
     const { loot, rescuer } = this.outskirts.get(system) ?? {};
     const who = this.packAt(system);
-    return { system, left: this.raidersAt(system), den: this.denAt(system) !== null, ...(who.some((n, i) => n !== i) && { who }), ...(loot && { loot }), ...(rescuer && { rescuer }) };
+    const leavesAt = this.hungry.get(system)?.at;
+    return { system, left: this.raidersAt(system), den: this.denAt(system) !== null, ...(who.some((n, i) => n !== i) && { who }), ...(loot && { loot }), ...(rescuer && { rescuer }), ...(leavesAt !== undefined && { leavesAt }) };
   }
 
   /** What raiders have at a system, in words. */
@@ -3268,7 +3289,7 @@ export class World {
         const changed = this.outskirts.get(system);
         field = new Field(wardenPosts(this.seed, system, Math.max(this.wardensAt(system), this.population.get(system)!.wardens)), this.wardensAt(system), this.planOf(system), changed?.gone, changed?.downed, this.random, this.wardenKind.get(system), this.isWild(system));
         if (changed) field.man(changed.crew, changed.out);
-        field.truce = this.pirates;
+        field.truce = { has: (owner) => this.pirates.has(owner) || this.leftAlone(owner, system) };
         field.reach = (player) => this.dangerOf(player, system);
         field.levels = (player) => this.levelsOf(player, this.dangerOf(player, system));
         field.refuge = (player) => this.refuge(player, system);
@@ -3428,6 +3449,8 @@ export class World {
     }
     this.syncFields(now);
     this.starve(now);
+    this.keepDeals(now);
+    this.goHungry(now);
     // With nobody left there to fight, whoever came to help goes home.
     for (const system of this.help.keys()) if (!this.fields.has(system)) this.helpGoesHome(system);
   }
@@ -3555,6 +3578,7 @@ export class World {
     const held = this.raidersHold(system);
     const { loot = null } = this.outskirts.get(system) ?? {};
     this.changeOutskirts(system, { loot: null, rescuer: by, gone: site, crew: null, out: this.fields.get(system)?.sorties ?? [], downedAt: t });
+    this.endDeals(system);
     const pirate = this.accounts.get(this.lairs.get(system) ?? '');
     if (pirate) this.lairFell(pirate, system, by, t);
     else if (by !== null) {
@@ -5297,6 +5321,194 @@ export class World {
     this.touched.players.add(playerId);
   }
 
+  // --- Dealing with raiders without a fight: see deals.ts in the shared rules ---
+
+  /** What a player has agreed with raiders, for that player alone. */
+  dealsOf(playerId: string): Deal[] {
+    return [...this.deals.values()].filter(({ player }) => player === playerId).map(({ player: _, ...deal }) => ({ ...deal }));
+  }
+
+  /** Whether the raiders of a den are paid to leave a player alone. */
+  private paidOff(playerId: string, system: string): boolean {
+    return (this.deals.get(`${playerId}|${system}`)?.until ?? 0) > this.clock;
+  }
+
+  /** Whether those at a system and a player's ships leave each other be. They do not while any are there for something of that player's, or of a friend's. */
+  private leftAlone(playerId: string, system: string): boolean {
+    if (!this.paidOff(playerId, system)) return false;
+    const victims = [this.raidAt(system)?.owner, this.sackAt(system)?.id];
+    return victims.every((id) => id === undefined || this.hostile(id, playerId, system, this.clock));
+  }
+
+  private changeDeal(deal: SavedDeal): void {
+    this.deals.set(`${deal.player}|${deal.system}`, deal);
+    this.store.saveDeal(deal);
+    this.afterwards(() => this.onDeals(deal.player, this.dealsOf(deal.player)));
+  }
+
+  /** Ends whatever anyone had agreed with the raiders of a den, which is gone or has a new master. */
+  private endDeals(system: string): void {
+    const gone = [...this.deals.values()].filter((deal) => deal.system === system);
+    if (gone.length === 0) return;
+    this.store.deleteDeals(system);
+    for (const { player } of gone) {
+      this.deals.delete(`${player}|${system}`);
+      this.afterwards(() => this.onDeals(player, this.dealsOf(player)));
+    }
+  }
+
+  /** Ends what has been agreed with raiders once its time is up, or somebody has gone for them all the same. */
+  private keepDeals(t: number): void {
+    for (const deal of [...this.deals.values()]) {
+      const { player, system, until } = deal;
+      if (this.denAt(system) === null || this.lairs.has(system)) this.endDeals(system);
+      else if (until === 0) continue;
+      else if (this.fields.get(system)?.quarrelled(player)) this.breakDeal(deal, `The raiders at ${this.placeName(system)} have your money, and your ships went for them all the same. You have no deal any more.`);
+      else if (this.raidersHold(system)) this.breakDeal(deal, `The raiders want ${this.placeName(system)} for themselves. You have no deal any more.`);
+      else if (until <= t) this.breakDeal(deal, `The raiders at ${this.placeName(system)} want paying again.`);
+    }
+  }
+
+  private breakDeal({ sent: _, ...deal }: SavedDeal, news: string): void {
+    this.changeDeal({ ...deal, until: 0 });
+    this.tell(deal.player, news, { system: deal.system, tone: 'bad', log: true });
+  }
+
+  /** Why a player can have no dealings with the raiders of a system, or null if they can. */
+  private cannotDeal(playerId: string, at: string): Outcome | null {
+    if (!this.accounts.has(playerId)) return fail('not-joined', 'Join before dealing with anyone.');
+    if (!this.tierOf.has(at)) return fail('unknown-system', 'That system is not on the map.');
+    if (this.denAt(at) === null || this.lairs.has(at)) return fail('no-enemy', 'No raiders have a den there.');
+    if (this.pirates.has(playerId)) return fail('piracy', 'They let you be as it is.');
+    if (!this.dockedAt(at).some((ship) => ship.owner === playerId)) return fail('no-ships', 'Send a ship there first.');
+    if (this.raidersHold(at)) return fail('not-welcome', 'They want the system for themselves, and nothing else.');
+    return null;
+  }
+
+  /** Pays the raiders of a den to leave a player alone for a while. Any of them on their way to something of that player's turn back. */
+  payOff(playerId: string, at: string): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      const refused = this.cannotDeal(playerId, at);
+      if (refused) return refused;
+      if (this.paidOff(playerId, at)) return fail('not-welcome', 'They have been paid, and leave you alone.');
+      if (this.fields.get(at)?.quarrelled(playerId)) return fail('not-welcome', 'Your ships have just gone for them. Leave first, and come back.');
+      const account = this.accounts.get(playerId)!;
+      const { times } = this.deals.get(`${playerId}|${at}`) ?? { times: 0 };
+      const price = quietPrice(this.heldBy(playerId), times);
+      if (!this.pay(account, price, now)) return fail('too-poor', `They ask ${price} credits.`);
+      const { raid } = account.troubles;
+      const called = raid?.from === at && !raid.rebels && !raid.here;
+      if (called) this.endRaid(account);
+      this.changeDeal({ player: playerId, system: at, until: now + paced(QUIET_MS, this.pace), times: times + 1 });
+      this.feed(at);
+      this.tell(playerId, `The raiders at ${this.placeName(at)} have taken your ${price} credits, and leave you alone for now.${called ? ' Those on their way to you have turned back.' : raid?.from === at ? ` Those at ${this.placeName(raid.system)} will not leave with nothing.` : ''}`, { system: at, tone: 'good', log: true });
+      return { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  /** Sends the raiders of a den, who have been paid to leave a player alone, to break into something of somebody else's that they can get to. */
+  hire(playerId: string, at: string, on: string): Outcome {
+    const now = this.now();
+    this.advance(now);
+    const outcome = ((): Outcome => {
+      const refused = this.cannotDeal(playerId, at);
+      if (refused) return refused;
+      const deal = this.deals.get(`${playerId}|${at}`);
+      if (!deal || !this.paidOff(playerId, at)) return fail('not-welcome', 'They want paying first to leave you alone.');
+      if (deal.sent) return fail('not-welcome', 'They have gone out for you once already.');
+      const account = this.accounts.get(playerId)!;
+      const rival = this.accounts.get(on);
+      if (!rival || on === playerId) return fail('no-enemy', 'They do not know who that is.');
+      const { name } = rival;
+      if (account.allies.includes(on)) return fail('not-welcome', `${name} is your ally.`);
+      if (this.pirates.has(on)) return fail('not-welcome', `${name} is one of their own.`);
+      const held = [...this.holdings].filter(([, holder]) => holder === on).map(([system]) => system);
+      if (held.length < SENT_FROM || this.paceFor(on, now) !== this.pace) return fail('not-welcome', `${name} has too little to be worth it.`);
+      // Nobody has this done to them who could not do anything about it.
+      if (!this.connections.has(on) && !rival.bot) return fail('not-welcome', `${name} is away. They want somebody there who can pay.`);
+      if (rival.troubles.raid) return fail('not-welcome', `There are raiders on their way to ${name} as it is.`);
+      const near = held.filter((system) => this.densBy(system).includes(at));
+      const easy = near.flatMap((system) => this.easyFor(rival, system, [at], held.length, now));
+      if (easy.length === 0) return fail('not-welcome', near.length === 0 ? `Nothing of ${name}'s is within their reach.` : `Nothing of ${name}'s within their reach is worth it, or it is too well guarded.`);
+      if (!this.pay(account, SEND_PRICE, now)) return fail('too-poor', `They ask ${SEND_PRICE} credits.`);
+      const { system, target, strength } = easy[Math.floor(this.random() * easy.length)]!;
+      // It is instead of the next raid on them, not on top of it.
+      rival.troubles.sackDue = Math.max(rival.troubles.sackDue, now + paced(sackGap(held.length, true, this.random) * this.gap, this.pace));
+      this.changeDeal({ ...deal, sent: true });
+      this.sendRaid(rival, { system, target, from: at, strength }, held.length, now, playerId);
+      this.tell(playerId, `The raiders are on their way to ${name}'s ${this.placeName(system)}. If they are beaten, one of them will talk.`, { system, log: true });
+      return { ok: true };
+    })();
+    this.finish(now);
+    return outcome;
+  }
+
+  /** Raiders who were sent at somebody have been beaten, and one of them says by whom. */
+  private talked(victim: Account, system: string, by: string): void {
+    if (!this.accounts.has(by)) return;
+    const place = this.placeName(system);
+    this.tell(victim.id, `One of the raiders beaten at ${place} talked: ${this.nameOf(by)} had paid them to come.`, { system, tone: 'bad', log: true });
+    this.tell(by, `The raiders you sent to ${place} were beaten, and one of them talked. ${victim.name} knows who paid them.`, { system, tone: 'bad', log: true });
+    this.record('betrayal', `Raiders beaten at ${place} talked: ${this.nameOf(by)} had paid them to go for ${victim.name}.`, system, by);
+  }
+
+  /**
+   * The raiders of a den go for want of anything to live on, one by one, while
+   * a pilot's ships lie in the haven of a free system whose people do not mind
+   * them, as many as there are raiders. The last give up the den.
+   */
+  private goHungry(t: number): void {
+    if (!this.natives) return;
+    const watching = new Map<string, Map<string, number>>();
+    for (const ship of this.ships.values()) {
+      if (ship.journey || this.holdings.has(ship.at) || this.pirates.has(ship.owner) || this.denAt(ship.at) === null || this.lairs.has(ship.at)) continue;
+      if (!this.peopleAt(ship.at) || this.stance(ship.owner, ship.at) === 'enemy' || this.roaming(ship)) continue;
+      const here = watching.get(ship.at) ?? new Map<string, number>();
+      watching.set(ship.at, here.set(ship.owner, (here.get(ship.owner) ?? 0) + 1));
+    }
+    const fed = (system: string) => this.pleas.has(system) || [...this.deals.values()].some((deal) => deal.system === system && deal.until > t);
+    const enough = (system: string, owner: string) => (watching.get(system)?.get(owner) ?? 0) >= starvers(this.raidersAt(system)) && !this.contested(owner, system, t) && !fed(system);
+    for (const [system, { owner }] of [...this.hungry]) if (!enough(system, owner)) this.feed(system);
+    for (const [system, owners] of watching) {
+      const under = this.hungry.get(system);
+      if (!under) {
+        const owner = [...owners.keys()].find((id) => enough(system, id));
+        if (owner === undefined) continue;
+        this.hungry.set(system, { owner, at: t + paced(HUNGER_MS, this.pace) });
+        this.touched.raiders.add(system);
+      } else if (under.at <= t) {
+        this.feed(system);
+        this.oneLeaves(system, under.owner, t);
+      }
+    }
+  }
+
+  /** Stops counting down to when the next raider goes for want of anything to live on. */
+  private feed(system: string): void {
+    if (this.hungry.delete(system)) this.touched.raiders.add(system);
+  }
+
+  private oneLeaves(system: string, owner: string, t: number): void {
+    const place = this.placeName(system);
+    const field = this.fields.get(system);
+    const n = this.packAt(system).at(-1);
+    if (n !== undefined) {
+      const { downed = [], out = [] } = this.outskirts.get(system) ?? {};
+      this.changeOutskirts(system, { ...(out.includes(n) ? { out: out.filter((other) => other !== n) } : { downed: [...downed, n] }), downedAt: t });
+      field?.desert(n);
+      const left = this.raidersAt(system);
+      return this.tell(owner, `A raider has left ${place}, with nothing there to live on. ${left === 0 ? 'Only the den is left.' : left === 1 ? 'One is left.' : `${left} are left.`}`, { system });
+    }
+    this.changeOutskirts(system, { loot: null, rescuer: owner, gone: this.denAt(system)!, crew: null, out: [], downedAt: t });
+    field?.desert(null);
+    this.endDeals(system);
+    this.tell(owner, `The raiders at ${place} have gone for good, and burned their den behind them.${this.addTrust(owner, system, HUNGER_TRUST, t, true)}${this.reassure(owner, system, t)}`, { system, tone: 'good', log: true });
+  }
+
   // --- Pirates: see pirates.ts in the shared rules ---
 
   /** Takes over a raider den: one offered to a player who has lost everything, who turns pirate, or one whose raiders a pirate without a den has beaten. */
@@ -6779,7 +6991,7 @@ export class World {
       pleas: [...this.pleas.values()].map((plea) => structuredClone(plea)),
       wild: [...this.wild.values()].map((wild) => ({ ...wild })),
       wardens: this.natives ? [...new Set([...this.wardensLeft.keys(), ...this.starving.keys()])].map((system) => this.wardensOf(system)) : [],
-      raiders: this.natives ? [...this.outskirts.keys()].map((system) => this.raidersOf(system)) : [],
+      raiders: this.natives ? [...new Set([...this.outskirts.keys(), ...this.hungry.keys()])].map((system) => this.raidersOf(system)) : [],
       unrest: [...this.unrest.keys()].map((system) => this.unrestOf(system)),
       relics: [...this.relics.values()].map((relic) => structuredClone(relic)),
       chronicle: this.chronicle.slice(-CHRONICLE_SENT),
@@ -7565,6 +7777,7 @@ export class World {
     this.changeWild({ system, tide: this.tide.n, worth: wreckWorth(pays, 0) + (this.wild.get(system)?.worth ?? 0), breakers: Math.min(MAX_STAYING, strike.breakers!), taken: false });
     this.setWardens(system, wardens);
     this.afresh(system, t);
+    this.repriceFriends(system, t);
     this.supplyStale = this.claimsStale = true;
     const place = this.placeName(system);
     for (const id of new Set(this.dockedAt(system).map((ship) => ship.owner))) this.tell(id, `The Tide has taken ${place}. It left your ships alone, but the wardens have turned.`, { system, tone: 'bad', log: true });
@@ -7908,6 +8121,8 @@ export class World {
       const worth = wreckWorth(pays, batteries) + (this.wild.get(system)?.worth ?? 0);
       this.changeWild({ system, tide: this.tide.n, worth, breakers: Math.min(MAX_STAYING, Math.max(1, strike.breakers ?? 1)), taken: false, ...(city && { survivors: true }) });
       if (city) this.keepNews(holder.id, `Some of the people of ${this.placeName(system)} got away, and are waiting in its outskirts for somebody to fetch them.`, { system, log: true });
+      // Nobody is left there to trade with anyone.
+      this.repriceFriends(system, t);
     }
     this.reprice(holder.id, t);
     this.ruined(holder, system);
@@ -7942,13 +8157,18 @@ export class World {
     this.greatLeft(system);
     this.afresh(system, t);
     // Its people trade again with whoever they were friends with.
-    for (const [friend, trusts] of this.trust) if (trusts.has(system)) this.reprice(friend, t);
+    this.repriceFriends(system, t);
     this.supplyStale = this.claimsStale = this.reliefStale = true;
     for (const ship of this.dockedAt(system)) {
       ship.claim = null;
       if (!this.natives) this.beginClaim(ship, t);
       this.changed(ship);
     }
+  }
+
+  /** Works out afresh what everyone earns whom a system's people trust: they may be there to trade with again, or no longer. */
+  private repriceFriends(system: string, t: number): void {
+    for (const [friend, trusts] of this.trust) if (trusts.has(system)) this.reprice(friend, t);
   }
 
   /** Has the space round a system be made anew, with its wardens in it, and ships there as they come in. */
@@ -8733,22 +8953,32 @@ export class World {
     troubles.sackDue = t + paced(sackGap(held.length, this.connections.has(id), this.random) * this.gap, this.pace);
     this.store.saveAccount(account);
     if (first || account.pirate || held.length < RAIDED_FROM) return;
-    const easy = held.flatMap((system) => {
-      const target = this.dark.has(system) || this.live.has(system) || this.raidAt(system) || this.enemiesAt(id, system, t) ? null : prizeOf(this.worksAt(system));
-      const dens = target === null ? [] : this.densBy(system);
-      const strength = sackStrength(this.worksAt(system), this.reachOf(id, this.systems.get(system)!), held.length, dens.length) + Number(this.after === 'break');
-      return target === null || dens.length === 0 || putsOff(this.guardsAt(id, system, t), strength) ? [] : [{ system, target, dens, strength }];
-    });
+    const easy = held.flatMap((system) => this.easyFor(account, system, this.densBy(system), held.length, t));
     if (easy.length === 0) return;
     const { system, target, dens, strength } = easy[Math.floor(this.random() * easy.length)]!;
     const from = dens[Math.floor(this.random() * dens.length)]!;
+    if (this.paidOff(id, from)) return this.tell(id, `Raiders from ${this.placeName(from)} have let ${this.placeName(system)} be, as agreed.`, { system });
+    this.sendRaid(account, { system, target, from, strength }, held.length, t);
+  }
+
+  /** What raiders from some dens could break into at a system of a player's, if anything, and how many would: nothing if little of it is left unguarded. */
+  private easyFor({ id }: Account, system: string, dens: string[], holds: number, t: number): { system: string; target: string; dens: string[]; strength: number }[] {
+    const target = dens.length === 0 || this.dark.has(system) || this.live.has(system) || this.raidAt(system) || this.enemiesAt(id, system, t) ? null : prizeOf(this.worksAt(system));
+    if (target === null) return [];
+    const strength = sackStrength(this.worksAt(system), this.reachOf(id, this.systems.get(system)!), holds, dens.length) + Number(this.after === 'break');
+    return putsOff(this.guardsAt(id, system, t), strength) ? [] : [{ system, target, dens, strength }];
+  }
+
+  /** Has raiders from a den set out for something of a player's, who is warned. */
+  private sendRaid(account: Account, { system, target, from, strength }: { system: string; target: string; from: string; strength: number }, holds: number, t: number, paid?: string): void {
+    const { troubles, id } = account;
     const comesAt = t + paced(RAID_WARNING_MS, this.pace) * (this.senses(id, system, t) || this.works.get(system)?.role === 'watch' ? 2 : 1);
-    const band = gatherBand(Math.max(2, strength * sackShare(this.random)), held.length, this.random);
+    const band = gatherBand(Math.max(2, strength * sackShare(this.random)), holds, this.random);
     const left = band.length;
-    troubles.raid = { system, from, target, left, band, comesAt, until: comesAt + paced(SACK_MS, this.pace) };
+    troubles.raid = { system, from, target, left, band, comesAt, until: comesAt + paced(SACK_MS, this.pace), ...(paid !== undefined && { paid }) };
     this.changedTroubles(account);
     this.reliefStale = true;
-    this.keepNews(id, `${fleetText(band)} from ${from === system ? 'the den there' : this.placeName(from)} are making for ${this.workName(system, readDepot(target)!)} at ${this.placeName(system)}.`, { topic: 'raid', system, tone: 'bad' });
+    this.keepNews(id, `${fleetText(band)} from ${from === system ? 'the den there' : this.placeName(from)} are making for ${this.workName(system, readDepot(target)!)} at ${this.placeName(system)}.${paid === undefined ? '' : ' They seem to know just where they are going.'}`, { topic: 'raid', system, tone: 'bad' });
   }
 
   /** Raiders get to where they were going, or have had time to do what they came for. */
@@ -8793,17 +9023,18 @@ export class World {
   }
 
   private raidBeaten(account: Account, by: string, more: string, cost: ReadonlyMap<string, string>): void {
-    const { system } = account.troubles.raid!;
+    const { system, paid } = account.troubles.raid!;
     const place = this.placeName(system);
     this.endRaid(account);
     this.count(by, 'saved');
     this.tell(account.id, `The raiders at ${place} were driven off, with nothing.${by === account.id ? more : ` You have ${this.nameOf(by)} to thank.`}${cost.get(account.id) ?? ''}`, { topic: 'raid', system, tone: 'good', log: true });
+    if (paid !== undefined) this.talked(account, system, paid);
     for (const ally of new Set([by, ...cost.keys()])) if (ally !== account.id) this.tell(ally, `Your ships drove raiders off from ${this.nameOf(account.id)}'s ${place}.${ally === by ? more : ''}${cost.get(ally) ?? ''}`, { system, tone: 'good', log: true });
   }
 
   /** Raiders have broken into what they came for. It is out of action until it mends, and what they took is in their den. */
   private sacked(account: Account, cost: ReadonlyMap<string, string>, t: number): void {
-    const { system, target, from } = account.troubles.raid!;
+    const { system, target, from, paid } = account.troubles.raid!;
     this.endRaid(account);
     const at = readDepot(target)!;
     const work = this.worksAt(system).find((other) => other.body === at.body && other.kind === at.kind);
@@ -8827,9 +9058,12 @@ export class World {
     this.store.saveAccount(account);
     const some = totalOf(taken) > 0;
     const standing = this.denAt(from) !== null;
+    // What they bring home is something to live on.
+    if (some) this.feed(from);
+    if (paid !== undefined && this.accounts.has(paid)) this.tell(paid, `The raiders you sent broke into ${this.workName(system, work)} of ${this.nameOf(account.id)}'s at ${this.placeName(system)}.${standing && some ? ` What they took is in their den at ${this.placeName(from)}.` : ''}`, { system, tone: 'good', log: true });
     if (standing && some) this.changeOutskirts(from, { loot: addStock(this.outskirts.get(from)?.loot ?? noStock(), taken, LOOT_CAP) });
     this.reprice(account.id, t);
-    this.tell(account.id, `Raiders broke into ${this.workName(system, work)}${some ? ` and took ${stockWords(taken)}` : ''}. It is out of action until it mends.${standing && some ? ` What they took is in their den at ${this.placeName(from)}: destroy that to get it back.` : ''}${cost.get(account.id) ?? ''}`, { topic: 'raid', system, tone: 'bad', log: true });
+    this.tell(account.id, `Raiders broke into ${this.workName(system, work)}${some ? ` and took ${stockWords(taken)}` : ''}. It is out of action until it mends.${standing && some ? ` What they took is in their den at ${this.placeName(from)}: destroy that to get it back${this.paidOff(account.id, from) ? '' : ', or pay them to stay away'}.` : ''}${cost.get(account.id) ?? ''}`, { topic: 'raid', system, tone: 'bad', log: true });
     for (const [ally, theirs] of cost) if (ally !== account.id) this.tell(ally, `Raiders beat your ships at ${this.placeName(system)}.${theirs}`, { system, tone: 'bad', log: true });
   }
 
@@ -9691,6 +9925,10 @@ export class World {
     const from = dens[Math.floor(this.random() * dens.length)]!;
     account.raidDue = t + paced(raidGap(dens.length, this.random) * this.gap * (this.isHere(account.id) ? 1 : AWAY_GAP), this.pace);
     this.store.saveAccount(account);
+    if (this.paidOff(account.id, from)) {
+      this.tell(account.id, `Raiders from ${this.placeName(from)} have let your freighter pass ${this.placeName(at)}, as agreed.`, { system: at });
+      return false;
+    }
     return this.stopFreighter(freighter, from, t);
   }
 
@@ -10067,7 +10305,7 @@ export class World {
       ...(this.shortOf(account.id).length > 0 && { short: [...this.shortOf(account.id)] }),
       ...(this.natives && hasHeadStart(this.pace, account.createdAt, this.clock, this.heldBy(account.id)) && { headStart: account.createdAt + HEAD_START_MS }),
       ...(account.troubles.patrol && { patrol: publicPatrol(account.troubles.patrol) }),
-      ...(account.troubles.raid && { raid: { ...account.troubles.raid } }),
+      ...(account.troubles.raid && { raid: publicRaid(account.troubles.raid) }),
       asOf: account.asOf,
       capital: account.capital,
       watch: account.watch,
