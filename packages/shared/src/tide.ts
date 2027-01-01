@@ -1,4 +1,5 @@
 import { paced } from './game.ts';
+import type { Hidden } from './lamps.ts';
 import { FIERCE_BREAKERS } from './story.ts';
 import { findRoute, travelHoursFrom, type RouteGraph } from './route.ts';
 
@@ -145,6 +146,8 @@ export interface Tide {
   strikes: Strike[];
   /** The free worlds it takes on its way there, the first first. Nothing of anybody's is at stake, but whoever destroys the breakers before they come in has saved one. */
   overrun?: Strike[];
+  /** The worlds that hide from it, and have not lit their lamps again: see lamps.ts. */
+  hidden?: Hidden[];
   last: TideResult | null;
   /** How many are still to come: see EXPECTED. It goes down when a Tide is over, by one for each ship it destroyed and each system it took. */
   count?: number;
@@ -159,6 +162,8 @@ export interface Tide {
   foreseen?: { origin: string; told: string[] };
   /** When it last came for each pilot. */
   met?: Record<string, number>;
+  /** Who has been asked to leave each world that hides, and once it has gone by, which of them had. */
+  asked?: Record<string, string[]>;
   /** When the first ripple is due for each pilot who waits for one. */
   ripples?: Record<string, number>;
 }

@@ -6,6 +6,7 @@ import { whoseFreighter } from './freight.ts';
 import { pirateMission } from './pirates.ts';
 import { relicGoal } from './relics.ts';
 import type { GameStore } from './store.ts';
+import { dimmed } from './omens.ts';
 import { breakersText, defendersText, doomAt, threatTo, type Friendly } from './tide.ts';
 
 // What there is for this player to do at the system in view, as a title, a
@@ -133,6 +134,11 @@ export function missionOf(store: GameStore, system: StarSystem, friendly: Friend
     };
   }
   if (doom) extras.push({ text: 'Save it from the Tide', value: `falls in ${formatCountdown(doom.left)}`, state: 'extra' });
+
+  // A people who have put out their lamps. What that is for is not said anywhere.
+  if (people && dimmed(store, id) && enemies.length === 0 && ![...(field?.units.values() ?? [])].some((unit) => /^w\d+$/.test(unit.id) && unit.aim !== null)) {
+    return { title: 'Nobody answers', line: `Every lamp at ${system.name} is out.`, tone: 'calm', goals: [...(mine.some((ship) => ship.fit === 'cutter') ? [{ text: 'Look closer', value: 'scan the main world', state: 'extra' as const }] : []), ...(doom ? [{ text: 'Save it from the Tide', value: `falls in ${formatCountdown(doom.left)}`, state: 'extra' as const }] : [])] };
+  }
 
   // Raiders after what a people have, which anyone they do not count as an enemy can stop.
   const plea = store.pleas.get(id);

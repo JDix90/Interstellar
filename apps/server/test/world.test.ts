@@ -1933,11 +1933,11 @@ describe('World: wardens and flying a system by hand', () => {
       clock.now = tremorAt;
       world.tick();
       const tide = { n: 1, origin: home, tremorAt, startAt, strikes: [{ system: home, gathersAt: startAt, landsAt, breakers: null, outcome: null }], last: null, count: EXPECTED };
-      const { overrun, ...rest } = deltas.at(-1)!.tide!;
+      const { overrun = [], hidden = [], ...rest } = deltas.at(-1)!.tide!;
       expect(rest).toEqual(tide);
-      // So is what it takes on its way, all of it before it gets to her.
-      expect(overrun!.length).toBeGreaterThan(0);
-      expect(overrun!.every((world) => world.system !== home && world.landsAt <= startAt)).toBe(true);
+      // So is what it takes on its way, all of it before it gets to her, and what hides from it.
+      expect(overrun.length + hidden.length).toBeGreaterThan(0);
+      expect(overrun.every((world) => world.system !== home && world.landsAt <= startAt)).toBe(true);
       clock.now = startAt;
       world.tick();
       expect(world.snapshot().tide.strikes[0]).toMatchObject({ breakers: 1, outcome: null });
@@ -2219,7 +2219,8 @@ describe('World: wardens and flying a system by hand', () => {
       // Two days later it has not come in: there is time to look first.
       const back = clock.now + 2 * 86_400_000;
       const later = again(back);
-      expect(later.snapshot().tide.strikes[0]!.landsAt).toBe(back + GATHER_MS);
+      const { strikes, hidden = [] } = later.snapshot().tide;
+      expect(Math.min(strikes[0]!.landsAt, ...hidden.map(({ passesAt, litAt, state }) => (state === 'past' ? litAt : passesAt)))).toBe(back + GATHER_MS);
       later.tick();
       expect(later.snapshot().holdings.map((holding) => holding.system)).toEqual([home]);
       store.close();

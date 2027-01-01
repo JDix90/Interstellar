@@ -26,7 +26,7 @@ describe('logs in derelicts', () => {
   });
 
   it('are short enough to be read in passing', () => {
-    for (const { system, site } of derelicts.slice(0, 200)) for (const subject of ['cache', 'hideout', 'rich', 'den', 'drydock', 'relic', 'home'] as const) expect(logText(map.seed, system, site, subject, 'Ceitrol III b, at Ceitrol III').length).toBeLessThan(240);
+    for (const { system, site } of derelicts.slice(0, 200)) for (const subject of ['cache', 'hideout', 'rich', 'den', 'drydock', 'relic', 'lamps', 'home'] as const) expect(logText(map.seed, system, site, subject, 'Ceitrol III b, at Ceitrol III').length).toBeLessThan(240);
   });
 });
 

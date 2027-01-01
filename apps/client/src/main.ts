@@ -129,7 +129,7 @@ import { FieldScene, RELIC_ID, RELIC_SIZE, YARD_ID } from './fieldScene.ts';
 import { StaticEar, aroundOf, farOff, levelsFor, soundOfName } from './ambience.ts';
 import { SoundBoard } from './sound.ts';
 import { Stain, spreadOf } from './stain.ts';
-import { HornWatch, duskAt, hornSound, lampsOut, musterAt, nearing, waveAt } from './omens.ts';
+import { HornWatch, dimmed, duskAt, hornSound, lampsOut, musterAt, nearing, waveAt } from './omens.ts';
 import { setupPaint } from './paint.ts';
 import { raidText, whoseFreighter } from './freight.ts';
 import { missionOf, type Mission } from './mission.ts';
@@ -517,10 +517,11 @@ function start(data: GalaxyData): void {
     const threat = threatTo(store, selected, friendly);
     if (threat) tags.push({ text: threatNote(threat), tone: threat.wouldHold ? 'warn' : 'danger' });
     const doom = doomAt(store, selected);
+    if (people && dimmed(store, selected)) tags.push({ text: 'every lamp there is out, and nobody answers' });
     if (doom) tags.push({ text: doomNote(doom), tone: doom.breakers === null ? 'warn' : 'danger' });
     const reach = reachNote(store, selected);
     if (reach && holder?.id !== me.id) tags.push({ text: reach.text, tone: reach.far ? 'danger' : 'warn' });
-    const friends = people && people.stance !== 'ally' ? friendsNote(store, routeGraph, selected) : null;
+    const friends = people && people.stance !== 'ally' && !dimmed(store, selected) ? friendsNote(store, routeGraph, selected) : null;
     if (friends) tags.push({ text: friends });
     if (me.raid?.system === selected) tags.push({ text: me.raid.here ? (me.raid.rebels ? 'rebels are fighting to free it' : 'raiders are breaking in') : `${me.raid.rebels ? 'rebels' : 'raiders'} in ${formatCountdown(Math.max(0, me.raid.comesAt - store.now()))}`, tone: 'danger' });
     if (me.patrol?.system === selected) tags.push({ text: me.patrol.fighting ? 'you are fighting a patrol here' : 'a patrol holds your ships here', tone: 'danger' });
@@ -773,7 +774,7 @@ function start(data: GalaxyData): void {
   /** How dark it is where the player is looking. */
   let dusky = 0;
   function updateOmens(): void {
-    const { out, spread } = lampsOut(routeGraph, store);
+    const { out, spread } = lampsOut(store);
     const origin = store.tide?.origin ?? null;
     galaxy.shade(origin === null ? null : indexById.get(origin) ?? null, 0.25 + 0.75 * spread, new Set([...out].map((id) => indexById.get(id)!)));
     stain.set(spreadOf(store));
@@ -2287,6 +2288,7 @@ function start(data: GalaxyData): void {
     else if (raid && !struck && !foe) text = `Raiders have stopped ${whoseFreighter(store, raid)} here. ${raidText(store, raid)} ${mine > 0 ? `${tap} where ${ships} should fly. If you do not, whatever is here fights them when the time is up.` : 'Get ships here before then. What they take goes to their den, and whoever destroys that gets it back.'}`;
     else if (plea && !foe && !pirate) text = pleaText(plea, people!, mine > 0, `${tap} where ${ships} should fly.`);
     else if (doom?.breakers && !foe) text = doomText(doom, mine > 0, `${tap} where ${ships} should fly.`);
+    else if (people && dimmed(store, system.id) && !foe && !fighting) text = `Every lamp at ${system.name} is out, and nobody answers.`;
     else if (struck) text = strikeText(threat, mine, `${tap} where ${ships} should fly.`);
     else if (foe?.fort) text = `${foe.text.replace(/^./, (c) => c.toUpperCase())} ${foe.text.includes(' and ') ? 'defend' : 'defends'} this system. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly. The fortress reaches further than a battery and hits more than twice as hard: come in force, with Bulwarks in front. While it stands you cannot besiege the system.`;
     else if (foe && foe.batteries > 0) text = `${holder!.name} holds this system with ${foe.batteries} ${foe.batteries === 1 ? 'battery' : 'batteries'}${foe.guards > 0 ? `, ${foe.guards} ${foe.guards === 1 ? 'warden' : 'wardens'} of its cities` : ''}${enemies.length > 0 ? ` and ${fleetText(enemies.map((ship) => ship.fit))}` : ''}. ${mine === 1 ? 'Your ship waits' : 'Your ships wait'} at the edge, out of reach. ${tap} where ${ships} should fly. A battery fires on whatever comes inside its red ring, so ${foe.batteries === 1 ? 'together you do better than alone' : 'come in from one side and take them one at a time'}. Until ${foe.batteries === 1 ? 'it is' : 'all are'} gone you cannot besiege the system.`;
@@ -2319,7 +2321,7 @@ function start(data: GalaxyData): void {
     const own = el('sysHolder');
     own.querySelector('i')!.style.background = holder?.color ?? (lair !== null ? store.players.get(lair)?.color : undefined) ?? (raided ? RAIDER_COLOR : risen ? REBEL_COLOR : 'transparent');
     own.querySelector('span')!.textContent = holder ? (holder.id === store.you ? 'Held by you' : `Held by ${holder.name}${holder.bot ? ' · Computer' : ''}`) : lair === store.you && lair !== null ? 'Your den' : lair !== null ? `${store.players.get(lair)?.name ?? 'Another pilot'}'s den` : raided ? 'Held by raiders' : risen ? 'In revolt' : 'Nobody holds it';
-    updatePeople(system.name, people, mine > 0);
+    updatePeople(system.name, dimmed(store, system.id) ? null : people, mine > 0);
     // Gifts and the rest can wait until the fight for their stores is over.
     if (plea?.here && mine > 0) el('sysPeople').hidden = el('sysYard').hidden = el('sysScan').hidden = true;
     // On a phone the list of worlds gives way to the ships while there are any to fly.

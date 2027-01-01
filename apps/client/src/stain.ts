@@ -31,6 +31,8 @@ export interface Spread {
   pool: { at: string; deep: number } | null;
   /** The systems it has had that nobody has taken back. */
   scars: string[];
+  /** The worlds it goes round: see lamps.ts in shared. */
+  spared: string[];
 }
 
 const part = (now: number, start: number, end: number) => Math.max(0, Math.min(1, (now - start) / Math.max(1, end - start)));
@@ -41,7 +43,7 @@ export function spreadOf(store: GameStore): Spread {
   // Before the tremor only those who share an observatory's view see where it gathers.
   const origin = tide?.origin ?? store.foresight ?? null;
   const scars = darkWorlds(store);
-  if (!tide) return { ways: [], pool: null, scars };
+  if (!tide) return { ways: [], pool: null, scars, spared: [] };
   const now = store.tideNow();
   const ways: Way[] = [];
   for (const { system, from, gathersAt, landsAt, breakers, outcome } of tide.strikes) {
@@ -66,7 +68,8 @@ export function spreadOf(store: GameStore): Spread {
       close: fell ? 1 : breakers === null ? 0 : part(now, gathersAt, landsAt),
     });
   }
-  return { ways, scars, pool: origin === null ? null : { at: origin, deep: tide.origin === null ? 0.3 : 0.45 + 0.55 * part(now, tide.tremorAt, tide.startAt) } };
+  const spared = (tide.hidden ?? []).flatMap(({ system, state }) => (state === 'seen' ? [] : [system]));
+  return { ways, scars, spared, pool: origin === null ? null : { at: origin, deep: tide.origin === null ? 0.3 : 0.45 + 0.55 * part(now, tide.tremorAt, tide.startAt) } };
 }
 
 /** How wide it spreads where it wells up, and how much more it comes on once it is there, in world units. */
@@ -195,15 +198,32 @@ function root(add: Add, random: () => number, from: { x: number; y: number; z: n
   }
 }
 
-/** An arm along a line to a system, which closes round it at the end. */
-export function armOf(points: readonly THREE.Vector3[], way: Pick<Way, 'reach' | 'close' | 'lone' | 'key'>, few = false): Strand {
+/** How far from a world it goes round it keeps. */
+const BERTH = 2.3;
+
+/** Keeps what is laid down off the places it goes round: what would have lain over one lies thick round its edge instead. */
+function skirting(spared: readonly THREE.Vector3[], random: () => number, lay: Add): Add {
+  return (x, y, z, size, when) => {
+    for (const place of spared) {
+      const off = Math.hypot(x - place.x, z - place.z);
+      if (off >= BERTH) continue;
+      const turn = off > 0.01 ? Math.atan2(z - place.z, x - place.x) : random() * Math.PI * 2;
+      const far = BERTH + random() * 0.5 - 0.1;
+      [x, z, size] = [place.x + Math.cos(turn) * far, place.z + Math.sin(turn) * far, Math.min(size, 0.7)];
+    }
+    lay(x, y, z, size, when);
+  };
+}
+
+/** An arm along a line to a system, which closes round it at the end, and goes round each place in `spared`. */
+export function armOf(points: readonly THREE.Vector3[], way: Pick<Way, 'reach' | 'close' | 'lone' | 'key'>, few = false, spared: readonly THREE.Vector3[] = []): Strand {
   const random = createRng(hashString(way.key)).next;
   const { line, length } = even(points);
   const out: number[] = [];
   const girth = way.lone ? 0.6 : 1;
   const apart = few ? 1.7 : 1;
   // All of it is there by the time it has closed.
-  const add: Add = (x, y, z, size, at) => out.push(x, y, z, size * girth * Math.sqrt(apart), random(), Math.min(at, length + CLOSING - SOFT));
+  const add = skirting(spared, random, (x, y, z, size, at) => out.push(x, y, z, size * girth * Math.sqrt(apart), random(), Math.min(at, length + CLOSING - SOFT)));
   /** A place beside the line, and which way that runs there. */
   const beside = (along: number, side: number) => {
     const i = Math.min(line.length - 2, Math.max(0, Math.round(along / STEP)));
@@ -247,12 +267,12 @@ export function armOf(points: readonly THREE.Vector3[], way: Pick<Way, 'reach' |
 /** How far on an arm has to be. One that starts where it ends has nothing to come along. */
 const goneTo = (length: number, { reach, close }: Pick<Way, 'reach' | 'close'>) => (reach < 1 ? reach * length : length + close * CLOSING);
 
-/** The pool it comes out of. */
-export function poolOf(at: THREE.Vector3, deep: number, few = false): Strand {
+/** The pool it comes out of. If that is round a world that hides, so much the worse for whoever lives there, but it does not see them. */
+export function poolOf(at: THREE.Vector3, deep: number, few = false, spared: readonly THREE.Vector3[] = []): Strand {
   const random = createRng(Math.round(Math.abs(at.x * 97 + at.z * 13)) + 3).next;
   const out: number[] = [];
   const apart = few ? 1.7 : 1;
-  const add: Add = (x, y, z, size, when) => out.push(x, y, z, size * Math.sqrt(apart), random(), when);
+  const add = skirting(spared, random, (x, y, z, size, when) => out.push(x, y, z, size * Math.sqrt(apart), random(), when));
   for (let n = 0; n < 130 / apart; n++) {
     const [far, turn] = [3.4 * Math.sqrt(random()), random() * Math.PI * 2];
     add(at.x + Math.cos(turn) * far, at.y, at.z + Math.sin(turn) * far, 0.95 - far * 0.13 + random() * 0.45, far * 0.7);
@@ -483,7 +503,7 @@ export class Stain {
   }
 
   /** Has it be where it should: call once a second or so. */
-  set({ ways, pool, scars }: Spread): void {
+  set({ ways, pool, scars, spared }: Spread): void {
     const { graph, strands, few } = this;
     const live = new Set<string>();
     const keep = (key: string, make: () => Strand, want: (strand: Strand) => number) => {
@@ -495,10 +515,11 @@ export class Stain {
       }
       strand.want = want(strand);
     };
-    if (pool && graph.index.has(pool.at)) keep(`pool|${pool.at}`, () => poolOf(this.positions[graph.index.get(pool.at)!]!, pool.deep, few), () => pool.deep * POOL);
+    const hiding = spared.flatMap((id) => this.positions[graph.index.get(id) ?? -1] ?? []);
+    if (pool && graph.index.has(pool.at)) keep(`pool|${pool.at}`, () => poolOf(this.positions[graph.index.get(pool.at)!]!, pool.deep, few, hiding), () => pool.deep * POOL);
     for (const at of scars) if (graph.index.has(at)) keep(`scar|${at}`, () => scarOf(this.positions[graph.index.get(at)!]!, few), () => SCAR);
     for (const way of ways) {
-      if (graph.index.has(way.from) && graph.index.has(way.to)) keep(way.key, () => armOf(this.passes(way, ways) ? [this.positions[graph.index.get(way.to)!]!] : this.lanes(way.from, way.to), way, few), ({ length }) => goneTo(length, way));
+      if (graph.index.has(way.from) && graph.index.has(way.to)) keep(way.key, () => armOf(this.passes(way, ways) ? [this.positions[graph.index.get(way.to)!]!] : this.lanes(way.from, way.to), way, few, hiding.filter((place) => place !== this.positions[graph.index.get(way.to)!])), ({ length }) => goneTo(length, way));
     }
     for (const [key, strand] of strands) if (!live.has(key)) strand.over ??= 0;
   }

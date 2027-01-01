@@ -28,7 +28,7 @@ import type { Plea } from './pleas.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 56;
+export const PROTOCOL_VERSION = 57;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 

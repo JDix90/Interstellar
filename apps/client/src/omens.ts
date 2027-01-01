@@ -1,17 +1,19 @@
-import { breakerMuster, comingTo, FIELD_SCALE, RIPPLE_WARNING_MS, tideRegion, type RouteGraph } from '@galaxy/shared';
+import { breakerMuster, comingTo, FIELD_SCALE, hiddenAt, RIPPLE_WARNING_MS, type Hidden } from '@galaxy/shared';
 import type { Clicking } from './sound.ts';
 import type { GameStore } from './store.ts';
 import { callerOf } from './tide.ts';
 import type { Coming } from './tidewave.ts';
 
 // What there is to hear and see of the Tide besides what the screen says: its
-// horn, the lamps of the free peoples near where it gathers going out one by
-// one, and how dark the sky has become. All of it is worked out from what
+// horn, the lamps of the peoples who hide from it going out one by one (see
+// lamps.ts in shared), and how dark the sky has become. All of it is worked out from what
 // every pilot is told anyway. Nothing ever says what these mean.
 
 /** How long before a tremor its horn is first heard, very faint. */
 export const HORN_AHEAD_MS = 120_000;
-/** The share of the time from the tremor to the first strike in which the lamps go out. */
+/** How long before breakers gather the first of them can be heard. */
+const CLICKS_AHEAD_MS = 120_000;
+/** The share of the time from the tremor to the first strike in which the dark spreads. */
 const LAMPS_SHARE = 0.5;
 
 export interface Horn {
@@ -57,24 +59,26 @@ export const hornSound = ({ kind }: Horn, right: number): { gain: number; pan: n
   rate: { far: 1.06, tremor: 1, lone: 1.12, near: 0.89 }[kind],
 });
 
-/** The systems of free peoples whose lamps have gone out, and how far a Tide's dark has spread, from 0 to 1. Where the Tide has been they stay out. */
-export function lampsOut(graph: RouteGraph, store: GameStore): { out: Set<string>; spread: number } {
+/** The systems of free peoples whose lamps are out, and how far a Tide's dark has spread, from 0 to 1. Where the Tide has been they stay out. */
+export function lampsOut(store: GameStore): { out: Set<string>; spread: number } {
   const { tide } = store;
   const gone = [...darkWorlds(store), ...(tide?.overrun ?? []).filter(({ breakers, outcome }) => breakers !== null && outcome === null).map(({ system }) => system)];
   if (!tide || tide.origin === null) return { out: new Set(gone), spread: 0 };
   const over = Math.max(1, (tide.startAt - tide.tremorAt) * LAMPS_SHARE);
   const spread = Math.max(0, Math.min(1, (store.tideNow() - tide.tremorAt) / over));
-  const free = region(graph, tide.origin).filter((system) => !store.holdings.has(system));
-  return { out: new Set([...free.slice(0, Math.floor(spread * free.length)), ...gone]), spread };
+  const hiding = (tide.hidden ?? []).flatMap(({ system, state }) => (state === null || store.holdings.has(system) ? [] : [system]));
+  return { out: new Set([...hiding, ...gone]), spread };
 }
 
 /** The systems the Tide has taken that nobody has taken back. */
 export const darkWorlds = (store: GameStore): string[] => [...store.wild.values()].filter(({ taken }) => !taken).map(({ system }) => system);
 
-let last: { graph: RouteGraph; origin: string; systems: string[] } | null = null;
-function region(graph: RouteGraph, origin: string): string[] {
-  if (last?.graph !== graph || last.origin !== origin) last = { graph, origin, systems: tideRegion(graph, origin).map(({ system }) => system) };
-  return last.systems;
+/** A world here that hides, if its lamps are out and nobody has taken it since. */
+export const dimmed = (store: GameStore, system: string): Hidden | null => (store.holdings.has(system) ? null : hiddenAt(store.tide, system));
+
+/** How close the Tide is to a world it is going by, from 0 to 1: it comes, and it goes. */
+function goingBy({ state, passesAt, litAt }: Hidden, now: number): number {
+  return Math.max(0, Math.min(1, state === 'past' ? (litAt - now) / Math.max(1, litAt - passesAt) : 1 - (passesAt - now) / CLICKS_AHEAD_MS));
 }
 
 /** How dark it is at a system, from 0 to 1, and the system it comes from. */
@@ -89,20 +93,19 @@ export function duskAt(store: GameStore, system: string, out: ReadonlySet<string
     if (strike.breakers === null) return { dark: most * (0.12 + 0.43 * share(strike.from ? strike.gathersAt - RIPPLE_WARNING_MS : tide.tremorAt, strike.gathersAt)), from };
     return { dark: most * (0.65 + 0.35 * share(strike.gathersAt, strike.landsAt)), from };
   }
-  if (out.has(system)) return { dark: 0.32, from: tide?.origin ?? null };
+  const hidden = dimmed(store, system);
+  if (out.has(system)) return { dark: 0.32 + (hidden ? 0.38 * goingBy(hidden, store.tideNow()) : 0), from: tide?.origin ?? null };
   // What it has taken it leaves half dark, until somebody takes it back.
   const wild = store.wild.get(system);
   return { dark: wild && !wild.taken ? 0.42 : 0, from: null };
 }
 
-/** How long before breakers gather the first of them can be heard. */
-const CLICKS_AHEAD_MS = 120_000;
-
-/** Those on their way to a system, once they are near enough to be heard: how near, from 0 to 1, and where they will gather. */
+/** Those on their way to a system or going by it, once they are near enough to be heard: how near, from 0 to 1, and where they will gather, or would. */
 export function nearing(store: GameStore, seed: number, system: string): { near: number; at: { x: number; z: number } } | null {
   const strike = comingTo(store.tide, system);
-  if (!strike || strike.breakers !== null) return null;
-  const near = 1 - (strike.gathersAt - store.tideNow()) / CLICKS_AHEAD_MS;
+  const hidden = strike ? null : dimmed(store, system);
+  if ((!strike && !hidden) || (strike && strike.breakers !== null)) return null;
+  const near = strike ? 1 - (strike.gathersAt - store.tideNow()) / CLICKS_AHEAD_MS : goingBy(hidden!, store.tideNow());
   if (near <= 0) return null;
   const { x, y } = breakerMuster(seed, system, store.tide!.n);
   return { near: Math.min(1, near), at: { x: x * FIELD_SCALE, z: y * FIELD_SCALE } };

@@ -23,9 +23,10 @@ export const logWriter = (seed: number, system: string, site: number): string =>
  * cache, hideout, rich: something on a world nobody has scanned.
  * den, drydock: something in the dark round a system.
  * relic: a relic at rest.
+ * lamps: a people who know what to do when the Tide is about: see lamps.ts.
  * home: only where they were going.
  */
-export type LogSubject = 'cache' | 'hideout' | 'rich' | 'den' | 'drydock' | 'relic' | 'home';
+export type LogSubject = 'cache' | 'hideout' | 'rich' | 'den' | 'drydock' | 'relic' | 'lamps' | 'home';
 
 /** A log as it is read. */
 export interface Voice {
@@ -76,6 +77,10 @@ const TELLINGS: Record<LogSubject, readonly ((where: string) => string)[]> = {
   relic: [
     (where) => `We only went to look at what is at ${where}. I would go again.`,
     (where) => `None of us can agree on what we saw at ${where}. We all saw it.`,
+  ],
+  lamps: [
+    (where) => `When the horn sounds they put out every lamp at ${where}, and sit still. Do as they do.`,
+    (where) => `They told us at ${where} how to let it go by. It is not hard. It only comes to a light.`,
   ],
   home: [
     (where) => `Tell them at ${where} that we were on our way.`,
