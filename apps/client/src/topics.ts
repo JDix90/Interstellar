@@ -101,7 +101,7 @@ export const TOPICS: readonly Topic[] = [
   {
     id: 'dens', group: 'Fighting', title: 'Raider dens',
     card: 'Raiders have a den here, with guns of its own. Fire on it and more of them come out, a few at a time. Bring four ships or more.',
-    text: () => 'A den has guns, and raiders inside who come out a few at a time once it is hit. While it stands the raiders you destroy are replaced. What raiders steal is kept there, for whoever destroys it. Bring four ships or more.',
+    text: () => 'A den has guns, and raiders inside who come out a few at a time once it is hit. While it stands the raiders you destroy are replaced. What raiders steal is kept there, for whoever destroys it. Bring four ships or more. Or do without a fight: from a ship of yours there, pay them to leave you alone for a while. Where the people do not mind you, as many ships as there are raiders, waiting in the haven, starve them out one by one, and the den in the end.',
     view: 'system',
     met: (sight) => mineIn(sight) && sight.store.field?.system === sight.inside && sight.store.field.sites.some((site) => site.kind === 'den' && !site.spent),
   },

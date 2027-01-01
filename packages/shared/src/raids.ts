@@ -28,6 +28,8 @@ export interface Raid {
   rebels?: true;
   /** Set once those have the city they came for. */
   won?: true;
+  /** Who paid them to come, which only the server knows: see deals.ts. */
+  paid?: string;
 }
 
 /** How long they are seen coming, and how long they then need. Warned by sensors or a watch post, a system's holder has twice as long. */

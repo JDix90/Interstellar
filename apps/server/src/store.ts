@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
-import { RAIDERS, SEQUEL_KINDS, type Sequel, type Plea, isBotKind, type BotKind, type AdminDeed, type GameSettings, type Hazard, TIDE_STRENGTHS, PARTS, isGreatKind, validateGalaxy, type GalaxyData, type PastSeason, type Season, type GreatWork, type Patrol, type Raid, type Hideout, type Pirate, CREEDS, DILEMMA_KINDS, CRUEL_STRENGTHS, GOVERNOR_STRENGTHS, isRole, type Governor, SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Rigger, type Pile, readLivery, type Livery, isDeed, type LogEntry, type Snapshot, type Tally, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Unrest, type Wild } from '@galaxy/shared';
+import { type Deal, RAIDERS, SEQUEL_KINDS, type Sequel, type Plea, isBotKind, type BotKind, type AdminDeed, type GameSettings, type Hazard, TIDE_STRENGTHS, PARTS, isGreatKind, validateGalaxy, type GalaxyData, type PastSeason, type Season, type GreatWork, type Patrol, type Raid, type Hideout, type Pirate, CREEDS, DILEMMA_KINDS, CRUEL_STRENGTHS, GOVERNOR_STRENGTHS, isRole, type Governor, SIGNAL_KINDS, type Signal, type SignalKind, RELICS, isFit, type Freighter, type Rigger, type Pile, readLivery, type Livery, isDeed, type LogEntry, type Snapshot, type Tally, type Build, type ChronicleEntry, type ChronicleKind, type Claim, MAX_LEVEL, mostLevels, RESOURCES, isWorkKind, noStock, type Stock, type Work, type Works, type Holding, type Journey, type Order, type Relic, type Rift, type Ship, type Tide, type Trust, type Unrest, type Wild } from '@galaxy/shared';
 
 /** A saved player. */
 export interface Account {
@@ -231,6 +231,9 @@ export interface SavedLore {
   parts: number[];
 }
 
+/** What a player has agreed with the raiders of a den. */
+export type SavedDeal = Deal & { player: string };
+
 export interface SavedSurvey {
   player: string;
   system: string;
@@ -263,6 +266,7 @@ export interface Saved {
   governors: Governor[];
   greats: GreatWork[];
   surveys: SavedSurvey[];
+  deals: SavedDeal[];
   lore: SavedLore[];
   logs: (SavedLog & { player: string })[];
   tide: SavedTide | null;
@@ -353,6 +357,9 @@ export interface Store {
   deleteSignal(id: string): void;
   savePile(pile: Pile): void;
   saveSurvey(survey: SavedSurvey): void;
+  saveDeal(deal: SavedDeal): void;
+  /** Forgets what anyone had agreed with the raiders of a den that is gone. */
+  deleteDeals(system: string): void;
   saveLore(lore: SavedLore): void;
   saveLog(log: SavedLog & { player: string }): void;
   saveTrust(trust: SavedTrust): void;
@@ -396,6 +403,7 @@ export class MemoryStore implements Store {
   readonly governors = new Map<string, Governor>();
   readonly greats = new Map<string, GreatWork>();
   readonly surveys = new Map<string, SavedSurvey>();
+  readonly deals = new Map<string, SavedDeal>();
   readonly lore = new Map<string, SavedLore>();
   readonly logs = new Map<string, SavedLog & { player: string }>();
   aliveAt: number | null = null;
@@ -432,6 +440,7 @@ export class MemoryStore implements Store {
       governors: [...this.governors.values()].map((governor) => structuredClone(governor)),
       greats: [...this.greats.values()].map((great) => structuredClone(great)),
       surveys: [...this.surveys.values()].map((survey) => structuredClone(survey)),
+      deals: [...this.deals.values()].map((deal) => structuredClone(deal)),
       lore: [...this.lore.values()].map((lore) => structuredClone(lore)),
       logs: [...this.logs.values()].map((log) => structuredClone(log)),
       charts: [...this.charts.values()].map((chart) => structuredClone(chart)),
@@ -450,7 +459,7 @@ export class MemoryStore implements Store {
   deleteAccount(id: string): void {
     this.accounts.delete(id);
     this.logs.delete(id);
-    for (const map of [this.trust, this.charts, this.surveys, this.lore]) for (const [key, { player }] of map) if (player === id) map.delete(key);
+    for (const map of [this.trust, this.charts, this.surveys, this.deals, this.lore]) for (const [key, { player }] of map) if (player === id) map.delete(key);
   }
 
   saveKey(key: SavedKey): void {
@@ -657,6 +666,14 @@ export class MemoryStore implements Store {
 
   saveSurvey(survey: SavedSurvey): void {
     this.surveys.set(`${survey.player}|${survey.system}`, structuredClone(survey));
+  }
+
+  saveDeal(deal: SavedDeal): void {
+    this.deals.set(`${deal.player}|${deal.system}`, structuredClone(deal));
+  }
+
+  deleteDeals(system: string): void {
+    for (const [key, deal] of this.deals) if (deal.system === system) this.deals.delete(key);
   }
 
   saveLore(lore: SavedLore): void {
@@ -1041,6 +1058,7 @@ export class SqliteStore implements Store {
     this.db.exec('CREATE TABLE IF NOT EXISTS missed (player TEXT PRIMARY KEY, news TEXT NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS logs (player TEXT PRIMARY KEY, log TEXT NOT NULL);');
     this.db.exec('CREATE TABLE IF NOT EXISTS lore (player TEXT NOT NULL, relic TEXT NOT NULL, parts TEXT NOT NULL, PRIMARY KEY (player, relic));');
+    this.db.exec('CREATE TABLE IF NOT EXISTS deals (player TEXT NOT NULL, system TEXT NOT NULL, until INTEGER NOT NULL, times INTEGER NOT NULL, sent INTEGER NOT NULL, PRIMARY KEY (player, system));');
     this.db.exec('CREATE TABLE IF NOT EXISTS surveys (player TEXT NOT NULL, system TEXT NOT NULL, bodies TEXT NOT NULL, PRIMARY KEY (player, system));');
     // Nothing says what ships ordered before this was kept cost, so cancelling them gives nothing back.
     this.addColumn('builds', 'paid', 'INTEGER NOT NULL DEFAULT 0');
@@ -1251,6 +1269,10 @@ export class SqliteStore implements Store {
       .prepare('SELECT player, system, bodies FROM surveys')
       .all()
       .map((row) => ({ player: String(row.player), system: String(row.system), bodies: parseNumbers(row.bodies) }));
+    const deals = this.db
+      .prepare('SELECT player, system, until, times, sent FROM deals')
+      .all()
+      .map((row): SavedDeal => ({ player: String(row.player), system: String(row.system), until: Number(row.until), times: Number(row.times), ...(Number(row.sent) !== 0 && { sent: true }) }));
     const trust = this.db
       .prepare('SELECT player, system, trust FROM trust')
       .all()
@@ -1265,7 +1287,7 @@ export class SqliteStore implements Store {
     const deeds = this.db.prepare('SELECT at, by_whom, what FROM deeds ORDER BY n DESC LIMIT ?').all(DEEDS_KEPT).reverse().map((row) => ({ at: Number(row.at), by: String(row.by_whom), what: String(row.what) }));
     const { beforeRiggers } = this;
     this.beforeRiggers = false;
-    return { beforeRiggers, aliveAt: alive ? Number(alive.at) : null, damage, accounts, keys, logins, deeds, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, unrest, pleas, sequels, outskirts, charts, works, freighters, riggers, piles, signals, governors, greats, surveys, lore, logs, trust, story: parseStory(this.db.prepare('SELECT state FROM story WHERE id = 1').get()?.state) };
+    return { beforeRiggers, aliveAt: alive ? Number(alive.at) : null, damage, accounts, keys, logins, deeds, ships, builds, holdings, rifts, tide, relics, chronicle, wardens, wild, unrest, pleas, sequels, outskirts, charts, works, freighters, riggers, piles, signals, governors, greats, surveys, deals, lore, logs, trust, story: parseStory(this.db.prepare('SELECT state FROM story WHERE id = 1').get()?.state) };
   }
 
   saveAccount(account: Account): void {
@@ -1285,6 +1307,7 @@ export class SqliteStore implements Store {
     this.write('DELETE FROM trust WHERE player = ?', id);
     this.write('DELETE FROM charts WHERE player = ?', id);
     this.write('DELETE FROM surveys WHERE player = ?', id);
+    this.write('DELETE FROM deals WHERE player = ?', id);
     this.write('DELETE FROM lore WHERE player = ?', id);
     this.write('DELETE FROM missed WHERE player = ?', id);
     this.write('DELETE FROM logs WHERE player = ?', id);
@@ -1542,6 +1565,14 @@ export class SqliteStore implements Store {
 
   saveSurvey({ player, system, bodies }: SavedSurvey): void {
     this.write('INSERT OR REPLACE INTO surveys (player, system, bodies) VALUES (?, ?, ?)', player, system, JSON.stringify(bodies));
+  }
+
+  saveDeal({ player, system, until, times, sent }: SavedDeal): void {
+    this.write('INSERT OR REPLACE INTO deals (player, system, until, times, sent) VALUES (?, ?, ?, ?, ?)', player, system, until, times, sent ? 1 : 0);
+  }
+
+  deleteDeals(system: string): void {
+    this.write('DELETE FROM deals WHERE system = ?', system);
   }
 
   saveTrust({ player, system, trust }: SavedTrust): void {

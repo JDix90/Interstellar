@@ -6,6 +6,7 @@ import { AWAY_TIDE_MS, PLAY_RHYTHM, RENOWN_BY_TIER, RIPPLE_AFTER_MS, RIPPLE_CLEA
 import { MemoryStore, SqliteStore, type Store } from '../src/store.ts';
 import { World } from '../src/world.ts';
 import { capital, detail, galaxy, line, middle, mineAt, near, outpost, told } from './line.ts';
+import { coming } from './tided.ts';
 
 const MINUTE = 60_000;
 
@@ -224,5 +225,24 @@ describe('the first ripple', () => {
     other.give(other.ada, ...[...near(middle), ...near(outpost), ...near(capital)].filter((id) => ![capital, middle, outpost].includes(id)).slice(0, 3));
     other.pass(soon + RIPPLE_WARNING_MS);
     expect(other.tide().strikes).toEqual([]);
+  });
+});
+
+describe('a system the Tide takes from somebody', () => {
+  it('no longer pays others who were friends of its people', () => {
+    const { world, inside, deep, tide, to, ada } = coming();
+    const bob = world.join(undefined, 'Bob').playerId;
+    const { system, landsAt } = tide().strikes[0]!;
+    expect(inside.holdings.get(system)).toBe(ada);
+    // Whoever lives there trades.
+    const game = world as unknown as { peoples: Map<string, object>; peopleAt(at: string): object | null; earningsOf(player: string): number };
+    deep.setTrust(bob, system, 10, 0);
+    game.peoples.set(system, { craft: 'traders', temper: 0, trust: 0 });
+    for (const other of [capital, middle, outpost]) if (other !== system) deep.setTrust(bob, other, 0, 0);
+    to(landsAt + 5000);
+    expect(tide().strikes.find((strike) => strike.system === system)?.outcome ?? 'fell').toBe('fell');
+    expect(inside.holdings.has(system)).toBe(false);
+    expect(game.peopleAt(system)).toBeNull();
+    expect(world.snapshot().players.find(({ id }) => id === bob)!.income).toBeCloseTo(game.earningsOf(bob), 9);
   });
 });

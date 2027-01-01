@@ -3,6 +3,7 @@ import { type Build, NAME_MAX_LENGTH, PASSWORD_MAX, type Battle, type Holding, t
 import type { ChronicleEntry } from './chronicle.ts';
 import type { Freighter, Pile } from './freight.ts';
 import { isGreatKind, type GreatKind, type GreatWork } from './greatworks.ts';
+import type { Deal } from './deals.ts';
 import type { Scans } from './surveys.ts';
 import type { Signal, Hazard, SignalKind } from './signals.ts';
 import type { Talk } from './encounters.ts';
@@ -28,7 +29,7 @@ import type { Plea } from './pleas.ts';
 
 // Messages between the game client and server, as JSON text over a WebSocket.
 
-export const PROTOCOL_VERSION = 57;
+export const PROTOCOL_VERSION = 58;
 /** Largest message the server accepts from a client, in bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
@@ -82,6 +83,9 @@ export type ClientMessage =
   | { type: 'rob'; ships: string[]; freighter: string }
   /** Take over the raider den in a system: one offered to me when I lost everything, or, as a pirate without one, one whose raiders my ships there have beaten. */
   | { type: 'den'; at: string }
+  /** Pays the raiders of a den to leave this player alone, and sends ones who have been paid at somebody. */
+  | { type: 'payoff'; at: string }
+  | { type: 'hire'; at: string; on: string }
   /** Turn down the offer of a den, and start again from where I have been given a ship. */
   | { type: 'restart' }
   /** As a pirate, choose the system to settle at, which my ships then take as anyone would; null to choose none. */
@@ -194,8 +198,10 @@ export interface Raiders {
   den: boolean;
   /** What they have stolen from freighters and keep in their den, if anything. */
   loot?: Stock;
-  /** Who destroyed their den, if someone has. */
+  /** Who destroyed their den, or starved them out of it, if someone has. */
   rescuer?: string;
+  /** When the next of them goes, if somebody's ships leave them nothing to live on. */
+  leavesAt?: number;
 }
 
 /** What a signal is, for a player who knows. */
@@ -289,7 +295,7 @@ export interface Odds {
 
 export type ServerMessage =
   /** Reply to hello: who you are, the token to resume with, the server's pace (see the game rules), and the whole game state. */
-  | { type: 'welcome'; you: string; token: string; /** The name this player is saved under, or null if only browsers with a key can open them. */ login: string | null; admin: AdminStanding; now: number; /** Whether an admin has paused the game: its clock stands still. */ paused: boolean; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; /** Whether there are dispatches, and what peoples ask for help with now. */ dispatches: boolean; /** Whether what is still being tried out is there. */ prototypes: boolean; foresight: string | null; pleas: Plea[]; wardens: Wardens[]; raiders: Raiders[]; unrest: Unrest[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; riggers: Rigger[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; /** What this player knows of the relics' stories. */ lore?: Lore[]; log: LogEntry[]; /** What this player had when they left, if they have not yet read what has happened since. */ left: Snapshot | null; piracy: Piracy; map: number; season: Season | null; found: number[] }
+  | { type: 'welcome'; you: string; token: string; /** The name this player is saved under, or null if only browsers with a key can open them. */ login: string | null; admin: AdminStanding; now: number; /** Whether an admin has paused the game: its clock stands still. */ paused: boolean; pace: number; players: Player[]; ships: Ship[]; builds: Build[]; holdings: Holding[]; rifts: Rift[]; tide: Tide; relics: Relic[]; chronicle: ChronicleEntry[]; natives: boolean; dangers: boolean; /** Whether there are dispatches, and what peoples ask for help with now. */ dispatches: boolean; /** Whether what is still being tried out is there. */ prototypes: boolean; foresight: string | null; pleas: Plea[]; wardens: Wardens[]; raiders: Raiders[]; unrest: Unrest[]; wild: Wild[]; works: Works[]; greats: GreatWork[]; freighters: Freighter[]; riggers: Rigger[]; piles: Pile[]; signals: Signal[]; readings: Reading[]; governors: Governor[]; trust: Trust[]; scans: Scans[]; /** What this player has agreed with raiders. */ deals?: Deal[]; /** What this player knows of the relics' stories. */ lore?: Lore[]; log: LogEntry[]; /** What this player had when they left, if they have not yet read what has happened since. */ left: Snapshot | null; piracy: Piracy; map: number; season: Season | null; found: number[] }
   /**
    * `map` in a welcome is the seed of the galaxy this is played in; `season` is null in a game without a story, and `found`
    * the fragments of it this player knows that have not been published.
@@ -320,6 +326,8 @@ export type ServerMessage =
   | { type: 'unseen'; system: string }
   /** What this player's cutters know of a system's worlds has changed, or a scan has begun or stopped. */
   | ({ type: 'scans' } & Scans)
+  /** All that this player has agreed with raiders. */
+  | { type: 'deals'; deals: Deal[] }
   /** This player knows more of a relic's story, or has begun to read some of it or stopped. */
   | ({ type: 'lore' } & Lore)
   /** What was in a log this player has found: where, who kept it, what they wrote, and the system it tells of. */
@@ -380,7 +388,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'rob':
       return isShipList(message.ships) && isShortString(message.freighter, 40) ? { type: 'rob', ships: message.ships, freighter: message.freighter } : null;
     case 'den':
-      return isShortString(message.at, 80) ? { type: 'den', at: message.at } : null;
+    case 'payoff':
+      return isShortString(message.at, 80) ? { type: message.type, at: message.at } : null;
+    case 'hire':
+      return isShortString(message.at, 80) && isShortString(message.on, 80) ? { type: 'hire', at: message.at, on: message.on } : null;
     case 'restart':
       return { type: 'restart' };
     case 'settle':

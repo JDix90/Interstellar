@@ -549,7 +549,7 @@ export class Field {
   /** When each player last looked in. */
   private readonly attended = new Map<string, number>();
   /** Players whom raiders leave alone, and whose ships leave them alone, until they go for one: see pirates.ts. */
-  truce: ReadonlySet<string> = new Set();
+  truce: Pick<ReadonlySet<string>, 'has'> = new Set<string>();
   /** The pirate whose den this is, if it is one's. It and its raiders go for that player's enemies, and nobody has a truce with them. */
   denOwner: string | null = null;
   /** Those of them who have gone for one here. It is forgotten when they have no ships here any more. */
@@ -809,6 +809,11 @@ export class Field {
     if (this.denOwner !== owner && this.owns(owner)) this.quarrels.add(owner);
   }
 
+  /** Whether a player has gone for raiders they had a truce with. */
+  quarrelled(owner: string): boolean {
+    return this.quarrels.has(owner);
+  }
+
   /** Whether a player has any ship here. */
   owns(owner: string): boolean {
     return this.shipsOf(owner).length > 0;
@@ -1063,6 +1068,15 @@ export class Field {
   /** Has one of the wardens give up and leave. */
   yield(): void {
     this.wardens.pop();
+  }
+
+  /** Has one of the raiders leave for good, or if none is named those who are left give up the den. */
+  desert(n: number | null): void {
+    if (n !== null) this.raiders.splice(0, this.raiders.length, ...this.raiders.filter((raider) => raider.n !== n));
+    else if (this.den) {
+      this.spent.add(this.den.site);
+      this.den.hull = 0;
+    }
   }
 
   /** The players with ships this near to a place. */

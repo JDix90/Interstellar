@@ -373,6 +373,28 @@ kbd {
   font-size: 13px;
 }
 
+/* Two things to do side by side, if both are short enough for it. */
+.mission-pair {
+  flex-wrap: wrap;
+}
+
+.mission-pair:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+.mission-pair > div {
+  display: flex;
+  flex: 1 1 auto;
+}
+
+.mission-pair > [hidden] {
+  display: none;
+}
+
+.mission-pair button {
+  white-space: nowrap;
+}
+
 .mission-actions button.sure {
   border-color: #ff5d5d;
   color: #ff8d8d;
@@ -1194,6 +1216,11 @@ kbd {
     font-size: 15px;
   }
 
+  /* What raiders ask for takes some room to say. */
+  .mission:has(#sysDealNote:not([hidden])) {
+    max-height: max(48dvh, 312px);
+  }
+
   /* While somebody waits for an answer, what they said and the answers come before the rest. */
   .mission:has(#missionReplies:not([hidden])) {
     max-height: 58dvh;
@@ -1491,6 +1518,18 @@ kbd {
     left: auto;
     width: 300px;
     max-height: calc(100dvh - 70px);
+  }
+}
+
+/* A short phone has no room for everything at once. */
+@media (max-width: 640px) and (max-height: 600px) {
+  .mission:has(#sysDealNote:not([hidden])) {
+    max-height: 276px;
+  }
+
+  .mission:has(#sysDealNote:not([hidden])) :is(#sysTrustRow, #sysTrust),
+  .sys-left:has(#sysDeal:not([hidden])) > .news {
+    display: none;
   }
 }
 

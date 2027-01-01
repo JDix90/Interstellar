@@ -129,6 +129,7 @@ import { FieldScene, RELIC_ID, RELIC_SIZE, YARD_ID } from './fieldScene.ts';
 import { StaticEar, aroundOf, farOff, levelsFor, soundOfName } from './ambience.ts';
 import { SoundBoard } from './sound.ts';
 import { Stain, spreadOf } from './stain.ts';
+import { denDeal } from './deals.ts';
 import { HornWatch, dimmed, duskAt, hornSound, lampsOut, musterAt, nearing, waveAt } from './omens.ts';
 import { setupPaint } from './paint.ts';
 import { raidText, whoseFreighter } from './freight.ts';
@@ -2148,6 +2149,12 @@ function start(data: GalaxyData): void {
   });
   el('sysScanAll').addEventListener('click', () => closeUp && !closeUp.signal && game.survey(closeUp.place.id));
   el('sysTakeDen').addEventListener('click', () => closeUp && game.den(closeUp.place.id));
+  el('sysDealAct').addEventListener('click', () => {
+    if (!closeUp || closeUp.signal) return;
+    const act = denDeal(store, routeGraph, closeUp.place.id, shipsHere().length)?.act;
+    if (act?.kind === 'pay') game.payOff(closeUp.place.id);
+    else if (act?.on) game.hire(closeUp.place.id, act.on);
+  });
   // Credits grow, and a press goes stale, without a message to say so.
   setInterval(() => {
     if (!closeUp) return;
@@ -2178,7 +2185,7 @@ function start(data: GalaxyData): void {
     el('sysHolder').querySelector('span')!.textContent = signal ? `Near ${store.nameOfSystem(signal.base)}` : 'Faded';
     updateMission(signalMission(store, signal));
     updatePeople('', null, false);
-    el('sysAuto').hidden = el('sysDen').hidden = el('sysPatrol').hidden = el('sysYard').hidden = el('sysScan').hidden = true;
+    el('sysAuto').hidden = el('sysDen').hidden = el('sysPatrol').hidden = el('sysYard').hidden = el('sysScan').hidden = el('sysDeal').hidden = el('sysDealNote').hidden = true;
     const heart = openHeart(store);
     el('sysHeart').hidden = heart?.signal.id !== id;
     el('sysChoose').classList.toggle('primary', !heart?.mine);
@@ -2244,6 +2251,14 @@ function start(data: GalaxyData): void {
     const pirate = store.natives ? pirateChoice(store, system.id) : null;
     const act = pirate?.act?.kind === 'den' ? pirate.act : null;
     el('sysDen').hidden = !act?.enabled;
+    const deal = foe || raid || plea || coach.mission(system.id) !== null ? null : denDeal(store, routeGraph, system.id, mine);
+    el('sysDeal').hidden = !deal?.act;
+    const press = el<HTMLButtonElement>('sysDealAct');
+    if (deal?.act && press.textContent !== deal.act.label) press.textContent = deal.act.label;
+    press.disabled = !deal?.act?.enabled;
+    const terms = el('sysDealNote');
+    terms.hidden = deal === null;
+    if (deal && terms.textContent !== deal.note) terms.textContent = deal.note;
     el('sysLeaveBox').hidden = true;
     // Left to themselves ships fight a system's own defenders, which would not save it from the Tide.
     el('sysAuto').hidden = !!doomAt(store, system.id)?.breakers || (foe === null && !(act && mine > 0 && store.raidersOf(system.id).left > 0) && !(raid && mine > 0) && !(plea?.here && mine > 0 && !pirate));
@@ -2323,7 +2338,7 @@ function start(data: GalaxyData): void {
     own.querySelector('span')!.textContent = holder ? (holder.id === store.you ? 'Held by you' : `Held by ${holder.name}${holder.bot ? ' · Computer' : ''}`) : lair === store.you && lair !== null ? 'Your den' : lair !== null ? `${store.players.get(lair)?.name ?? 'Another pilot'}'s den` : raided ? 'Held by raiders' : risen ? 'In revolt' : 'Nobody holds it';
     updatePeople(system.name, dimmed(store, system.id) ? null : people, mine > 0);
     // Gifts and the rest can wait until the fight for their stores is over.
-    if (plea?.here && mine > 0) el('sysPeople').hidden = el('sysYard').hidden = el('sysScan').hidden = true;
+    if (plea?.here && mine > 0) el('sysPeople').hidden = el('sysYard').hidden = el('sysScan').hidden = el('sysDeal').hidden = el('sysDealNote').hidden = true;
     // On a phone the list of worlds gives way to the ships while there are any to fly.
     document.body.classList.toggle('commanding', mine > 0);
     el('mission').hidden = false;

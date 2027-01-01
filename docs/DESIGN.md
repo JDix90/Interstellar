@@ -258,6 +258,19 @@ The lamps that went out after a tremor were only for show: the page put out the 
 - **Computer pilots do not spoil it.** In three runs of six hours with six of them, 29 worlds were passed by and none was given away.
 - **What to watch.** Whether anybody works it out. Whether giving a world away feels like something they did, or like a trick played on them.
 
+## Afterwards: dens without a fight
+
+Six in seven systems near a new home have a den, and no people joins while it stands, so every way to grow began with the same fight. Now there are others, each with something against it.
+
+- **Paying buys quiet, never a system.** The rule that a system is taken only once its wardens, raiders and den are gone stands. It costs more than the bounty on the den, and more each time, so that it is for getting through a bad hour or a night away, not for always.
+- **It thins raids out by as much as was paid for.** Raids come as often as they would have, each from a den near what they go for. One from a den that has been paid does not come, and the pilot is told so. With one of three dens near a system paid, about a third fewer should come there. That follows from how they are picked; it was not measured.
+- **Sending them is open to being found out.** Nobody is raided more often for it, nobody who is away can be chosen, and raiders who are beaten talk. Who paid is never sent to anybody's page before that.
+- **Starving them out is for waiting.** It asks for a fleet and about ten minutes, and gives up the bounty and the loot. It works as the blockade of wardens does, and the goal list says how many ships it takes. Not at a system somebody holds: there they have freighters to live on, and a first den at home should be fought.
+- **Only one thing to press at a time.** "Pay raiders", then "Send them at", then nothing. Pilots who have yet to finish what the coach shows see neither, nor does anybody the den cannot reach.
+- **Computer pilots do none of it yet.** In two runs of over four hours with six of them, they starved no den out. Beside a run of the same galaxy without starving, they took about as many systems (70 and 69) and destroyed about as many dens (51 and 49).
+- **Found on the way.** When the Tide took a system, other pilots who were friends of its people went on being paid by them until something else had their income worked out afresh. That was so before, and is mended.
+- **What to watch.** Whether paying feels like a choice or like a tax. Whether sending raiders at friends on the same Wi-Fi is fun for the one they are sent at.
+
 ## Risks that remain
 
 1. **No person has played this stage.** Everything here was tried by tests, by scripts and by looking at screens. Whether it is any fun is not known.
@@ -291,4 +304,5 @@ The lamps that went out after a tremor were only for show: the page put out the 
 | Voices: six signals, logs, the number, the names, the background | Built, tested, seen at desktop and phone size, the sound measured. Not heard or played by a person |
 | Ships that nobody flies fall back from a battle they cannot win | Built, tested, compared over 48 hours, seen at desktop and phone size |
 | Worlds that hide from the Tide | Built, tested, seen at desktop and phone size. Not played by a person |
+| Raider dens: paying, sending and starving out | Built, tested, seen at desktop and phone size. Not played by a person |
 | Playing by people, on a real phone, at real length | **Not done** |
