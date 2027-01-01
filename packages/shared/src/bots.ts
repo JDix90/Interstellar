@@ -27,4 +27,6 @@ export const BOT_NAMES = ['Sable', 'Bracken', 'Orrin', 'Calix', 'Juno', 'Wren', 
 
 /** They leave a person alone who holds fewer systems than this, or who has only just begun. */
 export const BOT_WAR_FROM = 4;
+/** Among themselves they let each other grow further first, or whoever has a conqueror for a neighbour would never be anybody. */
+export const BOT_PREY_FROM = 6;
 export const BOT_WAR_AFTER_MS = 45 * 60_000;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AFTER_AMENDS, AFTER_GRUDGE, BOT_WAR_AFTER_MS, CHARACTERS, EVENING_MS, GRUDGE_LASTS_MS, GRUDGE_NOTICE_MS, LETTERS_AN_EVENING, LETTERS_FROM_MS, LETTER_GAP_MS, PROMISE_MS, RELIC_HUNT_FROM_MS, RELIC_HUNT_SHIPS,
+  AFTER_AMENDS, AFTER_GRUDGE, BOT_WAR_AFTER_MS, CHARACTERS, EVENING_MS, GRUDGE_LASTS_MS, GRUDGE_NOTICE_MS, KEPT_BACK_MS, LETTERS_AN_EVENING, LETTERS_FROM_MS, LETTER_GAP_MS, PROMISE_MS, RELIC_HUNT_FROM_MS, RELIC_HUNT_SHIPS,
   createRng, quietPrice, type BotKind, type CharacterId, type Letter, type Regard, type Relic, type RelicPower, type Ship, type Tide,
 } from '@galaxy/shared';
 import { Bots } from '../src/bots.ts';
@@ -143,6 +143,18 @@ describe('what they think of others', () => {
     expect(world.regardsFor(ada)[0]!.feeling).toBe('friend');
   });
 
+  it('counts an offer that is taken up or turned down in the list as an answer to the letter', () => {
+    for (const how of ['ally', 'unally'] as const) {
+      const { world, ada, id, value, pass, letters } = with_('vesper', undefined, () => 0);
+      value(60);
+      pass(60 * 60_000);
+      const offer = letters.find(({ topic }) => topic === 'alliance')!;
+      expect(world[how](ada, id)).toEqual({ ok: true });
+      expect(world.lettersFor(ada).find((letter) => letter.id === offer.id)).toMatchObject({ answer: how === 'ally' ? 0 : 1, read: true });
+      expect(world.answerLetter(ada, offer.id, 0)).toMatchObject({ ok: false });
+    }
+  });
+
   it('has Marrow for an ally only until the next Tide, without hard feelings', () => {
     const { world, deep, ada, id, clock, me, pass, letters } = with_('marrow');
     world.ally(ada, id);
@@ -262,6 +274,21 @@ describe('letters', () => {
     expect(world.lettersFor(bob)).toEqual([]);
   });
 
+  it('keep the last of an evening for what happens, for a while', () => {
+    const { deep, ada, id, clock, pass, letters, free, place, other } = with_('marrow', undefined, () => 0);
+    for (const den of free.filter((system) => deep.denAt(system) !== null)) for (const system of near(den)) if (!deep.holdings.has(system)) deep.holdings.set(system, id);
+    for (let i = 0; i < 4; i++) place(ada, capital);
+    pass(10 * 60_000);
+    const first = letters[0]!;
+    expect(['den', 'cost']).toContain(first.topic);
+    const since = () => letters.filter((letter) => letter.id > first.id);
+    pass(KEPT_BACK_MS - 15 * 60_000);
+    expect(since()).toEqual([]);
+    deep.characters.did('helped', ada, id, clock.now, other);
+    pass(60_000);
+    expect(since()[0]!.topic).toBe('helped');
+  });
+
   it('wait until nothing is going on', () => {
     const { deep, ada, id, clock, pass, letters, other, inside } = with_('halloran');
     deep.characters.did('helped', ada, id, clock.now, other);
@@ -296,6 +323,53 @@ describe('letters', () => {
       expect(Math.sign(deep.characters.value(id, ada))).toBe({ kept: 1, late: -1, other: 0 }[how]);
       expect(told(news, ada, /has written back/)).toBe(how !== 'other');
     }
+  });
+
+  it('ask an ally, and nobody else, to come when the Tide is on its way to something of theirs', () => {
+    for (const how of ['came', 'stayed away', 'no ally'] as const) {
+      const { world, deep, ada, id, clock, other, pass, letters } = with_('vesper', undefined, () => 0);
+      if (how !== 'no ally') {
+        world.ally(id, ada);
+        world.ally(ada, id);
+      }
+      const hour = 3_600_000;
+      deep.tide = { ...deep.tide, n: 2, origin: other, tremorAt: clock.now, startAt: clock.now + 2 * hour, strikes: [{ system: other, gathersAt: clock.now + 2 * hour, landsAt: clock.now + 3 * hour, breakers: null, outcome: null }] } as Tide;
+      pass(60 * 60_000);
+      const asks = letters.find(({ topic }) => topic === 'tide');
+      if (how === 'no ally') {
+        expect(asks).toBeUndefined();
+        continue;
+      }
+      expect(asks).toMatchObject({ system: other, until: clock.now + hour });
+      expect(world.answerLetter(ada, asks!.id, 0)).toEqual({ ok: true });
+      // Nothing is held against anybody before it is over.
+      pass(PROMISE_MS + 60_000);
+      expect(world.lettersFor(ada)[0]!.promise).toBe('open');
+      deep.characters.settled('tide', other, how === 'came' ? [ada] : [], clock.now);
+      pass(60_000);
+      expect(world.lettersFor(ada)[0]!.promise).toBe(how === 'came' ? 'kept' : 'failed');
+      expect(Math.sign(deep.characters.value(id, ada))).toBe(how === 'came' ? 1 : -1);
+    }
+  });
+
+  it('warn a friend of somebody’s ships, and nobody else is told who is coming but by Tamsin', () => {
+    const { world, ada, id, value, pass, letters, news } = with_('quill', undefined, () => 0);
+    world.addBot('conqueror');
+    const tamsin = world.bots().at(-1)!.id;
+    pass(40 * 60_000);
+    letters.length = 0;
+    value(30);
+    world.goesTo(tamsin, ada, outpost);
+    expect(told(news, ada, /Tamsin says their ships are on their way/)).toBe(true);
+    const plain = world.addBot('conqueror') && world.addBot('conqueror') && world.bots().at(-1)!.id;
+    expect(world.bots().find((bot) => bot.id === plain)!.character).toBeNull();
+    pass(60 * 60_000);
+    letters.length = 0;
+    world.goesTo(plain as string, ada, outpost);
+    pass(60_000);
+    const name = world.snapshot().players.find((player) => player.id === plain)!.name;
+    expect(letters[0]).toMatchObject({ from: id, topic: 'warning', system: outpost, until: null });
+    expect(letters[0]!.text).toContain(name);
   });
 
   it('have Ione read a relic of somebody else’s, and say what it says', () => {

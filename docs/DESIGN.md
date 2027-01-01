@@ -271,6 +271,20 @@ Six in seven systems near a new home have a den, and no people joins while it st
 - **Found on the way.** When the Tide took a system, other pilots who were friends of its people went on being paid by them until something else had their income worked out afresh. That was so before, and is mended.
 - **What to watch.** Whether paying feels like a choice or like a tax. Whether sending raiders at friends on the same Wi-Fi is fun for the one they are sent at.
 
+## Afterwards: computer pilots with characters
+
+The computer's pilots were three ways of playing with names drawn from a list. Nothing done to one mattered an hour later. Now six of them remember, and say so.
+
+- **They go by what happened.** Every feeling has a reason behind it that a player can read, and every letter is about something in the game. Nothing is drawn by lot but which of several true things is written about.
+- **A grudge is told, acted on once, and over.** Being attacked out of nowhere is a nuisance; being told why, with ten minutes and a price, is a story. Nobody away, small or new is ever its object.
+- **Letters are rationed, not ranked.** Two in an evening and 45 minutes between them. For two hours after the first, a request that could as well wait does not get the second, which leaves it for what happens: the first long runs spent both on dens before Halloran's offer of an alliance could come.
+- **Help is real ships.** An ally's fleet flies there, can be lost, and goes home. It does not come as a bonus.
+- **Good deeds heard of count once an hour.** Halloran hears of freighters that were saved. Counted each time, nearly everyone was a friend of Halloran's within three hours for looking after their own.
+- **Relics can change hands, slowly.** At most two are ever with characters, and a player's only over a grudge. The conquerors who used to take systems wherever they liked now leave a person's relics alone.
+- **The server's word, the page's list.** What a character thinks is kept by the server as numbers, and only the word and the reason are sent.
+- **Not built.** A character who robs freighters over a grudge, which the plan spoke of. Three kinds of answer to a wrong are enough to learn to read.
+- **What to watch.** Whether two letters an evening feels like company or like post. Whether anybody makes amends. Whether Marrow's alliances, which always end, are understood before the first one does.
+
 ## Risks that remain
 
 1. **No person has played this stage.** Everything here was tried by tests, by scripts and by looking at screens. Whether it is any fun is not known.
@@ -305,4 +319,5 @@ Six in seven systems near a new home have a den, and no people joins while it st
 | Ships that nobody flies fall back from a battle they cannot win | Built, tested, compared over 48 hours, seen at desktop and phone size |
 | Worlds that hide from the Tide | Built, tested, seen at desktop and phone size. Not played by a person |
 | Raider dens: paying, sending and starving out | Built, tested, seen at desktop and phone size. Not played by a person |
+| Computer pilots with characters: memory, letters, alliances, grudges, relics | Built, tested, run for hours with six of them, seen at desktop and phone size. Not played by a person |
 | Playing by people, on a real phone, at real length | **Not done** |

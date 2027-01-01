@@ -1,5 +1,5 @@
 import {
-  BOT_WAR_AFTER_MS, BOT_WAR_FROM, CHARACTERS, ERRAND_STEPS, FIT_PART, FRIENDLY_FROM, WARY_FROM, RELIC_HUNT_SHIPS, RELIC_HUNT_SYSTEMS, FREE_SHIPS, MAX_DEFENCE, ORBIT,
+  BOT_WAR_AFTER_MS, BOT_PREY_FROM, BOT_WAR_FROM, CHARACTERS, ERRAND_STEPS, FIT_PART, FRIENDLY_FROM, WARY_FROM, RELIC_HUNT_SHIPS, RELIC_HUNT_SYSTEMS, FREE_SHIPS, MAX_DEFENCE, ORBIT,
   hasStation, nextForRole, paced, partRoom, partsTaken, populationOf, rigLimit, roomAt, roomTaken, rolesAt, systemDetail, unscanned,
   type BotKind, type Build, type CharacterId, type RelicPower, type Fit, type GalaxyData, type PartKind, type Resource, type Role, type Ship, type SitePlan, type Point, type Stance, type StarSystem, type StationKind, type Stock, type Work, type WorkKind,
 } from '@galaxy/shared';
@@ -446,7 +446,7 @@ export class Bots {
     const near = this.around(sight, score ? ERRAND_STEPS : 3);
     const prized = new Set(sight.relics.flatMap(({ at, carrier }) => (carrier === null ? [at] : [])));
     const choices = sight.pilots
-      .filter(({ id, here, ally, bot, since, systems, regard }) => here && !ally && systems.length >= BOT_WAR_FROM && (bot || sight.now - since >= BOT_WAR_AFTER_MS) && (score ? id === score.pilot : regard < FRIENDLY_FROM))
+      .filter(({ id, here, ally, bot, since, systems, regard }) => here && !ally && systems.length >= (bot && !score ? BOT_PREY_FROM : BOT_WAR_FROM) && (bot || sight.now - since >= BOT_WAR_AFTER_MS) && (score ? id === score.pilot : regard < FRIENDLY_FROM))
       .flatMap(({ id, capital, bot, systems, regard }) => systems.filter((system) => system !== capital && near.has(system) && !mind.shunned.has(system) && (score?.at !== undefined ? system === score.at : bot || !prized.has(system)))
         .map((system) => ({ system, whose: id, by: near.get(system)! + this.random() - Number(regard <= WARY_FROM) })))
       .sort((a, b) => a.by - b.by);

@@ -1791,7 +1791,7 @@ export class World {
         this.store.saveAccount(account);
         this.touched.players.add(account.id);
       }
-      return done();
+      return { ok: true };
     }
     if (topic === 'tide') {
       const strike = strikeOn(this.tide, system!);
@@ -2996,6 +2996,8 @@ export class World {
     this.supplyStale = true;
     this.claimsStale = true;
     this.record('alliance', `${other.name} and ${me.name} made an alliance.`, null, me.id);
+    this.characters.offerSettled(me.id, other.id, true, t);
+    this.characters.offerSettled(other.id, me.id, true, t);
     this.keepNews(other.id, `${me.name} accepted your alliance.`, { tone: 'good', log: true });
     this.keepNews(me.id, `You and ${other.name} are allies.`, { tone: 'good', log: true });
     // Allies do not keep each other's people.
@@ -3041,6 +3043,7 @@ export class World {
         this.touched.players.add(account.id);
       }
       if (!wereAllies) {
+        this.characters.offerSettled(playerId, otherId, false, now);
         if (me.character && other.bot === null) this.tell(otherId, `${me.name} has turned down your offer of an alliance.`);
         return { ok: true };
       }

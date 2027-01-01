@@ -93,7 +93,9 @@ export function mayWrite(sent: readonly number[], createdAt: number, now: number
   return evening.length < LETTERS_AN_EVENING && evening.every((at) => now - at >= LETTER_GAP_MS);
 }
 
-/** Whether what a character could ask or offer is worth the last letter of an evening, which is otherwise left for what happens. */
+/** For this long after a letter, the last one of the evening is left for what happens, and not used up on what could as well wait. */
+export const KEPT_BACK_MS = 2 * 3_600_000;
+/** Whether what a character could ask or offer is worth the last letter of an evening all the same. */
 export const pressing = (topic: Topic): boolean => TOPIC_RANK[topic] >= TOPIC_RANK.alliance;
 
 /** What a grudge is about, as the end of "For ...". */

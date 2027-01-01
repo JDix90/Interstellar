@@ -1,6 +1,6 @@
 import {
   AFTER_AMENDS, AFTER_GRUDGE, ANSWERS, ANSWER_MS, CHARACTERS, COSTS, FRIENDLY_FROM, FRIEND_FROM, GRUDGE_FROM, GRUDGE_LASTS_MS, GRUDGE_NOTICE_MS, LETTERS_KEPT, LETTER_STALE_MS, MEMORIES_KEPT,
-  EVENING_MS, PACT_LASTS_MS, PROMISE_MS, THREATS, TOPIC_RANK, WARY_FROM,
+  KEPT_BACK_MS, PACT_LASTS_MS, PROMISE_MS, THREATS, TOPIC_RANK, WARY_FROM,
   canAnswer, canWrite, clampRegard, fadeRegard, feelingOf, grievance, letterText, mayWrite, pressing, quietPrice, reasonFor, relicKind, worthOf,
   type CharacterId, type DeedKind, type Feeling, type Letter, type Regard, type RelicPower, type Topic, type Words,
 } from '@galaxy/shared';
@@ -250,7 +250,7 @@ export class Characters {
     if (this.host.random() >= LOOK_MS / ASKS_AFTER_MS) return [];
     const had = this.letters.get(player) ?? [];
     const asked = had.filter(({ at }) => now - at < ASKED_MS);
-    const last = had.some(({ at }) => now - at < EVENING_MS);
+    const last = had.some(({ at }) => now - at < KEPT_BACK_MS);
     return this.host.characters()
       .filter((from) => !['wary', 'grudge'].includes(this.feeling(from, player)))
       .flatMap((from) => this.host.openings(from, player))
@@ -325,6 +325,12 @@ export class Characters {
     }
     letter.read = true;
     this.changed(player, letter);
+  }
+
+  /** An offer of an alliance has been taken up or turned down, by letter or not: the letter about it is answered with that. */
+  offerSettled(player: string, from: string, made: boolean, now: number): void {
+    const letter = this.letters.get(player)?.find((other) => other.topic === 'alliance' && other.from === from && canAnswer(other, now));
+    if (letter && this.host.characterOf(from)) this.answered(player, letter, made ? 0 : 1, now);
   }
 
   /** A player has looked at their letters. */
