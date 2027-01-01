@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { BATTLE_OVER_MS, HAVEN_RADIUS, RAIDERS_EASE, generateGalaxy, groundOf, placesOf, signalPlaces, type Battlefield, type Cover, type Field, type Fit } from '@galaxy/shared';
+import { BATTLE_OVER_MS, GREAT_BATTLE, HAVEN_RADIUS, RAIDERS_EASE, generateGalaxy, groundOf, placesOf, signalPlaces, type Battlefield, type Cover, type Field, type Fit } from '@galaxy/shared';
 import { MemoryStore, SqliteStore, type Store } from '../src/store.ts';
 import { World } from '../src/world.ts';
-import { capital, galaxy, line, middle, outpost } from './line.ts';
+import { capital, galaxy, line, middle, outpost, told } from './line.ts';
 import { signalled } from './signalled.ts';
 import { coming, placed } from './tided.ts';
 
@@ -66,7 +66,7 @@ describe('World: what battles leave behind', () => {
   }
 
   it('is a wreck in its outskirts, with when it was and who was there, once it is over', () => {
-    const { world, lost, run, deltas, clock, deep } = fought();
+    const { world, lost, run, deltas, clock, deep, news, ada, bob } = fought();
     expect(lost).toBeGreaterThanOrEqual(6);
     const at = clock.now;
     run(BATTLE_OVER_MS - 5000);
@@ -79,7 +79,8 @@ describe('World: what battles leave behind', () => {
     expect(Math.abs(wreck!.at - at)).toBeLessThan(1000);
     expect(Math.hypot(wreck!.x, wreck!.y)).toBeGreaterThan(HAVEN_RADIUS);
     expect(deltas.flatMap((delta) => delta.battlefields ?? [])).toEqual([field]);
-    expect(deltas.flatMap((delta) => delta.chronicle ?? []).filter(({ text }) => text.includes('drifted together')).map(({ system }) => system)).toEqual([middle]);
+    expect(told(news, ada, /drifted together/) && told(news, bob, /drifted together/)).toBe(true);
+    expect(deltas.flatMap((delta) => delta.chronicle ?? []).some(({ text }) => text.includes('drifted together'))).toBe(false);
     expect(deep.tolls.size).toBe(0);
   });
 
@@ -121,6 +122,13 @@ describe('World: what battles leave behind', () => {
     const [{ x, y, lost }] = world.snapshot().battlefields[0]!.left as [Battlefield['left'][number]];
     expect(lost).toBe(6);
     expect(Math.hypot(x - 150, y + 38)).toBeLessThan(80);
+  });
+
+  it('is talked of everywhere if it cost enough', () => {
+    const { world, run, ada, clock, deltas } = line();
+    (world as unknown as Deep).tally(middle, Array.from({ length: GREAT_BATTLE }, () => ({ of: { player: ada }, x: 150, y: 0 })), clock.now);
+    run(BATTLE_OVER_MS + 1000);
+    expect(deltas.flatMap((delta) => delta.chronicle ?? []).filter(({ text }) => text.startsWith('20 ships were lost') && text.includes('drifted together')).map(({ system }) => system)).toEqual([middle]);
   });
 
   it('is two to a system at most, the oldest going first', () => {

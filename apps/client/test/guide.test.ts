@@ -1,6 +1,6 @@
 import {
   DEFAULT_LIVERY, HOME_RAIDERS, buildRouteGraph, unscanned, isBeginners, generateGalaxy, guardedBy, isStronghold, noStock, outskirtsOf, resourcesAt, systemDetail, workKindsAt,
-  type Freighter, type Player, type ServerMessage, type Ship, type StarSystem, type Work, type WorkKind,
+  type Freighter, type Player, type ServerMessage, type Ship, type StarSystem, type Work, type WorkKind, OPEN_SPACE, type FieldUnit, type Ground,
 } from '@galaxy/shared';
 import { describe, expect, it } from 'vitest';
 import { scanStep, spareGoals, workRows } from '../src/building.ts';
@@ -222,6 +222,25 @@ describe('what comes up for the first time', () => {
     expect(nextTopic(sight, new Set(['raids', 'upkeep']))).toBeNull();
     // Somebody who has played before is told of none of it again.
     expect(metAlready(sight).sort()).toEqual(['raids', 'upkeep']);
+  });
+
+  it('says what each place to fight in is for, once ships are near one', () => {
+    const at = (x: number, more: object[] = []) => {
+      const store = scene();
+      const ship = { id: 's1', owner: store.you!, at: home.id, journey: null, claim: null, order: { kind: 'guard' as const }, fit: 'cutter' as const };
+      store.ships.set('s1', ship);
+      const units = [{ id: 's1', owner: store.you, x, y: 0, aim: null }, ...more] as unknown as FieldUnit[];
+      store.field = { system: home.id, units: new Map(units.map((unit) => [unit.id, unit])), sites: [], hidden: 0, over: null } as unknown as GameStore['field'];
+      return store;
+    };
+    const ground: Ground = { ...OPEN_SPACE, places: [{ kind: 'dust', x: 150, y: 0, r: 20, puffs: [{ x: 150, y: 0, r: 20 }] }, { kind: 'wreck', x: -150, y: 0, heading: 0, r: 15 }], belt: { x: 0, y: 0, radius: 215 }, sun: { x: -60, y: 0 } };
+    const met = (store: GameStore) => metAlready({ store, selected: null, inside: home.id, ground }).filter((id) => ['dust', 'wrecks', 'sun', 'rocks'].includes(id));
+    expect(met(at(40))).toEqual([]);
+    expect(met(at(110))).toEqual(['dust']);
+    expect(met(at(-110))).toEqual(['wrecks']);
+    expect(met(at(215))).toEqual(['rocks']);
+    expect(met(at(85, [{ id: 'r1', owner: null, craft: 'raider', x: 130, y: 0, aim: null }]))).toEqual(['sun']);
+    expect(met(at(85, [{ id: 'r1', owner: null, craft: 'raider', x: 130, y: 0, aim: 's1' }]))).toEqual([]);
   });
 
   it('says nothing to somebody who has only just begun', () => {

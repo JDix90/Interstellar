@@ -154,18 +154,22 @@ export function sunOf(system: StarSystem, seed: number): Point {
   return { x: -Math.cos(angle) * out, y: -Math.sin(angle) * out };
 }
 
+/** To the tenth of a unit, so that they are short to send and the same for whoever works them out. */
+const tenth = (value: number): number => Math.round(value * 10) / 10;
+
 /** A cloud, made of one large puff with others round it, more to either side than across. */
-function cloud(rng: Rng, at: Point): Dust {
+function cloud(rng: Rng, middle: Point): Dust {
+  const at = { x: tenth(middle.x), y: tenth(middle.y) };
   const turn = rng.range(0, Math.PI * 2);
-  const puffs = [{ x: at.x, y: at.y, r: rng.range(16, 19) }];
+  const puffs = [{ ...at, r: tenth(rng.range(16, 19)) }];
   for (const way of [0, 0.5, 1, 1.5]) {
     const angle = turn + (way + rng.range(-0.1, 0.1)) * Math.PI;
     const out = way % 1 === 0 ? rng.range(11, 15) : rng.range(5, 9);
-    puffs.push({ x: at.x + Math.cos(angle) * out, y: at.y + Math.sin(angle) * out, r: rng.range(11, 14) });
+    puffs.push({ x: tenth(at.x + Math.cos(angle) * out), y: tenth(at.y + Math.sin(angle) * out), r: tenth(rng.range(11, 14)) });
   }
   return { kind: 'dust', ...at, r: Math.max(...puffs.map((puff) => apart(puff, at) + puff.r)), puffs };
 }
-const wreck = (at: Point, heading: number): GreatWreck => ({ kind: 'wreck', ...at, heading, r: WRECK_HALF });
+const wreck = ({ x, y }: Point, heading: number): GreatWreck => ({ kind: 'wreck', x: tenth(x), y: tenth(y), heading: Math.round(heading * 1000) / 1000, r: WRECK_HALF });
 /** How much room either takes, before it is known just how it lies. */
 const ROOM: Record<Cover['kind'], number> = { dust: 29, wreck: WRECK_HALF + 3 };
 
@@ -262,6 +266,8 @@ export function signalPlaces(seed: number, id: string, kind: SignalKind): Cover[
 /** A battle that cost at least this many ships, so many of them pilots', leaves what is left of them behind, and a system keeps so many such wrecks at most. */
 export const BATTLE_LOSSES = 6;
 export const BATTLE_PILOTS = 2;
+/** And one that cost this many is talked of all over the galaxy. */
+export const GREAT_BATTLE = 20;
 /** It is over once no ship has been lost for so long. */
 export const BATTLE_OVER_MS = 45_000;
 export const MOST_BATTLE_WRECKS = 2;

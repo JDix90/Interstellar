@@ -605,6 +605,7 @@ import {
   FLAGSHIP_MS,
   GATE_LANE,
   GREAT_ID,
+  GREAT_BATTLE,
   GREAT_INFO,
   GREAT_USES,
   PARTS,
@@ -935,7 +936,7 @@ export class World {
   /** What battles have left in systems, by system. */
   private readonly battlefields = new Map<string, Battlefield>();
   /** What the battles going on have cost so far, by system, and who has had ships in them: not saved. */
-  private readonly tolls = new Map<string, { lost: number; pilots: number; x: number; y: number; known: number; who: Set<string>; at: number }>();
+  private readonly tolls = new Map<string, { lost: number; pilots: number; x: number; y: number; known: number; who: Set<string>; fought: Set<string>; at: number }>();
   /** What the characters think of everyone, and the letters they have written: see characters.ts. */
   private readonly characters: Characters;
   /** What pilots played by the computer were about when the game was last saved, by pilot. */
@@ -3742,14 +3743,20 @@ export class World {
   /** Counts ships destroyed in a system, for what the battle there may leave behind. */
   private tally(system: string, fell: readonly { of: Fallen; x: number; y: number }[], t: number): void {
     if (fell.length === 0) return;
-    const toll = this.tolls.get(system) ?? { lost: 0, pilots: 0, x: 0, y: 0, known: 0, who: new Set<string>(), at: t };
+    const toll = this.tolls.get(system) ?? { lost: 0, pilots: 0, x: 0, y: 0, known: 0, who: new Set<string>(), fought: new Set<string>(), at: t };
     this.tolls.set(system, toll);
     toll.at = t;
-    for (const ship of this.dockedAt(system)) if (!this.roaming(ship)) toll.who.add(this.nameOf(ship.owner));
+    const there = (pilot: string) => {
+      toll.who.add(this.nameOf(pilot));
+      toll.fought.add(pilot);
+    };
+    for (const ship of this.dockedAt(system)) if (!this.roaming(ship)) there(ship.owner);
     for (const { of, x, y } of fell) {
       toll.lost++;
-      if (typeof of === 'object') toll.pilots++;
-      toll.who.add(typeof of === 'object' ? this.nameOf(of.player) : FALLEN_NAMES[of]);
+      if (typeof of === 'object') {
+        toll.pilots++;
+        there(of.player);
+      } else toll.who.add(FALLEN_NAMES[of]);
       if (x === 0 && y === 0) continue;
       toll.known++;
       toll.x += x;
@@ -3790,7 +3797,8 @@ export class World {
       const who = [...toll.who];
       left.push({ system, ...wreckPost(this.seed, this.systems.get(system)!, near, left, () => rng.next()), at, lost: toll.lost, who });
       this.setBattlefield(system, left);
-      this.record('battle', `${toll.lost} ships were lost at ${this.placeName(system)}: ${inWords(who)} fought there. What is left of them has drifted together in its outskirts.`, system, null);
+      for (const pilot of toll.fought) this.tell(pilot, `${toll.lost} ships were lost at ${this.placeName(system)}. What is left of them has drifted together in its outskirts, and stops shots like any great wreck.`, { system });
+      if (toll.lost >= GREAT_BATTLE) this.record('battle', `${toll.lost} ships were lost at ${this.placeName(system)}: ${inWords(who)} fought there. What is left of them has drifted together in its outskirts.`, system, null);
     }
   }
 
@@ -7408,7 +7416,7 @@ export class World {
       if (isSignal(system)) {
         const view = field.view(playerId, this.charts.get(`${playerId}|${system}`) ?? []);
         // How much there is to find would give away what it is.
-        this.onField(system, { ...view, hidden: Math.min(1, view.hidden) }, playerId);
+        this.onField(system, { ...view, hidden: Math.min(1, view.hidden), ...(field.places.length > 0 && { places: field.places }) }, playerId);
         continue;
       }
       const sensed = this.senses(playerId, system, this.clock);

@@ -1,4 +1,4 @@
-import { RELIC_RADIUS, isRebel, isRisen, RISEN_GUNS, isGreat, isPatrol, isFortress, DEN, FIELD_RADIUS, FITS, HAVEN_RADIUS, isBreaker, isDepot, isFreighter, isPost, type Belt, type FieldUnit, type WardenKind, WARDENS } from '@galaxy/shared';
+import { endsOf, type Cover, RELIC_RADIUS, isRebel, isRisen, RISEN_GUNS, isGreat, isPatrol, isFortress, DEN, FIELD_RADIUS, FITS, HAVEN_RADIUS, isBreaker, isDepot, isFreighter, isPost, type Belt, type FieldUnit, type WardenKind, WARDENS } from '@galaxy/shared';
 import { TIDE_COLOR } from './events.ts';
 import { PATROL_COLOR, RAIDER_COLOR, RELIC_COLOR, REBEL_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
 import type { RelicMark } from './fieldScene.ts';
@@ -45,7 +45,7 @@ export class Radar {
     });
   }
 
-  draw(store: GameStore, units: readonly FieldUnit[], system: string, kind: WardenKind, chosen: ReadonlySet<string>, goal: Heading | null, belt: Belt | null, relic: { x: number; y: number; marks: readonly RelicMark[] } | null, azimuth: number, time: number, dpr: number): void {
+  draw(store: GameStore, units: readonly FieldUnit[], system: string, kind: WardenKind, chosen: ReadonlySet<string>, goal: Heading | null, belt: Belt | null, places: readonly Cover[], relic: { x: number; y: number; marks: readonly RelicMark[] } | null, azimuth: number, time: number, dpr: number): void {
     const { canvas, ctx } = this;
     const field = store.field;
     const size = canvas.clientWidth;
@@ -72,6 +72,26 @@ export class Radar {
       ctx.strokeStyle = 'rgba(200, 180, 150, 0.2)';
       ctx.lineWidth = Math.max(3, 12 * scale);
       circle(belt.x, belt.y, belt.radius * scale);
+      ctx.stroke();
+    }
+    // Dust to hide in, as one pale patch to a cloud, and wrecks to hide behind.
+    for (const place of places) {
+      ctx.beginPath();
+      if (place.kind === 'dust') {
+        for (const puff of place.puffs) {
+          const p = at(puff.x, puff.y);
+          ctx.moveTo(p.x + puff.r * scale, p.y);
+          ctx.arc(p.x, p.y, puff.r * scale, 0, Math.PI * 2);
+        }
+        ctx.fillStyle = 'rgba(213, 192, 164, 0.46)';
+        ctx.fill();
+        continue;
+      }
+      const [a, b] = endsOf(place).map((end) => at(end.x, end.y)) as [Heading, Heading];
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.strokeStyle = 'rgba(214, 222, 236, 0.8)';
+      ctx.lineWidth = 2.5;
       ctx.stroke();
     }
     ctx.fillStyle = 'rgba(127, 240, 220, 0.07)';

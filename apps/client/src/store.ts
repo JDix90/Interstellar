@@ -1,6 +1,6 @@
 import {
   type Deal, type Letter, type Regard,
-  type Talk, type Voice, type Lore,   AMBUSH_RAIDERS, LETTERS_KEPT, craftOfRaider, levelsUp, packOf, raised, sameYard, isCruel, cityPays, PRESSED_PAY, DRIVEN_HUNGER, chronicleFor, type Plea, type Odds, type Reader, type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type LogEntry, type Snapshot, type Tally, withEntry, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, FIT_PART, type Fit, addStock, isLaden, pileAt, type Freighter, type Rigger, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, empireUpkeep, fleetUpkeep, noCosts, sumCosts, tideTime, upkeepAt, type Costs } from '@galaxy/shared';
+  type Battlefield, type Cover, type Talk, type Voice, type Lore,   AMBUSH_RAIDERS, LETTERS_KEPT, craftOfRaider, levelsUp, packOf, raised, sameYard, isCruel, cityPays, PRESSED_PAY, DRIVEN_HUNGER, chronicleFor, type Plea, type Odds, type Reader, type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type LogEntry, type Snapshot, type Tally, withEntry, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, FIT_PART, type Fit, addStock, isLaden, pileAt, type Freighter, type Rigger, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, empireUpkeep, fleetUpkeep, noCosts, sumCosts, tideTime, upkeepAt, type Costs } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -122,6 +122,8 @@ export class GameStore {
   private readonly seededRaiders = new Map<string, Raiders>();
   /** Systems the Tide has taken, while there is still something wild about them. */
   readonly wild = new Map<string, Wild>();
+  /** What battles have left in systems, by system. */
+  readonly battlefields = new Map<string, Battlefield>();
   /** Systems that are restless or have risen. */
   readonly unrest = new Map<string, Unrest>();
   /** What peoples think of this player, where that is not what the map seeds. */
@@ -153,7 +155,7 @@ export class GameStore {
    * the frame before it so that movement can be smoothed. Times are this
    * device's clock. Changes here do not wake listeners: it is drawn every frame.
    */
-  field: { system: string; at: number; shells: FieldView['shells']; units: Map<string, FieldUnit>; prevAt: number; prev: Map<string, FieldUnit>; roused: boolean; truce: boolean; sites: FieldView['sites']; hidden: number; echo: FieldView['echo'];
+  field: { system: string; at: number; shells: FieldView['shells']; units: Map<string, FieldUnit>; prevAt: number; prev: Map<string, FieldUnit>; roused: boolean; truce: boolean; sites: FieldView['sites']; hidden: number; echo: FieldView['echo']; /** What there is to hide in and behind, at a signal. */ places?: readonly Cover[];
     /** When this player lost sight of it, with no ship left there, or null while they see it. What is left to draw is the last look. */
     over: number | null } | null = null;
   /** How much slower than the quick game the server runs; see the shared rules. */
@@ -628,6 +630,8 @@ export class GameStore {
         for (const lore of message.lore ?? []) this.lore.set(lore.relic, lore);
         this.wild.clear();
         for (const wild of message.wild) this.wild.set(wild.system, wild);
+        this.battlefields.clear();
+        for (const field of message.battlefields ?? []) this.battlefields.set(field.system, field);
         this.unrest.clear();
         for (const unrest of message.unrest) this.unrest.set(unrest.system, unrest);
         this.trust.clear();
@@ -770,6 +774,7 @@ export class GameStore {
         for (const pile of message.piles ?? []) this.piles.set(pile.system, pile);
         for (const wild of message.wild ?? []) this.wild.set(wild.system, wild);
         for (const system of message.tamed ?? []) this.wild.delete(system);
+        for (const field of message.battlefields ?? []) this.battlefields.set(field.system, field);
         for (const unrest of message.unrest ?? []) this.stir(unrest);
         // Last, as the news above may still name them.
         for (const id of message.left ?? []) this.players.delete(id);
@@ -782,7 +787,7 @@ export class GameStore {
         const wasRoused = this.field?.roused;
         const hadTruce = this.field?.truce;
         const before = this.field && gist(this.field.units.keys(), this.field.sites, this.field.hidden);
-        this.field = { system: message.system, at: receivedAt, shells: message.shells, units, prevAt: same ? this.field!.at : receivedAt - 100, prev: same ? this.field!.units : units, roused: message.roused, truce: message.truce, sites: message.sites, hidden: message.hidden, echo: message.echo, over: null };
+        this.field = { system: message.system, at: receivedAt, shells: message.shells, units, prevAt: same ? this.field!.at : receivedAt - 100, prev: same ? this.field!.units : units, roused: message.roused, truce: message.truce, sites: message.sites, hidden: message.hidden, echo: message.echo, places: message.places, over: null };
         if (same && wasRoused === message.roused && hadTruce === message.truce && before === gist(units.keys(), message.sites, message.hidden)) return;
         break;
       }

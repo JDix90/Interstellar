@@ -1,6 +1,6 @@
 import { RESISTANCE_WARNING_MS,
-  BASE_FLEET, CHARACTERS, CHARACTER_IDS, DILEMMA_MS, FRAGMENTS, FREE_SHIPS, FREE_SYSTEMS, GIFT_COST, GREAT_CITY, HAVEN_RADIUS, MAX_DEFENCE, MOST_FLEET, PARTS, PART_MS, POPULATIONS, PUBLISH_RENOWN, MOST_CREW, MOST_RIGGERS, RIGGER_CREDITS, RAID_WARNING_MS, PLEA_WARNING_MS, RELICS, RELOCATE_COST,
-  SIGNAL_MS, SPARE, STOCKPILE_MS, SYSTEMS_EACH, WATCH_CYCLE_MS, WATCH_WINDOW_MS, hasGreatCity, RESOURCES, type Ending,
+  BASE_FLEET, BATTLE_LOSSES, CHARACTERS, CHARACTER_IDS, DILEMMA_MS, FRAGMENTS, FREE_SHIPS, FREE_SYSTEMS, GIFT_COST, GREAT_CITY, HAVEN_RADIUS, MAX_DEFENCE, MOST_FLEET, PARTS, PART_MS, POPULATIONS, PUBLISH_RENOWN, MOST_CREW, MOST_RIGGERS, RIGGER_CREDITS, RAID_WARNING_MS, PLEA_WARNING_MS, RELICS, RELOCATE_COST,
+  SIGNAL_MS, SPARE, STOCKPILE_MS, SYSTEMS_EACH, WATCH_CYCLE_MS, WATCH_WINDOW_MS, hasGreatCity, RESOURCES, inBelt, inTheSun, DUST_SIGHT, type Ending, type FieldUnit, type Ground,
 } from '@galaxy/shared';
 import { runsLow } from './dangers.ts';
 import { formatSpan } from './format.ts';
@@ -16,6 +16,8 @@ export interface Sight {
   /** The system selected on the map, and the one in view, or null. */
   selected: string | null;
   inside: string | null;
+  /** What there is to hide in and behind there, if this player is in it. */
+  ground?: Ground | null;
 }
 
 export const GROUPS = ['Getting about', 'Fighting', 'Your empire', 'Other pilots', 'The galaxy'] as const;
@@ -45,6 +47,15 @@ export interface Topic {
 }
 
 const mineIn = ({ store, inside }: Sight): boolean => inside !== null && store.myShips.some((ship) => store.isAt(ship, inside));
+/** This player's ships in the field in view, out beyond the haven. */
+const outThere = ({ store, inside }: Sight): FieldUnit[] =>
+  store.field && store.field.system === inside && store.field.over === null ? [...store.field.units.values()].filter((unit) => unit.owner === store.you && store.ships.has(unit.id) && Math.hypot(unit.x, unit.y) > HAVEN_RADIUS) : [];
+/** How near ships are to a place when it is worth saying what it is for. */
+const PLACE_NEAR = 60;
+const nearPlace = (sight: Sight, kind: 'dust' | 'wreck'): boolean => {
+  const places = sight.ground?.places.filter((place) => place.kind === kind) ?? [];
+  return places.length > 0 && outThere(sight).some((unit) => places.some((place) => Math.hypot(place.x - unit.x, place.y - unit.y) < PLACE_NEAR));
+};
 const own = (store: GameStore): string[] => [...store.holdings].filter(([, owner]) => owner === store.you).map(([system]) => system);
 const works = (store: GameStore) => own(store).map((system) => store.worksAt(system));
 
@@ -93,6 +104,37 @@ export const TOPICS: readonly Topic[] = [
     text: () => 'Your ships fire by themselves on whatever comes in range. Click an enemy, or press T for the nearest, and the ships chosen go after it. Each kind of ship has a special, set off with Space or the Specials button: a Cutter fires twice as hard for a while, a Runner surges ahead, a Lance pierces, a Bulwark braces, and a Tender mends all beside it at once. A red circle is where a heavy shot is about to land: move out of it.',
     view: 'system', urgent: true,
     met: (sight) => mineIn(sight) && sight.store.wardensAt(sight.inside!) > 0 && !sight.store.holdings.has(sight.inside!) && sight.store.peopleAt(sight.inside!)?.stance !== 'ally',
+  },
+  {
+    id: 'dust', group: 'Fighting', title: 'Dust clouds',
+    card: 'Ships in a dust cloud cannot be seen until something is almost on top of them. The same goes for raiders, so look before you fly in.',
+    text: () => `Nothing outside a dust cloud sees into it from further than ${DUST_SIGHT} units: not you, not other pilots, not raiders. Send ships into one and whoever is after them loses them, and goes to look where they last were. Your ships hold their fire in there until you send them at something, or something is on to them. Firing shows where they are for a few seconds. Only Breakers cannot hide, and nothing is hidden from you by your own ships being in it: they see what comes close.`,
+    view: 'system',
+    met: (sight) => nearPlace(sight, 'dust'),
+  },
+  {
+    id: 'wrecks', group: 'Fighting', title: 'Great wrecks',
+    card: 'Shots do not get through a great wreck, but ships fly over it. Keep it between you and a den, or a Sniper.',
+    text: () => `The wrecks of great old ships stop every shot, from either side, and the shells of Breakers as well. Ships pass over them. Put one between you and a den or a Sniper to come close or to mend, and mind that raiders do the same. A battle that costs ${BATTLE_LOSSES} ships or more leaves a wreck of its own, which stays: fly near it to read who fought there and when.`,
+    view: 'system',
+    met: (sight) => nearPlace(sight, 'wreck'),
+  },
+  {
+    id: 'sun', group: 'Fighting', title: 'Out of the sun',
+    card: 'The sun is right behind your ships. Raiders on their rounds do not see you coming from there until you are close.',
+    text: () => 'Raiders going their rounds do not notice ships that come at them with the sun right behind them, until they are close enough to fire. The line above your ships says "Sun behind you" while it holds. Once they are on to you it is no help.',
+    view: 'system',
+    met: (sight) => {
+      const ships = outThere(sight);
+      return ships.length > 0 && [...sight.store.field!.units.values()].some((unit) => unit.owner === null && unit.craft !== undefined && unit.aim === null && ships.every((ship) => inTheSun(sight.ground?.sun ?? null, unit, ship)));
+    },
+  },
+  {
+    id: 'rocks', group: 'Fighting', title: 'Asteroid belts',
+    card: 'Ships that keep still among these rocks are as hard to see as in dust. Flying on through wears them down.',
+    text: () => 'Ships that keep still in an asteroid belt are as hard to see as in dust: send them to a spot in it and they stop among the rocks. Moving gives them away, and flying through at speed wears them down, Runners and Lances most. Bulwarks take no harm.',
+    view: 'system',
+    met: (sight) => !!sight.ground?.belt && outThere(sight).some((unit) => inBelt(sight.ground!.belt!, unit)),
   },
   {
     id: 'taking', group: 'Fighting', title: 'Taking a system',

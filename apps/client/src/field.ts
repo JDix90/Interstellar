@@ -1,4 +1,8 @@
 import { 
+  type BattleWreck,
+  inWords,
+  endsOf,
+  wreckLeft,
   isSignal,
   isRebel,
   isRisen,
@@ -51,7 +55,7 @@ import {
 import { denToTake } from './pirates.ts';
 import { HEART_COLOR, PATROL_COLOR, RAIDER_COLOR, REBEL_COLOR, SITE_COLOR, STANCE_COLOR, drawBox } from './glyphs.ts';
 import type { Box } from './camera.ts';
-import { formatCountdown } from './format.ts';
+import { formatAgo, formatCountdown } from './format.ts';
 import { TIDE_COLOR } from './events.ts';
 import { RUIN_ID, YARD_ID, RELIC_ID, type FieldScene, type RelicMark } from './fieldScene.ts';
 import type { Name } from './ambience.ts';
@@ -67,6 +71,15 @@ const NEAR_ENEMY = 70;
 const SMALL_PX = 9;
 const CROWDED_PX = 21;
 const DANGER = '#ff6a4d';
+const HIDDEN_COLOR = '#9fe8c8';
+/** Hidden ships this near to each other on the screen are said to be hidden once. */
+const TOGETHER_PX = 120;
+/** How near ships have to be for what a battle left to say what it was, and how many of those who fought there it names. */
+const TELL_RANGE = 55;
+const MOST_NAMED = 4;
+const capital = (text: string): string => text.replace(/^./, (c) => c.toUpperCase());
+/** Who was in a battle, in words. */
+const whoFought = (who: readonly string[]): string => `${inWords(who.length > MOST_NAMED ? [...who.slice(0, MOST_NAMED - 1), 'others'] : who)} fought`;
 /** How long a name read out in the static can be seen, in seconds. */
 const WHISPER_S = 5;
 /** What is said of a structure there is no more to be had from, where it is not that it was stripped. */
@@ -332,6 +345,7 @@ export class FieldLayer {
       if (Math.hypot(ship.x, ship.y) > HAVEN_RADIUS) this.ring(project, ship.x, ship.y, FITS[fitOf(ship)].sensors);
     }
     this.drawSites(field.sites, store.talks.get(field.system), project, solid);
+    this.drawLost(store.battlefields.get(system)?.left ?? [], mine, store.now(), project);
     this.drawWhisper(project, solid);
     const fallen = store.greats.get(system);
     if (fallen?.hurt) this.drawRuin(fallen, project, solid);
@@ -529,6 +543,7 @@ export class FieldLayer {
       ctx.fillStyle = color;
       ctx.fillText(name, at.x, y);
     }
+    this.drawHidden(mine.filter((unit) => unit.hidden).map((unit) => ({ ...placed.get(unit.id)!.at, r: solid.reach(unit.id) })));
     ctx.textAlign = 'left';
 
     if (this.box) drawBox(ctx, this.box);
@@ -564,6 +579,67 @@ export class FieldLayer {
     ctx.strokeText(name, p.x, y);
     ctx.fillStyle = '#a89c90';
     ctx.fillText(name, p.x, y);
+  }
+
+  /** Which of this player's ships nobody can see: said once for those that are together. */
+  private drawHidden(ships: readonly { x: number; y: number; r: number }[]): void {
+    const { ctx } = this;
+    for (const { x, y, r } of ships) {
+      ctx.strokeStyle = HIDDEN_COLOR;
+      ctx.globalAlpha = 0.5;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 4]);
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(13, r * 0.9), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    }
+    const left = new Set(ships);
+    for (const first of ships) {
+      if (!left.delete(first)) continue;
+      const group = [first];
+      for (const one of group) {
+        for (const other of left) {
+          if (Math.hypot(other.x - one.x, other.y - one.y) > TOGETHER_PX) continue;
+          left.delete(other);
+          group.push(other);
+        }
+      }
+      const middle = group.reduce((sum, other) => sum + other.x, 0) / group.length;
+      const top = Math.min(...group.map((other) => other.y - Math.max(16, other.r * 0.9 + 6))) - 16;
+      ctx.font = `650 11px ${FONT_FAMILY}`;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
+      ctx.strokeText('Hidden', middle, top);
+      ctx.fillStyle = HIDDEN_COLOR;
+      ctx.fillText('Hidden', middle, top);
+    }
+  }
+
+  /** What battles have left here, said to whoever has ships near it: when it was, what it cost, and who was there. */
+  private drawLost(left: readonly BattleWreck[], mine: readonly Point[], now: number, project: Project): void {
+    const { ctx } = this;
+    for (const wreck of left) {
+      const off = Math.min(Infinity, ...mine.map((ship) => Math.hypot(ship.x - wreck.x, ship.y - wreck.y)));
+      if (off > TELL_RANGE + 12) continue;
+      const p = project(wreck.x, wreck.y, 0);
+      // Above it, clear of whatever hangs about it.
+      const top = Math.min(p.y, ...endsOf(wreckLeft(wreck)).map((end) => project(end.x, end.y, 0).y));
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, (TELL_RANGE + 12 - off) / 12);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(4, 6, 12, 0.85)';
+      let y = top - 48;
+      for (const [text, font, color] of [[`${wreck.lost} ships were lost here`, `500 12px ${FONT_FAMILY}`, '#d8cbbb'], [`${capital(formatAgo(Math.max(0, now - wreck.at)))}. ${capital(whoFought(wreck.who))}.`, `400 11px ${FONT_FAMILY}`, '#a89c90']] as const) {
+        ctx.font = font;
+        ctx.strokeText(text, p.x, y);
+        ctx.fillStyle = color;
+        ctx.fillText(text, p.x, y);
+        y += 15;
+      }
+      ctx.restore();
+    }
   }
 
   /** How near something ships have to be, as a ring round it. */

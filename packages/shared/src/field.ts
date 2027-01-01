@@ -317,6 +317,8 @@ export interface FieldView {
   hidden: number;
   /** The nearest of those within hearing: which ship hears it, roughly which way it lies, and how strongly, from 0 to 1. */
   echo: { ship: string; bearing: number; strength: number } | null;
+  /** What there is to hide in and behind, at a signal. In systems everyone can work that out. */
+  places?: readonly Cover[];
 }
 
 interface Body extends Omit<FieldUnit, 'special' | 'wait'> {
