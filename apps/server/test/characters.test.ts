@@ -78,6 +78,26 @@ describe('the characters', () => {
     expect(world.bots().at(-1)!.character).toBe('halloran');
   });
 
+  it('change nothing in a galaxy without them, down to its dice', () => {
+    let rolled = 0;
+    const { world, clock } = line(new MemoryStore(), () => (rolled++, 0.5));
+    world.addBot('settler');
+    const halloran = world.bots()[0]!.id;
+    const rolls = () => {
+      const before = rolled;
+      for (let i = 0; i < 2000; i++) {
+        clock.now += 5000;
+        world.tick();
+      }
+      return rolled - before;
+    };
+    rolls();
+    const there = rolls();
+    world.remove(halloran);
+    rolls();
+    expect(there - rolls()).toBeGreaterThan(1000);
+  });
+
   it('become who they are called in a save from before, and keep what they have', () => {
     const store = new MemoryStore();
     const before = line(store);

@@ -247,11 +247,12 @@ export class Characters {
     });
     const events = [...threats, ...drafts.filter(({ from, topic }) => !angry.has(from) || topic === 'warning')];
     if (events.length > 0) return events.sort((a, b) => TOPIC_RANK[b.topic] - TOPIC_RANK[a.topic] || b.at - a.at);
-    if (this.host.random() >= LOOK_MS / ASKS_AFTER_MS) return [];
+    const writers = this.host.characters();
+    if (writers.length === 0 || this.host.random() >= LOOK_MS / ASKS_AFTER_MS) return [];
     const had = this.letters.get(player) ?? [];
     const asked = had.filter(({ at }) => now - at < ASKED_MS);
     const last = had.some(({ at }) => now - at < KEPT_BACK_MS);
-    return this.host.characters()
+    return writers
       .filter((from) => !['wary', 'grudge'].includes(this.feeling(from, player)))
       .flatMap((from) => this.host.openings(from, player))
       .filter(({ from, topic, system }) => canWrite(this.host.characterOf(from)!, topic) && (!last || pressing(topic)) && !asked.some((letter) => letter.from === from && letter.topic === topic && (letter.system === system || topic === 'alliance')))
