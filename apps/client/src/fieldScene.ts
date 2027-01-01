@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BREAKER, DOOR, RELIC_SPAN, STUDY_REACH, RAIDERS, type WorkKind, onPort, isRebel, isRisen, risenBody, type RelicPower, FITS, GREAT_ID, PARTS, RING_ID, type GreatKind, type GreatWork, isPatrol, isFreighter, isRigger, RIGGER_HULL, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
+import { type Cover, BREAKER, DOOR, RELIC_SPAN, STUDY_REACH, RAIDERS, type WorkKind, onPort, isRebel, isRisen, risenBody, type RelicPower, FITS, GREAT_ID, PARTS, RING_ID, type GreatKind, type GreatWork, isPatrol, isFreighter, isRigger, RIGGER_HULL, readDepot, FIELD_SCALE, ROCK_DAMAGE, ROCK_SPEED, inBelt, isGuard, isPost, type Belt, SHELL_MS, SHELL_RADIUS, TENDER_RANGE, isBattery, isBreaker, type FieldUnit, type Fit, type Site, type Stance, type WardenKind } from '@galaxy/shared';
 import { Effects, tint } from './effects.ts';
 import { TIDE_COLOR } from './events.ts';
 import { PATROL_COLOR, RAIDER_COLOR, REBEL_COLOR, SITE_COLOR, STANCE_COLOR } from './glyphs.ts';
@@ -9,6 +9,7 @@ import { buildCraft, darkLook, relicShapes, repaint, shipLook, type Craft, type 
 import type { Ear, Playing } from './sound.ts';
 import { heardFrom, type SoundName } from './sounds.ts';
 import { clicksOf } from './omens.ts';
+import { PlacesScene, type Lost } from './placesScene.ts';
 import { beatAt, Swarm, type Light } from './swarm.ts';
 import { TideWave, type Coming } from './tidewave.ts';
 import type { Rising } from './building.ts';
@@ -182,6 +183,9 @@ export interface Setting {
   stance: Stance;
   /** The asteroid belt that runs through the system, if it has one. */
   belt: Belt | null;
+  /** What there is to hide in and behind, and of each what battle left it, or null. */
+  places: readonly Cover[];
+  lost: readonly (Lost | null)[];
   /** Where a great work stands that is out of action, as its place in the field is empty until it mends. */
   ruin: { kind: GreatKind; parts: number; x: number; y: number } | null;
   /** Whose capital this is, and so whose shipyard is here without having been built, and where it stands. */
@@ -238,6 +242,7 @@ export class FieldScene {
   /** What goes round the breakers here, and the wave they come in on. */
   private readonly swarm: Swarm;
   private readonly wave: TideWave;
+  readonly places: PlacesScene;
   /** Where breakers here take what they get, as last heard of: they go on with it for a moment after it is over. */
   private muster: Setting['muster'] = null;
   /** The most breakers seen here at once. */
@@ -252,13 +257,14 @@ export class FieldScene {
     this.ear = ear;
     this.swarm = new Swarm(few);
     this.wave = new TideWave(few);
+    this.places = new PlacesScene(few);
     this.dust = buildDust();
-    this.group.add(this.effects.group, this.dust, this.swarm.group, this.wave.group);
+    this.group.add(this.effects.group, this.dust, this.swarm.group, this.wave.group, this.places.group);
   }
 
   set animate(on: boolean) {
     this.moving = on;
-    this.effects.animate = this.swarm.animate = this.wave.animate = on;
+    this.effects.animate = this.swarm.animate = this.wave.animate = this.places.animate = on;
   }
 
   /** How large something is on the screen, as a radius in pixels. */
@@ -295,6 +301,7 @@ export class FieldScene {
     this.effects.clear();
     this.swarm.clear();
     this.wave.clear();
+    this.places.clear();
     this.breakers = 0;
     this.muster = null;
     this.system = null;
@@ -399,6 +406,8 @@ export class FieldScene {
     const { effects } = this;
     effects.begin();
     const pxPerUnit = height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+    this.places.show(setting.places, setting.lost);
+    this.places.update(setting.main, setting.sunColor, setting.dark, pxPerUnit * dpr, time, dt);
     const sites = units ? store.field!.sites : [];
     const seen = new Set<string>();
     const idle = units ? setting.waiting.filter(({ id }) => !units.some((unit) => unit.id === id)) : [];

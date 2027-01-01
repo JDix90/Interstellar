@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FINS, FIT_IDS, RAIDERS, RELICS, WORK_KINDS, SITE_INFO, WARDEN_KINDS, type RaiderCraft, type SiteKind } from '@galaxy/shared';
-import { relicShapes, shapeOf, type Craft } from '../src/models.ts';
+import { WRECKS, relicShapes, shapeOf, type Craft } from '../src/models.ts';
 
 const everything: Craft[] = [
   ...FIT_IDS,
@@ -13,6 +13,7 @@ const everything: Craft[] = [
   ...WORK_KINDS.map((kind): Craft => `depot-${kind}`),
   'rising',
   'site-ruin',
+  ...Array.from({ length: WRECKS }, (_, n): Craft => `wreck-${n}`),
   ...RELICS.flatMap(({ power }) => Array.from({ length: relicShapes(power) }, (_, part): Craft => (part === 0 ? `relic-${power}` : `relic-${power}-${part}`))),
 ];
 
@@ -21,8 +22,8 @@ describe('models', () => {
     const shape = shapeOf(craft);
     const at = [...shape.getAttribute('position').array];
     expect(at.length / 9).toBeGreaterThan(/^relic-.*\d$/.test(craft) ? 30 : 60);
-    // Light enough to draw dozens of. There is never more than one relic in a system, so it can have more to it.
-    expect(at.length / 9).toBeLessThan(craft.startsWith('relic-') ? 9000 : 950);
+    // Light enough to draw dozens of. There is never more than one relic in a system, or three great wrecks, so those can have more to them.
+    expect(at.length / 9).toBeLessThan(craft.startsWith('relic-') ? 9000 : craft.startsWith('wreck-') ? 2500 : 950);
     expect(at.every(Number.isFinite)).toBe(true);
     shape.computeBoundingSphere();
     expect(shape.boundingSphere!.radius).toBeGreaterThan(craft.startsWith('relic-') ? 0.4 : 0.7);

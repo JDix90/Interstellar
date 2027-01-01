@@ -1176,7 +1176,7 @@ describe('World: random play', () => {
   }, 60_000);
 
   // The game's rules hold for any seed. In these, everything counted below also happens to come up, and what is rare in at least one of them.
-  it.each([[25, 'struck avenged raided captures cancelled'], [23, 'struck avenged raided captures cancelled'], [26, 'struck avenged raided captures cancelled']])('does so with wardens, and enemies sharing systems (seed %i)', (seed, rare) => {
+  it.each([[45, 'struck avenged raided captures cancelled'], [23, 'struck avenged raided captures cancelled'], [26, 'struck avenged raided captures cancelled']])('does so with wardens, and enemies sharing systems (seed %i)', (seed, rare) => {
     const { counts, store } = play(seed, 2500, true);
     expect(counts.settled).toBeGreaterThan(5);
     expect(counts.built).toBeGreaterThan(20);
@@ -1246,7 +1246,7 @@ describe('World: random play', () => {
     expect(world.snapshot().season!.over!.ending).not.toBeNull();
   }, 120_000);
 
-  it.each([[18, 'finished opened crossed resisted replied hired talked'], [20, 'finished opened flagships replied hired']])('does so with freighters flying between what everyone holds (seed %i)', (seed, rare) => {
+  it.each([[28, 'finished opened crossed resisted replied hired talked'], [20, 'finished opened flagships replied hired']])('does so with freighters flying between what everyone holds (seed %i)', (seed, rare) => {
     const { counts } = play(seed, 700, true, false, false, true);
     expect(counts.carried).toBeGreaterThan(100);
     // Several Riggers at one thing, and things that waited for one.
@@ -1274,7 +1274,7 @@ describe('World: random play', () => {
     if (process.env.COUNTS) console.log(seed, JSON.stringify(counts));
   }, 120_000);
 
-  it.each([1, 3])('does so when peoples ask for help, and some send goods (seed %i)', (seed) => {
+  it.each([1, 4])('does so when peoples ask for help, and some send goods (seed %i)', (seed) => {
     const { counts } = play(seed, 400, true, true, false, true, false, false, true);
     if (process.env.COUNTS) console.log(seed, JSON.stringify(counts));
     expect(counts.pleas).toBeGreaterThan(3);

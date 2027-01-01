@@ -1,4 +1,4 @@
-import { isLaden } from '@galaxy/shared';
+import { isLaden, type Ground } from '@galaxy/shared';
 import { actOf, advance, fresh, isOut, nextGoal, SAVE, stepMission, stepNow, STEP_IDS, storySoFar, wayOf, waysOn, type Atlas, type Lead, type Pointer, type Progress, type StepId, type Way } from './guide.ts';
 import type { Mission } from './mission.ts';
 import type { GameStore } from './store.ts';
@@ -26,6 +26,8 @@ export interface CoachHandlers {
   selected(): string | null;
   /** The system or signal in view, or null on the map. */
   inside(): string | null;
+  /** And what there is to hide in and behind there. */
+  ground(): Ground | null;
   onLead(lead: Lead): void;
   /** Whether something dangerous needs the player now, so that a suggestion can wait. */
   pressed(): boolean;
@@ -128,7 +130,7 @@ export function setupCoach(store: GameStore, atlas: Atlas, storageKey: string, p
   let shown = '';
   let spotted: Element | null = null;
 
-  const sight = (): Sight => ({ store, selected: handlers.selected(), inside: handlers.inside() });
+  const sight = (): Sight => ({ store, selected: handlers.selected(), inside: handlers.inside(), ground: handlers.ground() });
 
   /** Does what can only be done once the game has loaded: tells whether this is somebody new. */
   function settle(): void {

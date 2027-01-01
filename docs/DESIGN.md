@@ -285,6 +285,22 @@ The computer's pilots were three ways of playing with names drawn from a list. N
 - **Not built.** A character who robs freighters over a grudge, which the plan spoke of. Three kinds of answer to a wrong are enough to learn to read.
 - **What to watch.** Whether two letters an evening feels like company or like post. Whether anybody makes amends. Whether Marrow's alliances, which always end, are understood before the first one does.
 
+## Afterwards: places to fight in
+
+Every fight used to be in the same empty space, and was settled by who brought more. Now where it is fought matters.
+
+- **Two questions, and nothing else.** Can this be seen from there, and does a shot get through. Dust, belts and the sun answer the first, wrecks the second. There are no bonuses to armour or damage to remember, and the same answers hold for pilots, raiders and the Tide.
+- **Systems were not made larger.** There was leave to. Measured over all 800, even the most crowded has room for ten clouds, so a larger field would only have made every flight longer.
+- **Out of the way of who owns what.** All of it is in the outskirts, clear of worlds, stations and the haven. Nobody has to learn it to take or hold a system, and a pilot who never uses it fights as before.
+- **The first one is near the den.** Of 700 dens, 580 have a cloud or a wreck within 60 units. That is the fight where it is of most use.
+- **Ships in hiding hold their fire.** Otherwise hiding would end by itself the moment anything came by. The line above the ships says so, and a press on it sends them.
+- **Raiders learn it after the player has.** Near anyone with fewer than three systems they go their rounds as they always did.
+- **It is worth something, not everything.** In 120 scripted fights to a row, five ships against a den near home won 87% in open space, 84% ignoring the places and 93% using them. One step further out it was 63%, 62% and 77%. With eight ships it was 94% to 99% either way. Ships are still lost: 0.4 to 1.6 in a fight when the places are used.
+- **Battles leave something real.** What is left of six ships or more becomes a wreck that stops shots, with the date and who was there. At first every one was in everybody's chronicle, which with six computer pilots came to some 16 an hour. Now those who fought there are told, and only a battle that cost 20 ships is news for all: about one an hour.
+- **Computer pilots fight as before.** Their battles are reckoned, not flown. Over six pairs of long games, they held about as many systems with places as without.
+- **Cheap to draw, and the same edge everywhere.** A phone draws a third of the dust a computer does. The line round a cloud is worked out from the rule itself, so what looks like cover is cover.
+- **What to watch.** Whether anyone finds the sun without being told. Whether hiding is fun or only slow. Whether Darters that run are a chase or a nuisance.
+
 ## Risks that remain
 
 1. **No person has played this stage.** Everything here was tried by tests, by scripts and by looking at screens. Whether it is any fun is not known.
@@ -320,4 +336,5 @@ The computer's pilots were three ways of playing with names drawn from a list. N
 | Worlds that hide from the Tide | Built, tested, seen at desktop and phone size. Not played by a person |
 | Raider dens: paying, sending and starving out | Built, tested, seen at desktop and phone size. Not played by a person |
 | Computer pilots with characters: memory, letters, alliances, grudges, relics | Built, tested, run for hours with six of them, seen at desktop and phone size. Not played by a person |
+| Places to fight in: dust, great wrecks, the sun, belts, what battles leave | Built, tested, compared over thousands of scripted fights, seen at desktop and phone size. Not played by a person |
 | Playing by people, on a real phone, at real length | **Not done** |

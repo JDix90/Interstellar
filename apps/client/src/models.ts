@@ -523,6 +523,48 @@ const RUIN = (k: Kit) => {
   spokes(7, (a) => k.box([Math.cos(a) * 0.9, Math.sin(a * 3) * 0.14, Math.sin(a) * 0.9], [0.16, 0.1, 0.8], a > 3 ? TRIM : PLATE, a + 0.35, 0.5));
 };
 
+/** How many kinds of great wreck there are to see. */
+export const WRECKS = 3;
+/**
+ * A great old ship, long dead: a bow broken off and turned aside, a middle of
+ * bare ribs, and a stern whose engines are cold. It is 2 long like anything
+ * else, but drawn many times the size of a ship. `n` is which of them it is.
+ */
+function wreckHull(k: Kit, n: number): void {
+  const at = (i: number) => odd(i, n + 1);
+  const turned = (n % 2 ? -1 : 1) * 0.05;
+  // The bow, with what is left of a bridge.
+  k.loft([[1, 0.025, 0.03, 0.05], [0.84, 0.085, 0.08, 0.08], [0.58, 0.14, 0.13, 0.12], [0.42, 0.15, 0.1, 0.14], [0.36, 0.11, 0.04, 0.12]], HULL, 0.55, turned, 0.02);
+  k.box([0.62, 0.17, turned], [0.16, 0.08, 0.12], PLATE).box([0.59, 0.235, turned], [0.08, 0.06, 0.16], PLATE, 0, 0.1).tube([0.56, 0.32, turned], 0.15, 0.006, 0.003, METAL, true, 4);
+  k.pair([0.66, 0.02, 0.14 + Math.abs(turned)], [0.24, 0.035, 0.04], PLATE).box([0.47, 0.13, turned], [0.06, 0.03, 0.2], METAL);
+  // Ribs that plates have come away from, some of them broken short.
+  const ribs = 7;
+  for (let i = 0; i < ribs; i++) {
+    const x = 0.33 - i * 0.082;
+    const [w, h, lean] = [0.155 + at(i) * 0.012, 0.13, (at(i + 20) - 0.5) * 0.05];
+    const around: V3[] = [[x, h, w * 0.5], [x + lean, 0, w], [x, -h, w * 0.5], [x, -h, -w * 0.5], [x + lean, 0, -w], [x, h, -w * 0.5]];
+    const open = Math.floor(at(i + 40) * 9);
+    for (let j = 0; j < 6; j++) if (j !== open) strut(k, around[j]!, around[(j + 1) % 6]!, 0.0095, METAL, 4);
+    if (at(i + 60) > 0.45) k.box([x - 0.04, (at(i + 70) - 0.5) * 0.14, (at(i + 80) > 0.5 ? 1 : -1) * w * 0.93], [0.09, 0.1, 0.012], HULL, 0, at(i + 90) - 0.5);
+  }
+  strut(k, [0.44, -0.125, 0], [-0.3, -0.125, 0], 0.018, PLATE);
+  strut(k, [0.4, 0.12, 0.05], [0.02 + at(3) * 0.1, 0.128, 0.05], 0.011, METAL, 4);
+  strut(k, [-0.3, 0.12, -0.05], [-0.1 - at(4) * 0.08, 0.126, -0.05], 0.011, METAL, 4);
+  // The stern, and its engines.
+  k.loft([[-0.25, 0.12, 0.1, 0.13], [-0.34, 0.165, 0.15, 0.14], [-0.68, 0.18, 0.16, 0.15], [-0.86, 0.14, 0.13, 0.12]], HULL, 0.6, 0, -0.01);
+  k.box([-0.55, 0.175, 0], [0.3, 0.05, 0.14], PLATE).pair([-0.6, 0, 0.19], [0.34, 0.12, 0.05], PLATE).box([-0.44, 0.19, 0.05], [0.05, 0.1, 0.03], METAL, 0, 0.3);
+  for (const [y, z] of [[0.05, 0.085], [0.05, -0.085], [-0.07, 0]] as const) k.tube([-0.93, y, z], 0.14, 0.066, 0.05, PLATE, false, 9).tube([-1, y, z], 0.03, 0.05, 0.05, METAL, false, 9);
+  // One fin still on it, and one that is not.
+  k.plate([[-0.5, 0.18], [-0.82, 0.18], [-0.9, 0.42], [-0.76, 0.42]], -0.02, 0.018, PLATE, 0.14);
+  k.box([-0.3 - at(7) * 0.3, -0.05 + at(8) * 0.1, -0.34], [0.28, 0.018, 0.16], PLATE, at(9) * 2, 0.5);
+  // What has come off it, and never gone far.
+  for (let i = 0; i < 16; i++) {
+    const [x, out, a] = [at(i + 100) * 1.5 - 0.7, 0.2 + at(i + 120) * 0.2, at(i + 140) * Math.PI * 2];
+    const size = 0.012 + at(i + 160) * 0.036;
+    k.box([x, Math.sin(a) * out * 0.6, Math.cos(a) * out], [size * 2, size * 0.5, size], i % 3 ? PLATE : METAL, at(i + 180) * 6, at(i + 200) * 6);
+  }
+}
+
 /** Where what a world makes is landed: a ring to dock at, with something in it that says which it is. */
 const DEPOT: Record<WorkKind, (kit: Kit) => void> = {
   // Berths round a lit tower.
@@ -993,7 +1035,7 @@ function addRank(kit: Kit, kind: RaiderKind, level: number): void {
 
 // --- Geometry and paint --------------------------------------------------------
 
-export type Craft = Fit | 'freighter' | 'raider' | `raider-${RaiderCraft}` | 'breaker' | 'battery' | 'rising' | `relic-${RelicPower}` | `relic-${RelicPower}-${number}` | `warden-${WardenKind}` | `site-${SiteKind}` | 'site-ruin' | `depot-${WorkKind}` | `great-${GreatKind}-${number}` | 'great-ring';
+export type Craft = `wreck-${number}` | Fit | 'freighter' | 'raider' | `raider-${RaiderCraft}` | 'breaker' | 'battery' | 'rising' | `relic-${RelicPower}` | `relic-${RelicPower}-${number}` | `warden-${WardenKind}` | `site-${SiteKind}` | 'site-ruin' | `depot-${WorkKind}` | `great-${GreatKind}-${number}` | 'great-ring';
 
 const made = new Map<string, THREE.BufferGeometry>();
 
@@ -1006,7 +1048,8 @@ export function shapeOf(craft: Craft, fins = 'none'): THREE.BufferGeometry {
     if (craft in SHIPS) {
       SHIPS[craft as Fit](kit);
       addFins(kit, craft as Fit, fins);
-    } else if (craft.startsWith('warden-')) WARDEN[craft.slice(7) as WardenKind](kit);
+    } else if (craft.startsWith('wreck-')) wreckHull(kit, Number(craft.slice(6)));
+    else if (craft.startsWith('warden-')) WARDEN[craft.slice(7) as WardenKind](kit);
     else if (craft === 'site-ruin') RUIN(kit);
     else if (craft.startsWith('site-')) SITE[craft.slice(5) as SiteKind](kit);
     else if (craft === 'great-ring') GREAT.gate(kit, 5);
@@ -1157,7 +1200,7 @@ export function buildCraft(craft: Craft, look: Look, fins = 'none'): CraftMesh {
       uLit: { value: 1 },
       uBurn: { value: 0 },
       uHit: { value: 0 },
-      uFine: { value: craft.startsWith('relic-') ? 5 : 1 },
+      uFine: { value: craft.startsWith('relic-') ? 5 : craft.startsWith('wreck-') ? 3 : 1 },
       uTime: { value: 0 },
       uGone: { value: 0 },
     },

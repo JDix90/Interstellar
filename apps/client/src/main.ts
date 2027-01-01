@@ -1,6 +1,13 @@
 import './trail.ts';
 import * as THREE from 'three';
 import {
+  type Battlefield,
+  type Cover,
+  type Ground,
+  OPEN_SPACE,
+  groundOf,
+  standIn,
+  wreckLeft,
   FLAGSHIP_CREDITS,
   hasStation,
   risenId,
@@ -126,6 +133,7 @@ import { GameStore } from './store.ts';
 import { buildSpaceView, buildSystemView, type SystemView } from './systemView.ts';
 import { FieldLayer, unitsNow } from './field.ts';
 import { FieldScene, RELIC_ID, RELIC_SIZE, YARD_ID } from './fieldScene.ts';
+import type { Lost } from './placesScene.ts';
 import { StaticEar, aroundOf, farOff, levelsFor, soundOfName } from './ambience.ts';
 import { SoundBoard } from './sound.ts';
 import { Stain, spreadOf } from './stain.ts';
@@ -958,6 +966,7 @@ function start(data: GalaxyData): void {
   const coach = setupCoach(store, atlas, keyed('atlas.guide'), keyed('atlas.tutorial'), {
     selected: () => (state.selected >= 0 ? data.systems[state.selected]!.id : null),
     inside: () => (closeUp ? closeUp.signal ?? closeUp.place.id : null),
+    ground: () => (closeUp ? groundHere().ground : null),
     onLead: follow,
     pressed: () => alertsOf(store, friendly, (signal) => heeded.has(signal), dispatches()).some(({ tone }) => tone === 'danger'),
     // Somebody who follows a link to a system wants to see that.
@@ -1635,6 +1644,19 @@ function start(data: GalaxyData): void {
     updateField();
   };
 
+  /** What there is to hide in and behind where this player is, kept until a battle has left something else. */
+  let ground: { of: string; left: Battlefield | undefined; sent: readonly Cover[] | undefined; ground: Ground; lost: (Lost | null)[] } | null = null;
+  function groundHere(): NonNullable<typeof ground> {
+    const { place, signal } = closeUp!;
+    const left = signal ? undefined : store.battlefields.get(place.id);
+    const sent = signal && store.field?.system === place.id ? store.field.places : undefined;
+    if (ground?.of === place.id && ground.left === left && (ground.sent === sent || !sent || (ground.sent && ground.sent.length === sent.length))) return ground;
+    const wrecks = left?.left ?? [];
+    const here = signal ? { ...OPEN_SPACE, places: sent ?? [] } : groundOf(data.seed, place, wrecks.map(wreckLeft));
+    const before = here.places.length - wrecks.length;
+    return (ground = { of: place.id, left, sent, ground: here, lost: here.places.map((_, i) => (i < before ? null : { lost: wrecks[i - before]!.lost, raiders: wrecks[i - before]!.who.includes('raiders') })) });
+  }
+
   /** Where ships sent to a point will stand round it, or nothing if they are too near it to tell which way they will face. */
   function placesAt(ids: readonly string[], x: number, y: number): Point[] {
     const ships = ids.flatMap((id) => {
@@ -1653,7 +1675,10 @@ function start(data: GalaxyData): void {
     const ships = chosenShips();
     if (!closeUp || !store.field || ships.length === 0) return;
     const k = Math.min(1, FIELD_RADIUS / Math.max(1, Math.hypot(x, y)));
-    fieldLayer.goal = { x: x * k, y: y * k, at: Date.now(), places: placesAt(ships, x * k, y * k) };
+    const at = { x: x * k, y: y * k };
+    const places = placesAt(ships, at.x, at.y);
+    const stand = standIn(groundHere().ground, at, places);
+    fieldLayer.goal = { ...stand.at, at: Date.now(), places: stand.offsets };
     game.steer(closeUp.place.id, x * k, y * k, ships, formation);
     el('sysHint').classList.add('gone');
   }
@@ -2045,7 +2070,7 @@ function start(data: GalaxyData): void {
     if (Date.now() - quarryAt < 250) return;
     quarryAt = Date.now();
     const field = closeUp && store.field?.system === closeUp.place.id && store.field.over === null ? store.field : null;
-    quarry = field && quarryOf(store, fieldLayer.enemies, new Set(chosenShips()), wardenKindOf(closeUp!.place));
+    quarry = field && quarryOf(store, fieldLayer.enemies, new Set(chosenShips()), wardenKindOf(closeUp!.place), groundHere().ground, quarry);
     const box = el('quarry');
     box.hidden = quarry === null;
     if (!quarry) return;
@@ -2798,14 +2823,19 @@ function start(data: GalaxyData): void {
       const relic = closeUp.signal ? null : store.relicAt(here.id);
       const lord = closeUp.signal ? undefined : store.players.get(store.holdings.get(here.id) ?? '');
       const capital = store.natives && lord?.capital === here.id ? lord : null;
+      const { ground, lost } = groundHere();
+      const middle = view.bodyPosition(view.mainIndex);
       const setting = {
-        main: view.bodyPosition(view.mainIndex),
+        main: middle,
         sunColor: view.sunColor,
         wardens: kind,
         // Wardens wear what they are to this player: enemies if roused, whatever their people think.
         stance: field?.roused ? 'enemy' as const : store.peopleAt(here.id)?.stance ?? 'enemy' as const,
-        clearance: view.clearance,
+        // Ships pass over a wreck as they do over a world.
+        clearance: (x: number, z: number) => Math.max(view.clearance(x, z), fieldScene.places.rise(x - middle.x, z - middle.z)),
         belt,
+        places: ground.places,
+        lost,
         ruin: ruined?.hurt ? { kind: ruined.kind, parts: ruined.parts, ...greatPost(data.seed, here, GREAT_ID) } : null,
         // A capital has a shipyard that nobody built, unless one was there before.
         yard: capital && !hasStation(store.worksAt(here.id), 'shipyard') && !store.worksAt(here.id).some((work) => work.kind === 'shipyard') ? { owner: capital.id, ...workPost(data.seed, here, { body: ORBIT, kind: 'shipyard' }) } : null,
@@ -2842,7 +2872,7 @@ function start(data: GalaxyData): void {
         ...(units && setting.yard && { [YARD_ID]: { text: 'Shipyard', color: capital!.color } }),
         ...(relic && { [RELIC_ID]: { text: relicKind(relic.id).name, color: RELIC_COLOR } }),
       }, relic && units ? setting.relic!.marks : [], units ? setting.waiting.map(({ id, owner }) => ({ id, name: owner === store.you ? 'Your Rigger' : `${store.players.get(owner)?.name ?? 'Someone'}'s Rigger`, color: store.players.get(owner)?.color ?? '#ffffff', own: owner === store.you })) : [], mark, project, dpr);
-      if (units && !el('radar').hidden) radar.draw(store, units, here.id, kind, fieldLayer.chosen, fieldLayer.goal, belt, setting.relic, systemRig.azimuth, time, dpr);
+      if (units && !el('radar').hidden) radar.draw(store, units, here.id, kind, fieldLayer.chosen, fieldLayer.goal, belt, ground.places, setting.relic, systemRig.azimuth, time, dpr);
       flyByHand(Date.now());
       keepInView(dt);
       checkRig();

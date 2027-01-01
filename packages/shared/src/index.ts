@@ -44,6 +44,7 @@ export * from './wardens.ts';
 export * from './wild.ts';
 export * from './field.ts';
 export * from './outskirts.ts';
+export * from './places.ts';
 export * from './raiders.ts';
 export * from './riggers.ts';
 export * from './bots.ts';
