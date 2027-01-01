@@ -26,6 +26,7 @@ export * from './freight.ts';
 export * from './greatworks.ts';
 export * from './breakers.ts';
 export * from './tide.ts';
+export * from './lamps.ts';
 export * from './relics.ts';
 export * from './lore.ts';
 export * from './chronicle.ts';

@@ -1,45 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { ALLY_TRUST, FITS, GATHER_MS, HELPER_RENOWN, PLAY_RHYTHM, RENOWN_BY_TIER, WARNING_MS, WILD_SHARE, breakerMuster, breakersForWorld, isBeginners, wreckWorth, type Strike, type Tide, type TideRhythm, type Wild } from '@galaxy/shared';
-import { MemoryStore, SqliteStore, type Store } from '../src/store.ts';
+import { ALLY_TRUST, FITS, GATHER_MS, HELPER_RENOWN, PLAY_RHYTHM, RENOWN_BY_TIER, WARNING_MS, WILD_SHARE, breakerMuster, breakersForWorld, isBeginners, wreckWorth, type Strike } from '@galaxy/shared';
+import { SqliteStore } from '../src/store.ts';
 import { World } from '../src/world.ts';
-import { capital, galaxy, line, middle, outpost, told } from './line.ts';
+import { capital, galaxy, type line, middle, outpost, told } from './line.ts';
+import { coming, placed, type Deep } from './tided.ts';
 
 // The free worlds a Tide takes on its way to what pilots hold.
-
-interface Deep {
-  tide: Tide;
-  population: Map<string, { pays: number; wardens: number }>;
-  relics: Map<string, { at: string }>;
-  changeWild(wild: Wild): void;
-  setTrust(player: string, system: string, trust: number, t: number): void;
-  wardensAt(system: string): number;
-  wardensFell(system: string, left: number, by: string[], t: number): void;
-}
-
-/** Ada's three systems, and a Tide on its way to them, whose tremor has just been felt. */
-function coming({ rhythm = true, store = new MemoryStore(), before = () => {}, relics = false }: { rhythm?: boolean | TideRhythm; store?: Store; before?: (game: ReturnType<typeof line> & { deep: Deep }) => void; relics?: boolean } = {}) {
-  const game = line(store, () => 0, false, false, rhythm, false, {}, relics);
-  const deep = game.world as unknown as Deep;
-  game.quiet(capital, middle, outpost);
-  before({ ...game, deep });
-  const { world, clock, ada } = game;
-  const tide = () => world.snapshot().tide;
-  const worlds = () => tide().overrun ?? [];
-  const wild = (system: string) => world.snapshot().wild.find((one) => one.system === system);
-  /** Goes straight to a time, a stretch at a time. */
-  const to = (at: number) => {
-    while (clock.now < at) {
-      clock.now = Math.min(at, clock.now + 5000);
-      world.stir(ada);
-      world.tick();
-    }
-  };
-  if (typeof rhythm === 'object') deep.tide.met = { [ada]: 0 };
-  to(tide().tremorAt);
-  return { ...game, deep, tide, worlds, wild, to };
-}
-
-const placed = (system: string) => galaxy.systems.find(({ id }) => id === system)!;
 
 describe('free worlds in the way of the Tide', () => {
   it('go dark one after another, are named to everyone at the tremor, and cost nobody anything', () => {
@@ -74,17 +40,18 @@ describe('free worlds in the way of the Tide', () => {
     for (const { system } of due) expect(wild(system)).toMatchObject({ taken: false });
   });
 
-  it('are never what somebody holds, is friends with, has ships at or has begun to win over, nor a relic, nor easy enough for a beginner', () => {
+  it('are never what somebody holds, is friends with or has begun to win over or to take, nor a relic, nor easy enough for a beginner', () => {
     const free = coming().worlds().map(({ system }) => system);
     for (const system of free) expect(isBeginners(galaxy.seed, placed(system))).toBe(false);
     const left = (before: (game: ReturnType<typeof line> & { deep: Deep }) => void) => coming({ before }).worlds().map(({ system }) => system);
     const [first] = free as [string];
     expect(left(({ give, ada }) => give(ada, first))).not.toContain(first);
-    expect(left(({ place, ada }) => void place(ada, first))).not.toContain(first);
+    expect(left(({ inside }) => inside.changeOutskirts(first, { downed: [0] }))).not.toContain(first);
     expect(left(({ deep, ada, clock }) => deep.setTrust(ada, first, 3, clock.now))).not.toContain(first);
     expect(left(({ inside }) => inside.setWardens(first, 1))).not.toContain(first);
     expect(left(({ deep }) => deep.changeWild({ system: first, tide: 0, worth: 5, breakers: 0, taken: false }))).not.toContain(first);
-    // A grudge does not save anybody.
+    // Nor does a grudge save anybody, nor ships that are only there.
+    expect(left(({ place, ada }) => void place(ada, first))).toContain(first);
     expect(left(({ deep, ada, clock }) => deep.setTrust(ada, first, -12, clock.now))).toContain(first);
     const relics = coming({ relics: true, before: ({ deep }) => void ([...deep.relics.values()][0]!.at = first) });
     expect(relics.worlds().map(({ system }) => system)).not.toContain(first);
@@ -177,7 +144,7 @@ describe('free worlds in the way of the Tide', () => {
     world.tick();
     expect(worlds()[0]).toMatchObject({ gathersAt: first.gathersAt, landsAt: first.landsAt, outcome: null });
     expect(tide().still).toBe(first.gathersAt + 1000);
-    const again = new World(galaxy, store, () => clock.now, () => 0, 1, PLAY_RHYTHM, false, true);
+    const again = new World(galaxy, store, () => clock.now, () => 0.22, 1, PLAY_RHYTHM, false, true);
     again.join(undefined, 'Bob');
     const [then, next] = again.snapshot().tide.overrun as [Strike, Strike];
     const waited = clock.now - (first.gathersAt + 1000);

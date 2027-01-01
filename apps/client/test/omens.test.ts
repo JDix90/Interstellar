@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LIVERY, FIELD_SCALE, breakerMuster, buildRouteGraph, generateGalaxy, tideRegion, type Player, type ServerMessage, type Strike, type Tide } from '@galaxy/shared';
-import { HORN_AHEAD_MS, HornWatch, clicksOf, duskAt, hornSound, lampsOut, musterAt, nearing, waveAt } from '../src/omens.ts';
+import { DEFAULT_LIVERY, FIELD_SCALE, breakerMuster, buildRouteGraph, generateGalaxy, tideRegion, type Hidden, type Player, type ServerMessage, type Strike, type Tide } from '@galaxy/shared';
+import { HORN_AHEAD_MS, HornWatch, clicksOf, dimmed, duskAt, hornSound, lampsOut, musterAt, nearing, waveAt } from '../src/omens.ts';
 import { GameStore } from '../src/store.ts';
 import { tideNews, tideStatus } from '../src/tide.ts';
 import { tideView } from '../src/tidePanel.ts';
@@ -83,23 +83,31 @@ describe('the horn', () => {
 describe('the dark', () => {
   const out = { ...calm, origin, tremorAt: T, startAt: T + 1_200_000 };
 
-  it('puts out the lamps of free peoples one by one, the nearest first, and lights them again', () => {
-    const store = storeOf(out);
-    expect(lampsOut(graph, store).out.size).toBe(0);
-    const seen: string[][] = [];
-    for (const share of [0.2, 0.35, 0.5, 0.8]) {
-      stop(store, T + 1_200_000 * share);
-      seen.push([...lampsOut(graph, store).out]);
-    }
-    expect(seen[0]!.length).toBeGreaterThan(0);
-    expect(seen[1]!.length).toBeGreaterThan(seen[0]!.length);
-    expect(seen[3]).toEqual(seen[2]);
-    expect(seen[2]!.slice(0, seen[0]!.length)).toEqual(seen[0]);
-    expect(seen[2]![0]).toBe(origin);
-    // Nobody's own go out.
-    expect(seen[2]).not.toContain(home);
+  const world = (system: string, more: Partial<Hidden> = {}): Hidden => ({ system, outAt: T, passesAt: T + 600_000, litAt: T + 780_000, state: 'out', ...more });
+
+  it('puts out the lamps of the peoples who hide, and of nobody else', () => {
+    const store = storeOf({ ...out, hidden: [world('a', { state: null }), world('b'), world('c', { state: 'past' }), world('d', { state: 'seen' }), world(home)] });
+    expect([...lampsOut(store).out]).toEqual(['b', 'c', 'd']);
+    expect(['a', 'b', home].map((system) => dimmed(store, system)?.state ?? null)).toEqual([null, 'out', null]);
+    stop(store, T + 300_000);
+    expect(lampsOut(store).spread).toBe(0.5);
     store.tide = calm;
-    expect(lampsOut(graph, store)).toEqual({ out: new Set(), spread: 0 });
+    expect(lampsOut(store)).toEqual({ out: new Set(), spread: 0 });
+  });
+
+  it('is deepest over a world that hides as it goes by, and can be heard there', () => {
+    const store = storeOf({ ...out, hidden: [world('b')] });
+    const at = (now: number, state: 'out' | 'past' = 'out') => {
+      store.tide!.hidden = [world('b', { state })];
+      stop(store, now);
+      return { dark: duskAt(store, 'b', new Set(['b'])).dark, near: nearing(store, 7, 'b')?.near ?? 0 };
+    };
+    const [far, close, over, after, gone] = [at(T), at(T + 540_000), at(T + 600_000, 'past'), at(T + 690_000, 'past'), at(T + 780_000, 'past')];
+    expect([far.near, over.near, gone.near]).toEqual([0, 1, 0]);
+    expect([close.near, after.near]).toEqual([0.5, 0.5]);
+    expect([far.dark < close.dark, close.dark < over.dark, over.dark > after.dark, over.dark < 1]).toEqual([true, true, true, true]);
+    // Nothing gathers there.
+    expect([musterAt(store, 7, 'b'), waveAt(store, 7, 'b')]).toEqual([null, null]);
   });
 
   it('deepens at what is struck until they come in, and is lifted when it holds', () => {
@@ -173,13 +181,13 @@ describe('a free world the Tide takes', () => {
   it('has its lamps go out as they gather, and stay out until somebody takes it', () => {
     const store = doomed({ breakers: 2 });
     stop(store, T);
-    expect(lampsOut(graph, store).out).toContain(free);
+    expect(lampsOut(store).out).toContain(free);
     store.tide = calm;
-    expect(lampsOut(graph, store).out.size).toBe(0);
+    expect(lampsOut(store).out.size).toBe(0);
     store.wild.set(free, { system: free, tide: 2, worth: 70, breakers: 2, taken: false });
-    expect([...lampsOut(graph, store).out]).toEqual([free]);
+    expect([...lampsOut(store).out]).toEqual([free]);
     store.wild.set(free, { system: free, tide: 2, worth: 70, breakers: 2, taken: true });
-    expect(lampsOut(graph, store).out.size).toBe(0);
+    expect(lampsOut(store).out.size).toBe(0);
   });
 
   it('is in the news as it falls, and in what the Tide card lists', () => {

@@ -99,6 +99,21 @@ describe('a system with nobody to fight', () => {
     expect(look(storeOf({ wardens: 1, stance: 'ally' })).tone).toBe('good');
   });
 
+  it('has nobody answer where every lamp is out, and does not say why', () => {
+    const hidden = (state: 'out' | 'past' | 'seen' | null) => ({ tide: { n: 2, origin: 'beta', tremorAt: 0, startAt: 1e15, strikes: [], last: null, count: 1, hidden: [{ system: 'alpha', outAt: 0, passesAt: 1e15, litAt: 2e15, state }] } });
+    const store = storeOf({ wardens: 1, stance: 'neutral', ...hidden('out') });
+    expect(look(store)).toMatchObject({ title: 'Nobody answers', line: 'Every lamp at Alpha is out.', tone: 'calm' });
+    expect(steps(store)).toEqual([['Look closer', 'scan the main world', 'extra']]);
+    expect(look(storeOf({ wardens: 1, stance: 'neutral', ...hidden(null) })).title).toBe('The traders are neutral');
+    expect(look(storeOf({ wardens: 1, stance: 'neutral', ...hidden('out'), ships: [ship('s1', 'p1'), ship('x1', 'p2')] })).title).not.toBe('Nobody answers');
+    // One that somebody gave away is on its way to falling, and can be saved.
+    const seen = hidden('seen');
+    const given = storeOf({ wardens: 1, stance: 'neutral', tide: { ...seen.tide, overrun: [{ system: 'alpha', gathersAt: 1e15, landsAt: 2e15, breakers: null, outcome: null }] } });
+    expect(steps(given).map(([text]) => text)).toEqual(['Look closer', 'Save it from the Tide']);
+    // Whoever takes it puts them on again.
+    expect(look(storeOf({ holdings: holding('p2'), ...hidden('out') })).title).not.toBe('Nobody answers');
+  });
+
   it('turns to defence when an enemy comes', () => {
     const store = storeOf({ holdings: holding('p1'), ships: [ship('s1', 'p1'), ship('x1', 'p2')] });
     expect(look(store).title).toBe('Defend your system');

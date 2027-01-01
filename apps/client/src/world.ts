@@ -1,6 +1,7 @@
 import { type RelicPower,  isPart, onPort, BODY_LABEL, ORBIT, hasPort, mostLevels, SCAN_MS, canSettle, hasSettlers, isRich, unscanned, populationOf, surveyOf, type StarSystem, type SystemDetail, type WorkKind } from '@galaxy/shared';
 import { scanStep, yardText, roomText, stockText, workRows, type Offer, type WorkRow } from './building.ts';
 import { RELIC_COLOR } from './glyphs.ts';
+import { dimmed } from './omens.ts';
 import { relicFacts, storyItem, storyRows, wakeRow, type StoryRow, type WakeRow } from './relics.ts';
 import type { GameStore } from './store.ts';
 import { bodyColor } from './systemView.ts';
@@ -98,8 +99,9 @@ export function worldFacts(store: GameStore, seed: number, system: StarSystem, d
     facts.verdict = 'It has risen, and sends out ships. Fire on it until it sues for peace. That wrecks some of what is built there.';
     return facts;
   }
-  if (!known) {
-    facts.verdict = body.main || city ? '' : mine ? 'Nothing new can be built here until a Cutter has scanned it.' : 'A Cutter can scan it, to find out what it is like and what could be built there.';
+  const dark = body.main && dimmed(store, system.id) !== null;
+  if (!known || dark) {
+    facts.verdict = dark ? 'Every lamp down there is out.' : body.main || city ? '' : mine ? 'Nothing new can be built here until a Cutter has scanned it.' : 'A Cutter can scan it, to find out what it is like and what could be built there.';
     if (under && under.doneAt === null) facts.scan = { label: 'Cutter on its way', enabled: false, why: '' };
     else if (under && under.doneAt !== null) {
       const left = Math.max(0, under.doneAt - store.now());
@@ -108,7 +110,7 @@ export function worldFacts(store: GameStore, seed: number, system: StarSystem, d
     } else facts.scan = { label: 'Scan', enabled: cutter && store.link === 'online', why: cutter ? '' : 'You need a Cutter in this system.' };
     const all = scanStep(store, seed, system);
     if (all && !body.main && unscanned(detail, scans?.bodies).length > 1) facts.scanAll = { ...all, why: '' };
-    return facts;
+    if (!known) return facts;
   }
 
   const survey = surveyOf(seed, system, index);

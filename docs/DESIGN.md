@@ -217,7 +217,7 @@ The Tide was said to ravage the galaxy, and only ever touched pilots. The answer
 
 - **It takes what is nobody's.** Two to four free worlds on its way, one by one, before it reaches anyone. You see it coming over the galaxy toward you, and what it does to those it reaches, while there is still time to get ready. It costs you nothing.
 - **Nothing is asked.** No card asks for anything. A world in its way has a dotted ring on the map and a line in the Tide's panel. Only the next one says when on the map, and only the next one that a ship of yours can reach is among the dispatches. Saving one pays in Renown and in trust, for whoever wants to.
-- **Left alone:** everybody's friends, relics, great works, places where somebody already has ships, and the easy worlds that new pilots need. One system in twenty at most is dark at a time, so a galaxy that nobody tends does not end up black.
+- **Left alone:** everybody's friends, relics, great works, worlds somebody has begun to win over or to take, peoples who hide (see below), and the easy worlds that new pilots need. One system in twenty at most is dark at a time, so a galaxy that nobody tends does not end up black.
 - **It is what a wild system already was.** Same wardens, wreck and ring as a system of yours that fell, so there is nothing new to learn and nothing new in the save. The mark and the dark star stay until somebody takes it, so the map remembers each Tide.
 - **By hand only.** "Let them fight" is not offered for saving one. It is the same as with Breakers round a wreck.
 - **What to watch.** Whether dark worlds pile up in a small galaxy, where few people take systems back, and whether two to four is enough to feel like something is coming.
@@ -244,6 +244,19 @@ A prepared empire used to keep its systems and lose its fleet, because ships tha
 - **Two older faults made it worse than it looked.** Ships waiting in formation at the edge had their back rows out in the outskirts, where they took no part in the battle: always, with eight or more. And ships on Relieve flew one by one into a fleet far too strong for them if raiders were robbing a freighter at the same place.
 - **What came of it.** Twelve runs of 48 hours away, with a rival: 3.0 ships left of 8 where it was 1.1, and the whole fleet gone in 2 runs where it was 8. As many systems were kept as before. The figures are in [PLAYTEST.md](PLAYTEST.md).
 - **What to watch.** Whether people trust "Let them fight" more than they should. Whether they see where their ships went.
+
+## Afterwards: worlds that hide
+
+The lamps that went out after a tremor were only for show: the page put out the nearest, and the Tide took worlds without looking at them. Now they mean something, and it is for pilots to notice what.
+
+- **It comes to a light.** Two peoples in five put their lamps out and are passed by, every time. The rest keep them lit, and the worlds that fall are among those. The story hints at it already ("so they can find the door").
+- **Never explained.** The mission card says "Nobody answers". A Cutter that looks down sees a city with breakfast on the tables. A log now and then says to do as they do. No hint, handbook page or dispatch says why.
+- **Your ships are lights.** This is the one thing a pilot can do about it. A voice asks them to go, once. Leaving earns trust; staying gives the world away, and the chronicle says who did.
+- **Only for free peoples.** Darkening a system of your own was thought of and turned down. It would be a second way to sit a Tide out.
+- **Parked ships used to protect any free world.** They no longer do, or the two rules would say opposite things. What you have begun to take or to win over is still left alone.
+- **As many worlds fall as before** on the full map: four a Tide for a pilot of eight systems. Six to nine hide. On a map of 200 systems fewer fall, as there are fewer to choose from.
+- **Computer pilots do not spoil it.** In three runs of six hours with six of them, 29 worlds were passed by and none was given away.
+- **What to watch.** Whether anybody works it out. Whether giving a world away feels like something they did, or like a trick played on them.
 
 ## Risks that remain
 
@@ -277,4 +290,5 @@ A prepared empire used to keep its systems and lose its fleet, because ships tha
 | Free worlds that fall to the Tide | Built, tested, seen at desktop and phone size. Not played by a person |
 | Voices: six signals, logs, the number, the names, the background | Built, tested, seen at desktop and phone size, the sound measured. Not heard or played by a person |
 | Ships that nobody flies fall back from a battle they cannot win | Built, tested, compared over 48 hours, seen at desktop and phone size |
+| Worlds that hide from the Tide | Built, tested, seen at desktop and phone size. Not played by a person |
 | Playing by people, on a real phone, at real length | **Not done** |

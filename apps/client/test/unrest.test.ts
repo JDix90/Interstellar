@@ -125,3 +125,18 @@ describe('the way to a shipyard', () => {
     expect([done.slip, done.works.some(({ kind }) => kind === 'shipyard')]).toEqual(['button', false]);
   });
 });
+
+describe('a world whose lamps are all out', () => {
+  const hidden = { system: place.id, outAt: 0, passesAt: 1e15, litAt: 2e15, state: 'out' as const };
+  const tide = { n: 2, origin: home.id, tremorAt: 0, startAt: 1e15, strikes: [], last: null, count: 1, hidden: [hidden] };
+  const scans = [{ system: place.id, bodies: detail.bodies.map((_, i) => i), scanning: null }];
+
+  it('can be looked at again, though it has been scanned, and only its main one', () => {
+    const store = storeOf({ holdings: [], tide, scans });
+    expect(facts(store, main)).toMatchObject({ verdict: 'Every lamp down there is out.', scan: { label: 'Scan', enabled: true } });
+    const other = detail.bodies.findIndex((body) => !body.main);
+    expect(facts(store, other).scan).toBeNull();
+    const lit = storeOf({ holdings: [], tide: { ...tide, hidden: [{ ...hidden, state: null }] }, scans });
+    expect(facts(lit, main).scan).toBeNull();
+  });
+});
