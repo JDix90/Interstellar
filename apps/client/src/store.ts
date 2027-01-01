@@ -1,6 +1,6 @@
 import {
-  type Deal,
-  type Talk, type Voice, type Lore,   AMBUSH_RAIDERS, craftOfRaider, levelsUp, packOf, raised, sameYard, isCruel, cityPays, PRESSED_PAY, DRIVEN_HUNGER, chronicleFor, type Plea, type Odds, type Reader, type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type LogEntry, type Snapshot, type Tally, withEntry, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, FIT_PART, type Fit, addStock, isLaden, pileAt, type Freighter, type Rigger, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, empireUpkeep, fleetUpkeep, noCosts, sumCosts, tideTime, upkeepAt, type Costs } from '@galaxy/shared';
+  type Deal, type Letter, type Regard,
+  type Talk, type Voice, type Lore,   AMBUSH_RAIDERS, LETTERS_KEPT, craftOfRaider, levelsUp, packOf, raised, sameYard, isCruel, cityPays, PRESSED_PAY, DRIVEN_HUNGER, chronicleFor, type Plea, type Odds, type Reader, type Hazard, type RisenWorld, type Unrest, type AdminStanding, QUICK_PACE, GREAT_USES, greatInAction, shipsWorth, type GreatWork, reachFrom, trustOf, NO_PIRACY, PIRATE_FLEET, stanceToPirate, type Piracy, type LogEntry, type Snapshot, type Tally, withEntry, type Season, type PastSeason, type Governor, type GovernorStrength, isSignal, signalAt, type Signal, type SignalKind, type Wardens, FORTRESS, isFortress, hasStation, type StationKind, FIT_PART, type Fit, addStock, isLaden, pileAt, type Freighter, type Rigger, type Pile, isPost, type Stock, type Work, type Works, type Scans, cityLevels, fleetLimit, noStock, stockAt, type WardenKind, outskirtsOf, battleReasons, battleWinner, inWords, goodsAt, ANVIL_SHIPS, MAX_FLEET, peopleOf, stanceAt, populationOf, creditsAt, relicKind, relicWielder, type Battle, type Combatant, type Raiders, type Force, type Build, type Population, type ChronicleEntry, type FieldUnit, type FieldView, type Economy, type Goods, type SupplyLine, type People, type Stance, type Holding, type Player, type Relic, type RelicPower, type Rift, type ServerMessage, type Ship, type Tide, type Wild, empireUpkeep, fleetUpkeep, noCosts, sumCosts, tideTime, upkeepAt, type Costs } from '@galaxy/shared';
 import { tideNews } from './tide.ts';
 import { formatCountdown } from './format.ts';
 
@@ -128,6 +128,10 @@ export class GameStore {
   readonly trust = new Map<string, number>();
   /** What this player has agreed with the raiders of dens, by system. */
   readonly deals = new Map<string, Deal>();
+  /** What each character among the computer's pilots thinks of this player, by pilot. */
+  readonly regards = new Map<string, Regard>();
+  /** What they have written to this player, by number. */
+  readonly letters = new Map<number, Letter>();
   /** The map's seed, which says who lives where. Set once, by whoever loads the map. */
   seed = 0;
   /** What a system lives by. Set once, by whoever loads the map. */
@@ -324,6 +328,11 @@ export class GameStore {
   lairAt(system: string): string | null {
     if (this.piracy.mine?.den === system) return this.you;
     return this.piracy.known.find((known) => known.system === system)?.owner ?? null;
+  }
+
+  /** All letters have been looked at. Nobody is told of the change: whoever shows them does this. */
+  lettersRead(): void {
+    for (const [id, letter] of this.letters) if (!letter.read) this.letters.set(id, { ...letter, read: true });
   }
 
   private setDeals(deals: readonly Deal[]): void {
@@ -609,6 +618,10 @@ export class GameStore {
         this.scans.clear();
         for (const scans of message.scans) this.scans.set(scans.system, scans);
         this.setDeals(message.deals ?? []);
+        this.regards.clear();
+        for (const regard of message.regards ?? []) this.regards.set(regard.from, regard);
+        this.letters.clear();
+        for (const letter of message.letters ?? []) this.letters.set(letter.id, letter);
         this.lore.clear();
         this.freshLore.length = 0;
         this.freshVoices.length = 0;
@@ -822,6 +835,13 @@ export class GameStore {
         break;
       case 'deals':
         this.setDeals(message.deals);
+        break;
+      case 'letter':
+        this.letters.set(message.letter.id, message.letter);
+        while (this.letters.size > LETTERS_KEPT) this.letters.delete(Math.min(...this.letters.keys()));
+        break;
+      case 'regard':
+        this.regards.set(message.regard.from, message.regard);
         break;
       case 'trust':
         this.trust.set(message.system, message.trust);

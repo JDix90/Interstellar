@@ -2,6 +2,7 @@
 // (apps/client/admin.html) and scripts/pilots.ts ask for it over HTTP.
 
 import type { BotKind } from './bots.ts';
+import type { CharacterId } from './characters.ts';
 
 export const ADMIN_PATH = '/admin/pilots';
 /** The most characters in a message to everyone. */
@@ -18,6 +19,8 @@ export interface AdminPilot {
   online: boolean;
   /** What kind of pilot the computer plays them as, or null for a person. */
   bot: BotKind | null;
+  /** Which of the characters they are, if any. */
+  character: CharacterId | null;
   createdAt: number;
   seenAt: number;
   /** Whether they ever gave an order. */

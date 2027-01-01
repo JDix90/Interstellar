@@ -59,6 +59,10 @@ export interface GameLink {
   den(at: string): void;
   /** Pays the raiders of a den to leave this player alone, and sends ones who have been at somebody. */
   payOff(at: string): void;
+  /** Answers a letter: 0 agrees, 1 does not. */
+  writeBack(letter: number, choice: 0 | 1): void;
+  /** All of this player's letters have been looked at. */
+  readLetters(): void;
   hire(at: string, on: string): void;
   restart(): void;
   /** Chooses the system a pirate means to settle at, or none. */
@@ -409,6 +413,8 @@ export function connectGame(store: GameStore, url: string, tokenKey: string, gui
     rob: (ships, freighter) => order(ships, { type: 'rob', ships, freighter }),
     den: (at) => send({ type: 'den', at }),
     payOff: (at) => send({ type: 'payoff', at }),
+    writeBack: (letter, choice) => send({ type: 'writeback', letter, choice }),
+    readLetters: () => send({ type: 'letters' }),
     hire: (at, on) => send({ type: 'hire', at, on }),
     restart: () => send({ type: 'restart' }),
     settle: (at) => send({ type: 'settle', at }),

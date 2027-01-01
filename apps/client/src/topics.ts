@@ -1,5 +1,5 @@
 import { RESISTANCE_WARNING_MS,
-  BASE_FLEET, DILEMMA_MS, FRAGMENTS, FREE_SHIPS, FREE_SYSTEMS, GIFT_COST, GREAT_CITY, HAVEN_RADIUS, MAX_DEFENCE, MOST_FLEET, PARTS, PART_MS, POPULATIONS, PUBLISH_RENOWN, MOST_CREW, MOST_RIGGERS, RIGGER_CREDITS, RAID_WARNING_MS, PLEA_WARNING_MS, RELICS, RELOCATE_COST,
+  BASE_FLEET, CHARACTERS, CHARACTER_IDS, DILEMMA_MS, FRAGMENTS, FREE_SHIPS, FREE_SYSTEMS, GIFT_COST, GREAT_CITY, HAVEN_RADIUS, MAX_DEFENCE, MOST_FLEET, PARTS, PART_MS, POPULATIONS, PUBLISH_RENOWN, MOST_CREW, MOST_RIGGERS, RIGGER_CREDITS, RAID_WARNING_MS, PLEA_WARNING_MS, RELICS, RELOCATE_COST,
   SIGNAL_MS, SPARE, STOCKPILE_MS, SYSTEMS_EACH, WATCH_CYCLE_MS, WATCH_WINDOW_MS, hasGreatCity, RESOURCES, type Ending,
 } from '@galaxy/shared';
 import { runsLow } from './dangers.ts';
@@ -239,6 +239,13 @@ export const TOPICS: readonly Topic[] = [
     text: () => 'Pilots, in the bar along the top, lists the others. Those marked Computer are played by the game itself: some keep to themselves, and some attack others. Press "Ally" beside one to offer an alliance; it starts when they accept. Allies do not fight, block or take from each other, and supply runs through an ally\'s systems as if they were yours. Either side can break it, but not everywhere at once: the break starts at one system the breaker holds or has a ship at, and spreads from there at ship speed. Where it has not arrived, you are still allies.',
     view: 'map', spot: '#pilotsBtn',
     met: ({ store }) => [...store.players.values()].some((player) => player.id !== store.you && player.online),
+  },
+  {
+    id: 'characters', group: 'Other pilots', title: 'Pilots who write',
+    card: 'One of the computer\'s pilots has written to you. Their letters are under Pilots, in the bar at the top. You need not answer.',
+    text: () => `Six of the pilots the computer plays have a character of their own: ${CHARACTER_IDS.map((id) => CHARACTERS[id].name).join(', ').replace(/, (\w+)$/, ' and $1')}. They remember what you do to them and for them, and Pilots says how each feels about you and why. They think better of you for holding a system against the Tide with them, saving their freighters, or seeing to a den they wrote about, and worse for taking their systems, destroying their ships, breaking an alliance or sending raiders. A friend may offer an alliance, and an ally comes to help when your systems are attacked. One with a grudge writes first and says what they mean to do; make it right, or be ready for it. They act on it once, and then it is over. Two letters at most come in an evening, and not answering costs you nothing.`,
+    view: 'map', spot: '#pilotsBtn',
+    met: ({ store }) => store.letters.size > 0,
   },
   {
     id: 'sieges', group: 'Other pilots', title: 'Sieges and your watch',

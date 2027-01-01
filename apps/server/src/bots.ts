@@ -1,9 +1,10 @@
 import {
-  BOT_WAR_AFTER_MS, BOT_WAR_FROM, FIT_PART, FREE_SHIPS, MAX_DEFENCE, ORBIT,
+  BOT_WAR_AFTER_MS, BOT_WAR_FROM, CHARACTERS, ERRAND_STEPS, FIT_PART, FRIENDLY_FROM, WARY_FROM, RELIC_HUNT_SHIPS, RELIC_HUNT_SYSTEMS, FREE_SHIPS, MAX_DEFENCE, ORBIT,
   hasStation, nextForRole, paced, partRoom, partsTaken, populationOf, rigLimit, roomAt, roomTaken, rolesAt, systemDetail, unscanned,
-  type BotKind, type Build, type Fit, type GalaxyData, type PartKind, type Resource, type Role, type Ship, type SitePlan, type Point, type Stance, type StarSystem, type StationKind, type Stock, type Work, type WorkKind,
+  type BotKind, type Build, type CharacterId, type RelicPower, type Fit, type GalaxyData, type PartKind, type Resource, type Role, type Ship, type SitePlan, type Point, type Stance, type StarSystem, type StationKind, type Stock, type Work, type WorkKind,
 } from '@galaxy/shared';
-import type { Account } from './store.ts';
+import { accepts, wouldOffer } from './characters.ts';
+import type { Account, Grudge } from './store.ts';
 import type { World } from './world.ts';
 
 // How the pilots played by the computer think. Each looks round every few
@@ -11,7 +12,9 @@ import type { World } from './world.ts';
 // through the same doors: what they may not do they are refused. They fight by
 // numbers, as a person does who would rather not fly, except against somebody
 // who is flying there. Their ships go about in one squadron, which sets out
-// from home, takes something and comes back to mend.
+// from home, takes something and comes back to mend. Those who are somebody,
+// as characters.ts in the shared rules has it, go by what they think of others
+// too: they come when a friend is in trouble, and settle scores.
 
 /** What one of them can see of a system. */
 export interface Place {
@@ -31,6 +34,8 @@ export interface Place {
   raided: boolean;
   works: readonly Work[];
   batteries: number[];
+  /** Whether its raiders have been paid to leave them alone. */
+  paid: boolean;
   /** What its people would ask to join them, if they were friends. */
   asks: number;
   /** How close its people are to rising, from 0 to 1. */
@@ -64,9 +69,21 @@ export interface Sight {
   next: (system: string) => string[];
   role: (system: string) => Role | null;
   signals: { id: string; base: string; until: number; sites: SitePlan[] }[];
-  pilots: { id: string; bot: boolean; here: boolean; since: number; capital: string | null; ally: boolean; asks: boolean; systems: string[] }[];
+  pilots: { id: string; bot: boolean; here: boolean; since: number; capital: string | null; ally: boolean; asks: boolean; systems: string[]; /** What they think of them, if they are one of the characters. */ regard: number }[];
   /** Ships hostile to them at a system. */
   foes: (system: string) => string[];
+  /** All that is there for the sake of a fight: those, raiders who have come for something, and the Tide. */
+  threats: (system: string) => string[];
+  /** Whether somebody is flying their ships by hand there. */
+  flown: (system: string) => boolean;
+  // For the characters only.
+  /** What of theirs and their allies' could do with their ships, and when the Tide lands there if it is what is coming. */
+  calls: { system: string; whose: string; tide: number | null }[];
+  /** Against whom they can now do what they said they would. */
+  grudge: { pilot: string; act: Grudge['act'] } | null;
+  relics: { power: RelicPower; at: string; carrier: string | null }[];
+  /** Whether it is time for them to go after one. */
+  hunting: boolean;
 }
 
 /** What sets one kind apart from another. */
@@ -83,6 +100,8 @@ interface Temper {
   careful: number;
   /** How long it rests between one venture and the next. */
   restMs: number;
+  /** How often it goes after a signal nearby when it has the time. */
+  signals: number;
   /** What it would rather build, first choice first. */
   parts: readonly PartKind[];
   stations: readonly StationKind[];
@@ -91,9 +110,19 @@ interface Temper {
 }
 
 const TEMPERS: Record<BotKind, Temper> = {
-  settler: { fleet: 6, each: 4, reach: 3, enough: 12, gentle: true, careful: 0.75, restMs: 90_000, parts: ['foundry', 'workshop'], stations: ['fortress', 'sensors', 'drydock'], mix: { cutter: 2, bulwark: 2, tender: 1 } },
-  explorer: { fleet: 7, each: 4, reach: 4, enough: 18, gentle: true, careful: 0.6, restMs: 45_000, parts: ['armory', 'workshop'], stations: ['relay', 'sensors', 'drydock'], mix: { cutter: 3, runner: 1, lance: 2, tender: 1 } },
-  conqueror: { fleet: 8, each: 3, reach: 3, enough: 25, gentle: false, careful: 0.5, restMs: 60_000, parts: ['armory', 'foundry'], stations: ['drydock', 'relay', 'fortress'], mix: { cutter: 2, lance: 3, bulwark: 2 } },
+  settler: { fleet: 6, each: 4, reach: 3, enough: 12, gentle: true, careful: 0.75, restMs: 90_000, signals: 0, parts: ['foundry', 'workshop'], stations: ['fortress', 'sensors', 'drydock'], mix: { cutter: 2, bulwark: 2, tender: 1 } },
+  explorer: { fleet: 7, each: 4, reach: 4, enough: 18, gentle: true, careful: 0.6, restMs: 45_000, signals: 0.4, parts: ['armory', 'workshop'], stations: ['relay', 'sensors', 'drydock'], mix: { cutter: 3, runner: 1, lance: 2, tender: 1 } },
+  conqueror: { fleet: 8, each: 3, reach: 3, enough: 25, gentle: false, careful: 0.5, restMs: 60_000, signals: 0, parts: ['armory', 'foundry'], stations: ['drydock', 'relay', 'fortress'], mix: { cutter: 2, lance: 3, bulwark: 2 } },
+};
+
+/** What sets a character apart from the rest of their kind. */
+const OWN: Record<CharacterId, Partial<Temper>> = {
+  halloran: { enough: 14, parts: ['workshop', 'foundry'], stations: ['drydock', 'fortress', 'sensors'] },
+  ione: { signals: 0.6, reach: 5, mix: { cutter: 4, runner: 2, lance: 2, tender: 1 } },
+  tamsin: { fleet: 10, careful: 0.4, mix: { cutter: 1, lance: 4, bulwark: 2 } },
+  quill: { reach: 4, restMs: 60_000, stations: ['sensors', 'fortress', 'drydock'] },
+  vesper: { fleet: 9, signals: 0.25, careful: 0.7, parts: ['foundry', 'armory'], stations: ['fortress', 'sensors', 'drydock'], mix: { cutter: 2, bulwark: 3, lance: 2, tender: 1 } },
+  marrow: { reach: 4, restMs: 45_000, stations: ['relay', 'drydock', 'sensors'] },
 };
 
 /** How long there is between one look round and the next. */
@@ -109,6 +138,10 @@ const LEGS = 9;
 const ROUND_MS = 180_000;
 const SWEPT_MS = 25 * 60_000;
 
+/** How often Marrow looks for raiders to come to terms with, and with how much to spare. */
+const BRIBES = 0.15;
+const BRIBES_FROM = 500;
+
 /** With more than this it need not save for one thing at a time. */
 const PLENTY = 400;
 /** How many ships more than it would otherwise want it builds when it has credits to spare. */
@@ -117,10 +150,12 @@ const MOST_SPARE = 6;
 /** What the squadron is about. */
 interface Venture {
   to: string;
-  kind: 'take' | 'meet' | 'help' | 'war' | 'search' | 'forage';
+  kind: 'take' | 'meet' | 'help' | 'war' | 'search' | 'forage' | 'aid' | 'relic' | 'bribe';
   until: number;
-  /** Whom it is against, for a war. */
+  /** Whom it is against, for a war, or whom raiders are to be sent to. */
   whose?: string;
+  /** Whether it is to settle a score with them. */
+  score?: boolean;
   /** The next stage of the way round the outskirts, for one that is looking for what is there. */
   leg?: number;
   /** Where it was last sent, so that it is not told the same thing over and over. */
@@ -144,12 +179,23 @@ interface Mind {
   saving: 'ship' | 'place';
 }
 
+/** A mind as it is saved, and back. Times move on by as long as the server was down. */
+const asSaved = ({ venture, restUntil, warUntil, shunned, swept, wish, saving }: Mind) => ({ venture: venture && { ...venture, was: undefined }, restUntil, warUntil, shunned: [...shunned], swept: [...swept], wish, saving });
+function fromSaved(saved: unknown, down: number, due: number): Mind | null {
+  const mind = saved as ReturnType<typeof asSaved> | null;
+  if (typeof mind?.restUntil !== 'number' || typeof mind.warUntil !== 'number' || !Array.isArray(mind.shunned) || !Array.isArray(mind.swept)) return null;
+  const later = (times: readonly (readonly [string, number])[]) => new Map(times.map(([system, until]) => [system, until + down]));
+  return { due, venture: mind.venture && { ...mind.venture, until: mind.venture.until + down }, restUntil: mind.restUntil + down, warUntil: mind.warUntil + down, shunned: later(mind.shunned), swept: later(mind.swept), wish: mind.wish, saving: mind.saving };
+}
+
 export class Bots {
   private readonly world: World;
   private readonly seed: number;
   private readonly systems: Map<string, StarSystem>;
   private readonly random: () => number;
   private readonly minds = new Map<string, Mind>();
+  /** Each of them as it was last saved. */
+  private readonly kept = new Map<string, string>();
 
   constructor(world: World, map: Pick<GalaxyData, 'seed' | 'systems'>, random: () => number = Math.random) {
     this.world = world;
@@ -162,18 +208,24 @@ export class Bots {
   tick(now: number): void {
     const bots = this.world.bots();
     for (const id of this.minds.keys()) if (!bots.some((bot) => bot.id === id)) this.minds.delete(id);
-    for (const { id, kind, awake } of bots) {
+    for (const { id, kind, character, awake } of bots) {
       if (!awake) continue;
       let mind = this.minds.get(id);
-      if (!mind) this.minds.set(id, (mind = { due: now + this.random() * THINK_MS, venture: null, restUntil: now, warUntil: now + this.random() * WAR_GAP_MS, shunned: new Map(), swept: new Map(), wish: 0, saving: 'place' }));
+      if (!mind) this.minds.set(id, (mind = fromSaved(this.world.mindOf(id), this.world.downFor, now + this.random() * THINK_MS) ?? { due: now + this.random() * THINK_MS, venture: null, restUntil: now, warUntil: now + this.random() * WAR_GAP_MS, shunned: new Map(), swept: new Map(), wish: 0, saving: 'place' }));
       if (now < mind.due) continue;
       mind.due = now + THINK_MS * (0.8 + this.random() * 0.4);
-      this.think(id, TEMPERS[kind], kind, mind);
+      this.think(id, character ? { ...TEMPERS[kind], ...OWN[character] } : TEMPERS[kind], kind, mind, character);
+      const state = asSaved(mind);
+      const text = JSON.stringify(state);
+      if (this.kept.get(id) !== text) {
+        this.kept.set(id, text);
+        this.world.keepMind(id, state);
+      }
       return;
     }
   }
 
-  private think(id: string, temper: Temper, kind: BotKind, mind: Mind): void {
+  private think(id: string, temper: Temper, kind: BotKind, mind: Mind, character: CharacterId | null): void {
     const { world } = this;
     const { troubles, ruin, capital } = world.sight(id).me;
     if (ruin) world.restart(id);
@@ -184,14 +236,23 @@ export class Bots {
       world.setCapital(id, best!);
     }
     // They accept what they are offered, unless they live by taking.
-    if (kind !== 'conqueror') for (const pilot of sight.pilots) if (pilot.asks) world.ally(id, pilot.id);
-    this.command(id, sight, temper, kind, mind);
+    if (!character && kind !== 'conqueror') for (const pilot of sight.pilots) if (pilot.asks) world.ally(id, pilot.id);
+    // Those who are somebody look at who is asking.
+    if (character) {
+      for (const { id: other, asks, ally, bot, regard } of sight.pilots) {
+        if (asks && accepts(kind, regard)) world.ally(id, other);
+        else if (asks && regard <= WARY_FROM) world.unally(id, other);
+        // People are asked in a letter.
+        else if (!ally && bot && wouldOffer(regard)) world.ally(id, other);
+      }
+    }
+    this.command(id, sight, temper, kind, mind, character);
     this.spend(id, world.sight(id), temper, mind);
   }
 
   // The squadron.
 
-  private command(id: string, sight: Sight, temper: Temper, kind: BotKind, mind: Mind): void {
+  private command(id: string, sight: Sight, temper: Temper, kind: BotKind, mind: Mind, character: CharacterId | null): void {
     const { world } = this;
     const { now, pace } = sight;
     for (const [system, until] of mind.shunned) if (until <= now) mind.shunned.delete(system);
@@ -206,17 +267,21 @@ export class Bots {
     const { venture } = mind;
     if (venture) {
       const rests = () => {
+        if (venture.score && venture.whose !== undefined && venture.kind === 'war') world.settledWith(id, venture.whose);
         mind.venture = null;
         mind.restUntil = now + paced(temper.restMs, pace) * (0.7 + this.random() * 0.6);
       };
       const away = sight.ships.some(({ ship, camp }) => camp !== null || (ship.journey ? ship.journey.stops.some((stop) => stop.id === venture.to) : ship.at === venture.to));
       const foe = venture.kind === 'war' ? sight.pilots.find((pilot) => pilot.id === venture.whose) : undefined;
       // Nobody is attacked while they are not there to see it.
-      const over = venture.kind === 'war' && !(foe && foe.here && !foe.ally && sight.at(venture.to).holder === foe.id);
+      const over = (venture.kind === 'war' && !(foe && foe.here && !foe.ally && sight.at(venture.to).holder === foe.id))
+        || (venture.kind === 'aid' && !sight.calls.some(({ system }) => system === venture.to))
+        || (venture.kind === 'relic' && sight.at(venture.to).holder !== null);
       if (over || !away || now >= venture.until || ((venture.kind === 'take' || venture.kind === 'meet') && sight.held.includes(venture.to))) rests();
       else return;
     }
     if (!home) return;
+    if (character && CHARACTERS[character].relics) this.carry(id, sight, docked, home);
     // Nothing can be built on a world nobody has scanned, so whoever is at a system of theirs sees to that before they go.
     const unseen = (system: string) => sight.held.includes(system) && !sight.at(system).enemies && unscanned(systemDetail(this.seed, this.systems.get(system)!), sight.at(system).scanned).length > 0;
     const site = sight.scanning ?? [...docked].find(([system, ships]) => unseen(system) && ships.some(({ fit }) => fit === 'cutter'))?.[0];
@@ -247,6 +312,15 @@ export class Bots {
     // Something of theirs is in trouble.
     const trouble = sight.held.find((system) => system !== home && (sight.at(system).enemies || sight.at(system).raided));
     if (trouble && good(trouble, 0.3) && send({ to: trouble, kind: 'help', until: now + paced(180_000, pace) })) return;
+    if (sight.calls.length > 0) {
+      const near = this.around(sight, ERRAND_STEPS);
+      // What is theirs comes first. Of their friends' troubles, Vesper always goes to the Tide's; the others do if it is not coming for them too.
+      const ours = sight.calls.filter(({ whose }) => whose === id);
+      const [call] = [...ours, ...sight.calls.filter(({ whose, tide }) => whose !== id && (tide === null || character === 'vesper' || ours.length === 0)).sort((a, b) => Number(b.tide !== null) - Number(a.tide !== null) || near.get(a.system)! - near.get(b.system)!)]
+        .filter(({ system, tide }) => near.has(system) && !mind.shunned.has(system) && (tide === null ? good(system, 0.3) : tide > now));
+      if (call?.system === home) return;
+      if (call && squadron.length >= 2 && send({ to: call.system, kind: 'aid', until: (call.tide ?? now) + paced(600_000, pace) })) return;
+    }
     // A Cutter goes to look over worlds of theirs that nobody has scanned yet.
     const [guide] = squadron.filter(({ fit }) => fit === 'cutter');
     const next = sight.held.find((system) => system !== home && unseen(system));
@@ -262,14 +336,28 @@ export class Bots {
     // Ships that have been in a fight mend before they go to another.
     if (now < mind.restUntil || base.some(({ share }) => share < 0.85)) return;
 
-    if (kind === 'conqueror' && now >= mind.warUntil && squadron.length >= 3) {
-      const target = this.prey(sight, mind, good);
-      if (target && send({ to: target.system, kind: 'war', until: now + paced(WAR_MS, pace), whose: target.whose })) {
-        mind.warUntil = now + paced(WAR_GAP_MS, pace) * (0.7 + this.random() * 0.6);
-        return;
-      }
+    const war = (target: { system: string; whose: string } | null, score = false): boolean => {
+      if (!target || !send({ to: target.system, kind: 'war', until: now + paced(WAR_MS, pace), whose: target.whose, ...(score && { score }) })) return false;
+      mind.warUntil = now + paced(WAR_GAP_MS, pace) * (0.7 + this.random() * 0.6);
+      if (!sight.pilots.find((pilot) => pilot.id === target.whose)!.bot) world.goesTo(id, target.whose, target.system);
+      return true;
+    };
+    if (sight.grudge && squadron.length >= 3 && this.random() < 0.3) {
+      const { pilot, act } = sight.grudge;
+      const foe = sight.pilots.find((other) => other.id === pilot);
+      if (act === 'raiders' && foe?.here && this.bribe(id, sight, mind, squadron, home, pilot)) return;
+      const prize = act === 'take' ? sight.relics.find(({ at, carrier }) => carrier === null && foe?.systems.includes(at) && at !== foe.capital)?.at : undefined;
+      if (act !== 'raiders' && (act !== 'take' || prize !== undefined) && war(this.prey(sight, mind, good, { pilot, at: prize }), true)) return;
     }
-    if (kind === 'explorer' && squadron.length >= 3 && this.random() < 0.4) {
+    if (kind === 'conqueror' && now >= mind.warUntil && squadron.length >= 3 && war(this.prey(sight, mind, good))) return;
+    if (character === 'marrow' && sight.credits > BRIBES_FROM && this.random() < BRIBES && this.bribe(id, sight, mind, squadron, home)) return;
+    if (character && sight.hunting && sight.held.length >= RELIC_HUNT_SYSTEMS && sight.ships.length >= RELIC_HUNT_SHIPS && !this.hasRelic(sight)) {
+      const near = this.around(sight, ERRAND_STEPS);
+      const [relic] = sight.relics.filter(({ at, carrier }) => carrier === null && near.has(at) && !mind.shunned.has(at) && sight.at(at).holder === null && !sight.at(at).barred && !sight.at(at).enemies)
+        .sort((a, b) => near.get(a.at)! - near.get(b.at)!);
+      if (relic && good(relic.at, 0.3) && send({ to: relic.at, kind: 'relic', until: now + paced(900_000, pace) })) return world.relicNews(id, 'setout', relic.power, relic.at);
+    }
+    if (temper.signals > 0 && squadron.length >= 3 && this.random() < temper.signals) {
       const near = this.around(sight, 4);
       const [signal] = sight.signals.filter(({ base, until, sites }) => near.has(base) && sites.length > 0 && until - now > 60_000).sort((a, b) => near.get(a.base)! - near.get(b.base)!);
       if (signal && world.expedition(id, squadron.map((ship) => ship.id), signal.id).ok) {
@@ -287,6 +375,34 @@ export class Bots {
       .filter((place) => place.holder === null && !place.barred && !place.enemies && place.stance !== 'enemy' && place.stance !== null && place.wardens > 0 && place.raiders <= squadron.length + 1)
       .sort((a, b) => near.get(a.system)! - near.get(b.system)!);
     if (ground && send({ to: ground.system, kind: 'forage', until: now + paced(300_000, pace) + ROUND_MS })) mind.swept.set(ground.system, now + SWEPT_MS);
+  }
+
+  private hasRelic({ relics, ships, held }: Sight): boolean {
+    return relics.some(({ at, carrier }) => (carrier === null ? held.includes(at) : ships.some(({ ship }) => ship.id === carrier)));
+  }
+
+  /** Whoever goes after relics takes one from wherever it rests to their capital. */
+  private carry(id: string, sight: Sight, docked: ReadonlyMap<string, Ship[]>, home: string): void {
+    const { world } = this;
+    const carried = sight.relics.find(({ carrier }) => carrier !== null && docked.get(home)?.some((ship) => ship.id === carrier));
+    if (carried && world.moveRelic(id, carried.carrier!, 'unload').ok) return world.relicNews(id, 'won', carried.power, home);
+    if (sight.relics.some(({ at, carrier }) => carrier === null && at === home)) return;
+    for (const { at, carrier } of sight.relics) {
+      const ships = docked.get(at);
+      if (carrier !== null || !ships || !sight.held.includes(at) || sight.at(at).enemies) continue;
+      const share = (ship: Ship) => sight.ships.find((other) => other.ship.id === ship.id)!.share;
+      world.moveRelic(id, [...ships].sort((a, b) => share(b) - share(a))[0]!.id, 'load');
+    }
+  }
+
+  /** Sends a ship or two to a den nearby with money for its raiders, for them to leave them alone and, if there is somebody, to go for them instead. */
+  private bribe(id: string, sight: Sight, mind: Mind, squadron: readonly Ship[], home: string, whose?: string): boolean {
+    const near = this.around(sight, whose === undefined ? 3 : ERRAND_STEPS);
+    const [den] = this.world.densAgainst(whose ?? id).filter((system) => system !== home && near.has(system) && !mind.shunned.has(system) && sight.at(system).stance !== 'enemy' && !sight.at(system).enemies && (whose !== undefined || !sight.at(system).paid))
+      .sort((a, b) => near.get(a)! - near.get(b)!);
+    if (den === undefined || !this.world.move(id, squadron.slice(0, 2).map((ship) => ship.id), den).ok) return false;
+    mind.venture = { to: den, kind: 'bribe', until: sight.now + paced(600_000, sight.pace), ...(whose !== undefined && { whose }) };
+    return true;
   }
 
   /** How many steps every system within so many of what they hold is from it. */
@@ -308,7 +424,7 @@ export class Bots {
     const choices = [...this.around(sight, temper.reach, (system) => sight.at(system).stance === 'ally' || sight.at(system).holder === sight.me.id)]
       .filter(([system, steps]) => steps > 0 && !mind.shunned.has(system))
       .map(([system, steps]) => ({ place: sight.at(system), steps }))
-      .filter(({ place }) => place.holder === null && !place.barred && !place.enemies && (place.risen || place.stance === null || this.fair(place, temper)))
+      .filter(({ place }) => place.holder === null && !place.barred && !place.enemies && !place.paid && (place.risen || place.stance === null || this.fair(place, temper)))
       .map(({ place, steps }) => ({ place, worth: (6 - place.tier) / (1 + place.wardens + place.raiders * 0.5 + (place.den ? 3 : 0)) / steps * (0.8 + this.random() * 0.4) }))
       .sort((a, b) => b.worth - a.worth);
     // Working out a battle takes a moment, so only the first few are looked into.
@@ -320,12 +436,19 @@ export class Bots {
     return stance === 'enemy' || (stance === 'neutral' && !gentle);
   }
 
-  /** Another pilot's system within reach that could be had. Capitals are left alone, and so is anyone small, new or not here. */
-  private prey(sight: Sight, mind: Mind, good: (system: string) => boolean): { system: string; whose: string } | null {
-    const near = this.around(sight, 3);
+  /**
+   * Another pilot's system within reach that could be had. Capitals are left
+   * alone, and so is anyone small, new or not here, and whoever they think well
+   * of. Nobody comes for a person's relic but to settle a score: with a `score`
+   * it is with that pilot, and for what is at a system if it says which.
+   */
+  private prey(sight: Sight, mind: Mind, good: (system: string) => boolean, score?: { pilot: string; at?: string }): { system: string; whose: string } | null {
+    const near = this.around(sight, score ? ERRAND_STEPS : 3);
+    const prized = new Set(sight.relics.flatMap(({ at, carrier }) => (carrier === null ? [at] : [])));
     const choices = sight.pilots
-      .filter(({ here, ally, bot, since, systems }) => here && !ally && systems.length >= BOT_WAR_FROM && (bot || sight.now - since >= BOT_WAR_AFTER_MS))
-      .flatMap(({ id, capital, systems }) => systems.filter((system) => system !== capital && near.has(system) && !mind.shunned.has(system)).map((system) => ({ system, whose: id, by: near.get(system)! + this.random() })))
+      .filter(({ id, here, ally, bot, since, systems, regard }) => here && !ally && systems.length >= BOT_WAR_FROM && (bot || sight.now - since >= BOT_WAR_AFTER_MS) && (score ? id === score.pilot : regard < FRIENDLY_FROM))
+      .flatMap(({ id, capital, bot, systems, regard }) => systems.filter((system) => system !== capital && near.has(system) && !mind.shunned.has(system) && (score?.at !== undefined ? system === score.at : bot || !prized.has(system)))
+        .map((system) => ({ system, whose: id, by: near.get(system)! + this.random() - Number(regard <= WARY_FROM) })))
       .sort((a, b) => a.by - b.by);
     return choices.slice(0, 6).find(({ system }) => good(system)) ?? null;
   }
@@ -341,6 +464,22 @@ export class Bots {
     if (mine && !place.enemies && !place.raided) return;
     if (!mine && !means) return;
     if (venture?.kind === 'forage' && means) return this.forage(id, sight, mind, place, ships);
+    if (venture?.kind === 'aid' && means) {
+      const threats = sight.threats(system);
+      // Whoever is flying there is fought beside, and not decided for.
+      if (sight.flown(system)) return void (threats.length > 0 && world.target(id, system, threats[Math.floor(this.random() * threats.length)]!));
+      if (place.enemies || sight.calls.some((call) => call.system === system && call.tide === null)) world.autofight(id, system);
+      return;
+    }
+    if (venture?.kind === 'bribe' && means) {
+      if (!place.paid) world.payOff(id, system);
+      if (venture.whose !== undefined && world.hire(id, system, venture.whose).ok) world.settledWith(id, venture.whose);
+      else if (venture.whose !== undefined) mind.shunned.set(system, sight.now + paced(600_000, sight.pace));
+      mind.venture = null;
+      mind.restUntil = sight.now + paced(temper.restMs, sight.pace);
+      if (home) world.move(id, ships.map((ship) => ship.id), home);
+      return;
+    }
     const { wins, left } = world.sizeUp(id, system, ships);
     const leave = () => {
       mind.shunned.set(system, sight.now + paced(600_000, sight.pace));
@@ -352,9 +491,10 @@ export class Bots {
         if (!world.invite(id, system).ok) leave();
         return;
       }
-      if (venture?.kind !== 'take') return;
+      if (venture?.kind !== 'take' && venture?.kind !== 'relic') return;
       if (place.stance !== null && place.stance !== 'enemy' && !place.risen) {
-        if (!wins || !this.fair(place, temper)) return leave();
+        // For a relic even the gentlest of them will fight.
+        if (!wins || (venture.kind === 'take' && !this.fair(place, temper))) return leave();
         world.attack(id, system);
       }
       if (!wins || left < Math.max(1, Math.floor(ships.length * temper.careful * 0.5))) return leave();
@@ -381,7 +521,7 @@ export class Bots {
     const hurt = spots.some(({ share }) => share < 0.35);
     // Before it has set out if it knows of one, and otherwise once it has been all the way round, it goes for the den, if it is strong enough: that pays best, and wins the people over.
     const den = place.known.find(({ kind }) => kind === 'den');
-    if (!hurt && den && (leg === 0 || leg >= LEGS) && place.raiders <= ships.length && (venture.aim === 'den' || spots.every(({ share }) => share > 0.8))) {
+    if (!hurt && den && !place.paid && (leg === 0 || leg >= LEGS) && place.raiders <= ships.length && (venture.aim === 'den' || spots.every(({ share }) => share > 0.8))) {
       const { wins, left } = this.world.sizeUp(id, place.system, ships, 'den');
       if (wins && left >= Math.ceil(ships.length * 0.5)) {
         if (venture.aim !== 'den') venture.until = sight.now + ROUND_MS;

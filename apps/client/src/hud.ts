@@ -38,6 +38,7 @@ import { sortie } from './pirates.ts';
 import { signalCard, signalName } from './signals.ts';
 import { heartChip, openHeart, storyAlerts } from './story.ts';
 import { callerOf, breakersText, defendersText, threatsToMe, type Friendly } from './tide.ts';
+import { feelingNote } from './letters.ts';
 import { fitIcon, keyedList, plural } from './ui.ts';
 
 // What surrounds the galaxy map: the bar along the top with what this pilot
@@ -517,6 +518,7 @@ export function setupHud(data: GalaxyData, store: GameStore, handlers: HudHandle
             color: p.color,
             title: p.id === me.id ? `${p.name} (you)` : p.name,
             detail: `${p.bot ? 'Computer · ' : ''}${breaking ? 'Alliance breaking · ' : PACT_NOTE[relation]}${known ? `${callingName(known).replace(/^./, (c) => c.toUpperCase())} · ` : ''}${p.renown} Renown · ${plural(systems, 'system')} · ${plural(store.shipsOf(p.id).length, 'ship')}${relics ? ` · ${plural(relics, 'relic')}` : ''}${p.online ? '' : ' · away'}`,
+            note: feelingNote(store, p.id),
             dim: !p.online,
             // No new alliance can be made with someone while a break with them is still spreading.
             action: p.id === me.id || breaking || me.pirate ? null : PACT[relation],

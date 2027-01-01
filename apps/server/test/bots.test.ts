@@ -144,7 +144,7 @@ describe('pilots played by the computer', () => {
     const id = first.add('explorer');
     first.world.rest();
     const again = game(store);
-    expect(again.world.bots()).toEqual([{ id, kind: 'explorer', awake: false }]);
+    expect(again.world.bots()).toEqual([{ id, kind: 'explorer', character: 'ione', awake: false }]);
     // However long nobody plays, they are not cleared away.
     again.clock.now += 40 * 86_400_000;
     again.world.tick();
@@ -161,7 +161,7 @@ describe('pilots played by the computer', () => {
     const next = game(store);
     next.world.join(undefined, 'Bob');
     next.run(60_000);
-    expect(next.world.bots()).toEqual([{ id, kind: 'settler', awake: true }]);
+    expect(next.world.bots()).toEqual([{ id, kind: 'settler', character: 'halloran', awake: true }]);
     expect(next.held(id)).toHaveLength(1);
     expect(next.world.sight(id).ships.length + next.world.sight(id).builds.length).toBeGreaterThan(0);
   });

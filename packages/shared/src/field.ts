@@ -1024,6 +1024,12 @@ export class Field {
     return t - this.struckAt < ms;
   }
 
+  /** Whether a ship here is in a fight, or just has been. */
+  engaged(id: string): boolean {
+    const ship = this.ships.get(id);
+    return ship !== undefined && (ship.target !== null || this.now - ship.hitAt < REPAIR_DELAY_MS);
+  }
+
   /** Whether nobody's ships and the wardens here are fighting, nor have for a while. */
   get calm(): boolean {
     return this.wardens.every((warden) => warden.prey === null && this.now - warden.hitAt > REPAIR_DELAY_MS);

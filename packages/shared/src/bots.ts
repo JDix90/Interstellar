@@ -22,7 +22,8 @@ export const BOT_INFO: Record<BotKind, { name: string; text: string }> = {
 /** The most there can be in a galaxy. */
 export const MOST_BOTS = 12;
 
-export const BOT_NAMES = ['Vesper', 'Halloran', 'Quill', 'Marrow', 'Sable', 'Ione', 'Tamsin', 'Bracken', 'Orrin', 'Calix', 'Juno', 'Wren', 'Thorne', 'Isolde', 'Kestrel', 'Rook', 'Perrin', 'Lark', 'Dorian', 'Maeve'] as const;
+/** What those are called who are nobody in particular. The names of those who are somebody are in characters.ts. */
+export const BOT_NAMES = ['Sable', 'Bracken', 'Orrin', 'Calix', 'Juno', 'Wren', 'Thorne', 'Isolde', 'Kestrel', 'Rook', 'Perrin', 'Lark', 'Dorian', 'Maeve'] as const;
 
 /** They leave a person alone who holds fewer systems than this, or who has only just begun. */
 export const BOT_WAR_FROM = 4;

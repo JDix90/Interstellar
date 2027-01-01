@@ -1,5 +1,6 @@
 import type { Tally } from './callings.ts';
 import type { BotKind } from './bots.ts';
+import type { CharacterId } from './characters.ts';
 import type { Pirate } from './pirates.ts';
 import type { Patrol } from './patrols.ts';
 import type { Raid } from './raids.ts';
@@ -113,6 +114,8 @@ export interface Player {
   online: boolean;
   /** What kind of pilot the computer plays them as, if it does. */
   bot?: BotKind;
+  /** Which of the characters they are, if they are one. */
+  character?: CharacterId;
   /** Credits held at the moment `asOf`. Use creditsAt() for the amount now. */
   credits: number;
   /** Credits earned each second from the systems held, less what everything costs to keep: see upkeep.ts. */
